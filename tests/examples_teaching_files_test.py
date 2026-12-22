@@ -8,7 +8,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 
+
+@pytest.mark.needs_processes
 def test_example_runs_as_a_script_from_the_examples_folder():
     completed = subprocess.run(
         [sys.executable, "random_walk.py", "--steps", "1"],
@@ -21,6 +24,7 @@ def test_example_runs_as_a_script_from_the_examples_folder():
     assert "Random walk example" in completed.stdout
 
 
+@pytest.mark.needs_processes
 def test_example_runs_with_python_m():
     completed = subprocess.run(
         [sys.executable, "-m", "lgca.examples.random_walk", "--steps", "1"],

@@ -834,6 +834,7 @@ def test_model_graph_shows_the_written_field():
     assert ("field:signal", "operator:1:reorientation.boltzmann") in edges
 
 
+@pytest.mark.needs_processes
 def test_cli_writes_the_field_history(tmp_path):
     path = save_model_spec(_secretion_model(), tmp_path / "model.json")
     output = tmp_path / "run"

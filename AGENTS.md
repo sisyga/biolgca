@@ -59,7 +59,8 @@ outputs. The docs build runs before pushing (and in CI).
 After changing dependencies in `pyproject.toml`, run `uv lock` and commit
 `uv.lock`. CI (`.github/workflows/ci.yml`) runs the tests on Linux with
 Python 3.11 to 3.14, on Windows and macOS, with the minimum dependency
-versions and once in random order; executes the tutorial, zoo and example notebooks;
+versions, once in random order and once under Pyodide (Python in the browser,
+32-bit; `tests/pyodide/run_tests.mjs`); executes the tutorial, zoo and example notebooks;
 smoke-tests the installed wheel and the CLI; and builds the docs. pyamg has no
 wheels for Python 3.14 yet: code paths without it are tested by
 monkeypatching `lgca.fields._pyamg`.
@@ -215,6 +216,9 @@ are in `docs/development/archive/reviews/2026-09-30-architecture-proposals.md`.
   registry, a module-level cache), run
   `uv run --with pytest-randomly==5.0.0 pytest -q -p randomly`; it prints the
   seed, and `--randomly-seed=<seed>` repeats the order.
+- Pyodide starts no processes or threads: mark a test that needs them
+  `@pytest.mark.needs_processes` or `@pytest.mark.needs_threads`. Its index
+  integer is int32: give `np.repeat` counts of dtype `np.intp`, not int64.
 - Code in the README and in the how-to pages `custom_interactions`,
   `research_models`, `fields` and `exploring` is executed by
   `tests/readme_test.py` and `tests/docs_snippets_test.py`; keep it runnable

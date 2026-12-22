@@ -697,7 +697,7 @@ class LatticeState:
         inside = channels[cells.channel]
         K = self.K
         # slots of the set in node order, one per new cell, and the set's cells in node order
-        slots = np.repeat(np.arange(counts.size), (counts * channels).ravel())
+        slots = np.repeat(np.arange(counts.size), (counts * channels).ravel().astype(np.intp, copy=False))
         moving = np.flatnonzero(inside)
         order = np.argsort(cells.index[moving] + self.rng.random(len(moving)))  # by node, random within
         channel = cells.channel.copy()
@@ -784,12 +784,13 @@ class LatticeState:
         if number.sum(dtype=np.float64) > 20 * number.size:
             weights = allowed / allowed.sum(axis=-1, keepdims=True)
             return occupied_multinomial(self.rng, number, weights)
-        # every cell picks a channel of its species' set, and the picks are counted
+        # every cell picks a channel of its species' set, and the picks are counted (np.repeat takes counts of
+        # the platform's index integer, int32 in the browser, so the int64 counts are cast)
         spread = np.zeros(number.shape + (self.K,), dtype=np.int64)
         for species in range(number.shape[-1]):
             options = np.flatnonzero(allowed[species])
             cells = number[..., species].ravel()
-            rows = np.repeat(np.arange(cells.size), cells)
+            rows = np.repeat(np.arange(cells.size), cells.astype(np.intp, copy=False))
             picks = options[self.rng.integers(0, len(options), len(rows))]
             spread[..., species, :] = np.bincount(rows * self.K + picks,
                                                   minlength=cells.size * self.K).reshape(spread.shape[:-2] + (self.K,))
@@ -1062,7 +1063,7 @@ def _cells_from_nodes(state, interior):
     if interior.dtype != object:
         slot = np.flatnonzero(flat)
         return Cells(state, flat[slot], slot // K, slot % K)
-    lengths = np.fromiter(map(len, flat), dtype=np.int64, count=flat.size)
+    lengths = np.fromiter(map(len, flat), dtype=np.intp, count=flat.size)
     labels = np.fromiter((label for channel in flat for label in channel), dtype=np.int64,
                          count=int(lengths.sum()))
     slot = np.repeat(np.arange(flat.size), lengths)
@@ -1150,7 +1151,7 @@ def place_labels(labels, counts, channels, rng):
         return np.where(channels, placed, labels).astype(labels.dtype)
     flat = labels.reshape(-1, labels.shape[-1])
     moving = flat[:, channels]
-    per_node = np.fromiter((sum(len(channel) for channel in node) for node in moving), dtype=np.int64,
+    per_node = np.fromiter((sum(len(channel) for channel in node) for node in moving), dtype=np.intp,
                            count=len(moving))
     cells = np.fromiter((label for node in moving for channel in node for label in channel),
                         dtype=np.intp, count=int(per_node.sum()))

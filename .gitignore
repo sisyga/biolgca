@@ -77,3 +77,6 @@ docs/development/papers/
 
 # git worktrees of parallel agents
 .claude/worktrees/
+
+# npm package pyodide, for tests/pyodide/run_tests.mjs
+node_modules/

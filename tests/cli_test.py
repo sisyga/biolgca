@@ -56,6 +56,7 @@ def test_duplicate_observer_targets_rejected_before_output(tmp_path, same_observ
     assert not output.exists()
 
 
+@pytest.mark.needs_processes
 def test_cli_subprocess_persists_measurements_and_sample_steps(tmp_path):
     from lgca.simulation import NodeRecorder, DensityRecorder, PopulationRecorder, Schedule
 
@@ -128,6 +129,7 @@ def test_examples_list_and_export_produce_a_valid_template(tmp_path, capsys):
     assert exported["model"]["description"]["title"] == "Random walk example"
 
 
+@pytest.mark.needs_processes
 def test_models_with_rules_of_shipped_modules_load_in_a_new_process(tmp_path):
     """Examples and zoo entries that define rules of their own register them when a model file names
     them: the exported file validates in a fresh process without ``--plugins``."""

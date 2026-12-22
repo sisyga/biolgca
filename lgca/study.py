@@ -34,6 +34,7 @@ import logging
 import multiprocessing
 import pickle
 import re
+import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
@@ -52,6 +53,19 @@ from .model import _draw_seed
 __all__ = ["final_population", "resolve_path", "sweep", "vary"]
 
 logger = logging.getLogger("lgca")
+
+# Pyodide (Python in the browser) and WASI start neither processes nor threads
+_CAN_RUN_IN_PARALLEL = sys.platform not in ("emscripten", "wasi")
+
+
+def _serial_here(n_jobs: int) -> int:
+    """``n_jobs``, or 1 with a warning where this Python cannot run work in parallel."""
+    if n_jobs > 1 and not _CAN_RUN_IN_PARALLEL:
+        warn_user(f"n_jobs={n_jobs}: Python on {sys.platform} (e.g. in the browser) cannot start processes or "
+                  "threads, so the runs go one after another; the results are the same")
+        return 1
+    return n_jobs
+
 
 _TOKEN = re.compile(r"\.?([A-Za-z_][A-Za-z0-9_]*)|\[([^\[\]]+)\]")
 def vary(spec, changes: Mapping[str, Any]):
@@ -143,7 +157,8 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         ``{"population": final_population}``.
     n_jobs : int, default=1
         Number of runs at the same time. With more than one, runs go to worker processes (or
-        threads, see ``backend``); the results do not depend on ``n_jobs``.
+        threads, see ``backend``); the results do not depend on ``n_jobs``. Python in the
+        browser (Pyodide) starts neither: there the runs go one after another, with a warning.
     backend : {"processes", "threads"}, default="processes"
         Worker processes run in parallel; they need functions that can be sent to them (defined
         with ``def`` in a module, not lambdas) and rules they can import (``plugins``). Threads
@@ -695,6 +710,8 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
         raise ValueError(f"n_jobs must be a positive integer, got {n_jobs!r}")
     if backend not in ("processes", "threads"):
         raise ValueError(f"backend must be 'processes' or 'threads', got {backend!r}")
+    if len(jobs) > 1:
+        n_jobs = _serial_here(n_jobs)
     logger.info("sweep: %d runs, %d at a time", len(jobs), min(n_jobs, len(jobs)))
     results = [None] * len(jobs)
     progress = tqdm(total=len(jobs), disable=not showprogress)

@@ -189,6 +189,20 @@ def test_results_do_not_depend_on_the_number_of_workers(backend):
         np.testing.assert_array_equal(a, b)
 
 
+@pytest.mark.parametrize("backend", ["processes", "threads"])
+def test_without_processes_and_threads_the_runs_go_one_after_another(backend, monkeypatch):
+    # Pyodide (Python in the browser) starts neither: n_jobs > 1 warns and runs serially
+    import lgca.study
+
+    monkeypatch.setattr(lgca.study, "_CAN_RUN_IN_PARALLEL", False)
+    grid = {"birth_rate": [0.0, 0.2]}
+    serial = sweep(_growth(), grid=grid, seeds=range(2), showprogress=False)
+    with pytest.warns(UserWarning, match="n_jobs=4: .* one after another"):
+        parallel = sweep(_growth(), grid=grid, seeds=range(2), n_jobs=4, backend=backend, showprogress=False)
+    pd.testing.assert_frame_equal(serial, parallel)
+
+
+@pytest.mark.needs_threads
 @pytest.mark.parametrize("state", [{}, {"volume_exclusion": False}, {"identity_based": True},
                                    {"identity_based": True, "volume_exclusion": False}],
                          ids=["classical", "nove", "ib", "nove_ib"])
@@ -297,6 +311,7 @@ def test_processes_sweeps_take_operator_objects_of_registered_rules():
     pd.testing.assert_frame_equal(processes, serial)
 
 
+@pytest.mark.needs_processes
 def test_processes_need_functions_they_can_import():
     with pytest.raises(TypeError, match="cannot be sent to worker processes"):
         sweep(_growth(), grid={"birth_rate": [0.0, 0.1]}, measure={"n": lambda result: 1}, n_jobs=2,

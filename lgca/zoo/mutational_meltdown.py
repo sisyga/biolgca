@@ -255,6 +255,10 @@ def scan(n0s, gammas, seeds=range(10), n_jobs: int = 1, **options):
     if bad:  # int() would run 1.9 and True as seed 1
         raise ValueError(f"seeds must be non-negative integers, got {bad[0]!r}")
     tasks = [(float(n0), float(gamma), int(seed), options) for n0 in n0s for gamma in gammas for seed in seeds]
+    if len(tasks) > 1:
+        from ..study import _serial_here
+
+        n_jobs = _serial_here(n_jobs)
     if n_jobs == 1:
         results = [_scan_one(task) for task in tasks]
     else:

@@ -9,8 +9,10 @@ import warnings
 
 _PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 # lgca, the standard library and installed packages: frames there are not the user's code
+# (the folder of os: where the standard library really is, also a zip file as in Pyodide, /lib/python314.zip)
 _LIBRARY_DIRS = tuple({os.path.abspath(path) for path in (
-    _PACKAGE_DIR, *(sysconfig.get_paths().get(key) for key in ("stdlib", "platstdlib", "purelib", "platlib")))
+    _PACKAGE_DIR, os.path.dirname(os.__file__),
+    *(sysconfig.get_paths().get(key) for key in ("stdlib", "platstdlib", "purelib", "platlib")))
     if path})
 
 

@@ -452,7 +452,7 @@ def _thinned(rng, number, p):
     flat = np.ascontiguousarray(number).reshape(-1)
     if flat.sum() > 4 * flat.size:
         return rng.binomial(number, p)
-    rows = np.repeat(np.arange(flat.size), flat)
+    rows = np.repeat(np.arange(flat.size), flat.astype(np.intp, copy=False))
     return np.bincount(rows[rng.random(len(rows)) < p], minlength=flat.size).reshape(number.shape)
 
 

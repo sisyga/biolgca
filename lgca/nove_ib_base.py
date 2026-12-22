@@ -164,7 +164,8 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         store = self.__dict__.get("_store")
         if store is None:
             flat = self.__dict__["_nodes_array"].reshape(-1)
-            lengths = np.fromiter(map(len, flat), dtype=np.int64, count=flat.size)
+            # np.intp: np.repeat refuses int64 counts where the index integer is int32 (Pyodide in the browser)
+            lengths = np.fromiter(map(len, flat), dtype=np.intp, count=flat.size)
             if self.bc == "periodic":
                 lengths[self._slot_table()["interior"] < 0] = 0
             used = np.flatnonzero(lengths)

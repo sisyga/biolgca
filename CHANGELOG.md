@@ -17,6 +17,20 @@ This file records notable user-facing changes. Changes remain under
   `--plugins` or an import.
 - The model zoo cites the doctoral thesis behind `mutational_meltdown` with
   its year of publication, 2024 (was 2023, the year of submission).
+- biolgca runs in the browser, under Pyodide (the Python of JupyterLite).
+  Identity-based models without volume exclusion and models such as
+  `tumour_spheroid` stopped there with "Cannot cast array data from
+  dtype('int64') to dtype('int32')", because Pyodide is a 32-bit platform.
+  Where Python cannot start threads or processes, the play button of
+  `lgca.explore` runs on the event loop, and `lgca.study.sweep` and
+  `mutational_meltdown.scan` with `n_jobs > 1` warn and make their runs one
+  after another. The command line reports a broken model file in one line
+  there too.
+
+### Added
+
+- The first cell of the tutorial, zoo and example notebooks installs biolgca
+  in JupyterLite, as it does in Google Colab.
 
 ## 2.1.0 (2026-11-16)
 

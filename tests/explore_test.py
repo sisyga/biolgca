@@ -1,6 +1,8 @@
 """lgca.explore: a model running live in a notebook, with controls for its parameters."""
 
+import asyncio
 import doctest
+import sys
 import time
 
 import ipywidgets as widgets
@@ -566,6 +568,7 @@ def _wait(condition, timeout=10.0):
         time.sleep(0.01)
 
 
+@pytest.mark.needs_threads
 def test_play_runs_frames_until_paused_and_one_model_runs_at_a_time(close):
     first, second = explore(_growth(), interval=0.0), explore(_growth(), interval=0.0)
     close(first)
@@ -582,6 +585,7 @@ def test_play_runs_frames_until_paused_and_one_model_runs_at_a_time(close):
     assert first.step == stopped and second._play.description == "Play"
 
 
+@pytest.mark.needs_threads
 def test_a_failing_step_pauses_and_is_shown(close):
     explorer = explore(_growth(), interval=0.0)
     close(explorer)
@@ -593,6 +597,59 @@ def test_a_failing_step_pauses_and_is_shown(close):
     explorer.play()
     _wait(lambda: not explorer._play.value)
     assert "the model broke" in explorer._status.value
+
+
+# asyncio.run cannot run on Pyodide's loop, which is the browser's; tests/pyodide/run_tests.mjs plays there
+_NATIVE_LOOP = pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide's event loop is the browser's")
+
+
+async def _until(condition):
+    while not condition():
+        await asyncio.sleep(0)
+
+
+@_NATIVE_LOOP
+def test_without_threads_play_runs_as_a_task_of_the_event_loop(close, monkeypatch):
+    # Pyodide (JupyterLite) starts no threads: play runs on the event loop of the kernel
+    monkeypatch.setattr(lgca.explorer, "_THREADS", False)
+    first, second = explore(_growth(), interval=0.0), explore(_growth(), interval=0.0)
+    close(first)
+    close(second)
+
+    async def session():
+        first.play()
+        assert isinstance(first._thread, asyncio.Task)
+        await asyncio.wait_for(_until(lambda: first.step >= 3), 10)
+        second.play()
+        assert not first._play.value
+        await asyncio.wait_for(_until(first._thread.done), 10)
+        stopped = first.step
+        await asyncio.wait_for(_until(lambda: second.step >= 3), 10)
+        second.pause()
+        await asyncio.wait_for(_until(second._thread.done), 10)
+        return stopped
+
+    stopped = asyncio.run(session())
+    assert first.step == stopped and second._play.description == "Play"
+
+
+@_NATIVE_LOOP
+def test_without_threads_a_failing_step_pauses_and_is_shown(close, monkeypatch):
+    monkeypatch.setattr(lgca.explorer, "_THREADS", False)
+    explorer = explore(_growth(), interval=0.0)
+    close(explorer)
+
+    def fail(**timing):
+        raise RuntimeError("the model broke")
+
+    explorer.model.step = fail
+
+    async def session():
+        explorer.play()
+        await asyncio.wait_for(_until(explorer._thread.done), 10)
+
+    asyncio.run(session())
+    assert not explorer._play.value and "the model broke" in explorer._status.value
 
 
 def test_the_current_spec_runs_on_its_own(close):

@@ -33,6 +33,7 @@ def test_every_entry_has_a_card_parameters_and_a_notebook(name):
     assert zoo.parameter_table(name).shape[0] == len(module.PARAMETERS)
 
 
+@pytest.mark.needs_processes
 def test_every_entry_is_saved_and_runs_in_a_new_process(tmp_path):
     """build_spec is the model alone, without functions, so that it can be saved as a model file; a
     new Python process runs it, with or without ``--plugins``: a model file that names a rule of an

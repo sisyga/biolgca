@@ -22,7 +22,9 @@ the model with the current values, ready for :func:`~lgca.model.run_model` or
 
 from __future__ import annotations
 
+import asyncio
 import io
+import sys
 import threading
 import time
 import weakref
@@ -39,6 +41,8 @@ from ._warnings import warn_user
 __all__ = ["Explorer", "explore"]
 
 _PLAYING: weakref.WeakSet = weakref.WeakSet()  # explorers whose model is running
+# Pyodide (JupyterLite, Python in the browser) starts no threads: there play runs as a task of the event loop
+_THREADS = sys.platform not in ("emscripten", "wasi")
 
 
 def explore(spec, controls: Mapping[str, Any] | None = None, *, view: str = "density",
@@ -174,7 +178,7 @@ class Explorer:
         self._measures = _measures(measure, spec)
         self._lock = threading.RLock()
         self._stop = threading.Event()
-        self._thread = None
+        self._thread = None  # what plays: a thread, or an asyncio task where there are no threads
         self._quiet = False  # set while the explorer itself moves a widget
 
         from .study import _column_names, _overlap
@@ -309,8 +313,7 @@ class Explorer:
     def close(self) -> None:
         """Stop the model and close the widgets."""
         self.pause()
-        if self._thread is not None:
-            self._thread.join()
+        self._join()
         self.widget.close()
 
     def _ipython_display_(self):
@@ -411,24 +414,51 @@ class Explorer:
             if other is not self:
                 other.pause()
         _PLAYING.add(self)
-        if self._thread is not None:
-            self._thread.join()
+        self._join()
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        if _THREADS:
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+        else:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:  # Pyodide's loop runs on the browser's, also outside a coroutine
+                loop = asyncio.get_event_loop()
+            self._thread = loop.create_task(self._run_async())
+
+    def _join(self):
+        """Wait for the thread that played to end; a task of the event loop ends at its next frame."""
+        if isinstance(self._thread, threading.Thread):
+            self._thread.join()
+        elif self._thread is not None and not self._thread.done():
+            self._thread.cancel()  # a cell cannot wait for the loop that runs it; the frame in progress ends
+
+    def _frame(self) -> bool:
+        """One frame of play; False when it failed, which pauses and shows the error."""
+        try:
+            self.advance()
+        except Exception as exc:  # noqa: BLE001 - shown in the widget and kept; play ends
+            self.last_error = exc
+            self._status.value = _message(exc)
+            self._stop.set()
+            self._play.value = False
+            return False
+        return True
 
     def _run(self):
         while not self._stop.is_set():
             start = time.perf_counter()
-            try:
-                self.advance()
-            except Exception as exc:  # noqa: BLE001 - shown in the widget and kept; the thread ends
-                self.last_error = exc
-                self._status.value = _message(exc)
-                self._stop.set()
-                self._play.value = False
+            if not self._frame():
                 return
             self._stop.wait(max(self.interval - (time.perf_counter() - start), 0.0))
+
+    async def _run_async(self):
+        while not self._stop.is_set():
+            start = time.perf_counter()
+            if not self._frame():
+                return
+            # also with interval 0, so that the browser draws the frame and widget events come in
+            await asyncio.sleep(max(self.interval - (time.perf_counter() - start), 0.0))
 
     # ---------------------------------------------------------------- drawing
 
