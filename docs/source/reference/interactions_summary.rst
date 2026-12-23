@@ -179,7 +179,9 @@ used from the next step on. In identity-based models, the parameters that are
 the initial value of a cell trait (``r_b``, ``kappa`` or ``theta``, depending
 on the interaction) reach the living cells only through
 ``lgca.set_interaction(interaction=name, r_b=0.3)``, which sets the trait of
-all of them.
+all of them, to the default if no value is given. To change another parameter
+of a population that has evolved, change its entry in
+``lgca.interaction_params``.
 
 Model files of earlier versions name these stacks with the family as a
 prefix, e.g. ``"classical.alignment"`` or ``"nove_ib.go_or_grow"``. The

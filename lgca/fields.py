@@ -283,8 +283,8 @@ class PDESpec:
         (fixed value beyond the edge) or, on 1D, square and cubic lattices,
         one condition per side, e.g. ``{"x-": {"value": 1.0}, "x+":
         {"value": 0.0}, "default": "no_flux"}``. On hexagonal and Moore
-        lattices, no-flux walls slow diffusion along the wall in the layer of
-        nodes next to it (to 2/3 of ``D`` on the Moore lattice).
+        lattices, no-flux walls reflect the diagonal links that end beyond
+        them, so the field spreads along a wall as fast as elsewhere.
     solver : {"implicit", "explicit", "steady"}, default="implicit"
         ``"implicit"``: backward Euler, stable for any ``D`` and keeping
         ``c ≥ 0``; first order in time (use substeps for accuracy).
@@ -434,7 +434,8 @@ def laplacian(lgca, boundary=None) -> tuple[sp.csr_matrix, np.ndarray]:
     Returns the sparse matrix ``A`` and the vector ``s`` with ``Δc ≈ A c + s``
     for the interior values ``c`` flattened in C order; ``s`` holds the
     contributions of fixed values beyond the edge. ``boundary`` as in
-    :class:`PDESpec`. No flux drops the neighbours beyond the edge, so ``A``
+    :class:`PDESpec`. No flux drops the neighbours beyond the edge; a diagonal
+    link that ends there is reflected to the next node along the wall. So ``A``
     is symmetric and conserves the total on every lattice.
 
     Examples
@@ -2041,16 +2042,89 @@ def _channel_vectors(lgca):
     return c, 2 * d / float(np.sum(c**2))
 
 
+def _wall_links(lgca, sides, columns):
+    """The links along no-flux walls that stand for the diagonal links that end beyond them.
+
+    A diagonal link carries a field along a wall as well as across it. It is reflected: the part ``t`` of its
+    vector along the wall connects the node with the next one beside the wall. That is the node at ``t`` on
+    the Moore lattice. On the hexagonal lattice it is the neighbour in the same row at the walls in y, for
+    which ``t`` is half a link, and the node at the mirrored vector at the walls in x, where the rows end at
+    different heights. Every reflected link adds half of ``w (|t| / |distance along the wall|)²`` to the
+    conductance between the two nodes, so the matrix stays symmetric, the total is conserved, and a field
+    that varies along a wall spreads there as fast as elsewhere.
+
+    Returns ``(a, b, conductance, vector)``: every link from node ``a`` to node ``b`` in both directions, and
+    its vector along the wall, shape ``(links, d)``.
+    """
+    c, w = _channel_vectors(lgca)
+    d, b = c.shape
+    walls = [axis for axis, pair in enumerate(sides) if None in pair]
+    empty = np.zeros(0, dtype=np.int64)
+    if not walls or np.count_nonzero(np.abs(c) > 1e-9, axis=0).max(initial=0) < 2:  # no diagonal links
+        return empty, empty, np.zeros(0), np.zeros((0, d))
+    # which walls a link crosses: bit ``axis`` is set in the ghost nodes beyond the walls of that axis
+    width = int(lgca.r_int)
+    crossed = np.zeros(tuple(int(size) for size in lgca.dims))
+    interior = tuple(slice(width, width + size) for size in crossed.shape)
+    for axis, pair in enumerate(sides):
+        pad = [(width, width) if other == axis else (0, 0) for other in range(d)]
+        crossed = np.pad(crossed, pad, mode="wrap" if pair[0] == "periodic" else "edge")
+        if axis in walls:
+            for ghosts in (slice(None, width), slice(-width, None)):
+                crossed[(slice(None),) * axis + (ghosts,)] += 2**axis
+    crossed = np.rint(lgca.channel_weight(crossed)[interior]).astype(np.int64).ravel()
+    beyond = np.flatnonzero(crossed)
+    crossed = crossed[beyond]
+    links = [(empty, empty, np.zeros(0), np.zeros((0, d)))]
+    for bits in np.unique(crossed):
+        along = np.array([not bits >> axis & 1 for axis in range(d)])
+        here = beyond[crossed == bits]
+        for channel in range(b):
+            t = np.where(along, c[:, channel], 0.0)
+            if not np.any(np.abs(t) > 1e-9):
+                continue
+            partner = _channel_along(c, channel, along, t)
+            a = here[here % b == channel] // b
+            to = columns[a * b + partner]
+            a, to = a[to >= 0], to[to >= 0]
+            vector = np.where(along, c[:, partner], 0.0)
+            half = np.full(len(a), w * np.sum(t**2) / np.sum(vector**2) / 2)
+            links.append((np.minimum(a, to), np.maximum(a, to), half,
+                          np.where(a < to, 1.0, -1.0)[:, None] * vector))
+    a, to, half, vector = (np.concatenate(parts) for parts in zip(*links))
+    # add up the halves of every link once, so that both directions get the same number, also in the last bit
+    n = len(columns) // b
+    _, first, link = np.unique(a * n + to, return_index=True, return_inverse=True)
+    a, to, vector = a[first], to[first], vector[first]
+    conductance = np.bincount(link, weights=half, minlength=len(first))
+    return (np.concatenate((a, to)), np.concatenate((to, a)), np.concatenate((conductance, conductance)),
+            np.concatenate((vector, -vector)))
+
+
+def _channel_along(c, channel, along, t):
+    """The channel to the next node along a wall in the direction ``t``; the mirrored one if none is parallel."""
+    parallel = np.flatnonzero(np.all(np.abs(c[~along]) < 1e-9, axis=0)
+                              & (t @ c > (1 - 1e-9) * np.linalg.norm(t) * np.linalg.norm(c, axis=0))
+                              & np.any(c != 0, axis=0))
+    if len(parallel):
+        return int(parallel[0])
+    mirrored = np.where(along, c[:, channel], -c[:, channel])
+    return int(np.argmin(np.sum((c - mirrored[:, None])**2, axis=0)))
+
+
 def _assemble_laplacian(lgca, sides):
     """Sparse Laplacian over the velocity channels, and the source of fixed values beyond the edge."""
     n = prod(int(size) for size in lgca.dims)
     _, w = _channel_vectors(lgca)
     rows, columns, fixed = _neighbours(lgca, sides)
     inside = columns >= 0
-    held = ~inside & ~np.isnan(fixed)  # a fixed value beyond the edge; no flux drops the face
+    held = ~inside & ~np.isnan(fixed)  # a fixed value beyond the edge
+    a, b, along_wall, _ = _wall_links(lgca, sides, columns)  # no flux reflects the link
     diagonal = -w * np.bincount(rows[inside | held], minlength=n).astype(float)
+    diagonal -= np.bincount(a, weights=along_wall, minlength=n)
     source = w * np.bincount(rows[held], weights=fixed[held], minlength=n)
-    matrix = sp.coo_matrix((np.full(inside.sum(), w), (rows[inside], columns[inside])), shape=(n, n))
+    matrix = sp.coo_matrix((np.concatenate((np.full(inside.sum(), w), along_wall)),
+                            (np.concatenate((rows[inside], a)), np.concatenate((columns[inside], b)))), shape=(n, n))
     return (matrix + sp.diags(diagonal)).tocsr(), source
 
 
@@ -2060,8 +2134,9 @@ def _assemble_advection(lgca, sides, velocity):
     The flux through the face between ``x`` and its neighbour ``x + c_i`` is ``w (v·c_i) c`` with
     ``c`` taken at the upwind node and ``v`` averaged over the two nodes (``velocity`` has shape
     ``(n, d)``). Each face is shared by its two nodes, so the total is conserved; the off-diagonal
-    entries are non-negative, so the implicit and steady solutions stay non-negative. No flux drops
-    the faces beyond the edge; beyond a fixed value, inflow brings that value and outflow leaves.
+    entries are non-negative, so the implicit and steady solutions stay non-negative. No flux reflects
+    the faces beyond the edge, as for the diffusion (:func:`_wall_links`); beyond a fixed value, inflow
+    brings that value and outflow leaves.
     """
     n = prod(int(size) for size in lgca.dims)
     c, w = _channel_vectors(lgca)
@@ -2080,7 +2155,13 @@ def _assemble_advection(lgca, sides, velocity):
     source = np.bincount(rows[inflow & beyond], weights=-flow[inflow & beyond] * fixed[inflow & beyond],
                          minlength=n).astype(float)
     taken = inflow & inside
-    matrix = sp.coo_matrix((-flow[taken], (rows[taken], columns[taken])), shape=(n, n))
+    a, b, conductance, vector = _wall_links(lgca, sides, columns)
+    along_wall = conductance * np.sum((velocity[a] + velocity[b]) / 2 * vector, axis=1)
+    diagonal -= np.bincount(a, weights=np.maximum(along_wall, 0.0), minlength=n)
+    back = along_wall < 0
+    matrix = sp.coo_matrix((np.concatenate((-flow[taken], -along_wall[back])),
+                            (np.concatenate((rows[taken], a[back])), np.concatenate((columns[taken], b[back])))),
+                           shape=(n, n))
     return (matrix + sp.diags(diagonal)).tocsr(), source
 
 

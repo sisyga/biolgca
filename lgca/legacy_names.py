@@ -176,9 +176,10 @@ def compile_legacy_interaction(lgca, name, parameters, kept_parameters=None) -> 
     takes are its parameters. Sets ``lgca.interaction``,
     ``lgca.interaction_params`` and the compiled model that
     ``lgca.timestep()`` runs. Parameters that are initial values of a cell
-    trait are set for all cells if they are given; without one, cells that
-    have the trait keep it. ``kept_parameters`` replace the defaults, also for
-    traits: cells that have one keep it. If this fails, the model stays as it was.
+    trait are set for all cells, to their default if they are not given. For an
+    interaction kept from before, ``kept_parameters`` replace the defaults, and
+    cells that have the trait keep it unless a new value is given. If this fails,
+    the model stays as it was.
     """
     from .model import CompiledModel, _attach_traits
     from .nove_base import NoVE_LGCA_base
@@ -197,7 +198,8 @@ def compile_legacy_interaction(lgca, name, parameters, kept_parameters=None) -> 
     # defaults of None stand for values derived from other parameters
     defaults = {key: value for key, value in legacy.stack.defaults().items()
                 if key != "capacity" and value is not None}
-    kept = set(getattr(lgca, "props", ()))  # traits that the cells have already
+    # an interaction kept from before goes on: the cells keep the traits they have
+    kept = set() if kept_parameters is None else set(getattr(lgca, "props", ())) - set(new)
     with _unchanged_on_error(lgca):
         lgca.interaction_params = {**defaults, **given}
         capacity = None
@@ -211,7 +213,7 @@ def compile_legacy_interaction(lgca, name, parameters, kept_parameters=None) -> 
         lgca._legacy_fields = {field: False for field in ("concentration", "director") if hasattr(lgca, field)}
         spec, context, pipeline = _compile_stack(lgca, legacy.stack, given, capacity)
         traits = pipeline.operators[0].initial_traits()
-        _attach_traits(lgca, {key: value for key, value in traits.items() if key in new})
+        _attach_traits(lgca, {key: value for key, value in traits.items() if key not in kept})
         lgca._compiled_model = CompiledModel(lgca=lgca, spec=spec, context=context, pipeline=pipeline,
                                              metadata={"operator_names": pipeline.operator_names})
         lgca.interaction = LegacyInteraction(name, lgca._compiled_model, given, lgca.interaction_params)
