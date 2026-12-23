@@ -627,12 +627,13 @@ class LatticeState:
             self._breach(operation, kind)
 
     def _breach(self, operation, kind):
-        """Warn that the rule did what its kind does not allow (once per operator); keep the law of ``kind``."""
-        from ._warnings import warn_user
+        """Warn that the rule did what its kind does not allow (once per operator, but every time where the warning
+        is an error); keep the law of ``kind``."""
+        from ._warnings import is_error, warn_user
 
         owner = self._owner
         shown = None if owner is None else owner.__dict__.setdefault("_contract_breaches", set())
-        if shown is None or operation not in shown:
+        if shown is None or operation not in shown or is_error(ContractWarning):
             # constant text: Python shows a warning once per text and line, so it is not repeated every step
             rule = f"{owner.name}: a {self._kind} rule" if owner is not None else f"a {self._kind} rule"
             warn_user(f"{rule} may not {operation}. The step goes on as with kind={kind!r}, but the model "

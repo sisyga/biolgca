@@ -50,10 +50,12 @@ def strict_contracts():
 
     A rule that does what its kind does not allow then raises before the
     operation changes anything, instead of warning once and going on as the
-    wider kind. Equivalent to ``warnings.simplefilter("error", ContractWarning)``
-    within the block; a test suite can also set it for every test, e.g. with
+    wider kind, also in a model that has warned before. Equivalent to
+    ``warnings.simplefilter("error", ContractWarning)`` within the block; a
+    test suite can also set it for every test, e.g. with
     ``filterwarnings = ["error::lgca.ContractWarning"]`` in pytest's
-    configuration.
+    configuration. The worker processes of :func:`lgca.study.sweep` take the
+    setting over.
 
     Examples
     --------

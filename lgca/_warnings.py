@@ -24,6 +24,14 @@ def is_user_code(filename) -> bool:
     return not any(path == root or path.startswith(root + os.sep) for root in _LIBRARY_DIRS)
 
 
+def is_error(category) -> bool:
+    """Whether the warning filters turn every warning of ``category`` into an error now."""
+    for action, message, filtered, module, lineno in warnings.filters:
+        if issubclass(category, filtered) and message is None and module is None and not lineno:
+            return action == "error"
+    return False
+
+
 def warn_user(message, category=UserWarning):
     """Warn and point at the first caller outside the lgca package."""
     if sys.version_info >= (3, 12):

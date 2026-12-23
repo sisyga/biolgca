@@ -376,3 +376,50 @@ def test_growth_per_species_is_compared_with_the_models_of_that_many_species():
     assert check_interaction(second_dies, expected_growth=[0.0], n_species=(1,), **options).passed
     with pytest.raises(ValueError, match="no model checked has 3 species.*n_species"):
         check_interaction(second_dies, expected_growth=[0.0, -0.2, 0.0], **options)
+
+
+# strict_contracts
+
+_LEAKY = '''
+from lgca import interaction, stack
+
+@interaction(kind="reorientation", families="nove", name="hunt.leaky")
+def leaky(state):
+    state.remove_cells(0.1)
+
+@stack(kind="reorientation", families="nove", name="hunt.leaky_stack")
+def leaky_stack(state):
+    return [{"name": "hunt.leaky"}]
+'''
+
+
+@pytest.mark.parametrize("name", ["hunt.leaky", "hunt.leaky_stack"])
+def test_contracts_are_strict_for_a_model_that_has_warned_before(name):
+    exec(_LEAKY, {"__name__": "hunt_rules"})  # noqa: S102 - the rules of the sweep test below
+    model = _model({"name": name}, density=5, volume_exclusion=False)
+    with pytest.warns(ContractWarning):
+        model.step()
+    with warnings.catch_warnings(record=True) as again:
+        warnings.simplefilter("always")
+        model.step()
+    assert not again  # once per model where it only warns
+    cells = model.lgca.nodes[model.lgca.nonborder].sum()
+    for strict in (strict_contracts, warnings.catch_warnings):  # the pytest filter is an error, too
+        with strict(), pytest.raises(ContractWarning):
+            model.step()
+    assert model.lgca.nodes[model.lgca.nonborder].sum() == cells
+
+
+@pytest.mark.needs_processes
+def test_contracts_are_strict_in_the_worker_processes_of_a_sweep(tmp_path, monkeypatch):
+    (tmp_path / "hunt_leaky_rules.py").write_text(_LEAKY)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    __import__("hunt_leaky_rules")
+    spec = ModelSpec(space=SpaceSpec(geometry="square", dims=(4, 4)), state=StateSpec(density=5, volume_exclusion=False),
+                     time=TimeSpec(steps=2, seed=1), dynamics=InteractionPipelineSpec(operators=[{"name": "hunt.leaky"}]))
+    options = {"seeds": [1, 2], "n_jobs": 2, "plugins": ["hunt_leaky_rules"], "showprogress": False}
+    with strict_contracts(), pytest.raises(RuntimeError, match="ContractWarning"):
+        sweep(spec, {}, **options)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ContractWarning)
+        assert len(sweep(spec, {}, **options)) == 2
