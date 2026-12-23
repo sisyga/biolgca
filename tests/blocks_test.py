@@ -342,7 +342,9 @@ def test_damaged_programs_never_raise():
         assert answer["ok"] == (answer["python"] is not None)
 
 
-def test_programs_without_limits_are_refused_rather_than_followed():
+def test_programs_without_limits_are_refused_rather_than_followed(monkeypatch):
+    # `json` follows a program recursively, which ends Python where the stack is small (in a browser)
+    monkeypatch.setattr("lgca.blocks.compiler.json.dumps", lambda *args, **settings: pytest.fail("followed"))
     deep = 1
     for _ in range(5000):
         deep = b("function", f="abs", a=deep)
@@ -1400,9 +1402,12 @@ def test_a_check_gives_the_sentence_of_every_statement():
 
 def test_own_parameters_of_block_rules_have_short_names_in_studies():
     from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
-    from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
+    from lgca.pipeline import (
+        InteractionPipelineSpec,
+        ReorientationSpec,
+        ReorientationTermSpec,
+    )
     from lgca.study import sweep, vary
-
     growth = {"name": "blocks.birth_death", "parameters": {
         "program": [{"block": "die", "species": None, "channels": "all", "p": {"block": "parameter", "name": "loss"}}],
         "values": {"loss": 0.0}}}
