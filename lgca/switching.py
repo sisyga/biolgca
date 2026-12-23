@@ -57,7 +57,7 @@ The cues are values of the lattice state at every node:
     its ``K`` channels, for any number of species (with volume exclusion and
     several species a node holds up to ``n_species * K`` cells, so the cue
     can exceed 1); ``scope="neighbourhood"`` averages over the node and its
-    neighbours. ``kappa`` and ``theta`` of ``go_or_rest`` are this cue.
+    neighbours, where places beyond a wall count as empty nodes. ``kappa`` and ``theta`` of ``go_or_rest`` are this cue.
 ``"field"``
     the value of a field of ``StateSpec.fields`` (``field=`` its name).
 ``"gradient"``

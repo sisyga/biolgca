@@ -735,8 +735,9 @@ def go_or_rest(state, probability=None, kappa=None, theta=None, when_full="legac
         Relative density at which half of the cells rest, given like
         ``kappa``. The relative density is the number of cells at the node
         over ``state.capacity``, as for the density cue: ``StateSpec.capacity``
-        if the model sets one, else the cells a node holds (``K`` per species
-        with volume exclusion).
+        if the model sets one, else its ``K`` channels, for any number of
+        species (with volume exclusion and several species the relative density
+        can exceed 1).
     when_full : {"legacy", "reject"}
         With volume exclusion, what happens when a switching cell finds no free
         channel. "legacy" reproduces the original rule: the number of switching
@@ -745,7 +746,8 @@ def go_or_rest(state, probability=None, kappa=None, theta=None, when_full="legac
     density : {"node", "neighbourhood"}
         The cells that set the relative density of ``kappa`` and ``theta``:
         those at the node, or the mean over the node and its neighbours (for
-        ``probability``, the density cue's ``scope``).
+        ``probability``, the density cue's ``scope``). Places beyond a wall
+        count as empty nodes, so the mean is lower at the edge.
     species : int, list of int or None
         Models without identities and with several species: the species whose cells switch;
         the others keep their channels (but count for the density). Default:
@@ -833,7 +835,8 @@ def go_or_grow_switch(state, kappa=5.0, theta=0.75, when_full="legacy", density=
         fails if it is occupied (as in ``phenotype_switch``).
     density : {"node", "neighbourhood"}
         The cells that set the relative density: those at the node, or the
-        mean over the node and its neighbours.
+        mean over the node and its neighbours (places beyond a wall count as
+        empty nodes).
     """
     _check_layout(state)
     _check_mode(when_full)
@@ -1014,7 +1017,7 @@ def go_or_grow_layout(state):
 
 def _relative_density(state, density, capacity=None):
     """Cells over ``capacity`` (default ``state.capacity``) at every node, or averaged over the node and its
-    neighbours."""
+    neighbours (places beyond a wall count as empty nodes, the convention of the published models)."""
     if density == "node":
         cells = state.density
     elif density == "neighbourhood":

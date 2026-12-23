@@ -217,9 +217,10 @@ the value of cue ``k`` at the cell's node: half the maximal probability where
 the weighted cues balance their thresholds, more where cues with positive
 ``kappa`` are large.
 
-The cues are the relative ``density`` (of the node or its neighbourhood), the
-value and the ``gradient`` of a ``field``, and the ``flux`` of the cells, each
-for all species or the ``sensed_species``. In identity-based models ``kappa``
+The cues are the relative ``density`` (of the node, or the mean over it and
+its neighbours, where places beyond a wall count as empty nodes), the value
+and the ``gradient`` of a ``field``, and the ``flux`` of the cells, each for
+all species or the ``sensed_species``. In identity-based models ``kappa``
 and ``theta`` may name traits (every cell with its own sensitivity), and
 ``{"name": "trait", "trait": "age"}`` is a cue per cell.
 :func:`lgca.switch_cue` registers cues of your own, functions of the lattice
