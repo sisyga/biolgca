@@ -15,6 +15,8 @@ Supported LGCA types:
 - identity-based LGCA without volume exclusion (:py:class:`NoVE_IBLGCA_1D`)
 """
 
+import operator
+
 from .plot_data import history_steps, label_history_axis, select_density_history, select_scalar_field
 
 try:  # optional plotting dependency
@@ -755,30 +757,65 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
             self.apply_boundaries()
 
     def plot_density(self, density_t=None, figindex=None, figsize=None, cmap='hot_r', relative_max=None, cbar=True,
-                     absolute_max=None, offset_t=0, offset_x=0, cbarlabel=None, species=None, ax=None, **kwargs):
+                     absolute_max=None, offset_t=0, offset_x=0, cbarlabel=None, species=None, ax=None, vmax='auto',
+                     colorbarwidth=0.2, **kwargs):
         """
-        Create a plot showing the number of particles per lattice site.
-        :param density_t: particle number per lattice site (ndarray of dimension (timesteps + 1,) + self.dims)
-        :param figindex: number of the figure to create/activate
-        :param figsize: desired figure size
-        :param cmap: matplotlib color map for encoding the number of particles
-        :return: plot as a matplotlib.image
+        Plot the number of particles at every node over time. X axis: 1D lattice, y axis: time.
+
+        Parameters
+        ----------
+        density_t : :py:class:`numpy.ndarray`, optional
+            Particle numbers over time, of shape ``(timesteps + 1,) + self.dims``, with a species axis at the end for
+            several species, e.g. ``lgca.dens_t``. Default: the density recorded in the last run.
+        figindex : int or str, optional
+            Identifier of the figure to draw into.
+        figsize : tuple of float, optional
+            Figure size in inches. Default: estimated from the data.
+        cmap : str or :py:class:`matplotlib.colors.Colormap`, default='hot_r'
+            Colour map for the number of particles.
+        vmax : int or 'auto', default='auto'
+            Particle number at the end of the colour scale. ``'auto'`` is the largest one in the data, None the
+            number of channels ``self.K``.
+        relative_max : float, optional
+            Fraction of the largest particle number at which the scale ends for ``vmax='auto'``.
+        absolute_max : int, optional
+            Older name of `vmax`.
+        offset_t, offset_x : int, default=0
+            First time step and first node to plot. A given `density_t` is not cut: it holds the data from these
+            on, and `steps` gives its times.
+        cbar : bool, default=True
+            Whether to draw a colour bar.
+        cbarlabel : str, optional
+            Label of the colour bar.
+        colorbarwidth : float, default=0.2
+            Width of the colour bar in inches.
+        species : int, optional
+            For multi-species LGCA, plot only this species. By default all species are summed.
+        ax : :py:class:`matplotlib.axes.Axes`, optional
+            Axes to draw into.
+        **kwargs
+            ``steps``, the time step of each row of `density_t`; others are passed on to :py:meth:`setup_figure`.
+
+        Returns
+        -------
+        :py:class:`matplotlib.image.AxesImage`
         """
-        # construct conditions
-        x_has_offset = offset_x != 0 and isinstance(offset_x, int)
-        t_has_offset = offset_t != 0 and isinstance(offset_t, int)
+        offset_t, offset_x = operator.index(offset_t), operator.index(offset_x)
         # set values for unused arguments
         implicit_history = density_t is None
         sample_steps = kwargs.pop("steps", None)
         if density_t is None:
             if hasattr(self, 'dens_t'):
-                density_t = select_density_history(self, self.dens_t, species=species)
+                density_t = self.dens_t
             else:
                 raise RuntimeError("Node-wise state of the lattice required for density plotting but not recorded " +
                                    "in past LGCA run, call lgca.timeevo with keyword recorddens=True")
-            if x_has_offset:
-                density_t = density_t[:, offset_x:]
-            if t_has_offset:
+        density_t = np.asarray(density_t)
+        if implicit_history or species is not None or density_t.ndim != 2:  # a given one may be cut already
+            density_t = select_density_history(self, density_t, species=species)
+        if implicit_history:
+            density_t = density_t[:, offset_x:]
+            if offset_t:
                 sample_steps = history_steps(self, len(density_t), "dens_steps", sample_steps,
                                              implicit=True)[offset_t:]
                 density_t = density_t[offset_t:, :]
@@ -786,16 +823,15 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
             figsize = estimate_figsize(density_t.T, cbar=True)
 
         # set up figure
-        fig, ax = self.setup_figure(density_t.shape[0], figindex=figindex, figsize=figsize, ax=ax)
+        fig, ax = self.setup_figure(density_t.shape[0], figindex=figindex, figsize=figsize, ax=ax, **kwargs)
         # set up color scaling
-        if relative_max is not None:
-            scale = relative_max
-        else:
-            scale = 1.0
-        max_part_per_cell = int(scale * density_t.max())
         if absolute_max is not None:
-            max_part_per_cell = int(absolute_max)
-
+            vmax = absolute_max
+        if vmax is None:
+            vmax = self.K
+        elif isinstance(vmax, str) and vmax == 'auto':
+            vmax = (1.0 if relative_max is None else relative_max) * density_t.max()
+        max_part_per_cell = int(vmax)
 
         cmap = cmap_discretize(cmap, max_part_per_cell+1)
         # create plot with color bar, axis labels, title and layout
@@ -807,7 +843,7 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
         loc = mticker.MaxNLocator(nbins='auto', steps=[1, 2, 5, 10], integer=True)
         ax.yaxis.set_major_locator(loc)
         if cbar:
-            cax = colorbar_axes(ax, size=0.2, pad=0.1)
+            cax = colorbar_axes(ax, size=colorbarwidth, pad=0.1)
             cbar = colorbar_index(ncolors=max_part_per_cell + 1, cmap=cmap, use_gridspec=True, cax=cax)
             cbar.set_label(cbarlabel)
             plt.sca(ax)

@@ -378,6 +378,71 @@ def test_the_3d_scale_of_one_species_is_its_own_capacity(geometry):
     assert lgca._density_capacity(slice(0, 2), species=0) == 2
 
 
+# ------------------------------------------------------------------ 1D density without volume exclusion
+
+
+@pytest.fixture
+def recorded_1d():
+    def run(n_species=1):
+        lgca = get_lgca(geometry="1d", dims=12, density=2, ve=False, n_species=n_species, seed=1, restchannels=1,
+                        interaction="random_walk")
+        lgca.timeevo(8, showprogress=False)
+        return lgca
+    return run
+
+
+@pytest.mark.parametrize("species", [None, 1])
+def test_a_given_1d_history_is_reduced_like_the_recorded_one(recorded_1d, species):
+    lgca = recorded_1d(n_species=2)
+
+    given = lgca.plot_density(lgca.dens_t, species=species)
+
+    np.testing.assert_array_equal(given.get_array(), lgca.plot_density(species=species).get_array())
+    np.testing.assert_array_equal(given.get_array(),
+                                  lgca.dens_t.sum(-1) if species is None else lgca.dens_t[..., species])
+    with pytest.raises(ValueError, match="species"):  # there is no species axis left
+        lgca.plot_density(lgca.dens_t.sum(-1), species=1)
+
+
+def test_a_given_1d_history_of_one_species_and_a_cut_one_are_drawn(recorded_1d):
+    lgca = recorded_1d()
+
+    np.testing.assert_array_equal(lgca.plot_density(lgca.dens_t).get_array(), lgca.dens_t)
+    cut = lgca.plot_density(lgca.dens_t[:, 4:], offset_x=4)
+    assert cut.get_extent()[:2] == [3.5, 11.5]
+    for data in (None, lgca.dens_t):
+        with pytest.raises(ValueError, match="species"):
+            lgca.plot_density(data, species=1)
+
+
+def test_1d_density_without_volume_exclusion_takes_the_arguments_of_the_others(recorded_1d):
+    lgca = recorded_1d()
+    top = int(lgca.dens_t.max())
+
+    assert lgca.plot_density().get_clim() == (0, top)
+    assert lgca.plot_density(vmax=3).get_clim() == lgca.plot_density(absolute_max=3).get_clim() == (0, 3)
+    assert lgca.plot_density(vmax=None).get_clim() == (0, lgca.K)
+    assert lgca.plot_density(relative_max=0.5).get_clim() == (0, int(0.5 * top))
+    assert lgca.plot_density(tight_layout=False, colorbarwidth=0.5).figure.get_layout_engine() is None
+    with pytest.raises(TypeError, match="vmaxx"):
+        lgca.plot_density(vmaxx=3)
+
+
+@pytest.mark.parametrize("offsets", [{"offset_x": 5}, {"offset_t": 3}, {"offset_x": 2, "offset_t": 4}])
+def test_numpy_integers_cut_a_1d_history_like_python_ones(recorded_1d, offsets):
+    lgca = recorded_1d()
+
+    image = lgca.plot_density(**{name: np.int64(value) for name, value in offsets.items()})
+
+    expected = lgca.plot_density(**offsets)
+    np.testing.assert_array_equal(image.get_array(), expected.get_array())
+    np.testing.assert_array_equal(image.get_array(),
+                                  lgca.dens_t[offsets.get("offset_t", 0):, offsets.get("offset_x", 0):])
+    assert image.get_extent() == expected.get_extent()
+    with pytest.raises(TypeError):
+        lgca.plot_density(offset_x=1.5)
+
+
 # ------------------------------------------------------------------ explorer
 
 
