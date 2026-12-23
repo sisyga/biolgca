@@ -389,3 +389,87 @@ def test_an_observer_that_cannot_be_copied_leaves_the_change_unchecked():
     with pytest.warns(UncheckedChangeWarning, match="applied unchecked"):
         model.reconfigure({"beta": 2.0})
     assert model.pipeline.operators[1].terms[0].beta == 2.0 and log.steps == []
+
+
+# ------------------------------------------------------------------------------------ provenance
+
+def _sha256(function):
+    return hashlib.sha256(inspect.getsource(function).encode("utf-8")).hexdigest()
+
+
+def _provenance(operators, **state):
+    return build_model(_spec(operators, **state)).metadata["provenance"]
+
+
+@pytest.mark.parametrize("name", ["polar_alignment", "aggregation"])
+def test_a_cue_as_operator_records_the_source_of_the_cue(name):
+    from lgca.pipeline import _REORIENTATION_TERMS
+
+    expected = _sha256(_REORIENTATION_TERMS[name].function)
+    as_operator = _provenance([{"name": name}])["rules"]
+    as_term = _provenance([ReorientationSpec(terms=[ReorientationTermSpec(name)])])["rules"]
+    assert as_operator[name]["sha256"] == expected
+    assert as_operator == as_term and "reorientation.boltzmann" in as_term
+
+
+def test_a_term_is_recorded_with_its_species_trait_and_defaults():
+    term = ReorientationTermSpec("polar_alignment", beta=2.0, species=1, sensed_species=0)
+    record, = _provenance([ReorientationSpec(terms=[term])], n_species=2)["operators"][0]["terms"]
+    assert record == {"name": "polar_alignment", "beta": 2.0, "species": 1, "sensed_species": 0, "trait": None,
+                      "parameters": {"include_center": False, "normalize": False}}
+
+
+def test_switch_cues_and_mutation_effects_are_recorded(monkeypatch):
+    from lgca import mutations, switching
+
+    monkeypatch.setattr(switching, "_CUES", dict(switching._CUES))
+    monkeypatch.setattr(mutations, "_EFFECTS", dict(mutations._EFFECTS))
+
+    @lgca.switch_cue
+    def own_cue(state):
+        return state.density
+
+    @lgca.switch_cue
+    def own_factor(state):
+        return state.density + 1.0
+
+    @lgca.mutation_effect
+    def own_effect(rng, size):
+        return np.zeros(size)
+
+    def direct_effect(rng, size):
+        return np.ones(size)
+
+    birth = {"max": 0.2, "cues": [{"name": "own_cue", "kappa": -1.0, "theta": 0.5}]}
+    death = {"max": 0.1, "hill": [{"name": "own_factor", "K": 0.5}]}
+    effects = {"a": {"function": "own_effect"}, "b": direct_effect}
+    rules = _provenance(
+        [{"name": "birth_death", "parameters": {
+            "birth_rate": birth, "death_rate": death, "mutation": {"probability": 0.5, "traits": effects}}}],
+        family="ib", traits={"a": 0.0, "b": 0.0})["rules"]
+    assert rules["switch_cue.own_cue"]["sha256"] == _sha256(own_cue)
+    assert rules["switch_cue.own_factor"]["sha256"] == _sha256(own_factor)
+    assert rules["mutation_effect.own_effect"]["sha256"] == _sha256(own_effect)
+    assert rules[f"{__name__}.{direct_effect.__qualname__}"]["sha256"] == _sha256(direct_effect)
+
+
+@pytest.mark.parametrize("edit", [lambda text: text.replace("0.25", "0.75"), lambda text: "\n" * 7 + text],
+                         ids=["rule changed", "lines added above"])
+def test_the_recorded_source_is_the_code_that_ran(tmp_path, monkeypatch, edit):
+    source = ('from lgca import interaction, reaction\n\n\n'
+              '@interaction(kind="birth_death", families="classical", name="edited_a")\n'
+              'def edited_a(state):\n    state.remove_cells(0.25)\n\n\n'
+              '@interaction(kind="birth_death", families="classical", name="edited_b")\n'
+              'def edited_b(state):\n    state.remove_cells(0.5)\n')
+    path = tmp_path / "edited_rules_run.py"
+    path.write_text(source, encoding="utf-8")
+    monkeypatch.syspath_prepend(tmp_path)
+    module = importlib.import_module("edited_rules_run")
+    try:
+        path.write_text(edit(source), encoding="utf-8")
+        rules = _provenance([module.edited_a(), module.edited_b()])["rules"]
+    finally:
+        del sys.modules["edited_rules_run"]
+    first, second = source.split("\n\n\n")[1:]
+    for name, text in (("edited_a", first + "\n"), ("edited_b", second)):
+        assert rules[name]["sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()

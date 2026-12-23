@@ -87,6 +87,8 @@ from typing import Any
 
 import numpy as np
 
+from .provenance import source_hash
+
 __all__ = ["Probability", "list_switch_cues", "parse_probability", "switch_cue"]
 
 _CUES: dict[str, Callable] = {}
@@ -114,6 +116,7 @@ def switch_cue(function: Callable | None = None, *, name: str | None = None):
     """
 
     def register(function):
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
         _CUES[name or function.__name__] = function
         return function
 

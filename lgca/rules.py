@@ -34,6 +34,7 @@ from .lattice_state import _WIDTH, ContractWarning, LatticeState
 from .operator_base import InteractionOperator, PluginInfo
 from .operator_registry import UnknownPluginError
 from .plugins import _law_for_kind, register_plugin, validate_plugin_parameters
+from .provenance import source_hash
 
 __all__ = ["CellWeights", "Interaction", "ReorientationCue", "Stack", "interaction", "register_single_cue",
            "reorientation_term", "stack"]
@@ -140,6 +141,7 @@ class Interaction:
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
         self.function = function
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
         self.kind = kind
         self.families = _names("families", families, tuple(FAMILIES))
         self.geometries = GEOMETRIES if geometries is None else _names("geometries", geometries, GEOMETRIES)
@@ -548,6 +550,7 @@ class ReorientationCue:
         if coupling not in _COUPLINGS:
             raise ValueError(f"coupling must be one of {', '.join(_COUPLINGS)}, got {coupling!r}")
         self.function = function
+        source_hash(function)  # as for a rule
         self.coupling = coupling
         self.name = name or function.__name__
         self.aliases = (aliases,) if isinstance(aliases, str) else tuple(aliases)

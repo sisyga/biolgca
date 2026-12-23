@@ -57,6 +57,7 @@ from ._warnings import warn_user
 from .lattice_state import LatticeState, _pad_by_sides, _species_indices, channel_mask
 from .operator_base import _COPYING_TEMPLATES, FieldOperator, ParameterSpec, PluginInfo
 from .plugins import _law_for_kind, register_plugin
+from .provenance import source_hash
 
 __all__ = ["FieldSolverError", "PDEOperator", "PDESpec", "laplacian", "list_reactions", "reaction"]
 
@@ -150,6 +151,7 @@ def reaction(function=None, *, name: str | None = None):
         if len(parameters) < 2:
             raise TypeError(f"a reaction takes the lattice state and the field's values, "
                             f"function(state, c, **parameters); {function.__name__} takes {parameters}")
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
         _REACTIONS[name or function.__name__] = function
         return function
 

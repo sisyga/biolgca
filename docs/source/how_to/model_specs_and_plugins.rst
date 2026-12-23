@@ -403,8 +403,10 @@ new output directory without ``--trusted-paths``.
 ``metadata["provenance"]`` of every model (and ``metadata.json``) records where
 a result came from: the versions of Python and the packages, the platform, the
 operators with their parameters including defaults, the SHA-256 hashes of the
-source code of every rule, term and reaction the model runs (rules change more
-often than versions), and of the files it read. The command line adds the hash
+source code of every rule, term, reaction, switch cue and mutation effect the
+model runs (rules change more often than versions; the hash is taken when the
+function is defined, so later edits of its file do not change it), and of the
+files it read. The command line adds the hash
 of the model file, the git commit of biolgca when it runs from a checkout, and
 the hashes of the archived files. ``biolgca run`` and ``biolgca validate`` warn
 when an archived model has changed since the run that wrote it, as its results

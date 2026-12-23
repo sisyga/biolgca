@@ -54,6 +54,7 @@ from typing import Any
 
 import numpy as np
 
+from .provenance import source_hash
 from .switching import Probability, parse_probability
 
 __all__ = ["mutation_effect"]
@@ -87,6 +88,7 @@ def mutation_effect(function: Callable | None = None, *, name: str | None = None
     ...     return np.where(rng.random(size) < p_large, large, rng.exponential(scale, size))
     """
     def register(function):
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
         _EFFECTS[name or function.__name__] = function
         return function
 
