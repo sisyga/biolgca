@@ -637,8 +637,9 @@ def _research(name, legacy_name=None, capacity=8):
         + [inspect.Parameter("capacity", inspect.Parameter.KEYWORD_ONLY, default=None)])
     translate.__name__ = f"_nove_ib_{name}"
     translate.__doc__ = model.__doc__
-    _legacy("nove_ib", legacy_name or name, kind="birth_death", capacity=capacity,
-            replacement=f"use '{name}'")(translate)
+    # under its name in this module, by which its operators are pickled
+    globals()[translate.__name__] = _legacy("nove_ib", legacy_name or name, kind="birth_death", capacity=capacity,
+                                            replacement=f"use '{name}'")(translate)
 
 
 _research("birthdeath_cancerdfe")

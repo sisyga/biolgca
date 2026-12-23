@@ -263,8 +263,6 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self.r_int = _validate_positive_int(kwargs.pop("r_int", 1), "r_int")
         self.rng = npr.default_rng(seed=seed)
         self.props = {}
-        self.length_checker = lambda arr: np.fromiter((len(x) for x in arr.flat), dtype=np.uint,
-                                                      count=arr.size).reshape(arr.shape)
         self.set_bc(bc)
         self.interaction_params = {}
         restchannels = _validate_nonnegative_int(restchannels, "restchannels")
@@ -314,6 +312,11 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     def _channel_populations(self):
         """Cells per channel, from the table if it is the state (reading ``nodes`` would build lists)."""
         return self.channel_pop
+
+    @staticmethod
+    def length_checker(arr):
+        """The number of labels in every list of an array of lists."""
+        return np.fromiter((len(x) for x in arr.flat), dtype=np.uint, count=arr.size).reshape(arr.shape)
 
     def _channel_counts(self, nodes, history=False):
         """Return channel populations for label lists; count arrays pass through."""

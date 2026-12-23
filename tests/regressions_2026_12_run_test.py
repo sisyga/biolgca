@@ -233,3 +233,63 @@ def test_a_second_interrupt_during_the_rollback_stops_the_model(monkeypatch):
     assert "could not be rolled back" in error.value.__notes__[0]
     with pytest.raises(RuntimeError, match="rebuild the model"):
         model.step()
+
+
+# -------------------------------------------------------------------------------------- pickling
+
+def _goes_on_alike(model, step, read):
+    copied = pickle.loads(pickle.dumps(model))
+    for _ in range(3):
+        step(model)
+        step(copied)
+    np.testing.assert_array_equal(read(copied), read(model))
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_models_and_results_of_every_family_can_be_pickled(family):
+    spec = _spec([{"name": "birth_death", "parameters": {"birth_rate": 0.2, "death_rate": 0.1}},
+                  {"name": "random_walk"}], family=family)
+    model = build_model(spec)
+    model.step()
+    _goes_on_alike(model, lambda m: m.step(), lambda m: m.lgca.cell_density)
+    result = pickle.loads(pickle.dumps(run_model(spec, showprogress=False)))
+    np.testing.assert_array_equal(result.lgca.cell_density, run_model(spec, showprogress=False).lgca.cell_density)
+
+
+@pytest.mark.parametrize("name", ["birthdeath_cancerdfe", "go_or_grow_kappa", "go_or_grow_kappa_chemo",
+                                  "go_or_grow_glioblastoma", "evo_steric"])
+def test_legacy_names_of_research_models_can_be_pickled(name):
+    model = get_lgca(geometry="square", dims=(6, 6), density=1.0, seed=1, interaction=name, ve=False, ib=True)
+    model.timestep()
+    _goes_on_alike(model, lambda m: m.timestep(), lambda m: m.cell_density)
+
+
+@pytest.mark.parametrize("copy_model", [copy.deepcopy, lambda model: pickle.loads(pickle.dumps(model))],
+                         ids=["deepcopy", "pickle"])
+def test_a_copy_with_a_multigrid_hierarchy_goes_on_exactly(copy_model):
+    pytest.importorskip("pyamg")
+    pde = {"field": "o", "diffusion": 1.0, "decay": 0.05, "production": 0.1, "cells": [{"uptake": 0.2}],
+           "solver": "steady", "solver_options": {"backend": "amg"}}
+    model = build_model(_spec([{"name": "random_walk"}, {"name": "pde", "parameters": pde}], dims=(20, 20),
+                              family="nove", fields={"o": 1.0}))
+    for _ in range(3):
+        model.step()
+    copied = copy_model(copy_model(model))  # also a copy whose hierarchy was not needed yet
+    for _ in range(10):
+        model.step()
+        copied.step()
+    np.testing.assert_array_equal(copied.lgca.o, model.lgca.o)
+    np.testing.assert_array_equal(copied.lgca.nodes, model.lgca.nodes)
+    assert copied.pipeline.operators[1].statistics == model.pipeline.operators[1].statistics
+
+
+def _run_in_worker(spec):
+    return run_model(spec, showprogress=False)
+
+
+@pytest.mark.needs_processes
+def test_a_worker_process_returns_the_result():
+    spec = _spec([{"name": "random_walk"}], family="nove_ib")
+    with ProcessPoolExecutor(1) as pool:
+        result = pool.submit(_run_in_worker, spec).result(timeout=120)
+    np.testing.assert_array_equal(result.lgca.cell_density, _run_in_worker(spec).lgca.cell_density)
