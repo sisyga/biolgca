@@ -250,3 +250,37 @@ def test_a_long_step_to_0_does_not_count_as_converged():
         assert error.kind == "nonlinear"
     else:
         assert u.max() == pytest.approx(0.1224, rel=1e-2)
+
+
+# ------------------------------------------------- steady reactions without diffusion, small nodes
+
+@reaction(name="review_fields.growth")
+def _growth(state, c, rate=2.0):
+    """Growth 2 c with the loss c (1 + c): 1 is stable, 0 is not."""
+    return rate * c, 1.0 + c
+
+
+@pytest.mark.parametrize("nonlinear", ["newton", "picard"])
+@pytest.mark.parametrize("small", [1e-2, 1e-5, 1e-7, 1e-9, 1e-30, 1e-200])
+@pytest.mark.parametrize("decay", [0.0, 0.5])
+def test_small_nodes_of_a_steady_field_without_diffusion_reach_their_equilibrium(nonlinear, small, decay):
+    """A node below rtol of the largest value counted as converged, however far it was from its equilibrium."""
+    u0 = np.array([1.0] * 6 + [small] * 5 + [0.0])
+    model = _model(PDESpec(field="u", diffusion=0.0, decay=decay, reactions=[{"name": "review_fields.growth"}],
+                           solver="steady", solver_options={"nonlinear": nonlinear, "max_iterations": 200}),
+                   dims=12, u0=u0)
+    np.testing.assert_allclose(_u(model)[:-1], 1.0 - decay, rtol=1e-5)
+    assert _u(model)[-1] == 0.0  # an equilibrium too
+
+
+@pytest.mark.parametrize("nonlinear", ["newton", "picard"])
+def test_a_steady_field_without_diffusion_may_die_out_at_some_nodes(nonlinear):
+    """Nodes that go to 0 do so geometrically, and are within the tolerance where they are small."""
+    @reaction(name=f"review_fields.allee_{nonlinear}")
+    def allee(state, c):
+        return 3.0 * c**2, 1.0 + 2.0 * c**2  # equilibria 0 and 1, both stable, and 0.5 between them
+
+    model = _model(PDESpec(field="u", diffusion=0.0, reactions=[{"name": f"review_fields.allee_{nonlinear}"}],
+                           solver="steady", solver_options={"nonlinear": nonlinear, "max_iterations": 200}),
+                   dims=6, u0=np.array([2.0, 0.6, 0.4, 0.1, 1e-8, 0.0]))
+    np.testing.assert_allclose(_u(model), [1, 1, 0, 0, 0, 0], atol=1e-5)

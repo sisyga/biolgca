@@ -334,7 +334,10 @@ class PDESpec:
     matrix of the last iteration, is at most ``rtol`` times the largest
     value of the field (but not less than ``rtol`` times its largest value
     at the start, for a field that a reaction takes to 0), or when the
-    residual is as small as rounding makes it; unlike a residual relative
+    residual is as small as rounding makes it. (Without diffusion and
+    advection, a node of a steady field with reactions that would still rise
+    by more than ``rtol`` relative to its own value goes on to its
+    equilibrium.) Unlike a residual relative
     to the source terms, the estimate does not loosen when a fixed boundary
     value supplies most of the field.
 
@@ -888,7 +891,17 @@ class PDEOperator(FieldOperator):
                 residual_ratio = 0.0 if relative_residual == 0 else np.inf
             history.append(max(residual_ratio, relative_change / options["rtol"]))
             if history[-1] <= 1:
-                break
+                if not self._separable:
+                    break
+                equation = _FieldEquation(base, scale, right, loss, nonlinear, self._symmetric)
+                evaluation = equation.evaluate(new)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    correction = -evaluation.residual / (equation.diagonal + scale * new_lost)
+                behind = self._left_behind(equation, new, evaluation, correction)
+                if behind is None:
+                    break
+                previous = self._balance_reactions(equation, new, new, behind)
+                new_made, new_lost = _evaluate(nonlinear, previous, loss)
             made, lost = new_made, new_lost
         else:
             self._not_converged(
@@ -946,7 +959,7 @@ class PDEOperator(FieldOperator):
         history = []  # per iteration, the estimated error relative to the tolerance: at most 1 is converged
         iteration = backtracks = floored = 0
         eta, estimate, relative_error = _ETA_MAX, None, np.inf
-        previous = c  # the iterate before c
+        previous, behind = c, None  # the iterate before c; the nodes that _left_behind finds
         norms = [norm]  # the residual before every iteration and after the last
         converged = equation.at_rounding(c, current)
         while not converged:
@@ -962,16 +975,18 @@ class PDEOperator(FieldOperator):
                 break
             iteration += 1
             d, anti = equation.derivative(c, current)
-            if self._singular and equation.reactions:
-                stuck = (d == 0) & (F != 0) if self._separable else np.full(len(c), not np.any(d))
-                if np.any(stuck):  # Newton's matrix is singular: go on from where loss and production balance
-                    c = self._balance_reactions(equation, c, previous, stuck)
-                    current = equation.evaluate(c)
-                    F = current.residual
-                    norm = _norm(F)
-                    if equation.at_rounding(c, current):
-                        break
-                    d, anti = equation.derivative(c, current)
+            stuck = np.zeros(len(c), dtype=bool) if behind is None else behind.copy()
+            if self._singular and equation.reactions:  # where Newton's matrix is singular
+                stuck |= (d == 0) & (F != 0) if self._separable else not np.any(d)
+            if stuck.any():  # go on from where loss and production balance
+                c = self._balance_reactions(equation, c, previous if behind is None else np.where(behind, c, previous),
+                                            stuck)
+                current = equation.evaluate(c)
+                F = current.residual
+                norm = _norm(F)
+                if equation.at_rounding(c, current):
+                    break
+                d, anti = equation.derivative(c, current)
             floored += anti is not None
             matrix, solve = self._newton_solver(base, scale, d)
             if iteration == 1:  # for the new iterate, from c
@@ -1003,6 +1018,8 @@ class PDEOperator(FieldOperator):
                 # the estimate is worth nothing where the matrix at c is far from that at c_new (a long step to 0)
                 if converged and self._singular and equation.reactions:
                     converged = not np.sum(F_new) < -0.5 * np.sum(new.source)
+                behind = self._left_behind(equation, c_new, new, -estimate) if converged else None
+                converged = converged and behind is None
             relative_error = error / largest if largest > 0 else np.inf
             history.append(relative_error / rtol)
             # the next correction: as accurate as the residual falls, and half the tolerance suffices
@@ -1106,10 +1123,24 @@ class PDEOperator(FieldOperator):
         shift = brentq(excess, low, high, xtol=1e-14 * max(abs(low), abs(high), _TINY), rtol=1e-12)
         return np.maximum(c + shift, 0.0)
 
+    def _left_behind(self, equation, c, evaluation, correction):
+        """The nodes of a converged iterate ``c`` of a steady problem that still have to rise by more than rtol
+        relative to their own value (``correction``: the next one), or None if there are none.
+
+        The tolerance is relative to the largest value of the lattice. Where every node has an equation of
+        its own, a smaller one may lie next to the unstable equilibrium 0 of a reaction (growth), from where
+        it goes up to any value. One that falls is within the tolerance: it cannot fall below 0.
+        """
+        if self.solver != "steady" or not self._separable or not equation.reactions:
+            return None
+        behind = ((correction > self.options["rtol"] * c)
+                  & (evaluation.residual < -_ROUNDING * equation.size(c, evaluation)))
+        return behind if behind.any() else None
+
     def _balance_reactions(self, equation, c, previous, stuck):
-        """An iterate of Newton's method for a steady problem with reactions in place of ``c``, where its matrix is
-        singular: nothing but cells and reactions removes the field, and their loss does not respond to it at
-        ``c`` (0 for a loss ``k c²`` at c = 0).
+        """An iterate for a steady problem with reactions in place of ``c``, where Newton's matrix is singular:
+        nothing but cells and reactions removes the field, and their loss does not respond to it at ``c`` (0
+        for a loss ``k c²`` at c = 0). Also for the nodes of :meth:`_left_behind`.
 
         The nodes ``stuck`` go from ``previous``, the iterate before (c at the start), the way that the field's own
         dynamics go: up where it is produced faster than lost, shifted uniformly, down where it is lost
@@ -1131,9 +1162,9 @@ class PDEOperator(FieldOperator):
             down = balance > 0
             size = np.abs(balance) if self._separable else np.abs(balance) / len(c)
             near = np.where(down, 1.0, 0.0)  # the end of the interval on the side of previous, and the other
-            far = np.where(down, 0.5, 1e-12 * size)
+            far = np.where(down, 0.5, np.maximum(1e-12 * size, 1e-6 * previous) if self._separable else 1e-12 * size)
             searching = stuck & (balance != 0)
-            for _ in range(100):
+            for _ in range(2100 if self._separable else 100):  # (a node may start at any small value)
                 try:
                     beyond = excess(at(far))
                 except ValueError:  # a reaction that overflows
