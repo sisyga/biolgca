@@ -143,6 +143,14 @@ def select_scalar_field(lgca, field):
     return field
 
 
+def hidden_nodes(field, mask=None):
+    """Nodes of a scalar field (or of its history) that are not drawn: masked entries, NaN and `mask`."""
+    hidden = np.ma.getmaskarray(field) | ~np.isfinite(np.ma.getdata(field))
+    if mask is not None:
+        hidden = hidden | np.asarray(mask, dtype=bool)
+    return hidden
+
+
 def mean_trait(lgca, name):
     """Mean of the cell trait ``name`` at every node of an identity-based model; NaN where no cell is.
 

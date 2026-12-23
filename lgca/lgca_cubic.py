@@ -21,6 +21,7 @@ from lgca.mayavi_style import (
 )
 
 from .plot_data import (
+    hidden_nodes,
     history_steps,
     resolve_animation_history,
     select_density,
@@ -417,14 +418,6 @@ class LGCA_Cubic(LGCA_base):
         return fig, cubes
 
     @staticmethod
-    def _hidden_nodes(field, mask=None):
-        """Nodes of a scalar field that are not drawn: masked entries, NaN and `mask`."""
-        hidden = np.ma.getmaskarray(field) | ~np.isfinite(np.ma.getdata(field))
-        if mask is not None:
-            hidden = hidden | np.asarray(mask, dtype=bool)
-        return hidden
-
-    @staticmethod
     def _field_limits(shown, vmin, vmax):
         """Colour scale limits; default the range of the shown values."""
         if vmin is None:
@@ -639,7 +632,7 @@ class LGCA_Cubic(LGCA_base):
             The colormap.
         """
         field = select_scalar_field(self, field)
-        hidden = self._hidden_nodes(field, mask)
+        hidden = hidden_nodes(field, mask)
         values = np.ma.getdata(field).astype(float)
         vmin, vmax = self._field_limits(values[~hidden], vmin, vmax)
         fig, obj = self._scalarfield_figure(values, hidden, hidden.any(), colormap, opacity, cbar, cbarlabel, vmin,
@@ -946,7 +939,7 @@ class LGCA_Cubic(LGCA_base):
         if field_t.ndim != len(self.dims) + 1 or not len(field_t):
             raise ValueError(f"field_t must have shape (frames,) + {tuple(self.dims)}, got {field_t.shape}")
         frames = [select_scalar_field(self, frame) for frame in field_t]
-        hidden_t = np.stack([self._hidden_nodes(frame, mask) for frame in frames])
+        hidden_t = np.stack([hidden_nodes(frame, mask) for frame in frames])
         values_t = np.stack([np.ma.getdata(frame).astype(float) for frame in frames])
         steps = history_steps(self, len(values_t), None, steps)
         vmin, vmax = self._field_limits(values_t[~hidden_t], vmin, vmax)

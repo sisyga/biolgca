@@ -31,6 +31,7 @@ except ImportError:  # pragma: no cover - handled at runtime
 
 
 from .plot_data import (
+    hidden_nodes,
     history_steps,
     resolve_animation_history,
     select_density,
@@ -365,18 +366,14 @@ class SquarePlotMixin:
                          cbarlabel='Scalar field', vmin=None, vmax=None, **kwargs):
         fig, ax = self.setup_figure(**kwargs)
         field = select_scalar_field(self, field)
-
-        if mask is None:
-            mask = np.ma.getmaskarray(field)
-        else:
-            mask = np.broadcast_to(np.asarray(mask, dtype=bool), field.shape)
+        # masked and NaN nodes are clear and do not count for the colour scale
+        field = np.ma.array(np.ma.getdata(field), mask=hidden_nodes(field, mask))
 
         cmap = plt.get_cmap(cmap)
         norm = Normalize(vmin=vmin, vmax=vmax)
         if self.geometry == 'square':
-            masked_field = np.ma.array(field.T, mask=np.asarray(mask).T)
             image = ax.imshow(
-                masked_field,
+                field.T,
                 origin='lower',
                 interpolation='nearest',
                 extent=(self.xcoords.min() - 0.5, self.xcoords.max() + 0.5,
@@ -396,7 +393,7 @@ class SquarePlotMixin:
                                    orientation=self.orientation, facecolor=c, edgecolor=edgecolor)
                     for x, y, c, v in
                     zip(self.xcoords.ravel(), self.ycoords.ravel(), cmap.to_rgba(field.ravel()),
-                        1 - mask.ravel().astype(float))]
+                        1 - field.mask.ravel().astype(float))]
         pc = PatchCollection(polygons, match_original=True)
         ax.add_collection(pc)
         if cbar:
@@ -408,7 +405,7 @@ class SquarePlotMixin:
         return fig, pc, cmap
 
     def animate_scalarfield(self, field_t, steps=None, interval=100, vmin=None, vmax=None, repeat=True,
-                            save_path=None, save_kwargs=None, **kwargs):
+                            save_path=None, save_kwargs=None, mask=None, **kwargs):
         """Animate the history of a field, e.g. one recorded by a :class:`~lgca.simulation.FieldRecorder`.
 
         Parameters
@@ -420,7 +417,7 @@ class SquarePlotMixin:
         interval : float, default=100
             Delay between frames in milliseconds.
         vmin, vmax : float, optional
-            Limits of the colour scale; default the smallest and largest value of the whole history, so
+            Limits of the colour scale; default the smallest and largest shown value of the whole history, so
             that all frames share one scale.
         repeat : bool, default=True
             Play the animation in a loop.
@@ -428,6 +425,9 @@ class SquarePlotMixin:
             Movie file to write, e.g. ``oxygen.gif``.
         save_kwargs : dict, optional
             Options of :py:meth:`matplotlib.animation.Animation.save`.
+        mask : :py:class:`numpy.ndarray` of bool, optional
+            Nodes to hide (True = hidden), of shape ``self.dims`` for all frames or ``(frames,) + self.dims``.
+            Masked and NaN entries of `field_t` are hidden as well.
         **kwargs
             Passed on to :py:meth:`plot_scalarfield`, e.g. ``cmap`` or ``cbarlabel``.
 
@@ -435,13 +435,15 @@ class SquarePlotMixin:
         -------
         :class:`~lgca.plots.LatticeAnimation`
         """
-        field_t = np.asarray(field_t, dtype=float)
+        field_t = np.ma.asarray(field_t, dtype=float)
         if field_t.ndim != len(self.dims) + 1 or not len(field_t):
             raise ValueError(f"field_t must have shape (frames,) + {tuple(self.dims)}, got {field_t.shape}")
-        frames = np.stack([select_scalar_field(self, frame) for frame in field_t])
+        frames = np.ma.stack([select_scalar_field(self, frame) for frame in field_t])
+        frames = np.ma.array(frames.data, mask=hidden_nodes(frames, mask))
         steps = history_steps(self, len(frames), None, steps)
-        vmin = np.nanmin(frames) if vmin is None else vmin
-        vmax = np.nanmax(frames) if vmax is None else vmax
+        if not frames.mask.all():
+            vmin = frames.min() if vmin is None else vmin
+            vmax = frames.max() if vmax is None else vmax
         fig, artist, mappable = self.plot_scalarfield(frames[0], vmin=vmin, vmax=vmax, **kwargs)
         title = artist.axes.set_title(f'Time $k =${steps[0]}')
 

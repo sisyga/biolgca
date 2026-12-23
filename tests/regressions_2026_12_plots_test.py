@@ -235,6 +235,87 @@ def _colorbar(artist):
     return _all_axes(artist.figure)[-1]._colorbar
 
 
+# ------------------------------------------------------------------ fields with hidden nodes
+
+
+HIDDEN = np.zeros((4, 5), dtype=bool)
+HIDDEN[0, :2] = HIDDEN[3, 4] = True
+
+
+def _hide(field, how):
+    """The field with the nodes of HIDDEN hidden in one of the supported ways, and the ``mask`` argument."""
+    if how == "mask":
+        return np.where(HIDDEN, 1000.0, field), HIDDEN
+    if how == "masked array":
+        return np.ma.array(np.where(HIDDEN, 1000.0, field), mask=np.broadcast_to(HIDDEN, field.shape)), None
+    values = np.where(HIDDEN, np.nan if how in ("nan", "nan and mask") else np.inf, field)
+    return values, HIDDEN if how == "nan and mask" else None
+
+
+@pytest.mark.parametrize("how", ["nan", "inf", "nan and mask", "mask", "masked array"])
+@pytest.mark.parametrize("geometry", PLANAR)
+def test_hidden_nodes_of_a_field_are_clear_and_do_not_set_the_scale(geometry, how):
+    """On hexagonal lattices one NaN painted all nodes black; animations showed the masked nodes."""
+    lgca = get_lgca(geometry=geometry, dims=(4, 5), density=0, interaction="only_propagation")
+    field_t = np.arange(40, dtype=float).reshape(2, 4, 5)
+    norm = plt.Normalize(*field_t[:, ~HIDDEN][[0, -1], [0, -1]])
+    values, mask = _hide(field_t, how)
+
+    _, artist, mappable = lgca.plot_scalarfield(values[0], mask=mask)
+    np.testing.assert_array_equal(_colours(artist)[:, 3], ~HIDDEN.ravel())
+    assert mappable.get_clim() == (field_t[0][~HIDDEN].min(), field_t[0][~HIDDEN].max())
+    assert len(np.unique(_colours(artist), axis=0)) == 18  # all other nodes differ
+
+    animation = lgca.animate_scalarfield(values, mask=mask)
+    for n in range(2):
+        artist = _frame(animation, n)[0]
+        artist.figure.canvas.draw()
+        expected = plt.get_cmap("cividis")(norm(field_t[n].ravel()))
+        expected[HIDDEN.ravel()] = 0
+        np.testing.assert_allclose(_colours(artist), expected)
+
+
+@pytest.mark.parametrize("geometry", PLANAR)
+def test_a_field_can_be_hidden_in_some_frames_or_everywhere(geometry):
+    lgca = get_lgca(geometry=geometry, dims=(4, 5), density=0, interaction="only_propagation")
+    field_t = np.arange(40, dtype=float).reshape(2, 4, 5)
+
+    animation = lgca.animate_scalarfield(field_t, mask=np.stack([HIDDEN, ~HIDDEN]))
+    for n, hidden in enumerate([HIDDEN, ~HIDDEN]):
+        np.testing.assert_array_equal(_colours(_frame(animation, n)[0])[:, 3], ~hidden.ravel())
+
+    lgca.plot_scalarfield(np.full((4, 5), np.nan))[0].canvas.draw()
+    artist = _frame(lgca.animate_scalarfield(field_t, mask=True), 1)[0]
+    artist.figure.canvas.draw()
+    assert not _colours(artist).any()
+
+
+@pytest.mark.parametrize("geometry", PLANAR)
+def test_the_mean_of_a_species_property_is_drawn_with_empty_nodes(geometry):
+    from lgca.plot_data import mean_species_property
+
+    lgca = get_lgca(geometry=geometry, dims=(6, 6), density=0.1, n_species=2, seed=2, interaction="only_propagation")
+    cells = lgca.cell_density[lgca.nonborder].ravel() > 0
+
+    _, artist, mappable = lgca.plot_scalarfield(mean_species_property(lgca, [1.0, 3.0]))
+
+    assert 0 < cells.sum() < 36
+    np.testing.assert_array_equal(_colours(artist)[:, 3], cells)
+    assert mappable.get_clim() == (1.0, 3.0)
+
+
+def test_masked_entries_of_a_1d_field_are_not_drawn():
+    lgca = get_lgca(geometry="1d", dims=5, density=0, interaction="only_propagation")
+    field = np.ma.masked_greater(np.array([[1.0, 2.0, 999.0, 4.0, 5.0]] * 3), 100)
+
+    kymograph = lgca.plot_scalarfield(field)
+    assert kymograph.get_clim() == (1.0, 5.0)
+    np.testing.assert_array_equal(np.ma.getmaskarray(kymograph.get_array()), field.mask)
+
+    line = lgca.plot_scalarfield(field[0])
+    np.testing.assert_array_equal(np.isfinite(np.ma.filled(line.get_ydata(orig=False), np.nan)), ~field.mask[0])
+
+
 # ------------------------------------------------------------------ explorer
 
 

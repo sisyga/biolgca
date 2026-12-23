@@ -504,7 +504,7 @@ class LGCA_1D(LGCA_base):
         :py:class:`matplotlib.image.AxesImage` or :py:class:`matplotlib.lines.Line2D`
             The kymograph, or the line of the profile.
         """
-        field = np.asarray(field, dtype=float)
+        field = np.ma.asarray(field, dtype=float)  # masked entries are not drawn
         if field.ndim == 1:
             profile = select_scalar_field(self, field)
             fig, ax = lattice_axes(figindex=kwargs.get("figindex"), figsize=kwargs.get("figsize"),
