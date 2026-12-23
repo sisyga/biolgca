@@ -18,8 +18,9 @@ import secrets
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from copy import deepcopy
 from dataclasses import replace
@@ -211,24 +212,27 @@ class Sweep:
                     return
                 self.pool = ProcessPoolExecutor(workers, mp_context=_start_method(), initializer=_prepare,
                                                 initargs=(list(sys.path), self.plugins))
-            futures = {}
+            futures, waiting = {}, deque(range(len(self.jobs)))
             with environment:
-                for index, (values, seed) in enumerate(self.jobs):
-                    if self.status != "running":
-                        return
-                    try:
-                        spec = self._spec(values, seed)
-                    except Exception as exc:  # noqa: BLE001 - this value is not possible; others may be
-                        self._finish(index, None, explain(exc, self.ids)["message"])
-                        continue
-                    futures[self.pool.submit(_run, spec, seed, self.measures)] = index
-            for future in as_completed(futures):
-                if self.status != "running":
-                    return
-                error = future.exception()
-                if isinstance(error, BrokenProcessPool):
-                    raise error
-                self._finish(futures[future], *((None, explain(error)["message"]) if error else future.result()))
+                while futures or waiting:
+                    while waiting and len(futures) < 3 * workers:  # not all at once: each holds the arrays of its model
+                        if self.status != "running":
+                            return
+                        index = waiting.popleft()
+                        values, seed = self.jobs[index]
+                        try:
+                            spec = self._spec(values, seed)
+                        except Exception as exc:  # noqa: BLE001 - this value is not possible; others may be
+                            self._finish(index, None, explain(exc, self.ids)["message"])
+                            continue
+                        futures[self.pool.submit(_run, spec, seed, self.measures)] = index
+                    for future in wait(futures, return_when=FIRST_COMPLETED).done:
+                        if self.status != "running":
+                            return
+                        error = future.exception()
+                        if isinstance(error, BrokenProcessPool):
+                            raise error
+                        self._finish(futures.pop(future), *((None, explain(error)["message"]) if error else future.result()))
             failed = [row for row in self.rows if row["error"]]
             if len(failed) == len(self.rows):
                 self.error = failed[0]["error"]

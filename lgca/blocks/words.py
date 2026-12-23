@@ -266,7 +266,7 @@ class _Words:
         return f"{self.cells(args)} chooses its direction anew and prefers{cues}"
 
     def say_shuffle(self, args):
-        over = {"velocity": "the velocity channels", "rest": "the rest channels"}.get(args["channels"], "all channels")
+        over = {"velocity": "the moving channels", "rest": "the rest channels"}.get(args["channels"], "all channels")
         return f"{self.noun(args['species'])} spread at random over {over}"
 
     def say_move(self, args):

@@ -13,7 +13,6 @@ import contextlib
 import functools
 import hashlib
 import hmac
-import importlib
 import json
 import os
 import re
@@ -35,7 +34,7 @@ import tornado.netutil
 import tornado.web
 import tornado.websocket
 
-from . import course, documents
+from . import catalogue, course, documents, export, gallery
 from .frames import finite
 from .messages import collect_warnings, explain
 from .session import Session, StudioError, _nobody
@@ -77,7 +76,7 @@ class Studio:
         """The document that the page opens first: that of the user, or the first example."""
         start = self.start
         if start is None:
-            return _example(FIRST, self.assets)
+            return gallery.document(FIRST, self.assets)
         if isinstance(start, (str, os.PathLike)):
             path = Path(start)
             if not path.is_file():
@@ -170,7 +169,7 @@ class Guard:
 
     def log_exception(self, typ, value, tb):
         """Refused requests are answered, not printed in the user's terminal; errors of the server are."""
-        if not (isinstance(value, tornado.web.HTTPError) and value.status_code < 500 or getattr(value, "status_code", 0) == 501):
+        if not (isinstance(value, tornado.web.HTTPError) and value.status_code < 500):
             super().log_exception(typ, value, tb)
 
     def set_default_headers(self):
@@ -336,7 +335,7 @@ class Api(Guard, tornado.web.RequestHandler):
         except tornado.web.HTTPError:
             raise
         except Exception as exc:  # also bugs, e.g. in a rule of the user that is described
-            raise _failure(501 if isinstance(exc, _Missing) else status, explain(exc)) from exc
+            raise _failure(status, explain(exc)) from exc
 
     async def answer(self, function, *args):
         value = await self.result(function, *args)
@@ -371,33 +370,17 @@ def _file_name(name) -> str:
     return name or "biolgca"
 
 
-class _Missing(RuntimeError):
-    """A part of the interface that this version does not have."""
-
-
-def _part(module, *names):
-    """A function of another module of the interface, by the first of ``names`` it has."""
-    try:
-        found = importlib.import_module(f"lgca.studio.{module}")
-    except ImportError as exc:
-        raise _Missing(f"this version of biolgca Studio cannot do this yet ({exc})") from exc
-    for name in names:
-        if hasattr(found, name):
-            return getattr(found, name)
-    raise _Missing(f"this version of biolgca Studio cannot do this yet ({module}.{names[0]} is missing)")
-
-
 class Catalogue(Api):
     async def get(self):
-        await self.answer(lambda: _part("catalogue", "catalogue")())
+        await self.answer(catalogue.catalogue)
 
 
 class Gallery(Api):
     async def get(self, identifier=None):
         if identifier is None:
-            await self.answer(lambda: _part("gallery", "gallery")())
+            await self.answer(gallery.gallery)
         else:
-            await self.answer(_example, identifier, self.studio.assets)
+            await self.answer(gallery.document, identifier, self.studio.assets)
 
 
 class Lessons(Api):
@@ -405,14 +388,6 @@ class Lessons(Api):
 
     async def get(self, identifier=None):
         await self.answer(course.lessons if identifier is None else lambda: course.lesson(identifier))
-
-
-def _example(identifier, assets) -> dict:
-    try:
-        make = _part("gallery", "document")
-    except _Missing:
-        return documents.document_from_spec(_part("gallery", "load")(identifier), assets)
-    return make(identifier, assets)
 
 
 class Start(Api):
@@ -432,7 +407,7 @@ def _open(name, data, assets, path=None) -> dict:
             if spec.state.initializer is not None and spec.state.initializer.get("name") == "from_npz":
                 spec = _with_cells_of(spec, folder)
             return documents.document_from_spec(spec, assets)
-    return _part("documents", "open_file")(name, data, assets)
+    return documents.open_file(name, data, assets)
 
 
 def _with_cells_of(spec, folder):
@@ -453,15 +428,15 @@ class Open(Api):
         name = self.get_query_argument("name", "model.json")
         if not self.request.body:
             raise tornado.web.HTTPError(400, "the file is empty")
-        await self.answer(lambda: _part("documents", "open_file")(name, self.request.body, self.studio.assets))
+        await self.answer(documents.open_file, name, self.request.body, self.studio.assets)
 
 
 class Export(Api):
     async def post(self, kind):
         document = self.json()
         document = document.get("document", document)
-        function = {"model": "model_file", "python": "python_script", "project": "project_file"}[kind]
-        name, data = await self.result(lambda: _part("export", function)(document, self.studio.assets))
+        write = {"model": export.model_file, "python": export.python_script, "project": export.project_file}[kind]
+        name, data = await self.result(write, document, self.studio.assets)
         self.attach(name, {"python": "text/x-python; charset=UTF-8"}.get(kind, _content_type(name)))
         self.finish(data if isinstance(data, bytes) else data.encode())
 
@@ -469,8 +444,8 @@ class Export(Api):
 def _warm_up() -> None:
     """Import and describe all rules before the browser asks, which takes a second or two."""
     with contextlib.suppress(Exception), collect_warnings():
-        _part("catalogue", "catalogue")()
-        _part("gallery", "gallery")()
+        catalogue.catalogue()
+        gallery.gallery()
 
 
 def _content_type(name) -> str:
@@ -481,13 +456,13 @@ def _content_type(name) -> str:
 class CheckBlocks(Api):
     async def post(self):
         body = self.json()
-        await self.answer(lambda: _part("catalogue", "check_blocks")(body))
+        await self.answer(catalogue.check_blocks, body)
 
 
 class Describe(Api):
     async def post(self):
         body = self.json()
-        await self.answer(lambda: _part("catalogue", "describe_operators")(body.get("document", body)))
+        await self.answer(catalogue.describe_operators, body.get("document", body))
 
 
 class Data(Api):
@@ -681,7 +656,7 @@ def make_app(studio: Studio) -> tornado.web.Application:
 
 def _log(handler) -> None:
     """Quiet: only what the server itself got wrong."""
-    if handler.get_status() >= 500 and handler.get_status() != 501:
+    if handler.get_status() >= 500:
         tornado.log.access_log.error("%d %s", handler.get_status(), handler.request.path)  # without the query: it may hold the token
 
 

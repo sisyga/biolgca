@@ -20,7 +20,10 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ..fields import _REACTIONS
 from ..model import AnalysisSpec, model_spec_to_dict
+from ..pipeline import _REORIENTATION_TERMS, _TERM_ALIASES
+from ..plugins import default_registry
 from . import documents
 from .patterns import (
     cell_lines,
@@ -180,6 +183,7 @@ class _Script:
                                              "lgca.pipeline": {"InteractionPipelineSpec"},
                                              "lgca.simulation": {"DensityRecorder"}}
         self.functions: list[str] = []
+        self.own: dict[str, str | None] = {}  # rules of the user that the model names -> their modules
         self.arrays: dict[str, np.ndarray] = {}
 
     # ............................................................ names and arrays
@@ -218,6 +222,13 @@ class _Script:
 
     # ............................................................ the parts of the model
 
+    def note_own(self, name, function) -> None:
+        """Remember a rule, cue or reaction that is not of the library: the script has to import its module."""
+        module = getattr(function, "module", None) or getattr(function, "__module__", None) or ""
+        if function is not None and module.partition(".")[0] != "lgca":
+            known = module != "__main__" and all(part.isidentifier() for part in module.split("."))
+            self.own[str(name)] = module if known else None
+
     def rule(self, operator, name):
         """The entry of a rule in the list of operators."""
         if operator.get("type") == "reorientation" or "terms" in operator:
@@ -229,6 +240,10 @@ class _Script:
         parameters = operator.get("parameters") or {}
         if str(operator["name"]).startswith("blocks."):
             return _Call(self.blocks(parameters, "rule"), self.value(parameters.get("values") or {}))
+        registered = default_registry._plugins.get(default_registry._aliases.get(operator["name"], operator["name"]))
+        self.note_own(operator["name"], registered and registered[1])
+        for reaction in parameters.get("reactions") or () if operator["name"] == "pde" else ():
+            self.note_own(reaction["name"], _REACTIONS.get(reaction["name"]))
         entry = {"name": operator["name"]}
         return {**entry, "parameters": self.value(parameters, name)} if parameters else entry
 
@@ -238,6 +253,7 @@ class _Script:
         if str(term["name"]).startswith("blocks."):
             return _Call(self.blocks(parameters, "cue"), {"beta": term.get("beta", 1.0), **extra,
                                                           **self.value(parameters.get("values") or {})})
+        self.note_own(term["name"], _REORIENTATION_TERMS.get(_TERM_ALIASES.get(term["name"], term["name"])))
         arguments = {"name": term["name"], "beta": term.get("beta", 1.0)}
         if parameters:
             arguments["parameters"] = self.value(parameters, name)
@@ -368,7 +384,11 @@ class _Script:
             line = start + ", ".join(names)
             ours.append(line if len(line) <= WIDTH else textwrap.fill(
                 f"{start}({', '.join(names)})", WIDTH, subsequent_indent=" " * (len(start) + 1)))
-        return "\n".join([*first, *top, *ours])
+        modules = sorted({module for module in self.own.values() if module})
+        own = ["", "# these modules define rules that the model uses", *(f"import {module}" for module in modules)] if modules else []
+        for name in (name for name, module in self.own.items() if module is None):
+            own += ["", f"# The rule {_comment(name)} was defined in a notebook or a script: copy its code to this place."]
+        return "\n".join([*first, *top, *ours, *own])
 
     def stored(self) -> tuple[list[str], list[str]]:
         """The dictionary of arrays, as compressed text, and the function that reads it."""

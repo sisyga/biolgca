@@ -92,8 +92,8 @@ DENSITY = _p("Cells that count", "choice",
              options=_options(("node", "At the node"), ("neighbourhood", "At the node and its neighbours")))
 SPECIES = _p("Cell types", "species_list", "The cell types this rule applies to. The others stay as they are.",
              when={"species": "several"})
-CHANNELS = _p("Channels", "channels",
-              "Which cells take part: all, only moving cells (velocity channels) or only resting cells "
+CHANNELS = _p("Which cells", "channels",
+              "Which cells take part: all, only moving cells (moving channels) or only resting cells "
               "(rest channels).", advanced=True)
 MUTATION = _p("Mutation of daughters", "mutation",
               "How the traits of a daughter cell differ from its mother's.", when={"family": IDENTITY})
@@ -141,8 +141,10 @@ RULES: dict[str, dict] = {
     "polar_alignment": _cue(
         "Align with neighbours", "Cells turn towards the direction in which their neighbours move. Above a "
         "certain strength, flocks form.", "P(s′) ∝ exp(β · J(neighbours) · J(s′))", "compass", senses=True,
-        beta={"min": -2.0, "max": 6.0},
-        include_center=_p("Include the own node", "boolean", "Cells also align with the cells at their own node."),
+        beta={"min": 0.0, "max": 6.0,   # "drag it to the end" has to mean no alignment; a smaller number can be typed
+              "help": "How closely cells follow their neighbours. 0: not at all, a random walk. Negative, if you "
+                      "type it: they move against them."},
+        include_center=_p("Include the cell's own node", "boolean", "Cells also align with the others at their own node."),
         normalize=_p("Follow the average direction", "boolean",
                      "Off: many neighbours pull more strongly than few. On: only the average direction counts, "
                      "not the number of neighbours.")),
@@ -571,7 +573,9 @@ PATTERNS = [
 
 def catalogue() -> dict:
     """Everything the interface needs to draw rules, cues, blocks and lattices."""
+    from .. import blocks
     from ..fields import _REACTIONS
+    from ..model import _package_version
     from ..plugins import list_plugins
     from ..switching import _CUES
 
@@ -590,23 +594,14 @@ def catalogue() -> dict:
             rules.append(_rule(term.info, term_only=True))
     group_order = {group["name"]: index for index, group in enumerate(GROUPS)}
     rules.sort(key=lambda rule: group_order[rule["group"]])
-    return {"version": _version(), "geometries": GEOMETRIES, "boundaries": BOUNDARIES, "groups": GROUPS, "rules": rules,
+    return {"version": str(_package_version()), "geometries": GEOMETRIES, "boundaries": BOUNDARIES, "groups": GROUPS, "rules": rules,
             "switch_cues": [*(_switch_cue(name) for name in ("density", "field", "gradient", "flux")),
                             *(_switch_cue(name, function) for name, function in sorted(_CUES.items())
                               if name not in SWITCH_CUES),
                             _switch_cue("trait")],
             "switch_forms": SWITCH_FORMS, "mutations": MUTATIONS,
             "reactions": [_reaction(name, function) for name, function in sorted(_REACTIONS.items())],
-            "region_shapes": REGION_SHAPES, "patterns": PATTERNS, "blocks": _blocks()}
-
-
-def _version() -> str:
-    try:
-        from ..model import _package_version
-
-        return str(_package_version())
-    except ImportError:
-        return ""
+            "region_shapes": REGION_SHAPES, "patterns": PATTERNS, "blocks": blocks.catalogue()}
 
 
 def _import_shipped() -> None:
@@ -617,14 +612,6 @@ def _import_shipped() -> None:
     example_gallery()
     for entry in ENTRIES:
         importlib.import_module(f"lgca.zoo.{entry}")
-
-
-def _blocks() -> dict:
-    try:
-        from .. import blocks
-    except ImportError:
-        return {"categories": [], "blocks": [], "templates": []}
-    return blocks.catalogue()
 
 
 def _families(info) -> list[str]:

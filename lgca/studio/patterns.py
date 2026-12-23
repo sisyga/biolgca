@@ -190,7 +190,7 @@ def cell_lines(pattern: Mapping, lattice: Lattice, target: str = "nodes", path: 
 def _region_lines(region, lattice, target, path) -> list[str]:
     species = region.get("species") or 0
     if not 0 <= int(species) < lattice.n_species:
-        raise DocumentError(f"An area of the initial cells holds cell type {int(species) + 1}, but the model has only "
+        raise DocumentError(f"A region of the starting cells holds cell type {int(species) + 1}, but the model has only "
                             f"{lattice.n_species}. Choose another type for it or remove it.", f"{path}.species")
     species = int(species)
     name = lattice.species[species] if species < len(lattice.species) and lattice.species[species] else "cells"
@@ -203,7 +203,7 @@ def _region_lines(region, lattice, target, path) -> list[str]:
         raise DocumentError(
             f"{density:g} {name} per node do not fit: with volume exclusion every channel holds one cell, and there "
             f"{'is' if number == 1 else 'are'} {number}{where} channel{'' if number == 1 else 's'}. Lower the number of "
-            "cells, add rest channels, or switch volume exclusion off.", f"{path}.density")
+            "cells, add rest channels, or allow any number of cells per channel.", f"{path}.density")
     if density == 0:
         return []
     shape, inside = _shape_lines(region, lattice, path)
@@ -245,7 +245,7 @@ def _channels(channels, lattice, path) -> tuple[str, int]:
         return f":{v}", v
     if channels == "rest":
         if not lattice.restchannels:
-            raise DocumentError("Some initial cells rest, but the lattice has no rest channels. Add a rest channel, or let "
+            raise DocumentError("Some starting cells rest, but the lattice has no rest channels. Add a rest channel, or let "
                                 "these cells move.", f"{path}.channels")
         return f"{v}:", K - v
     if isinstance(channels, (list, tuple)) and channels:

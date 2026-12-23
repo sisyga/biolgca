@@ -55,8 +55,14 @@ _WORDS = (
     (r"\bmodel\.(?:state|time|space|dynamics)\.(?:parameters\.|fields\.|traits\.)?(\w+)", r"\1"),
     (r"\b(?:model\.)?dynamics\.operators\[(\d+)\]", lambda match: f"rule {int(match[1]) + 1}"),
     (r"\bparameters\.(\w+)", r"\1"),
-    (r"; rebuild the model to go on.*$", "; press Reset to start again"),
+    (r"; rebuild the model to go on.*$", "; go back to the start (R) to run it again"),
     (r"\bStateSpec\.(\w+)\b", r"the model's \1"),
+    (r"go-or-grow keeps migrating cells \(species 0\).*",
+     ("this rule keeps the cells of the first type in moving channels and those of the second in rest channels, but some "
+      "cells are elsewhere; a rule that lets cells divide into any channel, for example, puts them there")),
+    (r"\bwith several species\b", "with several cell types"), (r"\bbetween species\b", "between cell types"),
+    (r"\b(two|\d\d+|[02-9]) species\b", r"\1 cell types"),
+    (r"\b(per|each|one|every) species\b", r"\1 cell type"),
 )
 
 

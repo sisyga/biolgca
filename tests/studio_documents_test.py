@@ -329,6 +329,27 @@ def test_the_script_of_painted_cells_and_strange_names(monkeypatch):
     assert np.array_equal(channel_counts(lgca), channel_counts(run(spec_of(made, assets), 10)))
 
 
+def test_the_script_imports_the_rules_of_the_user(tmp_path, monkeypatch):
+    (tmp_path / "rules_of_a_student.py").write_text(
+        "from lgca import interaction, reorientation_term\n\n"
+        "@interaction(kind='reorientation', families='classical', name='student.turn')\n"
+        "def turn(state):\n    state.shuffle_cells()\n\n"
+        "@reorientation_term(coupling='channels', name='student.cue')\n"
+        "def cue(state):\n    return state.flux @ state.c\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    __import__("rules_of_a_student")
+    assets = AssetStore()
+    made = gallery.document("start:flocking", assets)
+    made["model"]["time"]["steps"] = 5
+    for rules in ([{"_id": "r0", "name": "student.turn"}],
+                  [{"_id": "r0", "type": "reorientation", "terms": [{"name": "student.cue", "beta": 1.0}]}]):
+        made["model"]["dynamics"]["operators"] = rules
+        assert "\nimport rules_of_a_student\n" in export.python_script(made, assets)[1].decode()
+    monkeypatch.setattr("rules_of_a_student.cue.module", "__main__")
+    assert "The rule student.cue was defined in a notebook" in export.python_script(made, assets)[1].decode()
+    assert np.array_equal(channel_counts(script_run(made, assets, monkeypatch)), channel_counts(run(spec_of(made, assets), 5)))
+
+
 HOSTILE = ['"); PWNED(); ("', "\n    PWNED()\n", '"""\nPWNED()\n"""', "\'\'\'\nPWNED()\n\'\'\'", '\\"); PWNED(); #', "\\", "a\rPWNED()", "a\u2028PWNED()",
            "a\x00PWNED()", "x=PWNED(), y", "x: PWNED()", "{PWNED()}", "a\ud83d", "zip", "coding: rot13", ""]
 

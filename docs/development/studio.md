@@ -115,8 +115,7 @@ file** is the plain `ModelSpec` JSON (patterns filled in, muted rules left out).
 The page is opened as `/?token=...`; the server then sets a cookie. Every other request needs the cookie
 or `Authorization: token ...`. The `Host` header must be localhost, 127.0.0.1 or [::1] (any port), and an
 `Origin` header must match it. Errors are `{"error": {"message": "...", "operator": "r2", "path": "..."}}`,
-where `operator` is the `_id` of the rule in question or null. A part of the interface that is not installed
-answers with the status 501.
+where `operator` is the `_id` of the rule in question or null.
 
 The browser that the server opens itself gets `/?once=...` instead, which works a single time: the address of a
 program that is started can be read by other users of the computer. When the page finds that another server answers
@@ -134,6 +133,10 @@ the document goes into Python belong in `test_names_and_texts_cannot_write_code_
 texts go through htm or `textContent`, never `innerHTML`. Files with more than 200 levels, with aliases that stand
 for more than the file holds, or with more than 1 GB of arrays are refused, and so is a lattice with more than
 60 million channels (nodes x cell types x channels), before any array is made.
+
+**What a document does not keep.** The observers of a model file (`analysis`): the interface measures for itself, and
+an exported model file records the numbers of cells and the densities. The exported script imports the modules of the
+user's own rules, cues and reactions; for those of a notebook it says where to copy their code.
 
 | Request | Answer |
 | --- | --- |
@@ -207,7 +210,8 @@ frame. `run` grows by one whenever the model is built again: clear histories whe
   the running model, before the rule acts: `{step, node, position, values: [{path, value, why}]}`. A vector is given as
   `[length]`; `value` is null if there is one per cell (`why: "cells"`), if it is drawn at random (`"random"`), or if it
   cannot be calculated (`"error"`). Nothing of the model changes, also not its random numbers.
-- `snapshot` answers `{snapshot, step, snapshots: [{snapshot, step}]}`. The newest 20 stay; those with `keep: true`
+- `snapshot` answers `{snapshot, step, snapshots: [{snapshot, step}]}`. The newest 20 stay, fewer if they take
+  more than 1 GB together (`snapshots` lists what is there); those with `keep: true`
   (the user asked for them, at most 20 more) stay until `forget: [names]` drops them. `take: false` only forgets.
   `restore` answers `{info, step}` and begins a new `run`, whose series starts with the
   measurements up to that step. The rules stay those of the document.
@@ -312,7 +316,7 @@ Only `title` and `text` are required; texts are written like notes (`**bold**`, 
 `check` also has `where`, `hint` and `do` (`tests/studio_lessons_test.py`). `brief` is the task in one line, shown while a
 dialog hides the panel. The page (`js/lessons/`) marks the document with `studio.lesson: "<id>"`, so that the lesson pauses
 while another model is open. The place in the lesson and the finished lessons are in `localStorage` (`studio.lesson`,
-`studio.lessons`).
+`studio.lessons`; the step at which a lesson was left in `studio.lesson.left`).
 
 **`check`**, a condition; it is looked at a few times per second and stays fulfilled once it was. Values are compared with
 `is`, `not`, `above`, `below`, `between: [a, b]`. Rules that are switched off do not count.

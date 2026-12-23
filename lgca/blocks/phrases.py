@@ -93,7 +93,7 @@ PHRASES: list[dict[str, Any]] = [
     _phrase("infection", "Turned by contact with another type", "infection infect contagion transmission epidemic spread conversion "
             "sir contact recruit", {"block": "become", "species": 0, "channels": "all", "to": 1, "into": "same", "p": _calculate(
                 1, "-", {"block": "power", "a": _calculate(1, "-", 0.1), "b": _count(1)})}),
-    _phrase("stopping", "One type of cell stops moving", "quarantine stop rest arrest settle attach immobile isolation",
+    _phrase("stopping", "One cell type stops moving", "quarantine stop rest arrest settle attach immobile isolation",
             {"block": "move", "species": 0, "channels": "velocity", "to": "rest", "p": 0.5}),
     _phrase("secretion", "Cells release a substance", "secretion secrete production produce release emit signal morphogen "
             "cytokine deposit", _change(_calculate(0.1, "*", _count()))),

@@ -99,7 +99,7 @@ EXAMPLES = {
         "title": "Waves in excitable tissue", "level": "intermediate", "view": {"mode": "density"},
         "question": "How can a wave travel although no cell travels with it?",
         "notes": "Moving cells excite their surroundings, resting cells hold the wave back. Tissue that has just been excited needs time to recover.\n\nTry:\n- Watch it in “Start here > "
-                 "Spiral waves” with one colour for each kind of cell.\n- Threshold β = 0.3: no wave survives."},
+                 "Spiral waves” with one colour for each cell type.\n- Threshold β = 0.3: no wave survives."},
     "custom_rest_or_align": {
         "title": "A rule written in Python", "level": "advanced", "view": {"mode": "flux"},
         "question": "How does a rule of your own become part of a model?",

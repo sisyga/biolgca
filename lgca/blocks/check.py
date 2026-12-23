@@ -34,7 +34,7 @@ RESERVED = frozenset({
     "CellWeights", "tanh_switch", "lgca", "none", "true", "false", "self", "print"})
 _TERM_NAMES = frozenset({"beta", "species", "trait", "sensed_species"})  # set on the term, not by the program
 
-_IDENTITY_ONLY = ("needs cells with an identity, because in this model cells of one species cannot be told apart. "
+_IDENTITY_ONLY = ("needs cells with an identity, because in this model cells of one type cannot be told apart. "
                   "Switch on 'cells with identity' in the model")
 
 
@@ -273,7 +273,7 @@ class _Checker:
         elif self.family in LABELLED:
             for path in self.counted:
                 self.report(path, "This block needs cells without an identity: in this model every cell is an "
-                            "individual with traits, and there is one species. Change a trait instead, or switch "
+                            "individual with traits, and there is one cell type. Change a trait instead, or switch "
                             "off 'cells with identity' in the model.")
 
     # -------------------------------------------------------------- statements
@@ -346,7 +346,7 @@ class _Checker:
             if moved is not None:
                 self.identity.append((statement.path, (
                     "After an earlier block of this 'if' has moved or changed cells, it is no longer known which "
-                    "cells the condition meant, because cells of one species cannot be told apart. Put this block "
+                    "cells the condition meant, because cells of one type cannot be told apart. Put this block "
                     "into an 'if' of its own" + (", or use 'each cell rests with probability … and moves otherwise'"
                                                  if block.level == CHANNEL else "") + ".")))
                 block.level, block.tracked = CELL, True
@@ -398,7 +398,7 @@ class _Checker:
         if "share" in args:
             self.probability(args["share"], (*path, "share"), "A share")
         if kind == "become" and args["species"] == args["to"] and args["to"] is not None:
-            self.report((*path, "to"), "Cells cannot become what they already are. Choose another species.")
+            self.report((*path, "to"), "Cells cannot become what they already are. Choose another type.")
         if (block.definition.get("needs_rest") or kind == "rest_or_move" or "rest" in (
                 args.get("channels"), args.get("into"), args.get("to"))
                 or kind == "move" and args["channels"] == "all" and args["to"] == "velocity"):  # resting cells start
@@ -461,7 +461,7 @@ class _Checker:
             self.counted.append(path)
         n_species = self.context.get("n_species")
         if definition.get("min_species", 1) > (n_species or MAX_BLOCKS) and self.family not in LABELLED:
-            self.report(path, "This block needs a model with at least two species. Add a species to the model.")
+            self.report(path, "This block needs a model with at least two cell types. Add a cell type to the model.")
         dimensions = self.context.get("dimensions")
         if definition.get("dimensions") and dimensions and dimensions not in definition["dimensions"]:
             self.report(path, "This block works only on two-dimensional lattices.")
@@ -514,12 +514,12 @@ class _Checker:
         if value is None and argument.get("any") or isinstance(value, str) and value == "own" and argument.get("own"):
             return value
         if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 0:
-            self.report(path, "Choose a species.")
+            self.report(path, "Choose a cell type.")
             return None
         n_species = 1 if self.family in LABELLED else self.context.get("n_species")
         if n_species is not None and value >= n_species:
-            self.report(path, f"The model has only {n_species} species, not the one chosen here (index {int(value)}, "
-                        "counted from 0). Choose another one or add a species to the model.")
+            self.report(path, f"The model has only {n_species} cell type{'s' * (n_species != 1)}, not the one chosen here "
+                        f"(index {int(value)}, counted from 0). Choose another one or add a cell type to the model.")
         elif value >= 1:  # models of single cells have one species
             self.counted.append(path)
         return int(value)
@@ -679,12 +679,12 @@ _SOURCES = {"variable": NODE, "crowding": NODE, "alignment": NODE, "position": N
             "flux": NODE, "density_gradient": NODE, "field_gradient": NODE, "vector_field": NODE,
             "centre_direction": NODE, "own_direction": CELL}
 _PER_NODE_HINT = {
-    "own_trait": "Use 'mean … of the cells here'.", "count": "Choose a species, or any.",
+    "own_trait": "Use 'mean … of the cells here'.", "count": "Choose a cell type, or any.",
     "random_uniform": "Choose 'for every node'.", "random_normal": "Choose 'for every node'.",
-    "own_species_is": "Use the number of cells of the species here.",
+    "own_species_is": "Use the number of cells of this type here.",
     "own_state_is": "Use the number of resting cells here."}
-_SPECIES_IN_CUE = ("The cells of a species choose together. Choose the species in 'each … cell chooses its channel anew' "
-                   "and use one such block for every species.")
+_SPECIES_IN_CUE = ("The cells of a type choose together. Choose the cell type in 'each … cell chooses its channel "
+                   "anew' and use one such block for every cell type.")
 _WRONG_TYPE = {
     ("boolean", "number"): "This is a condition (yes or no), but a number is needed. Use '… if …, otherwise …' to make "
                            "a number of it.",

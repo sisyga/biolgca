@@ -43,6 +43,7 @@ FASTEST = 30             # frames per second of a run "as fast as possible": eac
 LONGEST_BATCH = 1.0      # seconds between two frames, also where the steps of one frame take longer
 UNWATCHED = 120.0        # seconds that a run goes on after its browser went away
 MAX_SNAPSHOTS = 20
+MAX_SNAPSHOT_BYTES = 1e9  # of these 20; the newest one stays, however large it is
 MAX_KEPT = 20  # states that the user keeps on purpose, in addition
 MAX_CHANNELS = 60_000_000
 MAX_POINTS_SENT = 4000   # of the measurements, when a browser gets those of the whole run at once
@@ -127,6 +128,7 @@ class Recording:
         self.steps: list[int] = []
         self.counts: list[np.ndarray] = []
         self.size = 0
+        self.about: dict | None = None  # the model that was recorded, noted when the recording ends
 
     def add(self, step, counts) -> None:
         from .frames import _smallest
@@ -416,10 +418,11 @@ class Session:
             name = f"s{self.snapshot_number}"
             self.snapshots[name] = {"step": self.step_number, "copy": _copy_model(self.model), "dynamics": _rules(self.document),
                                     "shape": self._shape(self.model), "history": self.history.copy(), "changes": list(self.changes),
-                                    "keep": keep}
+                                    "keep": keep, "bytes": _bytes_of(self.model, self.history)}
             passing = [one for one, item in self.snapshots.items() if not item["keep"]]
-            for old in passing[:max(0, len(passing) - MAX_SNAPSHOTS)]:
-                del self.snapshots[old]
+            while len(passing) > MAX_SNAPSHOTS or len(passing) > 1 and (
+                    sum(self.snapshots[one]["bytes"] for one in passing) > MAX_SNAPSHOT_BYTES):
+                del self.snapshots[passing.pop(0)]
             return {"snapshot": name, "step": self.step_number, "snapshots": self._snapshot_list()}
 
     def do_restore(self, message):
@@ -453,9 +456,9 @@ class Session:
         with self._touch():
             if message.get("on", True):
                 self.recording = Recording(message.get("every") or 1, message.get("limit_mb") or 500)
-                self.recording.add(self.step_number, self._look().counts)
-            elif self.recording is not None:
-                self.recording.on = False
+                self._record()
+            elif self.recording is not None and self.recording.on:
+                self.recording.on, self.recording.about = False, self._about_run()
         self._status(force=True)
         return self._recorded()
 
@@ -509,7 +512,18 @@ class Session:
         """The recording belongs to one run; if it is on, that of the new run begins."""
         if self.recording is not None and (self.recording.on or self.recording.full):
             self.recording = Recording(self.recording.every, self.recording.limit / 1e6)
-            self.recording.add(self.step_number, self._look().counts)
+            self._record()
+
+    def _record(self):
+        """Add the present state to the recording."""
+        self.recording.add(self.step_number, self._look().counts)
+        if self.recording.full:
+            self.recording.about = self._about_run()
+
+    def _about_run(self) -> dict[str, np.ndarray]:
+        """What a recording tells about its model, which may be another one by the time it is saved."""
+        return {"seed": np.array(self.model.spec.time.seed), "model": np.array(self._model_json()),
+                "changes": np.array([f"step {step}: {text}" for step, text in self.changes], dtype=str)}
 
     def _look(self) -> Look:
         """What the browser is shown of the present state, computed once per step."""
@@ -528,7 +542,7 @@ class Session:
         self.look = None
         self._measure()
         if self.recording is not None and self.recording.on and self.step_number % self.recording.every == 0:
-            self.recording.add(self.step_number, self._look().counts)
+            self._record()
             if self.recording.full:
                 self._notice("warning", f"The recording is full ({self.recording.limit / 1e6:.0f} MB) and ended at step "
                              f"{self.recording.steps[-1] if self.recording.steps else self.step_number}. What was recorded can be saved.")
@@ -590,7 +604,7 @@ class Session:
         return [{"snapshot": name, "step": item["step"]} for name, item in self.snapshots.items()]
 
     def info(self) -> dict:
-        with self.lock:
+        with self._touch():  # not the lock alone: a fast run would leave it for moments only
             model, look = self.model, self._look()
             lgca, state = model.lgca, model.spec.state
             family = (("ib" if state.volume_exclusion else "nove_ib") if state.identity_based else
@@ -807,8 +821,7 @@ class Session:
             if self.recording is None or not self.recording.steps:
                 raise StudioError("nothing was recorded yet; switch the recording on and run the model")
             counts, steps = list(self.recording.counts), list(self.recording.steps)
-            head = {"steps": np.array(steps), "seed": np.array(self.model.spec.time.seed), "model": np.array(self._model_json()),
-                    "changes": np.array([f"step {step}: {text}" for step, text in self.changes], dtype=str)}
+            head = {"steps": np.array(steps), **(self.recording.about or self._about_run())}
         return {"counts": np.stack(counts).astype(np.result_type(*counts), copy=False), **head}
 
 
@@ -832,6 +845,12 @@ def _copy_model(model: CompiledModel) -> CompiledModel:
                              metadata=metadata, _step=model._step)
         lattice._compiled_model = copy
         return copy
+
+
+def _bytes_of(model, history) -> int:
+    """About the memory that a copy of a model and its measurements takes: the arrays."""
+    arrays = [value for value in vars(model.lgca).values() if isinstance(value, np.ndarray)]
+    return sum(array.nbytes for array in arrays) + 8 * len(history) * (len(history.values) + 1)
 
 
 def _bare(value):

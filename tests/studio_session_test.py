@@ -352,11 +352,15 @@ def test_a_step_that_fails_pauses_names_the_rule_and_is_rolled_back(browser):
     ("model.state.fields.nodes collides with simulator state or methods", "A field cannot be called 'nodes'", "state.fields.nodes"),
     ("model.state.density must be a finite non-negative scalar, got -1", "The starting density must be a number of at least 0", "state.density"),
     ("density must not exceed the available channel count (6).", "a node has 6 channels", "state.density"),
+    (("go-or-grow keeps migrating cells (species 0) in velocity channels and resting cells (species 1) in rest channels; "
+      "the state has cells elsewhere"), "This rule keeps the cells of the first type in moving channels", None),
+    ("the switching probabilities of each species must sum to at most 1", "probabilities of each cell type must sum", None),
+    ("go_or_grow.growth works with one or two species, not 3", "with one or two cell types, not 3", None),
 ])
 def test_errors_of_the_model_say_what_to_do(text, words, path):
     found = explain(ValueError(text), ["r0"])
     assert words in found["message"] and found["path"] == path
-    assert "terms[" not in found["message"] and "plugin" not in found["message"]
+    assert not any(word in found["message"] for word in ("terms[", "plugin", "species"))
 
 
 def test_errors_in_plain_words():
@@ -600,6 +604,18 @@ def test_snapshots_are_limited_and_keep_the_present_rules(browser):
     assert "another lattice" in page.refused("restore", snapshot=names[-1])["message"]
 
 
+def test_states_of_large_models_take_bounded_memory(browser, monkeypatch):
+    page = browser(make_spec())
+    kept = page.ask("snapshot", keep=True)["snapshot"]
+    size = page.session.snapshots[kept]["bytes"]
+    assert size > 6 * 5 * 5
+    monkeypatch.setattr("lgca.studio.session.MAX_SNAPSHOT_BYTES", 2.5 * size)
+    names = [page.ask("snapshot")["snapshot"] for _ in range(4)]
+    assert list(page.session.snapshots) == [kept, *names[-2:]]
+    monkeypatch.setattr("lgca.studio.session.MAX_SNAPSHOT_BYTES", 0)
+    assert page.ask("snapshot")["snapshots"][0]["snapshot"] == kept and len(page.session.snapshots) == 2
+
+
 # ---------------------------------------------------------------- anatomy, files
 
 def test_anatomy_takes_the_next_step_apart_without_taking_it(browser):
@@ -664,6 +680,17 @@ def test_a_recording_ends_at_its_limit(browser):
     assert any(message["type"] == "notice" and "full" in message["message"] for message in page.messages)
     assert page.messages[-1]["recording"] is False
     assert len(page.session.recording_arrays()["steps"]) == 1000 // (6 * 5 * 5)
+
+
+def test_a_recording_tells_the_model_that_was_recorded(browser):
+    """It can still be saved when another run has begun."""
+    page = browser(make_spec())
+    page.ask("record", on=True)
+    page.ask("step", n=2)
+    page.ask("record", on=False)
+    page.ask("reset", seed=5)
+    recording = page.session.recording_arrays()
+    assert recording["seed"] == 3 and json.loads(str(recording["model"]))["model"]["time"]["seed"] == 3
 
 
 def test_a_new_seed_and_the_same_one(browser):

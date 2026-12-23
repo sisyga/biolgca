@@ -253,7 +253,7 @@ def test_errors_are_json_and_say_what_to_do(studio):
 def test_files_of_the_user_are_opened(studio, tmp_path):
     path = save_model_spec(get_example_spec("go_or_grow"), tmp_path / "mine.json")
     status, _, answer = ask(studio, "/api/open?name=mine.json", path.read_bytes())  # its arrays are in another file
-    assert status == 400 and answer["error"]["message"].startswith("mine.json")
+    assert status == 400 and answer["error"]["message"].startswith("“mine.json”")
     path = save_model_spec(get_example_spec("go_or_grow"), path, max_inline_array=None)
     status, _, document = ask(studio, "/api/open?name=mine.json", path.read_bytes())
     assert status == 200 and document["model"]["description"]["title"] == get_example_spec("go_or_grow").description.title
@@ -275,27 +275,18 @@ def test_a_program_of_blocks_is_checked(studio):
 
 
 def test_files_are_exported_with_safe_names(studio, monkeypatch):
-    from types import SimpleNamespace
-
     seen = []
 
     def model_file(document, assets):
         seen.append((document, assets))
         return '../a "strange"\r\nname.json', b"content"
 
-    monkeypatch.setitem(sys.modules, "lgca.studio.export", SimpleNamespace(model_file=model_file))
+    monkeypatch.setattr("lgca.studio.export.model_file", model_file)
     status, headers, content = ask(studio, "/api/export/model", {"model": {}})
     assert status == 200 and content == b"content" and seen == [({"model": {}}, studio.studio.assets)]
     name = headers.get_filename()
     assert name.endswith("name.json") and not set(name) & set('/\\"\r\n') and "attachment" in headers["Content-Disposition"]
-    assert ask(studio, "/api/export/python", {"model": {}})[0] == 501
     assert ask(studio, "/api/export/anything", {"model": {}})[0] == 404
-
-
-def test_a_missing_part_is_told(studio, monkeypatch):
-    monkeypatch.setitem(sys.modules, "lgca.studio.export", None)
-    status, _, answer = ask(studio, "/api/export/model", {"model": {}})
-    assert status == 501 and "cannot do this yet" in answer["error"]["message"]
 
 
 # -------------------------------------------------------------------- WebSocket

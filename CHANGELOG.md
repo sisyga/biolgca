@@ -30,7 +30,7 @@ This file records notable user-facing changes. Changes remain under
 ### Changed
 
 - Switching between species with volume exclusion (`phenotype_switch`,
-  `LatticeState.switch`) takes about half the time; runs with the same seed
+  `LatticeState.switch_phenotype`) takes about half the time; runs with the same seed
   are the same as before.
 
 ### Added

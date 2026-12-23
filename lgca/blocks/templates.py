@@ -129,7 +129,7 @@ TEMPLATES: list[dict[str, Any]] = [
     _template(
         "quarantine", "Quarantine",
         "Infected cells stop moving, each with the probability “quarantine” per step. Put this rule below the ones that "
-        "move the cells. Works for any type of cell that settles.",
+        "move the cells. Works for any cell type that settles.",
         [{"block": "move", "species": 1, "channels": "velocity", "to": "rest", "p": _parameter("quarantine")}],
         {"quarantine": 1}, {"quarantine": [0, 1]}, families=COUNTED, n_species=2, restchannels=1, species=[
             _cell_type("susceptible", "#3ddc84", _everywhere(0.3)), _cell_type("infected", "#ff5d73",

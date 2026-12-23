@@ -343,7 +343,7 @@ def open_file(name: str, data: bytes, assets: AssetStore) -> dict:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        raise DocumentError(f"{name} is no text file. Open a project (.biolgca.json) or a model file (.json, .yaml).") \
+        raise DocumentError(f"“{name}” is no text file. Open a project (.biolgca.json) or a model file (.json, .yaml).") \
             from None
     return _open_text(name, text, assets)
 
@@ -355,11 +355,11 @@ def _parse(name, text):
         # Aliases of YAML can stand for exponentially more than they take, or contain themselves.
         _check_extent(content, 10 * len(text) + 10_000)
     except RecursionError:
-        raise DocumentError(f"{name} is nested too deeply to be a model.") from None
+        raise DocumentError(f"“{name}” is nested too deeply to be a model.") from None
     except DocumentError:
         raise
     except ValueError as error:  # e.g. a number of thousands of digits
-        raise DocumentError(f"{name} cannot be read: {error}") from None
+        raise DocumentError(f"“{name}” cannot be read: {error}") from None
     return content
 
 
@@ -388,7 +388,7 @@ def _read_text(name, text):
         return json.loads(text)
     except json.JSONDecodeError as error:
         if text.lstrip().startswith(("{", "[")):
-            raise DocumentError(f"{name} is damaged or incomplete: {error.msg} in line {error.lineno}.") from None
+            raise DocumentError(f"“{name}” is damaged or incomplete (line {error.lineno}).") from None
     try:
         import yaml
     except ImportError:
@@ -397,19 +397,19 @@ def _read_text(name, text):
     try:
         return yaml.safe_load(text)
     except yaml.YAMLError as error:
-        raise DocumentError(f"{name} is neither JSON nor YAML: {error}".splitlines()[0]) from None
+        raise DocumentError(f"“{name}” is neither JSON nor YAML: {error}".splitlines()[0]) from None
 
 
 def _open_text(name, text, assets) -> dict:
     content = _parse(name, text)
     if not isinstance(content, Mapping):
-        raise DocumentError(f"{name} holds no biolgca model.")
+        raise DocumentError(f"“{name}” holds no biolgca model.")
     if content.get("format") == FORMAT:
         return _open_project(content, assets)
     if "model" not in content:
-        raise DocumentError(f"{name} holds no biolgca model: the section “model” is missing.")
+        raise DocumentError(f"“{name}” holds no biolgca model: the section “model” is missing.")
     if _names_array_file(content):
-        raise DocumentError(f"{name} keeps its arrays in a separate file, {_names_array_file(content)}. Put both files into "
+        raise DocumentError(f"“{name}” keeps its arrays in a separate file, {_names_array_file(content)}. Put both files into "
                             "one zip file and open that, or save the model again with save_model_spec(spec, path, "
                             "max_inline_array=None).")
     return _document_of_model(name, lambda: model_spec_from_dict(content), assets)
@@ -423,18 +423,18 @@ def _document_of_model(name, load, assets) -> dict:
     except DocumentError:
         raise
     except MemoryError:
-        raise DocumentError(f"{name} cannot be opened: its arrays do not fit into the memory.") from None
+        raise DocumentError(f"“{name}” cannot be opened: its arrays do not fit into the memory.") from None
     except (KeyError, TypeError, ValueError, AttributeError, OSError, LookupError, zipfile.BadZipFile) as error:
         unknown = _unknown_rule(error)
         if unknown:
-            raise DocumentError(f"{name} uses the rule “{unknown}”, which this installation does not have. If it is a rule "
+            raise DocumentError(f"“{name}” uses the rule “{unknown}”, which this installation does not have. If it is a rule "
                                 "of your own, import the module that defines it in Python and start Studio from "
                                 "there.") from error
         message = error.args[0] if error.args else error
         if "allow_pickle" in str(message):
             message = ("its array file holds Python objects, which are never opened because they can run code. Save the "
                        "arrays as numbers.")
-        raise DocumentError(f"{name} cannot be opened: {message}") from error
+        raise DocumentError(f"“{name}” cannot be opened: {message}") from error
 
 
 def _unknown_rule(error) -> str | None:

@@ -19,9 +19,9 @@ LABELLED = ("ib", "nove_ib")  # identity-based: every cell has traits
 
 CATEGORIES = [
     {"name": "cells", "title": "Cells", "color": "var(--growth)", "icon": "split",
-     "help": "What happens to cells: they die, divide, appear or change their species."},
+     "help": "What happens to cells: they die, divide, appear or change their type."},
     {"name": "movement", "title": "Movement", "color": "var(--movement)", "icon": "footprints",
-     "help": "Cells rest, start moving or choose the direction of their next step. A cell in a velocity channel "
+     "help": "Cells rest, start moving or choose the direction of their next step. A cell in a moving channel "
              "moves to the neighbouring node at the end of the time step; a cell in a rest channel stays."},
     {"name": "cues", "title": "Cues for the direction", "color": "var(--directions)", "icon": "compass",
      "help": "What cells take into account when they choose a direction. All cues in one 'choose direction' act "
@@ -47,7 +47,7 @@ def _options(*pairs):
 
 
 _CELL_CHANNELS = _options(("all", "moving or resting"), ("velocity", "moving"), ("rest", "resting"))
-_INTO = _options(("all", "any free channel"), ("rest", "a free rest channel"), ("velocity", "a free velocity channel"),
+_INTO = _options(("all", "any free channel"), ("rest", "a free rest channel"), ("velocity", "a free moving channel"),
                  ("same", "its mother's channel"))
 _WHERE = _options(("here", "here"), ("neighbours", "at the neighbours"), ("both", "here and at the neighbours"))
 _EACH = _options(("node", "node"), ("cell", "cell"))
@@ -104,7 +104,7 @@ _CELLS = [
     _statement("divide", "cells",
                "each %species %channels cell divides with probability %p, the daughter goes to %into",
                [_species(), _channels(), _P, _choice("into", _INTO)],
-               "Every one of these cells divides with this probability in a time step. The daughter has the species "
+               "Every one of these cells divides with this probability in a time step. The daughter has the type "
                "and the traits of its mother. With volume exclusion (at most one cell per channel) the division "
                "fails if no channel of this sort is free. 'Its mother's channel' works only without volume "
                "exclusion. Blocks further down in the rule act on the daughters as well.",
@@ -122,7 +122,7 @@ _CELLS = [
                "to %into",
                [_species(), _channels(), _P, _species("daughter", default=0, any=False),
                 _choice("into", _INTO[:3])],
-               "A division whose daughter belongs to another species, e.g. a stem cell that gives rise to a "
+               "A division whose daughter is of another type, e.g. a stem cell that gives rise to a "
                "differentiated cell.", "birth_death", families=COUNTED, min_species=2),
     _statement("divide_mutate", "traits",
                "each %channels cell divides with probability %p, the daughter goes to %into and %changes",
@@ -144,9 +144,9 @@ _CELLS = [
                [_species(default=0), _channels(), _species("to", default=1, any=False), _P,
                 _choice("into", _options(("same", "keeps its channel"), ("all", "goes to a random channel"),
                                          ("rest", "goes to a rest channel"),
-                                         ("velocity", "goes to a velocity channel")))],
-               "Cells change their species, e.g. healthy cells become infected. With volume exclusion the switch "
-               "fails if the channel is already taken by a cell of the new species.", "phenotype_switch",
+                                         ("velocity", "goes to a moving channel")))],
+               "Cells change their type, e.g. healthy cells become infected. With volume exclusion the switch "
+               "fails if the channel is already taken by a cell of the new type.", "phenotype_switch",
                families=COUNTED, min_species=2,
                example="Let the probability grow with the number of infected cells here."),
 ]
@@ -160,21 +160,21 @@ _MOVEMENT = [
                "Cells pick a channel at random, preferring those with a high score: every cue adds a score to every "
                "channel, and a channel with the score s is chosen in proportion to exp(s). All cues inside act in "
                "one decision. Cells stay at their node until the end of the time step. Without cues the choice is "
-               "a random walk. 'Moving' cells choose among the velocity channels only.", "reorientation"),
+               "a random walk. 'Moving' cells choose among the moving channels only.", "reorientation"),
     _statement("shuffle", "movement", "%species cells spread at random over %channels",
                [_species(), {"name": "channels", "type": "channels", "default": "all",
-                             "options": _options(("all", "all channels"), ("velocity", "the velocity channels"),
+                             "options": _options(("all", "all channels"), ("velocity", "the moving channels"),
                                                  ("rest", "the rest channels"))}],
-               "A random walk: the cells pick new channels of their node at random. With 'the velocity channels' "
+               "A random walk: the cells pick new channels of their node at random. With 'the moving channels' "
                "resting cells keep resting and moving cells turn.", "reorientation"),
     _statement("move", "movement", "each %species %channels cell changes to %to with probability %p",
                [_species(), _channels(default="velocity"),
                 _choice("to", _options(("rest", "a rest channel (starts resting)"),
-                                       ("velocity", "a velocity channel (starts moving)"),
+                                       ("velocity", "a moving channel (starts moving)"),
                                        ("all", "any channel"))), _P],
                "Moving cells start to rest, or resting cells start to move in a random direction. With volume "
                "exclusion the cell needs a free channel; otherwise it stays as it is. Cells that already rest (or "
-               "move) are left alone; with 'moving' cells and 'a velocity channel' they turn in a random direction.",
+               "move) are left alone; with 'moving' cells and 'a moving channel' they turn in a random direction.",
                "reorientation"),
     _statement("rest_or_move", "movement", "each %species cell rests with probability %p and moves otherwise",
                [_species(), _number("p", {"block": "switch", "x": {"block": "crowding", "where": "here"},
@@ -281,7 +281,7 @@ _LOGIC = [
                 _statements("then", None), _statements("otherwise", None)],
                "The blocks inside act only where the condition holds, those under 'otherwise' everywhere else. The "
                "condition is decided once, before the blocks inside run. It can be about a node (how crowded it is) "
-               "or about a cell (its species, a trait).", None, context="any"),
+               "or about a cell (its type, a trait).", None, context="any"),
     _value("compare", "logic", "boolean", "%a %op %b",
            [_number("a", _DENSITY), _choice("op", _options((">", ">"), (">=", "≥"), ("<", "<"), ("<=", "≤"),
                                                            ("==", "="), ("!=", "≠"))), _number("b", 2)],
@@ -301,24 +301,24 @@ _LOGIC = [
            [_number("a", 1), {"name": "condition", "type": "boolean", "default": None}, _number("b", 0)],
            "One of two numbers, depending on a condition."),
     _value("own_species_is", "logic", "boolean", "it is a %species cell", [_species(default=0, any=False)],
-           "Whether the cell belongs to this species.", families=COUNTED, min_species=2),
+           "Whether the cell is of this type.", families=COUNTED, min_species=2),
     _value("own_state_is", "logic", "boolean", "it is %state",
            [_choice("state", _options(("rest", "resting"), ("velocity", "moving")))],
-           "Whether the cell rests (is in a rest channel) or moves (is in a velocity channel)."),
+           "Whether the cell rests (is in a rest channel) or moves (is in a moving channel)."),
 ]
 
 _SENSING = [
     _value("count", "sensing", "number", "number of %species %channels cells %where",
            [_species(own=True), _channels(), _choice("where", _WHERE)],
            "How many cells there are at the node of the cell (itself included), at the neighbouring nodes together, "
-           "or both. 'Its own species' counts the cells of the species of the cell that asks."),
+           "or both. 'Its own type' counts the cells of the type of the cell that asks."),
     _value("crowding", "sensing", "number", "crowding %where", [_choice("where", _WHERE)],
            "Cells divided by the capacity of a node: 0 where it is empty, 1 where it is full. Over several nodes it "
            "is the mean, at a wall over the neighbours that exist. It can be above 1: without volume exclusion a node "
-           "can hold more cells than its capacity, and with several species each has channels of its own, while the "
+           "can hold more cells than its capacity, and with several cell types each has channels of its own, while the "
            "capacity is the number of channels unless you set another one."),
     _value("capacity", "sensing", "number", "capacity", [],
-           "The number of cells at which a node counts as full, set with the lattice."),
+           "The number of cells at which a node counts as full: the crowding scale under Cells in Setup."),
     _value("alignment", "sensing", "number", "alignment of %species cells %where",
            [_species(), _choice("where", _options(("both", "here and at the neighbours"), ("here", "here"),
                                                   ("neighbours", "at the neighbours")))],
