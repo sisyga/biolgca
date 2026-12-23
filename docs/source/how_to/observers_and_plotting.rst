@@ -100,7 +100,7 @@ Built-in recorder observers include:
      - NoVE entropy and alignment time series
    * - ``FamilyPopulationRecorder``
      - ``"family_population"``
-     - ``lgca.fam_pop_t`` for supported family-tracking runs
+     - ``lgca.fam_pop_t`` (identity-based models whose rules found families)
    * - ``ScalarTimeSeriesRecorder``
      - the names of its metrics
      - a CSV file if ``output_path`` is given

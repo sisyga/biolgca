@@ -549,22 +549,32 @@ class OrderParameterRecorder(Observer):
 
 
 class FamilyPopulationRecorder(Observer):
-    """Record family populations in ``lgca.fam_pop_t``."""
+    """Record family populations in ``lgca.fam_pop_t``: the cells of every family at every recorded step.
+
+    For identity-based models with a rule that founds families: a built-in rule with ``new_family=True``,
+    or a rule of one's own that calls ``cells.divide(..., new_family=True)`` or ``cells.found_families(...)``.
+    If the model tracks no families yet, all cells belong to family 1 when the run starts.
+    """
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
         if not hasattr(lgca, "props"):
             raise RuntimeError("FamilyPopulationRecorder needs an identity-based model that tracks families "
                                "(StateSpec(identity_based=True) and a rule that founds families)")
         if "family" not in lgca.props:
-            raise RuntimeError(
-                "Interaction does not deal with families, family population can therefore not be recorded."
-            )
+            if not self._may_found_families(runner):
+                raise RuntimeError("FamilyPopulationRecorder: the model tracks no families, and none of its rules "
+                                   "is known to found any. Families are founded by rules with new_family=True, "
+                                   "e.g. birth_death, and by cells.divide(..., new_family=True) or "
+                                   "cells.found_families(...) in a rule of your own; lgca.init_families() starts "
+                                   "the tracking by hand, e.g. for a function passed as the interaction")
+            # the state that the first founded family would start from (cells.divide, cells.found_families)
+            lgca.init_families(type="homogeneous", mutation=True)
         length = _setup_sample_indices(self, lgca, runner, "fam_pop_steps")
         self.is_mutating = self._is_mutating_family_interaction(lgca, runner)
         if self.is_mutating:
             lgca.fam_pop_t = []
         else:
-            lgca.fam_pop_t = np.zeros((length, lgca.maxfamily + 1))
+            lgca.fam_pop_t = np.zeros((length, lgca.maxfamily + 1), dtype=int)
 
     def on_step(self, lgca, step: int) -> None:
         if self.is_mutating:
@@ -587,17 +597,30 @@ class FamilyPopulationRecorder(Observer):
 
         A function passed as the interaction may do anything, so it counts as founding them.
         """
-        compiled = getattr(runner, "context", None)
-        pipeline = getattr(compiled, "pipeline", None)
-        if pipeline is None:
-            return True
-        operators = list(pipeline.operators)
-        while operators:
-            operator = operators.pop()
-            if operator.info.mutates_families:
+        operators = _pipeline_operators(runner)
+        return operators is None or any(operator.info.mutates_families for operator in operators)
+
+    @staticmethod
+    def _may_found_families(runner) -> bool:
+        """Whether an operator may found families in its body: one that changes cells and is not the library's,
+        whose rules start the tracking themselves if they found families."""
+        for operator in _pipeline_operators(runner) or ():
+            module = str(getattr(operator, "rule", operator).__module__)
+            if (operator.operator_kind in ("phenotype_switch", "birth_death")
+                    and not getattr(operator, "operators", ()) and module.split(".")[0] != __package__):
                 return True
-            operators.extend(getattr(operator, "operators", ()))
         return False
+
+
+def _pipeline_operators(runner):
+    """The operators of a run and those stacked in them, or None if the interaction is a function."""
+    pipeline = getattr(getattr(runner, "context", None), "pipeline", None)
+    if pipeline is None:
+        return None
+    operators = list(pipeline.operators)
+    for operator in operators:  # grows by the stacked ones
+        operators.extend(getattr(operator, "operators", ()))
+    return operators
 
 
 class FieldRecorder(Observer):

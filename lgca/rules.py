@@ -205,7 +205,8 @@ class FunctionInteractionOperator(InteractionOperator):
 
     def __init__(self, rule: Interaction, parameters=None):
         info = rule.info
-        if (parameters or {}).get("new_family") is True:  # daughters found families: track them
+        default = rule.parameters.get("new_family", {}).get("default")
+        if (parameters or {}).get("new_family", default) is True:  # daughters found families: track them
             info = replace(info, mutates_families=True)
         super().__init__(info=info, parameters=parameters)
         self.rule = rule
@@ -214,7 +215,7 @@ class FunctionInteractionOperator(InteractionOperator):
 
     def setup(self, context) -> None:
         lgca = context.lgca
-        if self.info.mutates_families and "family" not in lgca.props:
+        if self.info.mutates_families and hasattr(lgca, "props") and "family" not in lgca.props:
             lgca.init_families(type="homogeneous", mutation=True)
         self._contract_breaches = set()  # operations its kind does not allow, warned about once per model
 

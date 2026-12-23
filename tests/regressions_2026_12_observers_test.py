@@ -3,24 +3,28 @@
 import numpy as np
 import pytest
 
+from lgca import get_lgca, interaction
 from lgca.model import (
     AnalysisSpec,
     ModelSpec,
     SpaceSpec,
     StateSpec,
     TimeSpec,
+    build_model,
     run_model,
 )
 from lgca.pipeline import InteractionPipelineSpec
 from lgca.simulation import (
     ChannelDensityRecorder,
     DensityRecorder,
+    FamilyPopulationRecorder,
     PopulationRecorder,
     ScalarTimeSeriesRecorder,
 )
 
 FAMILIES = {  # volume exclusion, identities
     "classical": (True, False), "nove": (False, False), "ib": (True, True), "nove_ib": (False, True)}
+IDENTITY = ("ib", "nove_ib")
 
 
 def _spec(family, *operators, observers=(), steps=6, geometry="square", dims=(6, 6), boundary="periodic", seed=3,
@@ -63,3 +67,78 @@ def test_recorded_counts_are_signed(family):
 
 def _cells(lgca):
     return int(lgca.cell_density[lgca.nonborder].sum())
+
+
+@pytest.fixture
+def clone_rules():  # removed after the test by the fixture in conftest.py
+    def dividing(state):
+        return state.rng.random(len(state.cells)) < 0.3
+
+    @interaction(kind="birth_death", families=IDENTITY, name="clones_divide")
+    def clones_divide(state):
+        state.cells.divide(dividing(state), new_family=True)
+
+    @interaction(kind="birth_death", families=IDENTITY, name="clones_found")
+    def clones_found(state):
+        state.cells.found_families(state.cells.divide(dividing(state)))
+
+    @interaction(kind="birth_death", families=tuple(FAMILIES), name="clones_default")
+    def clones_default(state, new_family=True):
+        if state.identity_based:
+            state.cells.divide(dividing(state), new_family=new_family)
+        else:
+            state.divide_cells(0.3)
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+@pytest.mark.parametrize("rule", ["clones_divide", "clones_found", "clones_default"])
+def test_families_founded_by_a_rule_of_ones_own_are_recorded(clone_rules, rule, family):
+    """The recorder refused the run: "Interaction does not deal with families"."""
+    recorder = FamilyPopulationRecorder()
+    result = run_model(_spec(family, rule, "random_walk", observers=[recorder, PopulationRecorder()]),
+                       showprogress=False)
+    lgca = result.lgca
+    populations = result.data["family_population"]
+    assert lgca.maxfamily > 5 and populations.shape == (7, lgca.maxfamily + 1)
+    assert populations.dtype.kind == "i"  # were floats, which the analyses could not add up
+    np.testing.assert_array_equal(populations.sum(axis=1), result.data["population"])
+    np.testing.assert_array_equal(lgca.calc_generation_pop_t().sum(axis=1), result.data["population"])
+    np.testing.assert_array_equal(lgca.calc_init_families_pop_t()[0].sum(axis=1), result.data["population"])
+    lgca.muller_plot()
+
+    unrecorded = run_model(_spec(family, rule, "random_walk"), showprogress=False).lgca
+    np.testing.assert_array_equal(np.asarray(unrecorded.props["family"]), np.asarray(lgca.props["family"]))
+    np.testing.assert_array_equal(unrecorded.calc_family_pop_alive(), populations[-1])
+
+    model = build_model(_spec(family, rule, "random_walk"))
+    model.lgca.timeevo(6, recordfampop=True, showprogress=False)
+    np.testing.assert_array_equal(model.lgca.fam_pop_t, populations)
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+def test_a_rule_with_new_family_by_default_tracks_families_from_the_start(clone_rules, family):
+    assert "family" in build_model(_spec(family, "clones_default")).lgca.props
+    assert "family" not in build_model(_spec(family, _operator("clones_default", new_family=False))).lgca.props
+    assert "family" not in build_model(_spec(family, _operator("birth_death", birth_rate=0.1))).lgca.props
+
+
+@pytest.mark.parametrize("family", ["classical", "nove"])
+def test_a_rule_with_new_family_by_default_runs_without_identities(clone_rules, family):
+    result = run_model(_spec(family, "clones_default", observers=[PopulationRecorder()]), showprogress=False)
+    assert result.data["population"][-1] > result.data["population"][0]
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+def test_the_family_recorder_says_how_to_found_families(family):
+    spec = _spec(family, _operator("birth_death", birth_rate=0.1), observers=[FamilyPopulationRecorder()])
+    with pytest.raises(RuntimeError, match=r"new_family=True.*found_families.*init_families"):
+        run_model(spec, showprogress=False)
+
+    volume_exclusion, _ = FAMILIES[family]
+    lgca = get_lgca(geometry="lin", dims=6, density=1.0, ib=True, ve=volume_exclusion, seed=1,
+                    interaction=lambda lgca: None)
+    with pytest.raises(RuntimeError, match="init_families"):
+        lgca.timeevo(2, recordfampop=True, showprogress=False)
+    lgca.init_families()
+    lgca.timeevo(2, recordfampop=True, showprogress=False)
+    assert lgca.fam_pop_t[:, 1].tolist() == [_cells(lgca)] * 3
