@@ -181,16 +181,13 @@ class LGCA_Cubic(LGCA_base):
         self.nodes = newnodes
 
     def _apply_pbc_x(self):
-        self.nodes[: self.r_int, ...] = self.nodes[-2 * self.r_int : -self.r_int, ...]
-        self.nodes[-self.r_int :, ...] = self.nodes[self.r_int : 2 * self.r_int, ...]
+        self._wrap_ghosts(0)
 
     def _apply_pbc_y(self):
-        self.nodes[:, : self.r_int, ...] = self.nodes[:, -2 * self.r_int : -self.r_int, ...]
-        self.nodes[:, -self.r_int :, ...] = self.nodes[:, self.r_int : 2 * self.r_int, ...]
+        self._wrap_ghosts(1)
 
     def _apply_pbc_z(self):
-        self.nodes[:, :, : self.r_int, ...] = self.nodes[:, :, -2 * self.r_int : -self.r_int, ...]
-        self.nodes[:, :, -self.r_int :, ...] = self.nodes[:, :, self.r_int : 2 * self.r_int, ...]
+        self._wrap_ghosts(2)
 
     def apply_pbc(self):
         self._apply_pbc_x()
@@ -240,9 +237,9 @@ class LGCA_Cubic(LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.dims + x``, where ``x`` is the shape
-            of the quantity for one node, e.g. ``(2,)`` if it is a vector with 2 elements. ``self.dims`` ensures that
-            lattice positions can be indexed the same way as in ``self.nodes``.
+            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.cell_density.shape + x``, ghost
+            nodes included, where ``x`` is the shape of the quantity for one node, e.g. ``(2,)`` if it is a vector
+            with 2 elements. Lattice positions are indexed the same way as in ``self.nodes``.
 
         Returns
         -------
@@ -250,6 +247,7 @@ class LGCA_Cubic(LGCA_base):
             Sum of the content of `qty` in each node's neighborhood, shape: ``qty.shape``. Lattice positions can be
             indexed the same way as in ``self.nodes``.
         """
+        self._check_ghosts(qty)
         sum = np.zeros(qty.shape)  # floats on every lattice, also for integers and booleans
         sum[:-1, :, :, ...] += qty[1:, :, :, ...]
         sum[1:, :, :, ...] += qty[:-1, :, :, ...]
@@ -261,7 +259,8 @@ class LGCA_Cubic(LGCA_base):
 
     def gradient(self, qty):
         # documented in parent class
-        return np.stack(np.gradient(qty, axis=(0, 1, 2)), axis=-1)
+        self._check_ghosts(qty)
+        return np.stack(np.gradient(np.asarray(qty, dtype=float), axis=(0, 1, 2)), axis=-1)
 
     def channel_weight(self, qty):
         """
@@ -272,13 +271,14 @@ class LGCA_Cubic(LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Scalar field with the same shape as ``self.cell_density``.
+            Scalar field with the same shape as ``self.cell_density``, ghost nodes included.
 
         Returns
         -------
         :py:class:`numpy.ndarray` of `float`
-            Weights for the velocity channels of shape ``self.dims + (self.velocitychannels,)``.
+            Weights for the velocity channels of shape ``qty.shape + (self.velocitychannels,)``.
         """
+        self._check_ghosts(qty)
         weights = np.zeros(qty.shape + (self.velocitychannels,))
         weights[:-1, :, :, 0] = qty[1:, :, :, ...]
         weights[1:, :, :, 1] = qty[:-1, :, :, ...]

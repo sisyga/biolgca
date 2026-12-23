@@ -282,19 +282,22 @@ def channel_sum(nodes):
 
 def calc_nematic_tensor(v):
     """
-    Given a vector field 'v', calculate the nematic tensor at each location. This tensor can be used to calculate
-    transition probabilites or characterize order. See https://en.wikipedia.org/wiki/Liquid_crystal#Order_parameter
+    Given a vector field 'v', calculate the nematic tensor ``v v^T - I / d`` at each location. This tensor can be used
+    to calculate transition probabilites or characterize order; it has no trace if the vectors are unit vectors.
+    See https://en.wikipedia.org/wiki/Liquid_crystal#Order_parameter
+
     Parameters
     ----------
     v: :py:class:`numpy.ndarray`
-    Last two dimensions should be length 2.
+        The last dimension holds the ``d`` components of the vectors.
 
     Returns
     -------
     Array of nematic tensors.
     If 'v' has shape (nx, ny, 2) then the array of tensors has the shape (nx, ny, 2, 2).
     """
-    return np.einsum('...i,...j->...ij', v, v) - 0.5 * np.diag(np.ones(2))[None, ...]
+    d = np.shape(v)[-1]
+    return np.einsum('...i,...j->...ij', v, v) - np.eye(d)[None, ...] / d
 
 
 def _generate_permutations(K: int, n: int) -> np.ndarray:
@@ -335,7 +338,7 @@ class LGCA_base(ABC):
     ----------
     bc : {'absorbing', 'reflecting', 'periodic', 'inflow'}, default='periodic'
         Boundary conditions; :py:meth:`set_bc` lists the aliases. ``'inflow'`` exists on square and hexagonal
-        lattices only.
+        lattices only, in models without identities.
 
         Aliases: absorbing: ``'absorb', 'abs', 'abc'``; reflecting: ``'reflect', 'refl', 'rbc'``;
         periodic: ``'pbc'``.
@@ -359,35 +362,24 @@ class LGCA_base(ABC):
         Function implementing the boundary conditions.
     c
     cell_density : :py:class:`numpy.ndarray`
-        Number of particles at each lattice node in the current LGCA state. Computed field. Dimensions:
-        :py:attr:`lgca.dims`.
-    cij : :py:class:`numpy.ndarray`
-        Nematic tensor. Element-wise multiplication of neighborhood vectors with themselves. Computed from the geometry.
-        Dimensions:
-        ``(lgca.c.shape[1], lgca.c.shape[0], lgca.c.shape[0])``. First dimension: neighborhood vector, second and
-        third dimension: combination of x and y components of the vector as
-        ``[[cix*cix, cix*ciy], [ciy*cix, ciy*ciy]]``.
-    concentration
-        Internal variable for the chemotaxis interaction.
+        Number of particles at each lattice node in the current LGCA state. Computed field. Includes shadow nodes
+        as :py:attr:`lgca.nodes` does: ``2*lgca.r_int`` more nodes per axis than :py:attr:`lgca.dims`.
     dens_t : :py:class:`numpy.ndarray`
-        Number of particles at each lattice node for all timesteps in the previous simulation.
-        Only available after a simulation performed with ``timeevo(recorddens=True)``.
-        Dimensions: ``(timesteps,) + lgca.dims``.
+        Number of particles at each lattice node for all timesteps in the previous simulation, the initial state
+        first. Only available after a simulation performed with ``timeevo(recorddens=True)``.
+        Dimensions: ``(timesteps + 1,) + lgca.dims``.
     dims : tuple
         Lattice dimensions/size of the lattice as ``(xdim,)`` (1D LGCA) or ``(xdim, ydim)`` (2D LGCA),
         excluding shadow nodes on the border.
-    guiding_tensor
-        Internal variable for the contact_guidance interaction.
     interaction : callable
         Interaction rule assigned to the LGCA.
     interactions
-    j : list of :py:class:`numpy.ndarray`
-        Flux for each possible channel configuration. Dimensions: ``(lgca.K + 1, len(lgca.c))``.
     K : int
         Number of channels per node. Equal to ``lgca.velocitychannels + lgca.restchannels``.
     n_t : :py:class:`numpy.ndarray`
         Sum of particles in the lattice for all timesteps in the previous simulation.
-        Only available after a simulation performed with ``timeevo(recordN=True)``. Dimensions: ``(timesteps,)``.
+        Only available after a simulation performed with ``timeevo(recordN=True)``.
+        Dimensions: ``(timesteps + 1,)``.
     nodes : :py:class:`numpy.ndarray`
         State of the lattice, configuration of all channels. Dimensions: ``(lgca.l + 2*lgca.r_int, lgca.K)``
         (in 1D LGCA) or ``(lgca.lx + 2*lgca.r_int, lgca.ly + 2*lgca.r_int, lgca.K)``. Includes shadow nodes
@@ -395,27 +387,21 @@ class LGCA_base(ABC):
     nodes_t : :py:class:`numpy.ndarray`
         Full lattice configuration of non-border nodes for all timesteps in the previous simulation.
         Only available after a simulation performed with ``timeevo(record=True)``.
-        Dimensions: ``(timesteps,) + lgca.dims + (K,)``.
+        Dimensions: ``(timesteps + 1,) + lgca.dims + (K,)``.
     nonborder : tuple of :py:class:`numpy.ndarray`
         Indices of non-border nodes in the :py:attr:`lgca.nodes` array as ``(x-indices,)`` (in 1D LGCA) or
         ``(x-indices, y-indices)`` (in 2D LGCA), i.e. all nodes excluding shadow nodes for boundary conditions.
         Both arrays x-indices and y-indices have the dimensions :py:attr:`lgca.dims`.
-    permutations : list of :py:class:`numpy.ndarray`
-        All possible configurations for a lattice site with :py:attr:`lgca.K` channels. Dimensions:
-        ``(lgca.K + 1, n, lgca.K)``. n is the number of possible permutations for the
-        node if x channels are occupied, where x is given by the first dimension.
     r_int : int, default=1
-        Interaction radius. Must be at least 1 to handle propagation.
+        Number of layers of ghost nodes (shadow nodes) around the lattice, at least 1 to handle propagation. The
+        built-in rules, ``nb_sum``, ``gradient`` and ``channel_weight`` use the nearest neighbours whatever its
+        value; more layers are for interaction functions of your own that read :py:attr:`lgca.nodes` further away.
     restchannels : int
         Number of resting channels.
-    si : list of :py:class:`numpy.ndarray`
-        Nematic tensor for all possible node configurations, obtained from :py:attr:`lgca.permutations` and
-        :py:attr:`py.cij`. Dimensions: ``(lgca.K + 1, n, len(lgca.c), len(lgca.c))``. n is the number of possible
-        permutations for the node if x channels are occupied, where x is given by the first dimension.
     velcells_t, restcells_t : :py:class:`numpy.ndarray`
         Sum of particles in velocity/rest channels, respectively, for all timesteps in the previous simulation.
         Only available after a simulation performed with ``timeevo(recordpertype=True)``.
-        Dimensions: ``(timesteps,) + lgca.dims``.
+        Dimensions: ``(timesteps + 1,) + lgca.dims``.
     velocitychannels
 
     See Also
@@ -491,8 +477,8 @@ class LGCA_base(ABC):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Quantity to take the gradient of. Its leading axes are the lattice axes of :py:attr:`self.nodes`.
-            If ``qty.shape == self.nodes.shape[:-1]`` the result can be indexed with the LGCA coordinates (see example).
+            Quantity to take the gradient of. Its leading axes are the lattice axes of :py:attr:`self.nodes`,
+            ghost nodes included. If ``qty.shape == self.cell_density.shape`` the result can be indexed with the LGCA coordinates (see example).
 
         Returns
         -------
@@ -540,7 +526,7 @@ class LGCA_base(ABC):
 
         The first element of the gradient holds the gradient in x direction, the second element the gradient in
         y direction. Note that ``(1, 3)`` is the index corresponding to a logical non-border coordinate ``(0, 2)``
-        if the interaction radius is 1. This is relevant for defining a custom field qty: Only the field values at
+        if there is one layer of ghost nodes (``r_int=1``). This is relevant for defining a custom field qty: Only the field values at
         non-border indices will be "felt" by the particles in the LGCA if the interaction is defined accordingly,
         but border nodes can be used to specify the field's boundary conditions.
 
@@ -722,24 +708,51 @@ class LGCA_base(ABC):
 
     def set_r_int(self, r):
         """
-        Change the interaction radius. Update shadow border nodes accordingly.
+        Change the number of layers of ghost nodes around the lattice.
 
         Extended Summary
         ----------------
-        This has effects on :py:attr:`self.nodes`, the coordinates and the computed fields.
+        This has effects on :py:attr:`self.nodes`, the coordinates and the computed fields, and on the fields of
+        the model that are stored with ghost nodes. The built-in rules sense the nearest neighbours whatever the
+        number of layers.
 
         Parameters
         ----------
         r : int
-            New interaction radius.
+            New number of layers of ghost nodes, at least 1.
+
+        Raises
+        ------
+        ValueError
+            If the model has a field that cannot follow: one of a ``pde`` operator, or an array with ghost nodes
+            that was given to a built-in interaction, as ``gradient`` and ``director``. The model is then
+            unchanged; build it with the wanted number of layers.
 
         """
         r = _validate_positive_int(r, "r_int")
+        if r == self.r_int:
+            return
+        self._check_fields_follow(r)
+        fields = self._named_fields()
         old_nodes = deepcopy(self.nodes[self.nonborder])
         self.r_int = r
         self.init_coords()
         self.init_nodes(density=0, nodes=old_nodes)
         self.update_dynamic_fields()
+        self._pad_fields(fields)
+
+    def _check_fields_follow(self, r):
+        """Refuse ``r`` layers of ghost nodes if a field was set up for the present number."""
+        fixed = set(self.__dict__.get("_field_sides", {}))
+        if self.__dict__.get("_compiled_model") is not None:  # a user's function may read any array it was given
+            padded = self.cell_density.shape
+            fixed |= {name for name, value in self.interaction_params.items()
+                      if np.shape(value)[:len(padded)] == padded}
+        if fixed:
+            raise ValueError(
+                f"the number of ghost layers cannot change from {self.r_int} to {r} in this model: "
+                f"{', '.join(sorted(fixed))} is set up for {self.r_int}; build a new model with "
+                f"StateSpec(parameters={{'r_int': {r}}}) or get_lgca(r_int={r})")
 
     def _set_callable_interaction(self, kwargs):
         """Use a user-defined function as the interaction; return whether one was given.
@@ -794,31 +807,119 @@ class LGCA_base(ABC):
         The methods to select from are implemented in the derived classes. The chosen one is assigned to
         :py:meth:`self.apply_boundaries`.
 
+        On a model that holds cells already, the ghost nodes of the cells and of the named fields are filled
+        anew, as in a model built with this boundary; ``'inflow'`` fills the first column at once. A model
+        built from a :class:`~lgca.model.ModelSpec` keeps the boundary it was built with in its ``spec``:
+        change ``SpaceSpec.boundary`` and build a new model if you want to save or rerun it.
+
         Parameters
         ----------
         bc : {'absorbing', 'reflecting', 'periodic', 'inflow'}
-            Boundary conditions. ``'inflow'`` exists on square and hexagonal lattices only.
+            Boundary conditions. ``'inflow'`` exists on square and hexagonal lattices only, in models without
+            identities.
 
             Aliases: absorbing: ``'absorb', 'abs', 'abc', 'fixed'``; reflecting: ``'reflect', 'refl', 'rbc',
             'no_flux', 'noflux'``; periodic: ``'pbc'``.
 
+        Raises
+        ------
+        NotImplementedError
+            If the model has no inflow boundary.
+        ValueError
+            If the name is unknown, or if a ``pde`` operator has set up its field for the boundary the model
+            was built with. The model is then unchanged.
+
         """
         if bc in ['absorbing', 'absorb', 'abs', 'abc', 'fixed']:
-            self.apply_boundaries = self.apply_abc
-            self.bc = 'absorbing'
+            name, apply_boundaries = 'absorbing', self.apply_abc
         elif bc in ['reflecting', 'reflect', 'refl', 'rbc', 'no_flux', 'noflux']:
-            self.apply_boundaries = self.apply_rbc
-            self.bc = 'reflecting'
+            name, apply_boundaries = 'reflecting', self.apply_rbc
         elif bc in ['periodic', 'pbc']:
-            self.apply_boundaries = self.apply_pbc
-            self.bc = 'periodic'
+            name, apply_boundaries = 'periodic', self.apply_pbc
         elif bc in ['inflow']:
-            self.apply_boundaries = self.apply_inflowbc
-            self.bc = 'inflow'
+            self._check_inflow()
+            name, apply_boundaries = 'inflow', self.apply_inflowbc
         else:
             raise ValueError(
                 "Unknown boundary condition {!r}. Use one of: absorbing, reflecting, periodic, inflow.".format(bc)
             )
+        # the constructors set the boundary before there are cells
+        changed = "cell_density" in self.__dict__ and name != self.bc
+        if changed:
+            fields = self._fields_for_boundary(name)
+            self._clear_ghosts()  # walls take cells in the ghost nodes for cells that cross them
+        self.bc = name
+        self._use_boundaries(apply_boundaries)
+        if changed:
+            self.apply_boundaries()
+            self.update_dynamic_fields()
+            self._pad_fields(fields)
+
+    def _use_boundaries(self, apply_boundaries):
+        """Enforce the boundary conditions with the method ``apply_boundaries`` from now on."""
+        self.apply_boundaries = apply_boundaries
+
+    def _check_inflow(self):
+        """Refuse the inflow boundary where it is not implemented, before anything changes."""
+        if type(self).apply_inflowbc is LGCA_base.apply_inflowbc:
+            self.apply_inflowbc()  # raises
+
+    def _clear_ghosts(self):
+        """Empty the ghost nodes."""
+        self.apply_abc()
+
+    def _named_fields(self):
+        """The values on the lattice of the fields of ``StateSpec.fields`` that are stored with ghost nodes."""
+        model = self.__dict__.get("_compiled_model")
+        padded = self.cell_density.shape
+        fields = {name: np.asarray(getattr(self, name)) for name in (model.context.fields if model else ())}
+        return {name: values[self.nonborder] for name, values in fields.items()
+                if values.shape[:len(padded)] == padded}
+
+    def _pad_fields(self, fields):
+        from .lattice_state import _pad_field
+
+        for name, values in fields.items():
+            setattr(self, name, _pad_field(self, name, values))
+
+    def _with_ghosts(self, values):
+        """Interior ``values`` with ghost nodes: wrapped where the lattice is periodic, 0 beyond walls."""
+        from .fields import _wrapped_axes
+        from .lattice_state import _pad_by_sides
+
+        wrapped = _wrapped_axes(self)
+        sides = [("periodic", "periodic") if axis in wrapped else (0, 0) for axis in range(len(self.dims))]
+        return _pad_by_sides(values, sides, self.r_int)
+
+    def _wrap_ghosts(self, axis):
+        """Fill the ghost nodes at both ends of a periodic ``axis`` with the nodes at the other end."""
+        nodes = np.moveaxis(self.nodes, axis, 0)  # a view
+        r, size = self.r_int, self.dims[axis]
+        if size >= r:
+            nodes[:r] = nodes[-2 * r:-r]
+            nodes[-r:] = nodes[r:2 * r]
+        else:  # the ghost layers wrap around the axis more than once
+            nodes[:r] = nodes[r + np.arange(-r, 0) % size]
+            nodes[-r:] = nodes[r + np.arange(size, size + r) % size]
+
+    def _check_ghosts(self, qty):
+        """Refuse an array without ghost nodes, where the neighbours of a node cannot be found."""
+        if np.shape(qty)[:len(self.dims)] == self.dims:
+            raise ValueError(
+                f"the array has the shape {self.dims} of the lattice without its ghost nodes, which hold the "
+                f"neighbours of the nodes at the edge; pass an array of shape {self.cell_density.shape} such as "
+                "lgca.cell_density, or use neighbor_sum, neighbor_values or gradient of LatticeState(lgca)")
+
+    def _fields_for_boundary(self, bc):
+        """The fields to pad again if the boundary changes to ``bc``; raises if a field cannot follow."""
+        if not {bc, self.bc} & {"periodic", "inflow"}:
+            return {}  # walls before and after: the ghost nodes of the fields stay as they are
+        owned = sorted(self.__dict__.get("_field_sides", {}))
+        if owned:
+            raise ValueError(f"the boundary cannot change from {self.bc!r} to {bc!r} in this model: its pde "
+                             f"operators have set up {', '.join(owned)} for a {self.bc} lattice; build a new "
+                             f"model with SpaceSpec(boundary={bc!r})")
+        return self._named_fields()
 
     def calc_flux(self, nodes):
         """
@@ -868,8 +969,13 @@ class LGCA_base(ABC):
         print(self.interactions)
 
     def print_nodes(self):
-        """Print the full lattice configuration as integers."""
-        print(self.nodes.astype(int))
+        """Print the full lattice configuration, ghost nodes included.
+
+        Every channel shows its number of cells, or in identity-based models the label of its cell (0 for an
+        empty channel); without volume exclusion the list of the labels of its cells.
+        """
+        nodes = self.nodes
+        print(nodes if nodes.dtype == object else nodes.astype(int))
 
     def random_reset(self, density):
         """Randomly fill channels so that each node has on average ``density`` particles.
@@ -884,6 +990,7 @@ class LGCA_base(ABC):
         """
         _validate_density(density, max_density=self.K)
         self.nodes = self.rng.random(self.nodes.shape) < (density / self.K)
+        self.apply_abc()  # walls would reflect cells drawn in the ghost nodes back into the lattice
         self.apply_boundaries()
         self.update_dynamic_fields()
         # achieved density example
@@ -899,9 +1006,10 @@ class LGCA_base(ABC):
 
     def _validate_evolution(self):
         """Reject unsupported transport domains before any interaction runs."""
-        if self.geometry == "hex" and self.bc == "periodic" and self.dims[1] % 2:
-            raise ValueError("Periodic hexagonal evolution requires an even number of rows; "
-                             "odd-row domains are available for static plotting only")
+        if self.geometry == "hex" and self.bc in ("periodic", "inflow") and self.dims[1] % 2:
+            raise ValueError("Hexagonal lattices that wrap around in y direction (periodic and inflow boundaries) "
+                             "need an even number of rows to evolve; odd-row domains are available for static "
+                             "plotting only")
 
     def timestep(self):
         """
@@ -986,7 +1094,10 @@ class LGCA_base(ABC):
         """
         # geometry-dependent and small; the nematic tensors of the states are computed on demand
         # (get_si_permutations), as only nematic rules read them
-        self.cij = np.einsum('ij,kj->jik', self.c, self.c) - 0.5 * np.diag(np.ones(self.c.shape[0]))[None, ...]
+        # c c^T - |c|^2 I / d, without trace in any number of dimensions and for channels of any length
+        d = self.c.shape[0]
+        self.cij = (np.einsum('ij,kj->jik', self.c, self.c)
+                    - np.einsum('ij,ij->j', self.c, self.c)[:, None, None] / d * np.eye(d))
         self._si_cache = {}
         # For geometries with many channels, use lazy computation
         if self.K > 15:  # threshold for when precomputation becomes expensive
@@ -1148,7 +1259,7 @@ class LGCA_base(ABC):
             f"Dimensions: {self.dims}",
             f"Rest channels: {self.restchannels}",
             f"Carrying capacity: {capacity}",
-            f"Interaction radius: {self.r_int}",
+            f"Ghost layers (r_int): {self.r_int}",
             f"Boundary conditions: {bc}",
             f"Propagation mode: {prop_mode}",
             f"Propagation enabled: {prop_flag}",

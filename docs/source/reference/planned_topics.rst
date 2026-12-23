@@ -26,8 +26,10 @@ Boundary conditions
 
 Periodic, reflecting and absorbing boundaries work on every lattice and in
 every model family. The ``inflow`` boundary, where cells enter at the left
-edge, exists on square and hexagonal lattices only; 1D and 3D lattices raise
-``NotImplementedError``.
+edge, exists on square and hexagonal lattices only, in models without
+identities; 1D and 3D lattices and identity-based models raise
+``NotImplementedError``. In an identity-based model the cells that enter would
+need labels, traits and families of their own.
 
 Plots
 -----
@@ -65,7 +67,7 @@ The removed wetting interaction
 -------------------------------
 
 The former ``wetting`` interaction was removed because it relied on
-undocumented model attributes and silently changed the interaction radius.
+undocumented model attributes and silently changed ``r_int``.
 The model of cell–cell adhesion, matrix confinement and jamming in breast
 cancer invasion (Ilina et al., *Nat. Cell Biol.* 2020,
 https://doi.org/10.1038/s41556-020-0552-6) is available in

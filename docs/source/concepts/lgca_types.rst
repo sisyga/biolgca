@@ -48,9 +48,9 @@ classical. This suits dense
 populations whose cells need not be distinguished. A ``capacity``
 (``StateSpec.capacity``) sets the number of cells per node at which growth
 rules count a node as crowded; by default it is the number of channels,
-velocity channels plus ``restchannels``. Several of these interactions
-assume no rest channels; pass ``restchannels=0`` when using alignment rules
-such as ``dd_alignment`` or ``di_alignment``.
+velocity channels plus ``restchannels``. Alignment rules such as
+``dd_alignment`` also work with rest channels, which score 0, so some cells
+rest; pass ``restchannels=0`` if every cell should move.
 
 .. code-block:: python
 

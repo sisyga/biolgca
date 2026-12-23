@@ -345,8 +345,6 @@ _PARAMETER_MEANINGS = {
     "include_center": "Count the cells at the node itself in its neighbourhood, in addition to "
                       "the neighbouring nodes.",
     "track_inheritance": "Record which family (lineage) every cell belongs to.",
-    "r_int": "Interaction radius: the number of nodes around a node that count as its "
-             "neighbourhood.",
     "gradient": "Gradient of the attractant signal at every node, with ghost nodes; defaults to "
                 "that of a concentration peaked in the middle of the lattice.",
     "director": "Direction of the guiding fibres at every node, with ghost nodes; defaults to "

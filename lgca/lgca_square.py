@@ -121,8 +121,8 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
         channels in the nodes.
 
         Initializes :py:attr:`self.nodes`. If `nodes` is not provided, the lattice is initialized randomly so that
-        each node contains on average ``density`` particles. For the random initialization there is a choice between
-        a fixed or random number of particles per node.
+        each node contains on average ``density`` particles. For a fixed number of particles
+        per node, pass `nodes`.
 
         Parameters
         ----------
@@ -160,7 +160,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
         --------
         set_dims : Set LGCA dimensions.
         init_nodes : Initialize LGCA lattice configuration.
-        set_r_int : Change the interaction radius.
+        set_r_int : Change the number of layers of border nodes.
 
         Notes
         -----
@@ -198,7 +198,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
 
         Summing along the last axis means summing over all channels of a node since we are interested in the geometry.
         The first and the last row and column in the output of ``lgca.nodes.sum(-1)`` are the contents of the border
-        (=shadow) nodes, which reflects the interaction radius of 1. The innermost four elements are the contents of
+        (=shadow) nodes, one layer on each side (``r_int=1``). The innermost four elements are the contents of
         the non-border nodes. Accordingly we find their indices to be:
 
         >>> lgca.nonborder
@@ -208,12 +208,12 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
                 [1, 2]]))
 
         The first element of the tuple is the index in x-direction, the second element the index in y-direction.
-        Changing the interaction radius updates the shape of :py:attr:`self.nodes` by including more border (=shadow)
-        nodes. This also changes the coordinates. With an interaction radius of 2, there is 2 border nodes on each side
+        Changing ``r_int`` updates the shape of :py:attr:`self.nodes` by including more border (=shadow)
+        nodes. This also changes the coordinates. With ``r_int=2`` there are 2 border nodes on each side
         enveloping the non-border nodes whose contents remain the same. Therefore the first non-border node has the
         index 2 in each direction.
 
-        >>> lgca.set_r_int(2)  # change the interaction radius
+        >>> lgca.set_r_int(2)  # change the number of border layers
         >>> lgca.r_int
         2
         >>> lgca.nodes.sum(-1)  # show contents of the lattice
@@ -237,7 +237,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
         [(1, 1), (1, 2), (2, 1), (2, 2)]
 
         """
-        # dimension of logical coordinates in x and y, shifted by interaction radius to yield programmatical coordinates
+        # dimension of logical coordinates in x and y, shifted by the ghost layers to yield programmatical coordinates
         x = np.arange(self.lx) + self.r_int
         y = np.arange(self.ly) + self.r_int
         # create coordinate matrices from coordinate vectors
@@ -247,7 +247,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
 
         # create iterable list of coordinate pair tuples
         self.coord_pairs = list(zip(xx.flat, yy.flat))
-        # create coordinate matrices for logical coordinates including interaction radius
+        # create coordinate matrices for logical coordinates including the ghost layers
         self.xcoords, self.ycoords = np.meshgrid(np.arange(self.lx + 2 * self.r_int) - self.r_int,
                                                  np.arange(self.ly + 2 * self.r_int) - self.r_int, indexing='ij')
         self.xcoords = self.xcoords[self.nonborder].astype(float)
@@ -344,8 +344,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
 
         Written for :py:meth:`self.apply_pbc`.
         """
-        self.nodes[:self.r_int, ...] = self.nodes[-2 * self.r_int:-self.r_int, ...]  # left boundary
-        self.nodes[-self.r_int:, ...] = self.nodes[self.r_int:2 * self.r_int, ...]  # right boundary
+        self._wrap_ghosts(0)
 
     def _apply_pbcy(self):
         """
@@ -353,8 +352,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
 
         Written for :py:meth:`self.apply_pbc` and :py:meth:`self.apply_inflowbc`.
         """
-        self.nodes[:, :self.r_int, ...] = self.nodes[:, -2 * self.r_int:-self.r_int, ...]  # upper boundary
-        self.nodes[:, -self.r_int:, ...] = self.nodes[:, self.r_int:2 * self.r_int, ...]  # lower boundary
+        self._wrap_ghosts(1)
 
     def apply_pbc(self):
         # documented in parent class
@@ -442,9 +440,9 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.dims + x``, where ``x`` is the shape
-            of the quantity for one node, e.g. ``(2,)`` if it is a vector with 2 elements. ``self.dims`` ensures that
-            lattice positions can be indexed the same way as in ``self.nodes``.
+            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.cell_density.shape + x``, ghost
+            nodes included, where ``x`` is the shape of the quantity for one node, e.g. ``(2,)`` if it is a vector
+            with 2 elements. Lattice positions are indexed the same way as in ``self.nodes``.
 
         Returns
         -------
@@ -469,6 +467,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
         nodes can only be done after the sum calculation in order to preserve boundary conditions.
 
         """
+        self._check_ghosts(qty)
         sum = np.zeros(qty.shape)  # floats on every lattice, also for integers and booleans
         sum[:-1, ...] += qty[1:, ...]
         sum[1:, ...] += qty[:-1, ...]
@@ -478,7 +477,8 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
 
     def gradient(self, qty):
         # documented in parent class
-        return np.stack(np.gradient(qty, axis=(0, 1)), axis=-1)
+        self._check_ghosts(qty)
+        return np.stack(np.gradient(np.asarray(qty, dtype=float), axis=(0, 1)), axis=-1)
 
     def channel_weight(self, qty):
         """
@@ -490,14 +490,15 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Scalar field with the same shape as ``self.cell_density``.
+            Scalar field with the same shape as ``self.cell_density``, ghost nodes included.
 
         Returns
         -------
         :py:class:`numpy.ndarray` of `float`
-            Weights for the velocity channels of shape ``self.dims + (self.velocitychannels,)``.
+            Weights for the velocity channels of shape ``qty.shape + (self.velocitychannels,)``.
 
         """
+        self._check_ghosts(qty)
         weights = np.zeros(qty.shape + (self.velocitychannels,))
         weights[:-1, :, 0] = qty[1:, ...]
         weights[1:, :, 2] = qty[:-1, ...]
@@ -506,26 +507,40 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
 
         return weights
 
+    def _counts_with_ghosts(self, nodes):
+        """Cells per channel of the state ``nodes`` with ghost nodes, and where ``nodes`` lies in that array."""
+        # cells per channel; a cast to bool would count a channel of a model without volume exclusion as one cell
+        counts = self._channel_counts(self.nodes if nodes is None else nodes)
+        padded = self.cell_density.shape
+        if counts.shape[:-1] == padded:
+            return counts, ...
+        if counts.shape[:-1] == self.dims:
+            return self._with_ghosts(counts), self.nonborder
+        raise ValueError(f"nodes must be one state of the lattice, {padded} nodes with or {self.dims} without "
+                         f"ghost nodes, followed by the channels; got an array of shape {np.shape(nodes)}. Take "
+                         "one time step of a recording, as nodes_t[-1]")
+
     def calc_vorticity(self, nodes=None):
         """
         Calculate the vorticity of the flow field corresponding to the lgca state 'nodes'. The vorticity is used to
         characterize rotations in a flow field. For more, see https://en.wikipedia.org/wiki/Vorticity
+
         Parameters
         ----------
-        nodes : :py:class:`numpy.ndarray`
+        nodes : :py:class:`numpy.ndarray`, optional
+            A state of the lattice, by default the present one: with ghost nodes, as ``self.nodes``, or without
+            them, as one time step of a recording, ``self.nodes_t[-1]``. Ghost nodes are then added by the
+            boundary condition.
 
         Returns
         -------
         :py:class:`numpy.ndarray` of `float`
-            Scalar field with the same shape as ``self.cell_density``.
+            Scalar field with one value per node of `nodes`: the shape of ``self.cell_density`` for the present
+            state, ``self.dims`` for a recorded one.
 
         """
-        if nodes is None:
-            nodes = self.nodes
-        # cells per channel; a cast to bool would count a channel of a model without volume exclusion as one cell
-        nodes = self._channel_counts(nodes)
-
-        flux = self.calc_flux(nodes)
+        counts, inside = self._counts_with_ghosts(nodes)
+        flux = self.calc_flux(counts)
         # dens = nodes.sum(-1)
         # flux = np.divide(flux, dens[..., None], where=dens[..., None] > 0, out=np.zeros_like(flux))
         fx, fy = flux[..., 0], flux[..., 1]
@@ -534,35 +549,36 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
         dfxdy = dfx[..., 1]
         dfydx = dfy[..., 0]
         vorticity = dfydx - dfxdy
-        return vorticity
+        return vorticity[inside]
 
     def calc_velocity_correlation(self, nodes=None):
         """
         Calculate the correlation between the node fluxes and the mean node flux in the neighborhood. Used to quantify
         correlated movement.
+
         Parameters
         ----------
-        nodes : :py:class:`numpy.ndarray`
+        nodes : :py:class:`numpy.ndarray`, optional
+            A state of the lattice, by default the present one: with ghost nodes, as ``self.nodes``, or without
+            them, as one time step of a recording, ``self.nodes_t[-1]``. Ghost nodes are then added by the
+            boundary condition.
 
         Returns
         -------
         :py:class:`numpy.ndarray` of `float`
-            Scalar field with the same shape as ``self.cell_density``.
+            Scalar field with one value per node of `nodes`: the shape of ``self.cell_density`` for the present
+            state, ``self.dims`` for a recorded one.
 
         """
-        if nodes is None:
-            nodes = self.nodes
-        # cells per channel; a cast to bool would count a channel of a model without volume exclusion as one cell
-        nodes = self._channel_counts(nodes)
-
-        flux = self.calc_flux(nodes)
+        counts, inside = self._counts_with_ghosts(nodes)
+        flux = self.calc_flux(counts)
         flux_norm = np.linalg.norm(flux, axis=-1)
         nb_flux = self.nb_sum(flux)
         nb_flux_norm = np.linalg.norm(nb_flux, axis=-1)
         corr = np.einsum('...i, ...i', flux, nb_flux)
         corr = np.divide(corr, flux_norm, where=flux_norm > 1e-6, out=np.zeros_like(corr))
         corr = np.divide(corr, nb_flux_norm, where=nb_flux_norm > 1e-6, out=np.zeros_like(corr))
-        return corr
+        return corr[inside]
 
 
 def __getattr__(name):

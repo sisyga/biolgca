@@ -57,7 +57,8 @@ class LGCA_Moore(LGCA_Cubic):
         self.nodes = newnodes
 
     def nb_sum(self, qty):
-        """Sum values of ``qty`` in the 26-neighbourhood of each node."""
+        """Sum values of ``qty`` (ghost nodes included) in the 26-neighbourhood of each node."""
+        self._check_ghosts(qty)
         s = np.zeros(qty.shape)  # floats on every lattice, also for integers and booleans
         for dx, dy, dz in self._vels:
             src_x = slice(max(-dx, 0), qty.shape[0] - max(dx, 0))
@@ -71,10 +72,12 @@ class LGCA_Moore(LGCA_Cubic):
 
     def gradient(self, qty):
         """Return the spatial gradient of ``qty`` in lattice units (central differences)."""
-        return np.stack(np.gradient(qty, axis=(0, 1, 2)), axis=-1)
+        self._check_ghosts(qty)
+        return np.stack(np.gradient(np.asarray(qty, dtype=float), axis=(0, 1, 2)), axis=-1)
 
     def channel_weight(self, qty):
-        """Values of ``qty`` at the neighbour each velocity channel points to."""
+        """Values of ``qty`` (ghost nodes included) at the neighbour each velocity channel points to."""
+        self._check_ghosts(qty)
         w = np.zeros(qty.shape + (self.velocitychannels,))
         for k, (dx, dy, dz) in enumerate(self._vels):
             dst_x = slice(max(-dx, 0), qty.shape[0] - max(dx, 0))

@@ -140,11 +140,20 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         # the lookup tables of the cell table are those of one padded shape (set_r_int changes it)
         self.__dict__["_slot_maps"] = None
 
-    def set_bc(self, bc):
-        super().set_bc(bc)
+    def set_r_int(self, r):
+        super().set_r_int(r)
+        self.apply_boundaries()  # init_nodes of these models leaves the ghost nodes empty
+        self.update_dynamic_fields()
+
+    set_r_int.__doc__ = NoVE_LGCA_base.set_r_int.__doc__
+
+    def _use_boundaries(self, apply_boundaries):
         self.__dict__["_slot_maps"] = None
-        self._list_boundaries = self.apply_boundaries
+        self._list_boundaries = apply_boundaries
         self.apply_boundaries = self._apply_boundaries
+
+    def _clear_ghosts(self):
+        self._set_cell_table(*self._cell_table())  # the table leaves out the copies in periodic ghost nodes
 
     def _apply_boundaries(self):
         if self.__dict__.get("_store") is not None:
@@ -245,16 +254,16 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         "random_walk",
     }
 
-    def __init__(self, nodes=None, dims=None, density=.1, restchannels=1,
+    def __init__(self, nodes=None, dims=None, density=.1, restchannels=None,
                  bc='periodic', seed=None, propagation=True, **kwargs):
         """
         Initialize class instance.
         :param nodes:
         :param l:
-        :param restchannels:
+        :param restchannels: these models have one rest channel; default: one, or that of ``nodes``
         :param density:
         :param bc:
-        :param r_int:
+        :param r_int: number of layers of ghost nodes
         :param kwargs:
         :param propagation: execute propagation step during a timestep
         """
@@ -265,7 +274,8 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self.props = {}
         self.set_bc(bc)
         self.interaction_params = {}
-        restchannels = _validate_nonnegative_int(restchannels, "restchannels")
+        if restchannels is not None:
+            restchannels = _validate_nonnegative_int(restchannels, "restchannels")
         if nodes is not None:
             nodes = np.asarray(nodes)
             if nodes.dtype != object:
@@ -283,10 +293,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
                         if int(label) in seen:
                             raise ValueError("nodes particle IDs must be unique on the physical lattice")
                         seen.add(int(label))
-        if restchannels != 1:
-            warn_user(f"identity-based models without volume exclusion have one rest channel, which holds any "
-                      f"number of cells; restchannels={restchannels} runs with restchannels=1 (pass "
-                      "restchannels=1 to silence this warning)")
+            if restchannels != 1:  # the nodes set the rest channels, and with them the capacity
+                restchannels = None
+        elif restchannels != 1:
+            if restchannels is not None:
+                warn_user(f"identity-based models without volume exclusion have one rest channel, which holds any "
+                          f"number of cells; restchannels={restchannels} runs with restchannels=1 (pass "
+                          "restchannels=1 to silence this warning)")
             restchannels = 1
         self.set_dims(dims=dims, restchannels=restchannels, nodes=nodes, capacity=kwargs.get("capacity"))
         self._validate_model_setup(nodes=nodes)

@@ -45,17 +45,17 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         valid.add("capacity")
         return valid
 
-    def __init__(self, nodes=None, dims=None, restchannels=1, density=0.1,
+    def __init__(self, nodes=None, dims=None, restchannels=None, density=0.1,
                  bc='periodic', seed=None, capacity=None,
                  propagation=True, **kwargs):
         """
         Initialize class instance.
         :param nodes: :py:class:`numpy.ndarray` initial configuration set manually
         :param dims: tuple determining lattice dimensions
-        :param restchannels: number of resting channels
+        :param restchannels: number of resting channels; default: one, or those of ``nodes``
         :param density: float, if nodes is None, initialize lattice randomly with this particle density
         :param bc: boundary conditions
-        :param r_int: interaction range
+        :param r_int: number of layers of ghost nodes
         :param propagation: execute propagation step during a timestep
         """
 
@@ -64,7 +64,10 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         self.r_int = _validate_positive_int(kwargs.pop("r_int", 1), "r_int")
         self.rng = npr.default_rng(seed=seed)
         self.set_bc(bc)
-        restchannels = _validate_nonnegative_int(restchannels, "restchannels")
+        if restchannels is not None:
+            restchannels = _validate_nonnegative_int(restchannels, "restchannels")
+        elif nodes is None:
+            restchannels = 1
         if nodes is not None:
             nodes = _validate_count_nodes(nodes)
         self.set_dims(dims=dims, restchannels=restchannels, nodes=nodes, capacity=capacity)
@@ -111,6 +114,7 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         """
         _validate_density(density)
         self.nodes = _poisson_channel_populations(self, density, self.nodes.shape)
+        self.apply_abc()  # walls would reflect cells drawn in the ghost nodes back into the lattice
         self.apply_boundaries()
         self.update_dynamic_fields()
 
@@ -180,19 +184,29 @@ class NoVE_LGCA_base(LGCA_base, ABC):
             return 1.0
         return 1 - self.calc_entropy(base=base)/smax
 
+    def _directions(self, populations):
+        """Sum of the directions of motion (unit vectors) of the cells in ``populations``, over the channels.
+
+        `calc_flux` sums the velocities, which are longer than 1 in the diagonal channels of the Moore lattice.
+        """
+        speeds = np.linalg.norm(self.c, axis=0)
+        if np.allclose(speeds, 1):
+            return self.calc_flux(populations)
+        return np.einsum('ij,...j', self.c / speeds, populations[..., :self.velocitychannels])
+
     def calc_polar_alignment_parameter(self):
         """
         Calculate the polar alignment parameter.
         The polar alignment parameter is a measure for global agreement of particle orientation in the lattice.
-        It is calculated as the magnitude of the sum of the velocities of all particles normalized by the number
-        of particles.
+        It is calculated as the magnitude of the sum of the directions of motion (unit vectors) of all particles
+        normalized by the number of particles. Particles in rest channels have no direction and add nothing.
         :return: Polar alignment parameter of the lattice from 0 (no alignment) to 1 (complete alignment)
         """
         N = self.cell_density[self.nonborder].sum()
         if N == 0:
             return 0.0
         # calculate flux only for non-boundary nodes, result is a flux vector at each node position
-        flux = self.calc_flux(self._channel_populations()[self.nonborder])
+        flux = self._directions(self._channel_populations()[self.nonborder])
         # Sum every particle population, including species, before the vector norm.
         axes = tuple(range(flux.ndim - 1))
         # sum fluxes up accordingly
@@ -206,11 +220,12 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         The mean alignment is a measure for local alignment of particle orientation in the lattice.
         It is calculated as the agreement in direction between the ﬂux of a lattice site and the ﬂux of the director
         field
-        summed up and normalized over all lattice sites. With several species, the flux of a site is that of the
+        summed up and normalized over all lattice sites. Every moving particle counts with the unit vector of its
+        direction, whatever its speed. With several species, the flux of a site is that of the
         cells of all species.
 
-        Periodic neighbors wrap around the physical lattice. Reflecting and
-        absorbing walls have no exterior particles and contribute zero director
+        Periodic neighbors wrap around the physical lattice, at the inflow boundary
+        along y. Walls have no exterior particles and contribute zero director
         flux. The measurement never modifies particle channels or random state.
 
         Returns
@@ -223,7 +238,7 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         if N == 0:
             return 0.0
         # Calculate the director field
-        flux = self.calc_flux(self._channel_populations())
+        flux = self._directions(self._channel_populations())
         # the flux of a node is that of all its cells: sum the species, as the polar alignment parameter does
         flux = flux.sum(axis=tuple(range(len(self.dims), flux.ndim - 1)))
         # # retrieve number of particles and reshape to combine with flux
@@ -235,10 +250,7 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         dir_field = np.multiply(flux, norm_factor)  # max element value: 1
         # Boundary operations on particle channels are not valid for vectors.
         # Reconstruct the field halo from physical sites without touching nodes.
-        padding = [(self.r_int, self.r_int)] * len(self.dims)
-        padding += [(0, 0)] * (dir_field.ndim - len(self.dims))
-        dir_field = np.pad(dir_field[self.nonborder], padding,
-                           mode="wrap" if self.bc == "periodic" else "constant")
+        dir_field = self._with_ghosts(dir_field[self.nonborder])
         # # sum fluxes over neighbours
         dir_field = self.nb_sum(dir_field)  # max element value: no. of neighbours
 
