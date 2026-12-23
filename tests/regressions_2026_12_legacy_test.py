@@ -186,3 +186,70 @@ def test_a_function_still_reads_its_live_parameters():
     lgca.interaction_params["rate"] = 2
     lgca.timestep()
     assert seen == [1, 2]
+
+
+# -------------------------------------------------------- fields and families that an interaction brings
+
+
+@pytest.mark.parametrize("family", ["classical", "species"])
+def test_a_given_gradient_leaves_the_methods_of_the_model(family):
+    """The field was stored as lgca.gradient, in place of the method."""
+    lgca = _model("chemotaxis", family, geometry="square", dims=(6, 6), gradient=np.ones((8, 8, 2)))
+    lgca.timeevo(2, showprogress=False)
+    lgca.gradient(lgca.cell_density.astype(float))
+    lgca.set_interaction(interaction="aggregation")
+    lgca.timeevo(2, showprogress=False)
+    lgca.set_interaction(interaction="chemotaxis")
+    lgca.timeevo(2, showprogress=False)
+
+
+def _spec(name, fields=None, geometry="square", dims=(8, 8), identity_based=False, **parameters):
+    return ModelSpec(space=SpaceSpec(geometry=geometry, dims=dims),
+                     state=StateSpec(density=1.0, restchannels=1, identity_based=identity_based, fields=fields or {}),
+                     time=TimeSpec(steps=3, seed=1),
+                     dynamics=InteractionPipelineSpec(operators=[{"name": name, "parameters": parameters}]))
+
+
+@pytest.mark.filterwarnings("ignore::FutureWarning")
+@pytest.mark.parametrize("name, field, shape", [("classical.chemotaxis", "concentration", (8, 8)),
+                                                ("classical.contact_guidance", "director", (8, 8, 2))])
+def test_reconfigure_keeps_the_field_of_the_spec(name, field, shape):
+    """The default field of the interaction replaced it."""
+    values = np.random.default_rng(1).random(shape)
+    model = build_model(_spec(name, {field: values}, beta=2.0))
+    before = np.array(getattr(model.lgca, field))
+    model.reconfigure({"beta": 3.0})
+    np.testing.assert_array_equal(getattr(model.lgca, field), before)
+    np.testing.assert_array_equal(before[model.lgca.nonborder], values)
+
+
+def test_contact_guidance_returns_to_its_default_director():
+    lgca = _model("contact_guidance", geometry="square", dims=(6, 6), director=np.full((8, 8, 2), 0.5))
+    assert np.all(lgca.director == 0.5)
+    lgca.interaction_params["beta"] = 3.0
+    lgca.timestep()
+    assert np.all(lgca.director == 0.5)
+    lgca.set_interaction(interaction="contact_guidance")
+    assert np.all(lgca.director[..., 0] == 1) and np.all(lgca.director[..., 1] == 0)
+
+
+@pytest.mark.filterwarnings("ignore::FutureWarning")
+def test_a_changed_parameter_keeps_the_families():
+    """reconfigure and set_interaction made every living cell a family of its own."""
+    lgca = _model("birthdeath", "ib", r_d=0.3, track_inheritance=True)
+    model = build_model(_spec("ib.birthdeath", None, "lin", (30,), True, r_d=0.3, track_inheritance=True))
+    changes = [lambda: lgca.set_interaction(interaction="birthdeath", r_d=0.1, track_inheritance=True),
+               lambda: lgca.interaction_params.update(r_d=0.2) or lgca.interaction(lgca)]
+    lgca.timeevo(10, showprogress=False)
+    for change in changes:
+        families = set(_trait(lgca, "family"))
+        assert len(families) < len(_labels(lgca))
+        change()
+        assert set(_trait(lgca, "family")) <= families
+    for _ in range(10):
+        model.step()
+    families = _trait(model.lgca, "family")
+    model.reconfigure({"r_d": 0.1})
+    np.testing.assert_array_equal(_trait(model.lgca, "family"), families)
+    lgca.random_reset(1.0)  # a new population
+    assert len(set(_trait(lgca, "family"))) == len(_labels(lgca))

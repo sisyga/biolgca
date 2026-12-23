@@ -187,6 +187,8 @@ def compile_legacy_interaction(lgca, name, parameters) -> None:
             capacity = _model_capacity(lgca, legacy, parameters.get("capacity"))
             lgca.interaction_params["capacity"] = capacity
         lgca._validate_interaction_params()
+        # an interaction that is set starts with its own default field, not with that of the one before
+        lgca._legacy_fields = {field: False for field in ("concentration", "director") if hasattr(lgca, field)}
         spec, context, pipeline = _compile_stack(lgca, legacy.stack, given, capacity)
         traits = pipeline.operators[0]._initial_traits()
         _attach_traits(lgca, {key: value for key, value in traits.items() if key in given})
@@ -348,8 +350,26 @@ def _check_probabilities(values):
 
 
 def _attach_field(state, name, values):
-    """Store a field on the model, as StateSpec.fields does."""
-    setattr(state._lgca, name, values)
+    """Store a field given as a parameter on the model, as StateSpec.fields does."""
+    lgca = state._lgca
+    setattr(lgca, name, values)
+    lgca._legacy_fields = {**getattr(lgca, "_legacy_fields", {}), name: False}
+
+
+def _attach_default_field(state, name, values) -> bool:
+    """Store the default field of an interaction unless the model has the field; return whether it is used.
+
+    The model has it from StateSpec.fields, or from before its parameters were changed: the field
+    then stays as it is. ``lgca._legacy_fields`` names the fields stored here: True for a default,
+    False for one that the default replaces (a parameter that is no longer given, the field of an
+    earlier interaction).
+    """
+    lgca = state._lgca
+    stored = getattr(lgca, "_legacy_fields", {})
+    if not hasattr(lgca, name) or stored.get(name) is False:
+        setattr(lgca, name, values)
+        lgca._legacy_fields = stored = {**stored, name: True}
+    return stored.get(name, False)
 
 
 def _check_capacity(state, capacity):
@@ -461,8 +481,8 @@ def _chemotaxis(state, beta=2.0, gradient=None):
     ``gradient`` has the shape of the lattice with ghost nodes, ``lgca.nodes.shape[:-1] + (d,)``.
     """
     if gradient is not None:
-        _attach_field(state, "gradient", np.asarray(gradient, dtype=float))
-        return [{"name": "directed_motion", "parameters": {"beta": beta, "field": "gradient"}}]
+        _attach_field(state, "gradient_field", np.asarray(gradient, dtype=float))
+        return [{"name": "directed_motion", "parameters": {"beta": beta, "field": "gradient_field"}}]
     lgca = state._lgca
     coordinates = [np.asarray(getattr(lgca, axis), dtype=float) for axis in ("xcoords", "ycoords", "zcoords")[
         :len(state.dims)]]
@@ -470,7 +490,8 @@ def _chemotaxis(state, beta=2.0, gradient=None):
         coordinates = [values[lgca.nonborder] for values in coordinates]
     r = np.sqrt(sum((values - values.mean()) ** 2 for values in coordinates))
     length = lgca.l if len(state.dims) == 1 else lgca.ly
-    _attach_field(state, "concentration", np.exp(-2 * r / length))
+    concentration = np.exp(-2 * r / length)
+    _attach_default_field(state, "concentration", concentration)
     return [{"name": "chemotaxis", "parameters": {"beta": beta, "field": "concentration"}}]
 
 
@@ -484,9 +505,11 @@ def _contact_guidance(state, beta=2.0, director=None):
     if len(state.dims) == 1:
         raise ValueError("contact_guidance is not supported for 1D lattices: every direction lies on the one axis")
     if director is None:
-        director = np.zeros(state.dims + (state.c.shape[0],))
-        director[..., 0] = 1
-    _attach_field(state, "director", np.asarray(director, dtype=float))
+        first_axis = np.zeros(state.dims + (state.c.shape[0],))
+        first_axis[..., 0] = 1
+        _attach_default_field(state, "director", first_axis)
+    else:
+        _attach_field(state, "director", np.asarray(director, dtype=float))
     return [{"name": "contact_guidance", "parameters": {"beta": beta, "field": "director"}}]
 
 
@@ -634,9 +657,9 @@ def _ib_birthdeath(state, r_b=0.2, r_d=0.02, std=0.01, a_max=1.0, track_inherita
     """Cells die and divide logistically; daughters inherit the birth rate with a normal change.
 
     With ``track_inheritance`` every initial cell founds a family, which its
-    descendants belong to.
+    descendants belong to; cells that have families already keep them.
     """
-    if track_inheritance:
+    if track_inheritance and "family" not in state._lgca.props:  # a model that goes on keeps its families
         state._lgca.init_families(type="heterogeneous", mutation=False)
     return [{"name": "birth_death", "parameters": {"birth_rate": "r_b", "death_rate": r_d,
                                                    "mutation": _birth_rate_mutation(std, a_max)}},
