@@ -171,6 +171,23 @@ def test_an_interaction_with_changed_parameters_can_be_set_again_or_in_another_m
     assert _cells(lgca) < nodes[lgca.nonborder].sum()
 
 
+@pytest.mark.parametrize("family", GROWING)
+def test_a_function_in_a_copy_of_the_model_does_not_step_the_original(family):
+    """A copied function still calls the interaction of the original, which was stepped instead of the copy."""
+    lgca = _growing(family)
+    named = copy.deepcopy(lgca)
+    named.timestep()  # the interaction itself is copied with the model
+    assert _cells(named) > _cells(lgca)
+    grow = lgca.interaction
+    lgca.set_interaction(interaction=lambda lattice: grow(lattice))
+    other, before = copy.deepcopy(lgca), copy.deepcopy(lgca.nodes)
+    with pytest.raises(ValueError, match="belongs to another model"):
+        other.timestep()
+    assert np.array_equal(lgca.nodes, before) and np.array_equal(other.nodes, before)
+    lgca.timestep()
+    assert np.array_equal(lgca.nodes, named.nodes)
+
+
 @pytest.mark.parametrize("family", FAMILIES)
 def test_a_function_that_changes_the_cells_before_a_named_interaction_is_rolled_back(family):
     """The checkpoint of the named interaction overwrote the one of the step, so the change stayed."""

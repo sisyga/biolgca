@@ -341,6 +341,9 @@ class LegacyInteraction:
         from .transaction import StepTransaction
 
         compiled = self._compiled
+        if compiled.lgca is not lgca:
+            raise ValueError(f"this interaction {self.__name__!r} belongs to another model and would step that one; "
+                             "in a copy of a model, set the interaction and the function that calls it anew")
         if lgca.__dict__.get("_compiled_model") is compiled:  # else the dictionary is another interaction's
             self.follow_parameters(lgca)
         transaction = StepTransaction.of(lgca)  # applied as a whole or not at all, like a step
