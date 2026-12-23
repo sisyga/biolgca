@@ -7,8 +7,8 @@ fields through cues (chemotaxis, switching probabilities, birth and death
 rates). A field changes when the ``pde`` operator updates it: one LGCA step
 of a reaction–advection–diffusion equation, in its listed place among the
 cell operators, with the cells as sources and sinks. Tutorials 7 (growth
-limited by oxygen) and 8 (aggregation toward a secreted signal) build
-complete models; this page collects the options.
+limited by oxygen) and 8 (aggregation toward a secreted signal) build complete
+models; this page collects the options.
 
 A field and its equation
 ------------------------
@@ -83,8 +83,9 @@ with these parameters:
      - ``"implicit"``
 
 The Laplacian uses the neighbourhood of the cells, the velocity channels of
-the lattice, and is exact for quadratic functions on every lattice; it is
-available as :func:`lgca.fields.laplacian`. The operator changes no cells, and
+the lattice, and is exact for quadratic functions on every lattice (away from
+walls, see `Boundaries`_); it is available as
+:func:`lgca.fields.laplacian`. The operator changes no cells, and
 the operators after it read the new values. Several fields need one operator
 each.
 
@@ -134,14 +135,28 @@ Boundaries
   from left to right: ``{"x-": {"value": 1.0}, "x+": {"value": 0.0},
   "default": "no_flux"}``.
 
+A no-flux wall drops the exchange with every neighbour beyond it. On the 3D
+Moore lattice and the hexagonal lattice some of these are diagonal neighbours,
+which also carry the field along the wall. Such a link is reflected: it
+connects the node with the next one beside the wall instead. The field is
+conserved, and it spreads along a wall, also in a narrow channel, with the
+given :math:`D`; the same holds for the transport by a flow.
+
 The boundary of the field is independent of that of the cells, except that a
 periodic lattice needs a periodic field. The model stores the field with its
 ghost nodes filled by the condition, also after a rule writes the field with
-``state.set_field``, so gradients at the edge are right. A field without a
+``state.set_field``, so gradients at the edge are right. In a rule, pass the
+field by name, ``state.gradient("oxygen")``: an array of its values,
+``state.field("oxygen")``, is taken as 0 beyond walls. A field without a
 ``pde`` takes the lattice's condition: it wraps around a periodic lattice and
 takes the values at the edge beyond walls. A ramp on a periodic lattice
 therefore falls back where the edges meet, and cells there sense a steep
 gradient the other way; give a ramp a lattice with walls.
+
+A rule may take from a field that a ``pde`` updates, but not more than is
+there: the operator stops the run with an error if it finds negative values
+(unless it is ``steady`` and does not depend on the values before).
+Write ``np.maximum(values, 0)`` where a rule removes a fixed amount per cell.
 
 Choosing a solver
 -----------------
@@ -170,21 +185,51 @@ Choosing a solver
 
 A steady state needs something that removes the field: decay, uptake, a
 reaction's loss rate or a fixed value at the boundary; otherwise the operator
-says so. The linear systems are solved by SciPy; the steady solver uses an
-algebraic multigrid preconditioner (pyamg) and costs about as much as one
-go-or-grow step on lattices of 100² to 400² nodes (``benchmarks/fields.py``).
-``solver_options`` sets tolerances and the method; see
-:class:`~lgca.fields.PDESpec`. After a run, ``result.metadata["fields"]``
+stops with an error. The linear systems are solved by SciPy; the steady solver
+uses an algebraic multigrid preconditioner (pyamg) and costs about as much as
+one go-or-grow step on lattices of 100² to 400² nodes
+(``benchmarks/fields.py``). ``solver_options`` sets tolerances and the method;
+see :class:`~lgca.fields.PDESpec`.
+
+With uptake the implicit solver iterates at every step, and the number of its
+iterations rises with :math:`D`. Where :math:`D` is more than about 50, use
+``solver_options={"backend": "amg"}`` (multigrid, needs pyamg), or the steady
+solver if the field follows the cells at once. For cells that move and take up
+the field on a hexagonal lattice of 200 x 200 nodes, one update took
+
+.. list-table::
+   :header-rows: 1
+
+   * - :math:`D`
+     - default (``"cg"``)
+     - ``"amg"``
+   * - 1
+     - 17 iterations, 10 ms
+     - 4 iterations, 40 ms
+   * - 50
+     - 95 iterations, 55 ms
+     - 5 iterations, 47 ms
+   * - 1000
+     - 260 iterations, 110 ms
+     - 6 iterations, 40 ms
+
+The explicit solver's ``atol`` is an absolute error, in the units of the field:
+if you set it, make it small against the field's values (about 1e-6 of them).
+By default it is 1e-6 and smaller for a field of small values, so the unit of
+concentration does not matter. After a run, ``result.metadata["fields"]``
 reports per field how it was solved, e.g. the number of iterations.
 
 Saturating uptake and reactions make the equation nonlinear. The implicit and
 steady solvers solve them by Newton's method, until the estimated error of
 the field is at most ``rtol`` (1e-6) relative to its largest value: usually
-one to three linear solves per step, also for steep uptake with ``n > 1``.
+one to three linear solves per step. Steep uptake (``n > 1`` with ``K`` far
+below the field) can take 20 to 30 where cells enter or leave a node.
 Where a reaction enhances itself, the solver is more careful and slower (see
 `Reactions of your own`_). A steady field that only the cells remove (no
 decay, no fixed boundary value) has a steady state only if the cells can take
-up more than is produced; otherwise the operator says so.
+up more than is produced; otherwise the operator stops with an error. Such a
+field may start at 0, also where only a reaction with a loss like
+:math:`k c^2` removes it (with Picard iteration, below, it must start above 0).
 
 ``solver_options={"nonlinear": "picard"}`` uses Picard iteration instead, as
 earlier versions did: the terms are evaluated at the last iterate and the
@@ -193,10 +238,11 @@ linear problem solved again, until an iteration changes the field by at most
 most ``rtol`` relative to its source terms.
 
 If either iteration is still above its tolerance after ``max_iterations``
-(20), but within a factor of 1000 of it, it converges slowly: the operator
-warns once and uses the last iterate. Further off, the operator stops the run
-with an error that says about how many iterations would suffice, or that more
-do not help; ``solver="explicit"`` then works. The solver raises
+(50 with Newton's method, 20 with Picard iteration), but within a factor of
+1000 of it, it converges slowly: the operator warns once and uses the last
+iterate. Further off, the operator stops the run with an error that says
+about how many iterations would suffice, or that more do not help;
+``solver="explicit"`` then works. The solver raises
 :class:`~lgca.fields.FieldSolverError` when it fails, with a ``kind`` that
 says why, and ``result.metadata["fields"]`` counts the failures by kind and
 records which iteration a run used (``"nonlinear"``).
@@ -324,6 +370,8 @@ A ``pde`` operator is written into model files like every other operator:
    }}
 
 :func:`~lgca.model.describe_model_graph` shows which operators write and read
-each field. :func:`lgca.study.vary` reaches its parameters by path, e.g.
+each field, as far as their parameters name it; fields that a reaction, term or
+rule reads or writes in its code are not shown. :func:`lgca.study.vary` reaches
+the parameters of the operator by path, e.g.
 ``"dynamics.operators[pde].parameters.cells[0].uptake"``, or by a short name
 such as ``"decay"``.

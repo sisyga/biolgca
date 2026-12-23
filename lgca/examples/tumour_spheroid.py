@@ -13,9 +13,12 @@ they consume, and necrotic material that stays in place. It differs where
 later measurements allow a closer model: the nutrient is oxygen, with its
 measured diffusion, consumption and thresholds; quiescent cells are a class
 of their own, which consumes less oxygen; and there is no chemotaxis up a
-signal from necrotic cells, which Dormann & Deutsch needed for their growth
-plateau and later work disputed (McElwain & Pettet 1993). The physical
-parameters, with their sources, are those of :class:`Parameters`.
+signal from necrotic cells. Dormann & Deutsch needed it for their growth
+plateau: it draws living cells towards the necrotic core, against the
+expansion. McElwain & Pettet (1993) had explained this inward flow of cells
+by pressure instead, and Freyer (1988) the plateau by factors from necrotic
+tissue that inhibit growth. The physical parameters, with their sources, are
+those of :class:`Parameters`.
 
 The three classes are species 0 (proliferating), 1 (quiescent) and 2
 (necrotic) of a model without volume exclusion: a node is a voxel of tissue
@@ -30,9 +33,9 @@ with rates that respond to the local oxygen, proliferating cells divide
 where they have room, and cells of full nodes move to neighbouring nodes,
 which is how the spheroid expands. On a hexagonal lattice the model is a
 cross-section (a cylinder rather than a ball of cells); on the 3D Moore
-lattice it is the spheroid. A model file of the example needs this module
-imported first, e.g. ``biolgca run model.json --plugins
-lgca.examples.tumour_spheroid``.
+lattice it is the spheroid. A model file of the example runs as it is
+(``biolgca run model.json``): the rules of the shipped examples are found by
+their names.
 
 :func:`mean_uptake` gives every node the mean oxygen uptake of its cells, a
 property of their classes (1 proliferating, 0.4 quiescent, 0 necrotic), and
@@ -43,6 +46,18 @@ References
 ----------
 Dormann S, Deutsch A (2002) Modeling of self-organized avascular tumor growth
 with a hybrid cellular automaton. In Silico Biology 2:393-406.
+
+Freyer JP (1988) Role of necrosis in regulating the growth saturation of
+multicellular spheroids. Cancer Research 48:2432-2439.
+
+Klank RL, Rosenfeld SS, Odde DJ (2018) A Brownian dynamics tumor progression
+simulator with application to glioblastoma. Convergent Science Physical
+Oncology 4:015001. https://doi.org/10.1088/2057-1739/aa9e6e
+
+McElwain DLS, Pettet GJ (1993) Cell migration in multicell spheroids:
+swimming against the tide. Bulletin of Mathematical Biology 55:655-674.
+
+The notebook *Tumour spheroid* lists the other sources with their DOIs.
 """
 
 from __future__ import annotations
@@ -52,6 +67,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from lgca.examples._helpers import main, run_spec
@@ -97,10 +113,10 @@ class Parameters:
     ----------
     node_size : float, default=30
         Distance between neighbouring nodes. A node is a voxel of tissue
-        with ``capacity`` cells, about 12 for this size (below).
+        with ``capacity`` cells, about a dozen for this size (below).
     cell_volume : float, default=1.4
         Volume of a cell in pL: DLD1 cells of radius 7 µm (Grimes et al.
-        2014); HCT116 1.2 pL (Mao et al. 2018).
+        2014a); HCT116 1.2 pL (Mao et al. 2018).
     packing : float, default=0.65
         Volume fraction of the cells in the tissue, about 4.6e8 cells per
         cm³.
@@ -110,7 +126,7 @@ class Parameters:
         2018).
     oxygen_diffusion : float, default=2000
         Diffusion coefficient of oxygen in µm²/s (2e-9 m²/s; Grimes et al.
-        2014; 1.75e-9 m²/s in tumour tissue, Grote et al. 1977), also in the
+        2014a; 1.75e-9 m²/s in tumour tissue, Grote et al. 1977), also in the
         unstirred medium.
     medium_oxygen : float, default=140
         Oxygen of the medium: in air with 5 % CO2 at 37 °C, 141 mmHg (Wenger
@@ -118,35 +134,38 @@ class Parameters:
     unstirred_layer : float, default=90
         Thickness in µm of the medium around the spheroid that is not
         stirred, through which oxygen diffuses to it: a diffusion-depleted
-        zone of up to about 100 µm (Mueller-Klieser & Sutherland 1982;
-        Grimes et al. 2014, who measured 100 mmHg next to DLD1 spheroids).
+        zone of up to about 100 µm (Mueller-Klieser & Sutherland 1982).
+        Grimes et al. (2014a) measured 100 mmHg next to DLD1 spheroids.
         Farther out the medium keeps ``medium_oxygen``.
     uptake : float, default=22
         Oxygen consumption of tissue of proliferating cells, in mmHg/s
         (about 0.03 mol per m³ and s): 22 mmHg/s for DLD1 spheroids (Grimes
-        et al. 2014); 11 to 28 mmHg/s for four other lines (Grimes et al.
+        et al. 2014a); 11 to 28 mmHg/s for four other lines (Grimes et al.
         2016).
     michaelis_constant : float, default=1
         Oxygen at which the consumption is half its maximum (Michaelis–Menten;
-        at most about 1 mmHg, Grimes et al. 2014).
+        at most about 1 mmHg, Grimes et al. 2014b).
     quiescent_uptake : float, default=0.4
-        Consumption of quiescent relative to proliferating cells: 2.5 times
-        less in large EMT6/Ro spheroids (Freyer & Sutherland 1985), 5 times
-        less for V79 cells (Freyer et al. 1984).
+        Consumption of quiescent relative to proliferating cells. The mean
+        consumption per cell falls 2.5-fold as EMT6/Ro spheroids grow,
+        mostly because cells turn quiescent (Freyer & Sutherland 1985);
+        plateau-phase V79 cells consume 5 times less than growing ones
+        (Freyer et al. 1984).
     quiescence_oxygen : float, default=5
         Oxygen below which cells stop dividing and become quiescent: 0.5 to
         5 mmHg, depending on glucose (Grimes et al. 2016, after Höckel &
         Vaupel 2001).
     quiescence_time : float, default=4
         Mean time until a cell below ``quiescence_oxygen`` stops in the cycle
-        (an assumption: cells arrest in late G1 within hours).
+        (an assumption: cells arrest in late G1, Amellem & Pettersen 1991).
     recovery_time : float, default=10
         Mean time until a quiescent cell above ``quiescence_oxygen`` divides
-        again (an assumption; DNA synthesis resumes hours after
-        reoxygenation, Amellem & Pettersen 1991).
+        again (an assumption; DNA synthesis resumes about 2 h after
+        reoxygenation, later in cells that were in G2, Amellem & Pettersen
+        1993).
     necrosis_oxygen : float, default=0.5
         Oxygen below which cells die: severe hypoxia at 0.8 mmHg and below
-        (Grimes et al. 2014); HCT116 cells die after a day below 0.1 mmHg
+        (Grimes et al. 2014a); HCT116 cells die after a day below 0.1 mmHg
         (Mao et al. 2018).
     necrosis_time : float, default=48
         Mean time until a cell below ``necrosis_oxygen`` dies: a day below
@@ -158,8 +177,8 @@ class Parameters:
         Fraction of the capacity above which most cells of a node move to
         neighbouring nodes: the relaxation of a tissue that division
         compresses (an assumption of the model). Below it, cells rest: they
-        move about 10 µm²/h or less, as single tumour cells in tissue do
-        (Klank et al. 2018).
+        move about 10 µm²/h or less, as mouse glioma cells in brain slices
+        do (Klank et al. 2018).
     """
 
     node_size: float = 30.0
@@ -187,7 +206,7 @@ class Parameters:
         return area * self.node_size * 1e-3
 
     def capacity(self, geometry: str) -> int:
-        """Cells per node in tissue: about 12 on the Moore and 11 on the hexagonal lattice."""
+        """Cells per node in tissue: with the default parameters 13 on the Moore and 11 on the hexagonal lattice."""
         return max(1, round(self.packing * self.node_volume(geometry) / self.cell_volume))
 
 
@@ -195,7 +214,7 @@ DEFAULT = Parameters()
 
 
 def probability(time: float, step: float = 1.0) -> float:
-    """The probability per step of an event with mean waiting time ``time``."""
+    """The probability per step of an event that a cell undergoes once, with mean waiting time ``time``."""
     return -math.expm1(-step / time)
 
 
@@ -204,6 +223,9 @@ def lattice_parameters(parameters: Parameters = DEFAULT, geometry: str = "hex") 
     relative to the medium."""
     capacity = parameters.capacity(geometry)
     oxygen = parameters.medium_oxygen
+    if not parameters.doubling_time >= 1:
+        raise ValueError("doubling_time must be at least 1 hour, one step, in which a cell divides at most once; "
+                         f"got {parameters.doubling_time!r}")
     return {
         "capacity": capacity,
         # nodes² per step
@@ -213,7 +235,8 @@ def lattice_parameters(parameters: Parameters = DEFAULT, geometry: str = "hex") 
         "michaelis_constant": parameters.michaelis_constant / oxygen,
         "quiescence_oxygen": parameters.quiescence_oxygen / oxygen,
         "necrosis_oxygen": parameters.necrosis_oxygen / oxygen,
-        "division": probability(parameters.doubling_time / math.log(2)),
+        # a division adds a cell, so the cells grow by the factor 1 + p per step
+        "division": 2 ** (1 / parameters.doubling_time) - 1,
         "quiescence": probability(parameters.quiescence_time),
         "recovery": probability(parameters.recovery_time),
         "necrosis": probability(parameters.necrosis_time),
@@ -224,10 +247,12 @@ def lattice_parameters(parameters: Parameters = DEFAULT, geometry: str = "hex") 
 @interaction(kind="field", families=("classical", "nove"), name="tumour_spheroid.stir")
 def stir(state, field="medium", layer=3.0):
     """Mark the stirred medium in ``field``: 1 at the nodes farther than ``layer`` node spacings from any
-    cell, 0 elsewhere.
+    cell and connected to the edge of the lattice through such nodes, 0 elsewhere.
 
     The nodes in between are an unstirred layer around the spheroid, through which oxygen diffuses (in
-    culture up to about 100 µm thick; Grimes et al. 2014), and gaps within the tissue are not medium.
+    culture up to about 100 µm thick; Mueller-Klieser & Sutherland 1982), and gaps within the tissue are not
+    medium, however wide: a hollow that is left where necrotic material has dissolved gets its oxygen through
+    the tissue.
 
     Parameters
     ----------
@@ -247,17 +272,37 @@ def medium(state, c, rate=1e6, field="medium"):
 
 
 def _stirred(geometry, dims, occupied, layer):
-    """1 at the nodes farther than ``layer`` from every occupied node, else 0."""
+    """1 at the nodes farther than ``layer`` from every occupied node and open to the edge of the lattice, else 0."""
     occupied = np.asarray(occupied, dtype=bool).ravel()
     stirred = np.ones(occupied.shape)
     if occupied.any():
         positions = _flat_positions(geometry, tuple(dims))
-        # the bound is exclusive: nodes at exactly ``layer`` are in the unstirred layer
-        bound = np.nextafter(layer, np.inf)
+        # the bound is exclusive, and nodes at exactly ``layer`` are in the unstirred layer, also where the
+        # hexagonal lattice's distances are off by rounding
+        bound = layer + 1e-9
         distance, _ = cKDTree(positions[occupied]).query(positions[~occupied], distance_upper_bound=bound)
         stirred[occupied] = 0.0
         stirred[~occupied] = np.isinf(distance)
-    return stirred.reshape(tuple(dims))
+    stirred = stirred.reshape(tuple(dims))
+    return np.where(_open_to_the_edge(geometry, stirred > 0), stirred, 0.0)
+
+
+def _open_to_the_edge(geometry, marked):
+    """The marked nodes that are connected to the edge of the lattice through marked neighbours."""
+    index = np.indices(marked.shape)
+    edge = np.any([(axis == 0) | (axis == size - 1) for axis, size in zip(index, marked.shape)], axis=0)
+    if geometry == "hex":
+        # shear the lattice so that the neighbours of every node, in shifted and unshifted rows, lie at the
+        # same offsets
+        x, y = index
+        place = x - (y + 1) // 2 + marked.shape[1] // 2, y
+        sheared = np.zeros((marked.shape[0] + marked.shape[1] // 2, marked.shape[1]), dtype=bool)
+        sheared[place] = marked
+        parts = ndimage.label(sheared, structure=[[0, 1, 1], [1, 1, 1], [1, 1, 0]])[0][place]
+    else:
+        connectivity = marked.ndim if geometry == "moore" else 1  # with or without the diagonals
+        parts = ndimage.label(marked, structure=ndimage.generate_binary_structure(marked.ndim, connectivity))[0]
+    return marked & np.isin(parts, parts[edge & marked])
 
 
 @functools.lru_cache(maxsize=4)
@@ -372,8 +417,8 @@ def _positions(geometry, dims):
     """The positions of the nodes, one array per axis, in node spacings: hexagonal rows are offset by half a
     node and sqrt(3)/2 apart.
 
-    They are ``lgca.xcoords`` and ``lgca.ycoords`` of the lattice (interaction radius 1), where the even rows
-    are the shifted ones; lattice neighbours are one node spacing apart.
+    They are ``lgca.xcoords`` and ``lgca.ycoords`` of the lattice, where the even rows are the shifted ones;
+    lattice neighbours are one node spacing apart.
     """
     index = np.indices(dims, dtype=float)
     if geometry == "hex":

@@ -48,20 +48,25 @@ uv run python docs/execute_notebooks.py [<notebook>]  # rerun zoo/example notebo
 uv run jupyter nbconvert --to notebook --execute --output-dir <tmp> <notebook>  # one notebook
 ```
 
-Which checks when: the test file of your change while you work; the full
-suite and ruff before every commit (with `--run-slow` when the commit changes
-the zoo, the explorer, or a rule, sampler or field solver that the zoo uses),
-and the docs build without notebooks if the commit changes docstrings or docs; the notebooks you changed, or whose
-code you changed, run once by hand; a zoo or example notebook whose code you
-changed is rerun with `docs/execute_notebooks.py` and committed with its
-outputs. The docs build runs before pushing (and in CI).
+Which checks when:
+
+- **While you work:** the test file of your change.
+- **Before every commit:** the full suite and ruff (with `--run-slow` when the
+  commit changes the zoo, the explorer, or a rule, sampler or field solver that
+  the zoo uses), and the docs build without notebooks if the commit changes
+  docstrings or docs.
+- **Notebooks you changed, or whose code you changed:** run them once by hand;
+  rerun a zoo or example notebook whose code you changed with
+  `docs/execute_notebooks.py` and commit it with its outputs.
+- **Before pushing:** the docs build (it also runs in CI).
 
 After changing dependencies in `pyproject.toml`, run `uv lock` and commit
 `uv.lock`. CI (`.github/workflows/ci.yml`) runs the tests on Linux with
 Python 3.11 to 3.14, on Windows and macOS, with the minimum dependency
-versions and once in random order; executes the tutorial, zoo and example notebooks;
-smoke-tests the installed wheel and the CLI; and builds the docs. pyamg has no
-wheels for Python 3.14 yet: code paths without it are tested by
+versions, once in random order and once under Pyodide (Python in the browser,
+32-bit; `tests/pyodide/run_tests.mjs`); executes the tutorial, zoo and example
+notebooks; smoke-tests the installed wheel and the CLI; and builds the docs.
+pyamg has no wheels for Python 3.14 yet: code paths without it are tested by
 monkeypatching `lgca.fields._pyamg`.
 
 Practical notes:
@@ -109,6 +114,12 @@ Practical notes:
   `lgca_hex.py`, `lgca_cubic.py`, `lgca_3dmoore.py` and `ms_*.py`.
 - Plotting: `plots.py`, `plot_data.py`, `square_plotting.py`, `plotting.py`,
   `mayavi_style.py` (optional 3D).
+- biolgca Studio, the graphical interface in the browser (`biolgca studio`):
+  `blocks/` (rules built from blocks: catalogue, checks, compiler to Python,
+  description in words; needs no server), `studio/` (server, sessions,
+  documents, gallery, and the page in `static/`, plain ES modules without a
+  build step). The contracts between its parts are in
+  `docs/development/studio.md`: change them together with the code.
 - `examples/`: curated runnable models (`lgca.examples.run_example`); the
   advanced ones have a notebook in `docs/source/examples/`;
   `zoo/`: the model zoo (one module per paper, `_card.py` for the cards).
@@ -122,7 +133,7 @@ Elsewhere:
   build; `zoo/` and `examples/` notebooks keep their outputs, saved by
   `docs/execute_notebooks.py`). `docs/development/`: maintainer notes, not built:
   `roadmap.md` (the open work and the decisions that hold),
-  `architecture.md`, and `archive/` (finished plans, specs, reviews and
+  `architecture.md`, `studio.md` (biolgca Studio), and `archive/` (finished plans, specs, reviews and
   reports, kept for reference).
 - `benchmarks/`: profiling and benchmark scripts.
 - `notebooks/legacy/`: historical notebooks, not maintained.
@@ -146,8 +157,8 @@ are in `docs/development/archive/reviews/2026-09-30-architecture-proposals.md`.
   operators read each other's fields as they were before the first of them
   (`field_updates="simultaneous"`, the default; `"sequential"` on request).
 - **Cells change only through operations.** `cells.label`, `index` and
-  `channel` are read-only; reorientation terms, reactions and stack builders
-  get states they can read but not change.
+  `channel` are read-only; cues, reorientation terms, reactions and stack
+  builders get states they can read but not change.
 - **New rules** are functions of a `LatticeState` registered with
   `@interaction`, `@reorientation_term` or `@reaction`; built-in ones go in
   `builtin_rules.py`. Use the state's operations, which act per cell, and only
@@ -215,6 +226,9 @@ are in `docs/development/archive/reviews/2026-09-30-architecture-proposals.md`.
   registry, a module-level cache), run
   `uv run --with pytest-randomly==5.0.0 pytest -q -p randomly`; it prints the
   seed, and `--randomly-seed=<seed>` repeats the order.
+- Pyodide starts no processes or threads: mark a test that needs them
+  `@pytest.mark.needs_processes` or `@pytest.mark.needs_threads`. Its index
+  integer is int32: give `np.repeat` counts of dtype `np.intp`, not int64.
 - Code in the README and in the how-to pages `custom_interactions`,
   `research_models`, `fields` and `exploring` is executed by
   `tests/readme_test.py` and `tests/docs_snippets_test.py`; keep it runnable
@@ -236,7 +250,7 @@ are in `docs/development/archive/reviews/2026-09-30-architecture-proposals.md`.
 ## Git
 
 - Development happens on `develop`; `master` is the released version
-  (2.1.0, tag `v2.1.0`) that Read the Docs builds, and `v1` keeps the 1.0
+  (2.2.0, tag `v2.2.0`) that Read the Docs builds, and `v1` keeps the 1.0
   release. Do not push, force-push, rewrite history or touch `master` or `v1`
   unless asked.
 - **Commit each finished, tested unit of work** on `develop`: one fix or
@@ -251,8 +265,8 @@ are in `docs/development/archive/reviews/2026-09-30-architecture-proposals.md`.
   its own git worktree (`.claude/worktrees/`, untracked). Give each disjoint
   files; a worktree may start from `master`, so reset its branch to
   `develop` first. Shared files (`CHANGELOG.md`, the roadmap) are edited
-  by whoever merges: delegated work reports its entries instead. Review a branch's diff before merging it, and merge with
-  `--no-ff`.
+  by whoever merges: delegated work reports its entries instead. Review a
+  branch's diff before merging it, and merge with `--no-ff`.
 - The stash is shared between all worktrees: do not use `git stash` while
   other worktrees are active; use a work-in-progress commit or a copy, and
   compare with `git show HEAD:<file>`.

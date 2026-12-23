@@ -18,6 +18,7 @@ from .plot_data import history_steps
 from numpy import random as npr
 
 from .base import (
+    COUNT_DTYPE,
     warn_user,
     plt,
     _validate_count_nodes,
@@ -29,6 +30,7 @@ from .base import (
 
 from .ib_base import IBLGCA_base, _NO_FAMILIES
 from .nove_base import NoVE_LGCA_base
+from .plots import lattice_axes
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +43,7 @@ def _store_aware(list_method):
 
     def propagation(self, *args, **kwargs):
         if self.__dict__.get("_store") is not None:
+            self._validate_evolution()  # as the list propagation does
             return self._store_move("propagation")
         return list_method(self, *args, **kwargs)
 
@@ -140,11 +143,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         # the lookup tables of the cell table are those of one padded shape (set_r_int changes it)
         self.__dict__["_slot_maps"] = None
 
-    def set_bc(self, bc):
-        super().set_bc(bc)
+    def _use_boundaries(self, apply_boundaries):
         self.__dict__["_slot_maps"] = None
-        self._list_boundaries = self.apply_boundaries
+        self._list_boundaries = apply_boundaries
         self.apply_boundaries = self._apply_boundaries
+
+    def _clear_ghosts(self):
+        self._set_cell_table(*self._cell_table())  # the table leaves out the copies in periodic ghost nodes
 
     def _apply_boundaries(self):
         if self.__dict__.get("_store") is not None:
@@ -164,7 +169,8 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         store = self.__dict__.get("_store")
         if store is None:
             flat = self.__dict__["_nodes_array"].reshape(-1)
-            lengths = np.fromiter(map(len, flat), dtype=np.int64, count=flat.size)
+            # np.intp: np.repeat refuses int64 counts where the index integer is int32 (Pyodide in the browser)
+            lengths = np.fromiter(map(len, flat), dtype=np.intp, count=flat.size)
             if self.bc == "periodic":
                 lengths[self._slot_table()["interior"] < 0] = 0
             used = np.flatnonzero(lengths)
@@ -244,16 +250,16 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         "random_walk",
     }
 
-    def __init__(self, nodes=None, dims=None, density=.1, restchannels=1,
+    def __init__(self, nodes=None, dims=None, density=.1, restchannels=None,
                  bc='periodic', seed=None, propagation=True, **kwargs):
         """
         Initialize class instance.
         :param nodes:
         :param l:
-        :param restchannels:
+        :param restchannels: these models have one rest channel; default: one, or that of ``nodes``
         :param density:
         :param bc:
-        :param r_int:
+        :param r_int: number of layers of ghost nodes
         :param kwargs:
         :param propagation: execute propagation step during a timestep
         """
@@ -262,11 +268,10 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self.r_int = _validate_positive_int(kwargs.pop("r_int", 1), "r_int")
         self.rng = npr.default_rng(seed=seed)
         self.props = {}
-        self.length_checker = lambda arr: np.fromiter((len(x) for x in arr.flat), dtype=np.uint,
-                                                      count=arr.size).reshape(arr.shape)
         self.set_bc(bc)
         self.interaction_params = {}
-        restchannels = _validate_nonnegative_int(restchannels, "restchannels")
+        if restchannels is not None:
+            restchannels = _validate_nonnegative_int(restchannels, "restchannels")
         if nodes is not None:
             nodes = np.asarray(nodes)
             if nodes.dtype != object:
@@ -284,10 +289,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
                         if int(label) in seen:
                             raise ValueError("nodes particle IDs must be unique on the physical lattice")
                         seen.add(int(label))
-        if restchannels != 1:
-            warn_user(f"identity-based models without volume exclusion have one rest channel, which holds any "
-                      f"number of cells; restchannels={restchannels} runs with restchannels=1 (pass "
-                      "restchannels=1 to silence this warning)")
+            if restchannels != 1:  # the nodes set the rest channels, and with them the capacity
+                restchannels = None
+        elif restchannels != 1:
+            if restchannels is not None:
+                warn_user(f"identity-based models without volume exclusion have one rest channel, which holds any "
+                          f"number of cells; restchannels={restchannels} runs with restchannels=1 (pass "
+                          "restchannels=1 to silence this warning)")
             restchannels = 1
         self.set_dims(dims=dims, restchannels=restchannels, nodes=nodes, capacity=kwargs.get("capacity"))
         self._validate_model_setup(nodes=nodes)
@@ -305,7 +313,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     def update_dynamic_fields(self):
         store = self.__dict__.get("_store")
         if store is not None:
-            self.channel_pop = self._store_counts(store[1]).astype(np.uint)
+            self.channel_pop = self._store_counts(store[1]).astype(COUNT_DTYPE, copy=False)
         else:
             self.channel_pop = self.length_checker(self.nodes)  # population of a channel
         self.cell_density = self.channel_pop.sum(-1)  # population of a node
@@ -313,6 +321,11 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     def _channel_populations(self):
         """Cells per channel, from the table if it is the state (reading ``nodes`` would build lists)."""
         return self.channel_pop
+
+    @staticmethod
+    def length_checker(arr):
+        """The number of labels in every list of an array of lists."""
+        return np.fromiter((len(x) for x in arr.flat), dtype=COUNT_DTYPE, count=arr.size).reshape(arr.shape)
 
     def _channel_counts(self, nodes, history=False):
         """Return channel populations for label lists; count arrays pass through."""
@@ -339,23 +352,38 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         return tempnodes
 
     def random_reset(self, density):
-        """Populate the lattice from a Poisson distribution with mean ``density`` per node."""
+        """Populate the lattice from a Poisson distribution with mean ``density`` per node.
+
+        Raises a ``ValueError`` as :meth:`lgca.ib_base.IBLGCA_base.random_reset` does if the traits of the cells
+        cannot be set again for the new ones.
+        """
         _validate_density(density)
         self._check_cells_replaceable()
         lam = density / self.K
         numbers = self.rng.poisson(lam=lam, size=self.dims + (self.K,))
         tempnodes = self.convert_int_to_ib(numbers)
         self.nodes[self.nonborder] = tempnodes
-        self.maxlabel = int(numbers.sum())
+        self.apply_boundaries()
+        self.calc_max_label()
         self._cells_replaced()
 
+    def set_r_int(self, r):
+        maxlabel = self.maxlabel
+        super().set_r_int(r)
+        self.maxlabel = maxlabel  # init_nodes counts living cells only, but no cell gets the label of a dead one
+        self.apply_boundaries()  # init_nodes of these models leaves the ghost nodes empty
+        self.update_dynamic_fields()
+
+    set_r_int.__doc__ = NoVE_LGCA_base.set_r_int.__doc__
+
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, recordchanneldens=False,
-                showprogress=True, recordfampop=False):
+                showprogress=True, recordfampop=False, recordpertype=False):
         from .simulation import (
             ChannelDensityRecorder,
             DensityRecorder,
             FamilyPopulationRecorder,
             NodeRecorder,
+            PerTypeRecorder,
             PopulationRecorder,
             run_timeevo,
         )
@@ -371,28 +399,19 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
             observers.append(ChannelDensityRecorder())
         if recordfampop:
             observers.append(FamilyPopulationRecorder())
+        if recordpertype:
+            observers.append(PerTypeRecorder())
         run_timeevo(self, timesteps=timesteps, observers=observers, showprogress=showprogress)
 
     def init_families(self, type='homogeneous', mutation=True):
         """Initialize family tracking; see :meth:`IBLGCA_base.init_families`.
 
-        Labels start at 0 in this model, so every label, including 0, is a
-        cell: family 0 stays the root of the tree, and cell ``i`` of a
-        heterogeneous population founds family ``i + 1``.
+        Labels start at 0 in this model, so label 0 is a cell like the others:
+        family 0 stays the root of the tree, and the first cell founds family 1.
         """
-        cells = int(self.maxlabel) + 1
+        super().init_families(type=type, mutation=mutation)
         if type == 'homogeneous':
-            self.props.update(family=[1] * cells)
-            self.maxfamily = 1
-            if mutation:
-                self.family_props = {'ancestor': [0, 0], 'descendants': [[1], []]}
-        elif type == 'heterogeneous':
-            families = list(range(1, cells + 1))
-            self.props.update(family=families)
-            self.maxfamily = cells
-            if mutation:
-                self.family_props = {'ancestor': [0] * (cells + 1),
-                                     'descendants': [families] + [[] for _ in range(cells)]}
+            self.props['family'][0] = 1
 
     def calc_max_label(self):
         cells = _flatten_ids(self.nodes)
@@ -432,7 +451,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         :return:
         """
         if nodes_t is None:
-            nodes_t = self.nodes_t
+            nodes_t = self._recorded_nodes()
         if props is None:
             props = self.props
         for key in props:
@@ -440,7 +459,8 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         return self.mean_prop_t
 
 
-    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, **kwargs):
+    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, ax=None,
+                             **kwargs):
         """
         Plot the time course of the mean of the cell property `propname`, with its standard error as a band.
 
@@ -453,11 +473,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         propname : str, optional
             Name of the property. Default: the first one.
         figindex : int or str, optional
-            Identifier of the figure. Default: the current figure.
+            Identifier of the figure. Default: a new figure.
         figsize : tuple of float, optional
             Figure size in inches.
+        ax : :py:class:`matplotlib.axes.Axes`, optional
+            Axes to draw into, e.g. those of an earlier call to compare two curves. Default: a new figure.
         **kwargs
-            Passed to :py:func:`matplotlib.pyplot.plot`.
+            Passed to :py:meth:`matplotlib.axes.Axes.plot`; ``steps`` gives the time steps of `nodes_t`.
 
         Returns
         -------
@@ -470,38 +492,25 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         implicit = nodes_t is None
         steps = kwargs.pop("steps", None)
         if nodes_t is None:
-            nodes_t = self.nodes_t
-
-        if props is None:
-            props = self.props
-
-        if propname is None:
-            propname = next(iter(self.props))
+            nodes_t = self._recorded_nodes()
+        nodes_t, props, propname = self._prop_arguments(nodes_t, props, propname)
 
         proparray = np.array(props[propname])
         prop_t = [proparray[_flatten_ids(nodes)] for nodes in nodes_t]
         mean_prop_t = np.array([np.mean(prop) if len(prop) > 0 else np.nan for prop in prop_t])
         std_mean_prop_t = np.array \
             ([np.std(prop, ddof=1) / np.sqrt(len(prop)) if len(prop) > 0 else np.nan for prop in prop_t])
-        if figindex is None:
-            fig = plt.gcf()
-
-        else:
-            fig = plt.figure(num=figindex)
-
-        if figsize is not None:
-            fig.set_size_inches(figsize)
-
         tmax = nodes_t.shape[0]
         yerr = std_mean_prop_t
         x = history_steps(self, tmax, "nodes_steps", steps, implicit=implicit)
         y = mean_prop_t
 
-        plt.xlabel('$t$')
-        plt.ylabel('${}$'.format(propname))
-        plt.title('Time course of the cell property')
-        line = plt.plot(x, y, **kwargs)
-        errors = plt.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
+        _, ax = lattice_axes(figindex=figindex, figsize=figsize, ax=ax)
+        ax.set_xlabel('$t$')
+        ax.set_ylabel(str(propname))
+        ax.set_title('Time course of the cell property')
+        line = ax.plot(x, y, **kwargs)[0]
+        errors = ax.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
         return line, errors
 
     def plot_prop_hist(self, nodes=None, props=None, propname=None, figindex=None, figsize=None, **kwargs):

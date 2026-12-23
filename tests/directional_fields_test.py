@@ -13,7 +13,7 @@ from lgca.operator_base import InteractionOperator, PluginInfo
                                          ("hex", (4, 4)), ("cubic", (4, 4, 4))])
 def test_chemotaxis_ramps_have_analytic_physical_gradients_and_scores(geometry, dims):
     # Inside the lattice the centred gradient of a linear ramp is exact on every
-    # geometry; at the edge the field's ghost values (its edge values) halve it.
+    # geometry; at the periodic edge the ramp falls back.
     reference = get_lgca(geometry=geometry, dims=dims, density=0, interaction="only_propagation")
     ndim = len(dims)
     coordinates = [getattr(reference, name) for name in ("xcoords", "ycoords", "zcoords")[:ndim]]

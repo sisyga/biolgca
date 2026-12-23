@@ -67,7 +67,9 @@ model file the same entry reads ``{"name": "logistic_growth", "parameters":
 {"r_b": 0.3}}``. This short name belongs to a rule defined in a notebook or
 in a script you run; a rule defined in an imported module is registered as
 ``<module>.<function>``, e.g. ``"interactions.logistic_growth"`` (see
-`Sharing a rule`_). Parameters without a default are required.
+`Sharing a rule`_). Parameters without a default are required. A parameter
+keeps its value for the whole run, so arrays among them are read-only: write
+``rates = rates * x`` rather than ``rates *= x``.
 
 ``families`` names the model families the rule is written for:
 ``"classical"`` with volume exclusion (at most one cell per channel and
@@ -97,13 +99,18 @@ rule therefore works for one and for several species.
    * - ``state.flux``
      - Sum of the cell velocities per node, shape ``dims + (d,)``.
    * - ``state.neighbor_sum(a)``, ``state.gradient(a)``
-     - Sum over the neighbours and centred gradient of ``a``; the boundary
-       conditions supply the values beyond the edge.
+     - Sum over the neighbours and centred gradient of ``a``. Beyond the edge
+       an array wraps around with periodic boundaries and is 0 beyond walls,
+       where there are no cells.
    * - ``state.neighbor_values(a)``
      - ``a`` at the neighbour each velocity channel points to, shape
-       ``dims + (velocitychannels,)``.
+       ``dims + (velocitychannels,)``; beyond the edge as above.
    * - ``state.field(name)``
      - A field from ``StateSpec.fields``.
+   * - ``state.gradient(name)``
+     - Gradient of a field, with the field's own boundary condition. Pass the
+       name: ``state.gradient(state.field(name))`` takes the field as 0 beyond
+       walls, a steep false gradient there.
    * - ``state.capacity``, ``state.has_capacity``
      - Cells per node at which a node counts as crowded, and whether the
        model sets it (``StateSpec.capacity``; always without volume
@@ -132,8 +139,10 @@ Probabilities and numbers of cells can be one value, one value per node
 probabilities, per channel. Operations act on every cell separately: without
 volume exclusion, a channel with five cells loses each of them independently,
 not all five at once. ``channels`` is ``"all"``, ``"rest"``, ``"velocity"``,
-channel indices, or one of these per species, e.g. ``{0: "velocity", 1:
-"rest"}``.
+channel indices, a boolean mask of the channels, or one of these per species,
+e.g. ``{0: "velocity", 1: "rest"}``. It is one set for all cells; to send every
+cell to a channel of its own, move the cells of one channel at a time, e.g.
+``cells.move(target == i, [i])``.
 
 The kind says what a rule may do. A ``reorientation`` moves cells between the
 channels of their node (``shuffle_cells``, or ``state.counts = new`` with the
@@ -141,6 +150,10 @@ same cells of each species at every node); a ``phenotype_switch`` may also
 change their species (``switch_phenotype``), keeping the cells at every node;
 a ``birth_death`` rule may do everything. A rule of kind ``field`` changes
 fields only (``state.set_field``).
+
+A name that the state does not have, such as ``state.count = new`` for
+``state.counts``, changes nothing in the model; the rule gets a warning that
+names the attribute it may mean. Keep values of your own in local variables.
 
 A rule that does what its kind does not allow, e.g. a reorientation that
 removes cells, gets a :class:`~lgca.lattice_state.ContractWarning` once per
@@ -155,8 +168,8 @@ changes anything.
 A phenotype switch
 ------------------
 
-In models without identities a phenotype is a species. A phenotype switch moves cells
-from one species to another and needs a model with several species:
+In models without identities a phenotype is a species. A phenotype switch moves
+cells from one species to another and needs a model with several species:
 
 .. code-block:: python
 
@@ -211,7 +224,7 @@ coupling needs (or one that broadcasts to it):
        away from them.
 
 ``d`` is the spatial dimension and ``state.c`` (shape ``(d,
-velocitychannels)``) holds the velocity of every channel. The velocity
+velocitychannels)``, read-only) holds the velocity of every channel. The velocity
 channels come first and the rest channels after them. On the square lattice
 channel 0 points along the first array axis (``+x``), then ``+y``, ``-x``
 and ``-y``; on the hexagonal lattice the six channels go round
@@ -245,10 +258,9 @@ terms, from chemotaxis to nematic alignment, are written the same way in
 :mod:`lgca.builtin_rules`.
 
 Like the sampler, terms work in all four model families, with one or several
-species. With volume
-exclusion the cells of a node choose their arrangement together; without
-it every cell chooses its channel on its own; identity-based models then
-place their cells on the chosen channels (see
+species. With volume exclusion the cells of a node choose their arrangement
+together; without it every cell chooses its channel on its own; identity-based
+models then place their cells on the chosen channels (see
 :doc:`/concepts/interactions`, "How the cues are sampled").
 
 In identity-based models, a ``"rest"`` or ``"channels"`` term may return a
@@ -325,6 +337,11 @@ daughters, found new families), ``set_trait``, ``move`` (to other channels of
 the node) and ``pick`` (at most a given number of cells per node, e.g. as many
 as there are free channels).
 
+They select cells by a boolean mask with one entry per cell, or by an array of
+cell positions; ``set_trait`` gives value ``i`` to position ``i``. A trait that
+marks cells with 0 and 1 is not a mask, but would select the cells at positions
+0 and 1: write ``cells["infected"] == 1``.
+
 ``kill`` and ``divide`` change the cell table: ``kill`` removes the dead
 cells' entries, so the positions of the cells after them shift, and
 ``divide`` appends the daughters. Compute masks and positions after the last
@@ -334,13 +351,14 @@ computed before a ``kill`` silently select other cells.
 
 With volume exclusion a cell only enters a free channel; when more cells
 compete for the free channels of a node, the successful ones are chosen at
-random. The operations on cell numbers work as well: ``remove_cells``, ``divide_cells`` and ``shuffle_cells`` pick random
-cells and keep their labels. ``add_cells`` and ``switch_phenotype`` do not
-exist for identity-based models, and ``state.counts`` can be read but not
-assigned, because a number of cells does not say which cell went where. For
-the same reason ``cells.label``, ``cells.index`` and ``cells.channel`` are
-read-only: a cell changes its channel through the operations, which keep
-every label unique and every cell in a channel.
+random. The operations on cell numbers work as well: ``remove_cells``,
+``divide_cells`` and ``shuffle_cells`` pick random cells and keep their labels.
+``add_cells`` and ``switch_phenotype`` do not exist for identity-based models,
+and ``state.counts`` can be read but not assigned, because a number of cells
+does not say which cell went where. For the same reason ``cells.label``,
+``cells.index`` and ``cells.channel`` are read-only: a cell changes its channel
+through the operations, which keep every label unique and every cell in a
+channel.
 
 Each operation needs a kind: ``move`` and ``shuffle_cells`` are
 reorientations, which keep each cell at its node and its traits;
@@ -375,9 +393,9 @@ stay valid, that the rule uses only what its kind allows and keeps the
 conservation laws, that changes to ghost nodes do not leak into the lattice
 and that the same seed gives the same result.
 ``expected_growth`` compares the measured change of the number of cells per
-step with the expected one, and ``traits`` gives the cells of
-identity-based models their initial traits. It raises with a readable report,
-so one line makes a test::
+step with the expected one, ``traits`` gives the cells of identity-based
+models their initial traits, and ``fields`` gives a rule the scalar or vector
+fields it reads. It raises with a readable report, so one line makes a test::
 
    def test_logistic_growth():
        check_interaction(logistic_growth)
@@ -391,11 +409,10 @@ rules by name and never execute code. A rule defined in a module is
 registered under the module's name and its own,
 ``interactions.logistic_growth``, so rules of the same name in two modules do
 not collide. ``print(rule)`` shows the name, and a model file written by hand
-must use it. On the command
-line, ``biolgca run model.json --plugins interactions`` imports the module
-first. Pass ``name=`` to the decorator to choose another name. Defining a
-rule again in the same module, for example by re-running a notebook cell,
-replaces the earlier definition.
+must use it. On the command line, ``biolgca run model.json --plugins
+interactions`` imports the module first. Pass ``name=`` to the decorator to
+choose another name. Defining a rule again in the same module, for example by
+re-running a notebook cell, replaces the earlier definition.
 
 Operator classes
 ----------------
@@ -412,19 +429,21 @@ the result back. The built-in interactions in :mod:`lgca.pipeline` are
 written this way.
 
 An operator object of a registered interaction, for example one made with
-:func:`~lgca.plugins.create_plugin`, counts as its mapping in
-``InteractionPipelineSpec(operators=[...])``: the spec holds ``{"name": ...,
-"parameters": {...}}``, which :func:`~lgca.study.vary` can change and a model
-file saves. It stays an object if it holds more than its name and parameters
-give (attributes set on it, or what it stored while it ran in a model), or if
-another operator object of the list refers to it.
+:func:`~lgca.plugins.create_plugin`, is stored in
+``InteractionPipelineSpec(operators=[...])`` as its mapping: the spec holds
+``{"name": ..., "parameters": {...}}``, which :func:`~lgca.study.vary` can
+change and a model file saves. It stays an object if it holds more than its
+name and parameters give (attributes set on it, or what it stored while it ran
+in a model), or if another operator object of the list refers to it. Saving a
+model with such an object warns, because a model file keeps only the name and
+parameters.
 
-An operator object in the spec is a template:
-every model built from the spec runs its own copy of it. ``validate`` and
-``setup`` can therefore store what they learn about a model (its capacity,
-caches) without changing the other models built from the same spec, such as
-the runs of a sweep. Read what an operator records during a run from the
-model's copy, ``model.pipeline.operators[i]`` (``result.pipeline`` after
+An operator object in the spec is a template: every model built from the spec
+runs its own copy of it. ``validate`` and ``setup`` can therefore store what
+they learn about a model (its capacity, caches) without changing the other
+models built from the same spec, such as the runs of a sweep. Read what an
+operator records during a run from the model's copy,
+``model.pipeline.operators[i]`` (``result.pipeline`` after
 :func:`~lgca.model.run_model`), not from the object in the spec, which never
 runs.
 
@@ -433,13 +452,12 @@ copied with it: a list or dict handed to its constructor, or the object of a
 bound method, belongs to the model's copy, so an operator that appends to a
 list of yours leaves that list empty.
 
-To collect values during a run, store
-them on the operator and read them from ``model.pipeline.operators[i]``, or
-hand the operator an observer that is also in the model's
-:class:`~lgca.model.AnalysisSpec`: the observers of the model are shared, not
-copied, like the rule, its :class:`~lgca.operator_base.PluginInfo` and
-functions. The operator objects of one list are copied together, so an
-operator that refers to another one of the list refers to that operator's
-copy. An operator that holds something that cannot be copied, such as a lock
-or an open file, is rejected when the model is built; give it a
-``__deepcopy__`` method that leaves that out.
+To collect values during a run, store them on the operator and read them from
+``model.pipeline.operators[i]``, or hand the operator an observer that is also
+in the model's :class:`~lgca.model.AnalysisSpec`: the observers of the model
+are shared, not copied, like the rule, its
+:class:`~lgca.operator_base.PluginInfo` and functions. The operator objects of
+one list are copied together, so an operator that refers to another one of the
+list refers to that operator's copy. An operator that holds something that
+cannot be copied, such as a lock or an open file, is rejected when the model is
+built; give it a ``__deepcopy__`` method that leaves that out.

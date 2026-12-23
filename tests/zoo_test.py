@@ -33,6 +33,7 @@ def test_every_entry_has_a_card_parameters_and_a_notebook(name):
     assert zoo.parameter_table(name).shape[0] == len(module.PARAMETERS)
 
 
+@pytest.mark.needs_processes
 def test_every_entry_is_saved_and_runs_in_a_new_process(tmp_path):
     """build_spec is the model alone, without functions, so that it can be saved as a model file; a
     new Python process runs it, with or without ``--plugins``: a model file that names a rule of an
@@ -437,10 +438,10 @@ def test_gamma_sets_the_diffusion_coefficient():
         evolving_front.gamma_for(0.3)
     np.testing.assert_allclose(evolving_front.predicted_front([0, 10, 20], 0.2, 5.0),
                                5.0 + evolving_front.wave_speed(0.2) * np.array([0, 10, 20]))
-    # the paper's correction for the discreteness of the front: 1 - 4 / ln²K, 0.81 at K = 100
-    assert evolving_front.discreteness(100) == pytest.approx(0.8114, abs=1e-4)
+    # Brunet and Derrida's correction for the discreteness of the front: 1 - π² / (2 ln²K), 0.77 at K = 100
+    assert evolving_front.discreteness(100) == pytest.approx(0.7673, abs=1e-4)
     np.testing.assert_allclose(evolving_front.predicted_front([0, 10, 20], 0.2, 5.0, capacity=100),
-                               5.0 + 0.8114 * evolving_front.wave_speed(0.2) * np.array([0, 10, 20]), rtol=1e-4)
+                               5.0 + 0.7673 * evolving_front.wave_speed(0.2) * np.array([0, 10, 20]), rtol=1e-4)
 
 
 def test_without_mutation_the_front_moves_near_the_fisher_kpp_speed():

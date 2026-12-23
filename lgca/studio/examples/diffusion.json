@@ -1,0 +1,40 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "How does a crowd spread when every cell moves at random?", "level": "beginner", "order": 7},
+ "model": {
+  "description": {
+   "title": "A drop of cells spreads",
+   "details": "Every cell picks a random direction in every step, and the drop spreads: diffusion.",
+   "tags": ["random walk", "diffusion"]
+  },
+  "space": {"geometry": "hex", "dims": [80, 80], "boundary": "reflecting"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [{"shape": "disc", "species": 0, "density": 5, "channels": "all", "center": [0.5, 0.5], "radius": 0.18}]
+   },
+   "restchannels": 0,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 2},
+  "dynamics": {
+   "operators": [{"_id": "r0", "name": "random_walk", "parameters": {}}],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "cells", "color": "#3ddc84"}],
+  "view": {"mode": "cells"},
+  "notes": "Try:\n- Setup > Rest channels: 6. Cells pause half of the time. How much slower does the drop spread?\n- “Keep the direction” with β = 2 in place of “Move randomly”: much faster.\n- Draw a drop of your own."
+ }
+}

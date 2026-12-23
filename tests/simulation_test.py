@@ -49,9 +49,10 @@ def test_recording_estimate_and_budget_precede_allocation():
     from lgca.simulation import estimate_recording_bytes
 
     fake = SimpleNamespace(dims=(128, 128, 128), K=6, nodes=np.empty((0, 0, 0, 6), dtype=bool))
-    assert estimate_recording_bytes(fake, 1000, [DensityRecorder()]) == 1001 * (128**3 * 2 + 8)
-    assert estimate_recording_bytes(fake, 1000, [DensityRecorder(dtype=float)]) == 1001 * (128**3 * 8 + 8)
-    assert estimate_recording_bytes(fake, 1000, [DensityRecorder(Schedule(every=100))]) == 11 * (128**3 * 2 + 8)
+    stamp = np.dtype(int).itemsize  # the step of every frame: 8 bytes, 4 on 32-bit platforms (Pyodide)
+    assert estimate_recording_bytes(fake, 1000, [DensityRecorder()]) == 1001 * (128**3 * 2 + stamp)
+    assert estimate_recording_bytes(fake, 1000, [DensityRecorder(dtype=float)]) == 1001 * (128**3 * 8 + stamp)
+    assert estimate_recording_bytes(fake, 1000, [DensityRecorder(Schedule(every=100))]) == 11 * (128**3 * 2 + stamp)
     lgca = get_lgca(geometry="lin", dims=3, density=1, seed=127, interaction="random_walk")
     before = lgca.nodes.copy()
     with pytest.raises(ValueError, match="Recording requires"):

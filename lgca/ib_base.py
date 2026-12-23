@@ -19,13 +19,12 @@ from numpy import random as npr
 
 from .base import (
     warn_user,
-    plt,
     LGCA_base,
     _validate_density,
     _validate_nonnegative_int,
     _validate_positive_int,
 )
-from .plots import muller_plot
+from .plots import _fraction, lattice_axes, muller_plot
 
 _NO_FAMILIES = ("Family properties are not recorded by the LGCA, choose suitable interaction: families are "
                 "founded by birth_death(..., new_family=True), by cells.found_families(...) in a rule of your "
@@ -44,8 +43,9 @@ class IBLGCA_base(LGCA_base, ABC):
 
     Parameters
     ----------
-    bc : {'absorbing', 'reflecting', 'periodic', 'inflow'}, default='periodic'
-        Boundary conditions. Not all bc are supported in all geometries (yet).
+    bc : {'absorbing', 'reflecting', 'periodic'}, default='periodic'
+        Boundary conditions. The ``'inflow'`` boundary is not available: cells that enter would need labels,
+        traits and families of their own.
 
         Aliases: absorbing: ``'absorb', 'abs', 'abc'``; reflecting: ``'reflect', 'refl', 'rbc'``;
         periodic: ``'pbc'``.
@@ -67,7 +67,7 @@ class IBLGCA_base(LGCA_base, ABC):
     ----------
     occupied : :py:class:`numpy.ndarray`
         Boolean array indicating which channels are filled in the current
-        lattice state. Dimensions: ``lgca.dims + (lgca.K,)``.
+        lattice state. Dimensions: ``lgca.nodes.shape``, shadow nodes included.
     props : dict
         Dictionary storing properties of individual cells indexed by their
         particle label.
@@ -82,35 +82,24 @@ class IBLGCA_base(LGCA_base, ABC):
         Function implementing the boundary conditions.
     c
     cell_density : :py:class:`numpy.ndarray`
-        Number of particles at each lattice node in the current LGCA state. Computed field. Dimensions:
-        :py:attr:`lgca.dims`.
-    cij : :py:class:`numpy.ndarray`
-        Nematic tensor. Element-wise multiplication of neighborhood vectors with themselves. Computed from the geometry.
-        Dimensions:
-        ``(lgca.c.shape[1], lgca.c.shape[0], lgca.c.shape[0})``. First dimension: neighborhood vector, second and
-        third dimension: combination of x and y components of the vector as
-        ``[[cix*cix, cix*ciy], [ciy*cix, ciy*ciy]]``.
-    concentration
-        Internal variable for the chemotaxis interaction.
+        Number of particles at each lattice node in the current LGCA state. Computed field. Includes shadow nodes
+        as :py:attr:`lgca.nodes` does: ``2*lgca.r_int`` more nodes per axis than :py:attr:`lgca.dims`.
     dens_t : :py:class:`numpy.ndarray`
-        Number of particles at each lattice node for all timesteps in the previous simulation.
-        Only available after a simulation performed with ``timeevo(recorddens=True)``.
-        Dimensions: ``(timesteps,) + lgca.dims``.
+        Number of particles at each lattice node for all timesteps in the previous simulation, the initial state
+        first. Only available after a simulation performed with ``timeevo(recorddens=True)``.
+        Dimensions: ``(timesteps + 1,) + lgca.dims``.
     dims : tuple
         Lattice dimensions/size of the lattice as ``(xdim,)`` (1D LGCA) or ``(xdim, ydim)`` (2D LGCA),
         excluding shadow nodes on the border.
-    guiding_tensor
-        Internal variable for the contact_guidance interaction.
     interaction : callable
         Interaction rule assigned to the LGCA.
     interactions
-    j : list of :py:class:`numpy.ndarray`
-        Flux for each possible channel configuration. Dimensions: ``(lgca.K + 1, len(lgca.c))``.
     K : int
         Number of channels per node. Equal to ``lgca.velocitychannels + lgca.restchannels``.
     n_t : :py:class:`numpy.ndarray`
         Sum of particles in the lattice for all timesteps in the previous simulation.
-        Only available after a simulation performed with ``timeevo(recordN=True)``. Dimensions: ``(timesteps,)``.
+        Only available after a simulation performed with ``timeevo(recordN=True)``.
+        Dimensions: ``(timesteps + 1,)``.
     nodes : :py:class:`numpy.ndarray`
         State of the lattice, configuration of all channels. Dimensions: ``(lgca.l + 2*lgca.r_int, lgca.K)``
         (in 1D LGCA) or ``(lgca.lx + 2*lgca.r_int, lgca.ly + 2*lgca.r_int, lgca.K)``. Includes shadow nodes
@@ -118,27 +107,22 @@ class IBLGCA_base(LGCA_base, ABC):
     nodes_t : :py:class:`numpy.ndarray`
         Full lattice configuration of non-border nodes for all timesteps in the previous simulation.
         Only available after a simulation performed with ``timeevo(record=True)``.
-        Dimensions: ``(timesteps,) + lgca.dims + (K,)``.
+        Dimensions: ``(timesteps + 1,) + lgca.dims + (K,)``.
     nonborder : tuple of :py:class:`numpy.ndarray`
         Indices of non-border nodes in the :py:attr:`lgca.nodes` array as ``(x-indices,)`` (in 1D LGCA) or
         ``(x-indices, y-indices)`` (in 2D LGCA), i.e. all nodes excluding shadow nodes for boundary conditions.
         Both arrays x-indices and y-indices have the dimensions :py:attr:`lgca.dims`.
-    permutations : list of :py:class:`numpy.ndarray`
-        All possible configurations for a lattice site with :py:attr:`lgca.K` channels. Dimensions:
-        ``(lgca.K + 1, n, lgca.K)``. n is the number of possible permutations for the
-        node if x channels are occupied, where x is given by the first dimension.
     r_int : int, default=1
-        Interaction radius. Must be at least 1 to handle propagation.
+        Number of layers of ghost nodes (shadow nodes) around the lattice, at least 1 to handle propagation. The
+        built-in rules, ``nb_sum``, ``gradient`` and ``channel_weight`` use the nearest neighbours whatever its
+        value; more layers are for interaction functions of your own that read :py:attr:`lgca.nodes` further away.
     restchannels : int
         Number of resting channels.
-    si : list of :py:class:`numpy.ndarray`
-        Nematic tensor for all possible node configurations, obtained from :py:attr:`lgca.permutations` and
-        :py:attr:`py.cij`. Dimensions: ``(lgca.K + 1, n, len(lgca.c), len(lgca.c))``. n is the number of possible
-        permutations for the node if x channels are occupied, where x is given by the first dimension.
     velcells_t, restcells_t : :py:class:`numpy.ndarray`
         Sum of particles in velocity/rest channels, respectively, for all timesteps in the previous simulation.
-        Only available after a simulation performed with ``timeevo(recordpertype=True)``.
-        Dimensions: ``(timesteps,) + lgca.dims``.
+        Only available after a simulation performed with the observer
+        :class:`~lgca.simulation.PerTypeRecorder`.
+        Dimensions: ``(timesteps + 1,) + lgca.dims``.
     velocitychannels
 
     See Also
@@ -207,6 +191,11 @@ class IBLGCA_base(LGCA_base, ABC):
         # define self.interaction and potentially self.permutations, self.j, self.cij, self.si
         self.set_interaction(**kwargs)
 
+    def _check_inflow(self):
+        raise NotImplementedError("boundary 'inflow' is not implemented for identity-based models: the cells that "
+                                  "enter would need labels, traits and families of their own; use 'periodic', "
+                                  "'reflecting' or 'absorbing', or a model without identities")
+
     def update_dynamic_fields(self):
         """
         Update "fields" from the current LGCA state that store important variables to compute other dynamic steps.
@@ -215,7 +204,7 @@ class IBLGCA_base(LGCA_base, ABC):
         a boolean array that shows which channels are occupied.
         """
         self.occupied = self.nodes > 0
-        self.cell_density = self.occupied.sum(-1)
+        self.cell_density = self.occupied.sum(-1, dtype=np.int64)  # (int32 in Pyodide otherwise)
 
     @staticmethod
     def convert_bool_to_ib(conf):
@@ -248,6 +237,13 @@ class IBLGCA_base(LGCA_base, ABC):
         density : float
             Desired average number of particles per node.
             ``density = total_number_of_particles / number_of_nodes``.
+
+        Raises
+        ------
+        ValueError
+            If the cells have traits that cannot be set again for the new ones: in a model built from a
+            :class:`~lgca.model.ModelSpec`, or if the interaction is a function or has one value per cell. The
+            model is then unchanged.
         """
         _validate_density(density, max_density=self.K)
         self._check_cells_replaceable()
@@ -271,11 +267,22 @@ class IBLGCA_base(LGCA_base, ABC):
 
     def _check_cells_replaceable(self):
         """Refuse to replace the cells of a model whose traits cannot be set again, before anything changes."""
-        if (getattr(self, "props", None) and not self._legacy_traits()
-                and self.__dict__.get("_compiled_model") is not None):
-            raise ValueError("random_reset replaces all cells, but the traits and families of this model "
-                             "were set for its cells when it was built; build a new model with the "
-                             "density you want, StateSpec(density=...)")
+        if getattr(self, "props", None) and not self._legacy_traits():
+            if self.__dict__.get("_compiled_model") is not None:
+                raise ValueError("random_reset replaces all cells, but the traits and families of this model "
+                                 "were set for its cells when it was built; build a new model with the "
+                                 "density you want, StateSpec(density=...)")
+            raise ValueError("random_reset replaces all cells, but the interaction is a function, so the new cells "
+                             f"would get the traits of the old ones ({', '.join(map(str, self.props))}); set a "
+                             "built-in interaction first, which gives them its traits, or remove the traits with "
+                             "lgca.props.clear() and set those of the new cells afterwards")
+        if getattr(self, "props", None) and self._legacy_traits():
+            per_cell = [name for name, value in self.interaction_params.items()
+                        if name in self.props and np.ndim(value) > 0]
+            if per_cell:
+                raise ValueError("random_reset replaces all cells, but the interaction has one value per cell for "
+                                 f"{', '.join(per_cell)}; set the interaction with one value for all cells "
+                                 "first, or build a new model")
 
     def _cells_replaced(self):
         """The lattice holds a new population: give it the traits and families of a new model.
@@ -287,16 +294,19 @@ class IBLGCA_base(LGCA_base, ABC):
         again instead.
         """
         self.update_dynamic_fields()
+        for name in ("family_props", "maxfamily"):  # also if the user has removed the traits
+            self.__dict__.pop(name, None)
         if not getattr(self, "props", None):  # under construction, or cells without traits
             return
         if self._legacy_traits():
             self.props = {}
-            for name in ("family_props", "maxfamily"):
-                self.__dict__.pop(name, None)
-            self.set_interaction(interaction=self.interaction.__name__, **self.interaction_params)
+            parameters = dict(self.interaction_params)
+            if not self.__dict__.get("_capacity_given") and parameters.get("capacity") == self.capacity:
+                del parameters["capacity"]  # a default, which leaves with the interaction; not one that was given
+            self.set_interaction(interaction=self.interaction.__name__, **parameters)
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, showprogress=True,
-                recordfampop=False):
+                recordfampop=False, recordpertype=False):
         """
         Perform a simulation of the LGCA for `timesteps` timesteps.
 
@@ -315,6 +325,9 @@ class IBLGCA_base(LGCA_base, ABC):
             Record the population of all families for each timestep in :py:attr:`self.fam_pop_t`.
         recordN : bool, default=False
             Record the total number of particles in the lattice for each timestep in :py:attr:`self.n_t`.
+        recordpertype : bool, default=False
+            Record the number of particles in velocity channels/resting channels at each lattice site for
+            each timestep in :py:attr:`self.velcells_t` and :py:attr:`self.restcells_t`, respectively.
         showprogress : bool, default=True
             Show a simple progress bar with a percentage of performed timesteps in the standard output.
 
@@ -323,6 +336,7 @@ class IBLGCA_base(LGCA_base, ABC):
             DensityRecorder,
             FamilyPopulationRecorder,
             NodeRecorder,
+            PerTypeRecorder,
             PopulationRecorder,
             run_timeevo,
         )
@@ -336,6 +350,8 @@ class IBLGCA_base(LGCA_base, ABC):
             observers.append(DensityRecorder())
         if recordfampop:
             observers.append(FamilyPopulationRecorder())
+        if recordpertype:
+            observers.append(PerTypeRecorder())
         run_timeevo(self, timesteps=timesteps, observers=observers, showprogress=showprogress)
 
     def calc_flux(self, nodes):
@@ -373,6 +389,14 @@ class IBLGCA_base(LGCA_base, ABC):
         if propname is None:
             propname = next(iter(props))
         return nodes, props, propname
+
+    def _recorded_nodes(self):
+        """The nodes recorded in the last run, for the plots of their history."""
+        if not hasattr(self, 'nodes_t'):
+            raise RuntimeError("Channel-wise state of the lattice required for this plot but not recorded in the "
+                               "last run: call lgca.timeevo() with keyword record=True, or run the model with a "
+                               "NodeRecorder")
+        return self.nodes_t
 
     def get_prop(self, nodes=None, props=None, propname=None):
         """
@@ -455,7 +479,8 @@ class IBLGCA_base(LGCA_base, ABC):
         mean_prop = prop.mean(-1)
         return mean_prop
 
-    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, **kwargs):
+    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, ax=None,
+                             **kwargs):
         """
         Plot the time course of the mean of the particle property `propname` across the lattice.
 
@@ -478,8 +503,10 @@ class IBLGCA_base(LGCA_base, ABC):
             Property dictionary that maps a property identifier, e.g. a name like ``'r_b'``, to a 1d array or list of
             values for this property. Indices in the list/array must reflect the ID of the particle that the value
             is associated with. The value at the 0th element is used for empty lattice sites.
+        ax : :py:class:`matplotlib.axes.Axes`, optional
+            Axes to draw into, e.g. those of an earlier call to compare two curves. Default: a new figure.
         **kwargs
-            Keyword arguments for the :py:func:`matplotlib.pyplot.plot` command.
+            Keyword arguments for :py:meth:`matplotlib.axes.Axes.plot`; ``steps`` gives the time steps of `nodes_t`.
 
         Returns
         -------
@@ -493,7 +520,8 @@ class IBLGCA_base(LGCA_base, ABC):
         implicit = nodes_t is None
         steps = kwargs.pop("steps", None)
         if nodes_t is None:
-            nodes_t = self.nodes_t
+            nodes_t = self._recorded_nodes()
+        nodes_t, props, propname = self._prop_arguments(nodes_t, props, propname)
 
         # get particle property values and calculate their mean and its standard error
         prop = self.get_prop(nodes=nodes_t, props=props, propname=propname)
@@ -503,26 +531,18 @@ class IBLGCA_base(LGCA_base, ABC):
         tocollapse = tuple(range(1, prop.ndim))
         mean_prop_t = np.mean(prop, axis=tocollapse)
         std_mean_prop_t = np.std(prop, axis=tocollapse, ddof=1) / np.sqrt(np.sum(occupied, axis=tocollapse))
-        if figindex is None:
-            fig = plt.gcf()
-
-        else:
-            fig = plt.figure(num=figindex)
-
-        if figsize is not None:
-            fig.set_size_inches(figsize)
-
         tmax = nodes_t.shape[0]
         x = history_steps(self, tmax, "nodes_steps", steps, implicit=implicit)
         y = mean_prop_t
         yerr = std_mean_prop_t
-        plt.xlabel('$t$')
-        plt.ylabel('${}$'.format(propname))
-        plt.title('Time course of the cell property')
 
         # plot
-        line = plt.plot(x, y, **kwargs)[0]
-        errors = plt.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
+        _, ax = lattice_axes(figindex=figindex, figsize=figsize, ax=ax)
+        ax.set_xlabel('$t$')
+        ax.set_ylabel(str(propname))
+        ax.set_title('Time course of the cell property')
+        line = ax.plot(x, y, **kwargs)[0]
+        errors = ax.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
         return line, errors
 
     def init_families(self, type='homogeneous', mutation=True):
@@ -538,12 +558,13 @@ class IBLGCA_base(LGCA_base, ABC):
         mutation : bool, default=True
             If true, mutation can occur so that offspring can have different properties and found its own family.
             The additional dictionary ``self.family_props`` and the counter ``self.maxfamily`` keep track of this.
-            If false, the number of families is not supposed to increase during the simulation so that
-            ``self.family_props`` and ``self.maxfamily`` are not needed.
+            If false, the number of families is not supposed to increase during the simulation, so there is no family
+            tree; one of an earlier interaction is removed.
         type : {'homogeneous', 'heterogeneous'}, default='homogeneous'
             Family composition for the initial population. If homogeneous, all initial cells belong to the same family
-            and have the same properties. If heterogeneous, each initial cell founds its own family and can have
-            individual properties that it passes on to its offspring.
+            and have the same properties. If heterogeneous, each cell that is alive founds its own family and can have
+            individual properties that it passes on to its offspring; the families are numbered from 1 in the order of
+            the cells' labels.
 
         See Also
         --------
@@ -551,31 +572,32 @@ class IBLGCA_base(LGCA_base, ABC):
         muller_plot : Draw a Muller plot for a simulation timecourse.
 
         """
-        # all cells at the beginning of the simulation belong to the same family, have the same properties
+        if type not in ('homogeneous', 'heterogeneous'):
+            raise ValueError(f"type must be 'homogeneous' or 'heterogeneous', got {type!r}")
         if type == 'homogeneous':
-            # all cells belong to the same family
+            # all cells belong to the same family; label 0 marks an empty channel
             families = [0] + [1] * self.maxlabel
-            self.props.update(family=families)
             self.maxfamily = 1
-            if mutation:
-                self.family_props = {}  # properties of families
-                # family 1 is the semantic root of the tree, family 0 is the root for implementation purposes
-                self.family_props.update(ancestor=[0, 0])
-                self.family_props.update(descendants=[[1], []])
-        # each cell in the beginning of the simulation represents an own family with own properties
-        elif type == 'heterogeneous':
-            # each initial cell founds its own family
-            families = list(np.arange(self.maxlabel+1))
-            self.props.update(family=families)
-            self.maxfamily = self.maxlabel
-            if mutation:
-                self.family_props = {}  # properties of families
-                # family 0 is the root for implementation purposes, all initial families descend from it
-                self.family_props.update(ancestor=[0] * (self.maxlabel + 1))
-                self.family_props.update(descendants=[families[1:]])
-                # create lists for each family's future descendants
-                for i in range(self.maxlabel):
-                    self.family_props['descendants'].append([])
+        else:
+            # each living cell founds its own family; labels without a cell belong to the placeholder family 0
+            labels = np.sort(self._labels_alive())
+            families = np.zeros(int(self.maxlabel) + 1, dtype=int)
+            families[labels] = np.arange(1, len(labels) + 1)
+            families = families.tolist()
+            self.maxfamily = len(labels)
+        self.props.update(family=families)
+        # properties of families; those of an earlier interaction belong to other families
+        self.__dict__.pop('family_props', None)
+        if mutation:
+            # family 0 is the root for implementation purposes, all initial families descend from it
+            self.family_props = {'ancestor': [0] * (self.maxfamily + 1),
+                                 'descendants': [list(range(1, self.maxfamily + 1))]
+                                                + [[] for _ in range(self.maxfamily)]}
+
+    def _labels_alive(self):
+        """Labels of the cells at interior nodes."""
+        nodes = self.nodes[self.nonborder]
+        return nodes[nodes > 0].astype(np.intp)
 
     def calc_family_pop_alive(self):
         """
@@ -613,6 +635,16 @@ class IBLGCA_base(LGCA_base, ABC):
             if len(pop_arr) < self.maxfamily + 1:
                 pop_arr.resize(self.maxfamily + 1, refcheck=False)
         self.fam_pop_t = np.array(self.fam_pop_t)
+
+    def _pad_families(self, fam_pop_t):
+        """
+        Return `fam_pop_t` with a column for every family of the current family tree.
+
+        Families founded after the last recorded time are not in the record. Families are numbered in the order they
+        are founded, so the missing columns are the last ones.
+        """
+        missing = len(self.family_props['ancestor']) - fam_pop_t.shape[1]
+        return np.pad(fam_pop_t, ((0, 0), (0, missing))) if missing > 0 else fam_pop_t
 
     @staticmethod
     def propagate_pop_to_parents(pop_t, ancestor):
@@ -652,13 +684,16 @@ class IBLGCA_base(LGCA_base, ABC):
         """
         Draw a Muller plot from the LGCA simulation data (runtime, family tree, recorded family populations).
 
+        The frequencies are relative to the families that are drawn: with a cutoff, the plot is blank at times at
+        which none of the families above it has a cell.
+
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
         prop : hashable type, key of the dictionary self.family_props
             Colour the area for each family according to this family property. If None, colour area according to family
@@ -679,6 +714,8 @@ class IBLGCA_base(LGCA_base, ABC):
         ret
             Handle of legend, handle of colourbar or None. The separate colourbar axis handle can be retrieved as
             ``ret.ax``.
+        fc_map : callable
+            Returns the colour of a family from its ID.
 
         """
         # prepare content arguments for plot function from LGCA data
@@ -696,7 +733,7 @@ class IBLGCA_base(LGCA_base, ABC):
             fam_pop_t = self.filter_family_population_t(cutoff_abs=cutoff_abs, cutoff_rel=cutoff_rel)
         else:
             fam_pop_t = self.fam_pop_t
-        cum_pop_t = self.propagate_pop_to_parents(fam_pop_t[t_slice], parent_list)
+        cum_pop_t = self.propagate_pop_to_parents(self._pad_families(fam_pop_t[t_slice]), parent_list)
         timeline = history_steps(self, len(fam_pop_t), "fam_pop_steps", implicit=True)[t_slice]
         if t_start_index is not None:
             timeline = timeline - timeline[0] + t_start_index
@@ -730,10 +767,10 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
@@ -779,13 +816,17 @@ class IBLGCA_base(LGCA_base, ABC):
         """
         Calculate how many families there are in total at each timestep, including extinct ones.
 
+        Without a cutoff, this counts every family founded up to the timestep, as :py:meth:`self.num_families_total`
+        does, also one that no recorded timestep shows alive. With a cutoff, it counts those of the recorded
+        families above the cutoff that were founded up to the timestep.
+
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
@@ -796,38 +837,28 @@ class IBLGCA_base(LGCA_base, ABC):
         """
         # filter families below cutoff
         fam_pop_t = self.filter_family_population_t(cutoff_abs=cutoff_abs, cutoff_rel=cutoff_rel)
-        # remove all-zero families
-        empty_family_ind = np.where(np.all(fam_pop_t == 0, axis=0))[0]
-        fam_filtered = np.delete(fam_pop_t, empty_family_ind, axis=1)
-        # highest index of live family = total families that existed until this point - extinct families
-        # obtain family indices for each timestep
-        fam_indices = np.arange(fam_filtered.shape[1]).reshape(1, fam_filtered.shape[1])
-        fam_indices_t = np.repeat(fam_indices, fam_filtered.shape[0], axis=0)
-        # helper array to indicate existence of a family at a timestep
-        fam_indicator_t = copy(fam_filtered)
-        fam_indicator_t[fam_filtered > 0] = 1
-        # find family alive at each timestep with the highest ID and add 1 for number of families
-        max_fam_alive_t = np.amax(np.multiply(fam_indices_t+1, fam_indicator_t), axis=1)
-        # propagate maximum value forward in time to account for died out families with high indices
-        fam_total_t = [max_fam_alive_t[0]]
-        for i in range(len(max_fam_alive_t) - 1):
-            if max_fam_alive_t[i + 1] >= fam_total_t[i]:
-                fam_total_t.append(max_fam_alive_t[i+1])
-            else:
-                fam_total_t.append(fam_total_t[i])
-        return np.array(fam_total_t)
+        # families founded up to each recorded timestep, also those that died out before they were recorded
+        founded = self.__dict__.get('_num_families_t')
+        if founded is None or len(founded) != len(fam_pop_t):  # a record of one's own: the highest ID seen so far
+            seen = (self.fam_pop_t > 0) * np.arange(self.fam_pop_t.shape[1])
+            founded = np.maximum.accumulate(seen.max(axis=1))
+        if not cutoff_rel and not cutoff_abs:
+            return np.array(founded)
+        kept = np.any(fam_pop_t > 0, axis=0)
+        kept[0] = False  # placeholder 0 family
+        return np.cumsum(kept)[founded]
 
     def filter_family_population_t(self, fam_pop_t=None, cutoff_abs=None, cutoff_rel=None):
         """
-        Mask out families from `fam_pop_t` that never exceeded the given population threshold.
+        Mask out families from `fam_pop_t` that never reached the given population threshold.
 
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
         fam_pop_t : :py:class:`numpy.ndarray`, default=``self.fam_pop_t``
             Each family's population size over time, dimensions: ``(timesteps + 1, num_families + 1)``.
@@ -848,15 +879,13 @@ class IBLGCA_base(LGCA_base, ABC):
         if cutoff_rel:
             fam_pop_t_filtered = copy(fam_pop_t)
             # calculate fraction of the total population for each family at all timesteps
-            total_pop = fam_pop_t_filtered.sum(-1)
-            rel_fam_pop = np.divide(fam_pop_t_filtered.transpose(), total_pop)  # transpose to align time axis
-            rel_fam_pop = rel_fam_pop.transpose()  # transpose back to match with fam_pop_t again
-            # obtain positions of families in the array that have never exceeded the threshold
+            rel_fam_pop = _fraction(fam_pop_t_filtered, fam_pop_t_filtered.sum(-1, keepdims=True))
+            # obtain positions of families in the array that have never reached the threshold
             small_family_pos = ~ np.any(rel_fam_pop >= cutoff_rel, axis=0)
 
         elif cutoff_abs:
             fam_pop_t_filtered = copy(fam_pop_t)
-            # obtain positions of families in the array that have never exceeded the threshold
+            # obtain positions of families in the array that have never reached the threshold
             small_family_pos = ~ np.any(fam_pop_t_filtered >= cutoff_abs, axis=0)
 
         else:
@@ -888,10 +917,10 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
@@ -988,10 +1017,10 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
@@ -1094,16 +1123,16 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
         -------
         init_families_pop : :py:class:`numpy.ndarray`
-            Population per initial family at each timestep, dimensions: ``(timesteps+1, num_init_families+1)``.
+            Population per initial family at each timestep, dimensions: ``(timesteps+1, num_init_families)``.
         init_ancestor_IDs : :py:class:`numpy.ndarray`
             Family ID corresponding to each position on the family dimension in `init_families_pop`.
 
@@ -1120,7 +1149,7 @@ class IBLGCA_base(LGCA_base, ABC):
         init_ancestor_IDs = np.arange(len(init_ancestors))[init_ancestors == 0][1:]  # ignore helper root family
         init_families_pop_t = np.zeros((self.fam_pop_t.shape[0], len(init_ancestor_IDs)), dtype=int)
         # filter families with population cutoff
-        fam_pop_t = self.filter_family_population_t(cutoff_abs=cutoff_abs, cutoff_rel=cutoff_rel)
+        fam_pop_t = self._pad_families(self.filter_family_population_t(cutoff_abs=cutoff_abs, cutoff_rel=cutoff_rel))
         # filter living families by initial ancestor to add their population to the right array element
         for pos, init_fam in enumerate(init_ancestor_IDs):
             init_families_pop_t[:, pos] = fam_pop_t[:, init_ancestors == init_fam].sum(-1)

@@ -1,7 +1,7 @@
 """The lattice as an interaction sees it, and the operations it may apply.
 
 A :class:`LatticeState` hides ghost nodes, dtypes and the differences between
-the model families without identities. Its channel states always have a species axis,
+the model families. Its channel states always have a species axis,
 ``dims + (n_species, K)``, so a rule written for one species works unchanged
 for several, with or without volume exclusion.
 
@@ -15,6 +15,7 @@ it (any number of cells per channel). The changes reach the model when
 from __future__ import annotations
 
 import copy
+import difflib
 import functools
 import itertools
 from collections.abc import Sequence
@@ -47,15 +48,34 @@ class ContractWarning(UserWarning):
     """
 
 
+def _unknown_attribute(state, owner, name):
+    """The warning for a rule that sets the attribute ``name``, which ``owner`` (state or state.cells) does not have."""
+    lgca = state._lgca
+    model = lgca.__dict__.get("_compiled_model")
+    fields = model.context.fields if model is not None else {}
+    names = [known for known in dir(type(state if owner == "state" else state._cells)) if not known.startswith("_")]
+    if name in fields:
+        advice = f"set the field with state.set_field({name!r}, values)"
+    elif name in (getattr(lgca, "props", None) or {}):
+        advice = f"set the trait with state.cells.set_trait(which, {name!r}, values)"
+    else:
+        similar = difflib.get_close_matches(name, names, n=1)
+        advice = f"did you mean {owner}.{similar[0]}?" if similar else "keep values of your own in a local variable"
+    return f"{owner}.{name} = ... changes nothing in the model, as {owner} has no attribute {name!r}: {advice}"
+
+
 class LatticeState:
-    """Interior channel states of an LGCA without identities, with a species axis.
+    """Interior channel states of an LGCA, with a species axis.
 
     Parameters
     ----------
     lgca : LGCA object
-        A model without identities, with or without volume exclusion and with one or
-        several species. The state of an identity-based model can be read
-        (``counts`` are its cells per channel) but not changed.
+        A model with or without volume exclusion, and with one or several species or
+        identity-based. The state of an identity-based model changes with
+        :meth:`remove_cells`, :meth:`divide_cells`, :meth:`shuffle_cells` and the
+        operations of :attr:`cells`; ``counts`` (its cells per channel) can be read but
+        not assigned, and :meth:`add_cells` and :meth:`switch_phenotype` are not
+        available.
     step : int, default=0
         Current time step, available as :attr:`step`.
     capacity : int, optional
@@ -123,7 +143,7 @@ class LatticeState:
         # lgca.nonborder as slices: the interior as a view, without copying through index arrays
         self._interior = tuple(slice(lgca.r_int, lgca.r_int + size) for size in self._dims)
         self._identity = isinstance(lgca, IBLGCA_base)
-        self._cells = None
+        self._positions = None  # label, index and channel of the cells of an identity-based model, see Cells
         self._ghost_cells = None
         table = lgca._cell_table() if isinstance(lgca, NoVE_IBLGCA_base) else None
         if table is not None:  # the model holds a cell table: no lists to read
@@ -131,7 +151,7 @@ class LatticeState:
         else:
             interior = np.asarray(lgca.nodes[self._interior])
             if self._identity:  # labelled cells: a table with one entry per cell
-                self._cells = _cells_from_nodes(self, interior)
+                self._positions = _cells_from_nodes(interior)
                 interior = lgca._channel_counts(interior)
         self._has_species_axis = interior.ndim == len(self._dims) + 2
         if not self._has_species_axis:
@@ -153,11 +173,21 @@ class LatticeState:
         self._capacity = int(capacity)
         self._law = kind  # the contract the state keeps: the kind, or a wider one after a ContractWarning
         self._owner = None  # the operator whose rule changes the state: warnings name it, once per operator
-        self._read_only = False  # states given to reorientation terms, reactions and stack builders
+        self._read_only = False  # states given to cues, reorientation terms, reactions and stack builders
+        self._taking_part = None  # for reorientation terms: mask of the channels the cells move among, None for all
+        self._sensing_only = False  # states from sensing(), to read as well
+        self._model_species = n_species
+        self._shown = np.arange(n_species)  # the model's species that the rows of the counts stand for
         # what commit() compares with: counts may be assigned in classical models (identity-based cells
         # change only through operations, which check the kind before they change anything)
         self._initial = (None if self._identity or kind not in _KEPT
                          else _conserved(self._counts, kind, len(self._dims)).copy())
+
+    def __setattr__(self, name, value):
+        # a misspelt attribute, e.g. state.count, would change nothing in silence; fields_read is set in __init__
+        if not (name.startswith("_") or name in self.__dict__ or hasattr(type(self), name) or name == "fields_read"):
+            self._warn_once(f"attribute {name}", _unknown_attribute(self, "state", name))
+        object.__setattr__(self, name, value)
 
     def __repr__(self) -> str:
         exclusion = "with" if self._ve else "without"
@@ -171,7 +201,9 @@ class LatticeState:
         """Cells per channel, shape ``dims + (n_species, K)`` (read-only).
 
         Integers: ``int8`` with volume exclusion (0 or 1), else ``int64``;
-        sums and products with other arrays give the wider type. Assign a new
+        sums and products with other arrays give the wider type. The array
+        does not change with later operations, so ``before - state.counts``
+        gives the cells lost since ``before = state.counts``. Assign a new
         array to replace the whole state; the assignment is checked
         (non-negative integers, one cell per channel and species with volume
         exclusion).
@@ -229,14 +261,47 @@ class LatticeState:
 
         For cues that sense some species only, e.g. cells that align with
         their own species: ``counts``, ``density``, ``flux`` and the other
-        views of the returned state count only these cells. It cannot be
-        committed.
+        views of the returned state count only these cells. Its operations
+        raise ``TypeError``, and it cannot be committed: change the state itself.
+
+        ``species`` counts the species that this state shows, as the species axis of
+        ``counts`` does. A state of ``sensing`` shows only those it was asked for: a
+        reorientation term with ``sensed_species=[1, 2]`` finds the cells of species 1 in
+        ``counts[..., 0, :]`` and with ``state.sensing(0)``.
         """
-        chosen = _species_indices(species, self.n_species)
-        view = copy.copy(self)
-        view._counts = self._counts[..., chosen, :]
-        view._cells = None
+        return self._showing(_species_indices(species, self.n_species))
+
+    def _sensing_of_model(self, species) -> LatticeState:
+        """``sensing`` with the numbers of the model's species, for the ``sensed_species`` of a cue, whose term may
+        show some species only; of the named species, the state shows those that it shows itself."""
+        rows = np.flatnonzero(np.isin(self._shown, _species_indices(species, self._model_species)))
+        if not len(rows):
+            raise ValueError(f"species {species!r} cannot be sensed here: this state shows only the cells of species "
+                             f"{self._shown.tolist()}, e.g. the sensed_species of the term that a cue belongs to; name one "
+                             "of these, or let the term sense the others too")
+        return self._showing(rows)
+
+    def _showing(self, rows) -> LatticeState:
+        """The state with only the given rows of the species axis, to read."""
+        view = self._copy()
+        view._counts = self._counts[..., rows, :]
+        view._shown = self._shown[rows]
         view._sensing_only = True
+        return view
+
+    def _for_reading(self) -> LatticeState:
+        """The state for a function that only reads it, e.g. a cue; it shares the arrays and changes nothing."""
+        if self._read_only:
+            return self
+        view = self._copy()
+        view._read_only = True
+        return view
+
+    def _copy(self) -> LatticeState:
+        """A shallow copy for reading, with cells of its own, so that its flags hold for ``cells`` too."""
+        view = copy.copy(self)
+        if self._positions is not None:
+            view._positions = dict(self._positions)
         return view
 
     @property
@@ -246,17 +311,24 @@ class LatticeState:
         Gives each cell's label, node, channel and traits, and operations on
         individual cells (``kill``, ``divide``, ``move``, ``set_trait``).
         """
-        if self._cells is None:
+        if self._positions is None:
             raise TypeError("state.cells exists in identity-based models; in models without identities, cells "
                             "have no labels, so rules use state.counts and the operations")
         return self._cells
+
+    @property
+    def _cells(self):
+        from .cells import Cells
+
+        return Cells(self)
 
     def neighbor_sum(self, values) -> np.ndarray:
         """Sum of ``values`` over each node's neighbours, excluding the node.
 
         ``values`` has shape ``dims`` or ``dims + (...)``. Outside the lattice,
         values wrap around with periodic boundaries and are zero otherwise,
-        as there are no cells beyond reflecting or absorbing walls.
+        as there are no cells beyond reflecting or absorbing walls. That holds
+        for the values of a field too, whatever its boundary condition.
         """
         values = np.asarray(values)
         if values.shape[:len(self._dims)] != self._dims:
@@ -292,11 +364,17 @@ class LatticeState:
         beyond the lattice edge: an array gets the ghost values of
         :meth:`neighbor_sum` (wrapped with periodic boundaries, zero
         otherwise), a named field those of its boundary condition (see
-        :meth:`set_field`). This is the convention of the model's own
-        ``gradient`` method.
+        :meth:`set_field`), so pass a field by name:
+        ``state.gradient(state.field(name))`` takes it as 0 beyond walls. This
+        is the convention of the model's own ``gradient`` method.
         """
         if isinstance(values, str):
-            padded = np.asarray(self._padded_field(values), dtype=float)
+            name, padded = values, np.asarray(self._padded_field(values), dtype=float)
+            stored = np.shape(getattr(self._lgca, name))[:len(self._dims)]
+            if stored != self._dims and name not in self._fields_written:
+                # stored with ghost nodes, which a write to the interior alone, lgca.<name>[lgca.nonborder],
+                # leaves as they were
+                padded = _pad_field(self._lgca, name, padded[self._interior])
         else:
             values = np.asarray(values, dtype=float)
             if values.shape != self._dims:
@@ -320,14 +398,19 @@ class LatticeState:
 
         ``values`` has the shape of :meth:`field`, ``dims + (...)``. Beyond the lattice edge the
         field takes the values of its boundary condition, which later rules see in
-        :meth:`gradient`: that of the ``pde`` operator that owns the field, otherwise the
-        lattice's (the field wraps around where the lattice does, and takes the values at the edge
-        elsewhere). Rules that change fields but no cells have the kind ``"field"``, e.g. a matrix
-        degraded by the cells::
+        :meth:`gradient`: that of the ``pde`` operator that owns the field (of several, the one that
+        updated it last), otherwise the lattice's (the field wraps around where the lattice does, and
+        takes the values at the edge elsewhere). Rules that change fields but no cells have the kind
+        ``"field"``, e.g. a matrix degraded by the cells::
 
             @interaction(kind="field", families="classical")
             def degradation(state, rate=0.1):
                 state.set_field("ecm", state.field("ecm") * (1 - rate * state.density / state.capacity))
+
+        A ``pde`` operator (but for ``solver="steady"``, which does not go on from the values before) needs a
+        field that is nowhere negative and raises ``ValueError`` otherwise. A
+        rule that takes a fixed amount per cell must not take more than is there, e.g.
+        ``np.maximum(state.field("food") - rate * state.density, 0)``.
         """
         self._allow("set fields", "field")
         current = self.field(name)
@@ -344,7 +427,7 @@ class LatticeState:
         return tuple(self._fields_written)
 
     def _padded_field(self, name):
-        """The field as the model stores it, with ghost nodes, or padded like cells."""
+        """The field with ghost nodes: as the model stores it, or filled by the field's boundary condition."""
         if not hasattr(self._lgca, name):
             raise UnknownFieldError(f"state.fields.{name} does not exist; declare the field in StateSpec.fields")
         self.fields_read.add(name)
@@ -359,7 +442,7 @@ class LatticeState:
             return values
         if values.shape[:len(self._dims)] != self._dims:
             raise ValueError(f"field {name!r} has shape {values.shape}, which does not match the lattice")
-        return self._pad(values)
+        return _pad_field(self._lgca, name, values)
 
     @property
     def dims(self) -> tuple[int, ...]:
@@ -409,7 +492,11 @@ class LatticeState:
 
     @property
     def c(self) -> np.ndarray:
-        """Velocity vectors of the velocity channels, shape ``(d, velocitychannels)``."""
+        """Velocity vectors of the velocity channels, shape ``(d, velocitychannels)`` (read-only).
+
+        All models of a geometry share the array; scale a copy, e.g.
+        ``state.c / np.linalg.norm(state.c, axis=0)``.
+        """
         return np.asarray(self._lgca.c)
 
     @property
@@ -451,7 +538,7 @@ class LatticeState:
             removed = self._counts * (self.rng.random(self._counts.shape) < p)
         else:
             removed = occupied_binomial(self.rng, self._counts, p)
-        self._counts -= removed
+        self._counts = self._counts - removed  # a new array: one that a rule read before keeps its values
         return removed.sum(axis=-1)
 
     def divide_cells(self, p, channels: Any = "all") -> np.ndarray:
@@ -480,7 +567,7 @@ class LatticeState:
                 raise ValueError("channels='same' needs a model without volume exclusion: "
                                  "with it, the mother's channel is occupied")
             _check_room(self.density, daughters.sum(axis=(-2, -1)))
-            self._counts += daughters
+            self._counts = self._counts + daughters
             return daughters.sum(axis=-1)
         return self.add_cells(daughters.sum(axis=-1), channels=channels)
 
@@ -488,7 +575,8 @@ class LatticeState:
         """Add ``n`` cells per node and species to free channels.
 
         ``channels`` is ``"all"``, ``"rest"``, ``"velocity"``, a sequence of
-        channel indices or a boolean mask of length ``K``, or a mapping from
+        channel indices (a repeated index counts once) or a boolean mask of
+        length ``K`` (one of integers is refused), or a mapping from
         species to one of these, e.g. ``{0: "velocity", 1: "rest"}`` (species
         left out use all channels); the new cells are spread uniformly over
         the free channels of this set. With volume
@@ -507,11 +595,11 @@ class LatticeState:
         if not self._ve:
             _check_room(self.density, wanted.sum(axis=-1))
             added = self._spread(wanted, allowed)
-            self._counts += added
+            self._counts = self._counts + added
             return wanted
         free = (self._counts == 0) & allowed
         granted = np.minimum(wanted, free.sum(axis=-1))
-        self._counts += self._choose(free, granted)
+        self._counts = self._counts + self._choose(free, granted).astype(self._dtype)
         return granted
 
     def switch_phenotype(self, rates, channels: Any = "same") -> np.ndarray:
@@ -587,7 +675,7 @@ class LatticeState:
         warns with :class:`ContractWarning` (see the class notes). Ghost
         nodes are left to the model's boundary conditions.
         """
-        if getattr(self, "_sensing_only", False):
+        if self._sensing_only:
             raise TypeError("a state from sensing() shows some species only and cannot be committed")
         self._allow("be committed", "field")
         if self._initial is not None:
@@ -621,18 +709,33 @@ class LatticeState:
         ContractWarning, and the state then keeps the law of ``kind``, as if the rule were declared so.
         """
         if self._read_only:
-            raise TypeError(f"this state is for reading only and cannot {operation}: reorientation terms, "
+            raise TypeError(f"this state is for reading only and cannot {operation}: cues, reorientation terms, "
                             "reactions and stack builders read the model; interactions change it")
+        if self._sensing_only:
+            raise TypeError(f"a state from sensing() is for reading only and cannot {operation}: change the state "
+                            "itself, some species with a value per species, e.g. state.remove_cells([0, 0.1]), or "
+                            "with species= of shuffle_cells")
         if _WIDTH[kind] > _WIDTH[self._law]:
             self._breach(operation, kind)
 
-    def _breach(self, operation, kind):
-        """Warn that the rule did what its kind does not allow (once per operator); keep the law of ``kind``."""
+    def _warn_once(self, topic, message):
+        """Warn about ``topic`` once per operator and model (every time for a state used outside a step)."""
         from ._warnings import warn_user
+
+        shown = None if self._owner is None else self._owner.__dict__.setdefault("_contract_breaches", set())
+        if shown is None or topic not in shown:
+            warn_user(message)
+            if shown is not None:
+                shown.add(topic)
+
+    def _breach(self, operation, kind):
+        """Warn that the rule did what its kind does not allow (once per operator, but every time where the warning
+        is an error); keep the law of ``kind``."""
+        from ._warnings import is_error, warn_user
 
         owner = self._owner
         shown = None if owner is None else owner.__dict__.setdefault("_contract_breaches", set())
-        if shown is None or operation not in shown:
+        if shown is None or operation not in shown or is_error(ContractWarning):
             # constant text: Python shows a warning once per text and line, so it is not repeated every step
             rule = f"{owner.name}: a {self._kind} rule" if owner is not None else f"a {self._kind} rule"
             warn_user(f"{rule} may not {operation}. The step goes on as with kind={kind!r}, but the model "
@@ -660,13 +763,13 @@ class LatticeState:
 
     def _cells_from_table(self, lgca, labels, slots):
         """Cells from the model's table (labels, padded slots); returns the counts per channel."""
-        from .cells import Cells
+        from .cells import cell_positions
 
         K = int(lgca.K)
         inner = lgca._slot_table()["interior"][slots]
         inside = inner >= 0
         self._ghost_cells = (labels[~inside], slots[~inside])  # in flight beyond a wall
-        self._cells = Cells(self, labels[inside], inner[inside] // K, inner[inside] % K)
+        self._positions = cell_positions(label=labels[inside], index=inner[inside] // K, channel=inner[inside] % K)
         counts = np.bincount(inner[inside], minlength=int(np.prod(self._dims)) * K)
         return counts.reshape(self._dims + (K,))
 
@@ -697,7 +800,7 @@ class LatticeState:
         inside = channels[cells.channel]
         K = self.K
         # slots of the set in node order, one per new cell, and the set's cells in node order
-        slots = np.repeat(np.arange(counts.size), (counts * channels).ravel())
+        slots = np.repeat(np.arange(counts.size), (counts * channels).ravel().astype(np.intp, copy=False))
         moving = np.flatnonzero(inside)
         order = np.argsort(cells.index[moving] + self.rng.random(len(moving)))  # by node, random within
         channel = cells.channel.copy()
@@ -784,12 +887,13 @@ class LatticeState:
         if number.sum(dtype=np.float64) > 20 * number.size:
             weights = allowed / allowed.sum(axis=-1, keepdims=True)
             return occupied_multinomial(self.rng, number, weights)
-        # every cell picks a channel of its species' set, and the picks are counted
+        # every cell picks a channel of its species' set, and the picks are counted (np.repeat takes counts of
+        # the platform's index integer, int32 in the browser, so the int64 counts are cast)
         spread = np.zeros(number.shape + (self.K,), dtype=np.int64)
         for species in range(number.shape[-1]):
             options = np.flatnonzero(allowed[species])
             cells = number[..., species].ravel()
-            rows = np.repeat(np.arange(cells.size), cells)
+            rows = np.repeat(np.arange(cells.size), cells.astype(np.intp, copy=False))
             picks = options[self.rng.integers(0, len(options), len(rows))]
             spread[..., species, :] = np.bincount(rows * self.K + picks,
                                                   minlength=cells.size * self.K).reshape(spread.shape[:-2] + (self.K,))
@@ -821,11 +925,14 @@ class LatticeState:
         if np.any((rates < 0) | (rates > 1)):
             raise ValueError(f"rates must contain probabilities between 0 and 1, got values from "
                              f"{rates.min():.3g} to {rates.max():.3g}; clip them, np.clip(rates, 0, 1)")
-        off_diagonal = rates * (1 - np.eye(n_species))
-        leaving = off_diagonal.sum(axis=-1)
+        transition = rates.copy()
+        diagonal = np.arange(n_species)
+        transition[..., diagonal, diagonal] = 0
+        leaving = transition.sum(axis=-1)
         if np.any(leaving > 1 + 1e-12):
             raise ValueError("the switching probabilities of each species must sum to at most 1")
-        return off_diagonal + np.eye(n_species) * np.clip(1 - leaving, 0, 1)[..., None]
+        transition[..., diagonal, diagonal] = np.clip(1 - leaving, 0, 1)
+        return transition
 
     def _switch_nove(self, transition, allowed):
         counts = self._counts
@@ -839,52 +946,61 @@ class LatticeState:
         return switched
 
     def _switch_ve(self, transition, allowed):
-        counts = self._counts
-        n_species = self.n_species
-        occupied = counts == 1
-        cumulative = np.cumsum(transition, axis=-1)
-        draws = self.rng.random(counts.shape)
-        target = np.zeros(counts.shape, dtype=np.int64)
+        n_species, K = self.n_species, self.K
+        shape = (-1, n_species, K)  # the nodes in one row
+        before = self._counts.reshape(shape)
+        after = before.copy()
+        switched = np.zeros((len(before), n_species, n_species), dtype=np.int64)
+        # random numbers are drawn for all channels, but only those of the cells are looked at
+        cells = np.flatnonzero(before)
+        row, channel = np.divmod(cells, K)
+        node, own = np.divmod(row, n_species)
+        draws = self.rng.random(self._counts.shape).ravel()[cells]
+        rates = transition.reshape(-1, n_species)  # one row per species, or per node and species
+        row = own if transition.ndim == 2 else row
+        target, cumulative = np.zeros(len(cells), dtype=np.int64), np.zeros(len(rates))
         for species in range(n_species - 1):
-            target += draws >= cumulative[..., :, species, None]
-        own = np.arange(n_species)[:, None]
-        free_before = counts == 0
-        removed = np.zeros_like(counts)
-        added = np.zeros_like(counts)
-        switched = np.zeros(self._dims + (n_species, n_species), dtype=np.int64)
+            cumulative = cumulative + rates[:, species]
+            target += draws >= cumulative[row]
         for species in range(n_species):
-            candidates = occupied & (target == species) & (own != species)
-            if not candidates.any():
+            chosen = np.flatnonzero((target == species) & (own != species))  # the cells that aim at this species
+            if not len(chosen):
                 continue
-            scores = self.rng.random(counts.shape)
-            scores[~candidates] = np.inf
+            scores = self.rng.random(self._counts.shape).ravel()[cells[chosen]]
+            where = node[chosen]
+            free = before[:, species] == 0
             if allowed is None:
                 # one winner per channel among the species that want its free slot
-                winner = np.argmin(scores, axis=-2)[..., None, :] == own
-                accepted = candidates & winner & free_before[..., species, None, :]
-                added[..., species, :] = accepted.any(axis=-2)
+                slot = where * K + channel[chosen]
+                order = np.lexsort((scores, slot))
+                accepted = order[(_rank(slot[order]) == 0) & free.ravel()[slot[order]]]
+                after[where[accepted], species, channel[chosen[accepted]]] = 1
             else:
                 # the switchers aim at distinct random channels of the set (at most one per
                 # channel, the others fail) and succeed where the channel was free before
                 options = np.flatnonzero(allowed[species])
-                aiming = np.minimum(candidates.sum(axis=(-2, -1)), len(options))
-                target_channels = np.zeros(self._dims + (self.K,), dtype=bool)
-                target_channels[..., options] = random_occupancy(self.rng, aiming, len(options))
-                landed = target_channels & free_before[..., species, :]
-                accepted = candidates & self._first(scores, landed.sum(axis=-1))
-                added[..., species, :] = landed
-            removed += accepted
-            switched[..., species] = accepted.sum(axis=-1)
-        self._counts = counts - removed + added
-        return switched
+                aiming = np.minimum(np.bincount(where, minlength=len(before)), len(options))
+                nodes = np.flatnonzero(aiming)
+                landed = np.zeros((len(nodes), K), dtype=bool)
+                landed[:, options] = random_occupancy(self.rng, aiming, len(options))[nodes]
+                landed &= free[nodes]
+                number = np.zeros(len(before), dtype=np.int64)
+                number[nodes] = landed.sum(axis=-1)
+                order = np.lexsort((scores, where))
+                accepted = order[_rank(where[order]) < number[where[order]]]
+                after[nodes, species] += landed
+            accepted = chosen[accepted]
+            after[node[accepted], own[accepted], channel[accepted]] -= 1
+            pairs = np.bincount(node[accepted] * n_species + own[accepted], minlength=len(before) * n_species)
+            switched[..., species] = pairs.reshape(-1, n_species)
+        self._counts = after.reshape(self._counts.shape)
+        return switched.reshape(self._dims + (n_species, n_species))
 
-    def _first(self, scores, number):
-        """The ``number`` smallest ``scores`` of every node (over species and channels), as a mask."""
-        flat = scores.reshape(self._dims + (-1,))
-        ordered = np.sort(flat, axis=-1)
-        threshold = np.take_along_axis(ordered, np.maximum(number - 1, 0)[..., None], axis=-1)
-        chosen = (flat <= threshold) & (number[..., None] > 0)
-        return chosen.reshape(scores.shape)
+
+def _rank(groups):
+    """The position of every entry within its group; ``groups`` is sorted."""
+    first = np.flatnonzero(np.r_[True, groups[1:] != groups[:-1]])
+    return np.arange(len(groups)) - np.repeat(first, np.diff(np.r_[first, len(groups)]))
 
 
 @functools.lru_cache(maxsize=64)
@@ -892,7 +1008,7 @@ def occupations(channels, cells):
     """All states of ``channels`` channels with ``cells`` of them occupied, one per row (read-only).
 
     Cached, and shared by the uniform placement of cells (:func:`random_occupancy`) and the
-    Boltzmann sampler of channel subsets.
+    Boltzmann sampler of the reorientation.
     """
     rows = list(itertools.combinations(range(channels), cells))
     states = np.zeros((len(rows), channels), dtype=bool)
@@ -967,6 +1083,7 @@ def random_occupancy(rng, number, channels):
     rank random keys per channel instead. All ways give every state the same probability.
     """
     number = np.asarray(number, dtype=np.int64)
+    channels = int(channels)  # 2 ** channels overflows as a NumPy integer, and would seem to fit the limits
     table = _state_table(channels)
     if table is not None:
         states, first, sizes = table
@@ -1028,7 +1145,10 @@ _INT64_LIMIT = 2 ** 63
 
 
 def channel_mask(channels, K, velocitychannels):
-    """Boolean mask of length ``K`` for ``"all"``, ``"rest"``, ``"velocity"``, channel indices or a mask."""
+    """Boolean mask of length ``K`` for ``"all"``, ``"rest"``, ``"velocity"``, channel indices or a mask.
+
+    A repeated index counts once.
+    """
     if isinstance(channels, str):
         masks = {"all": np.ones(K, dtype=bool),
                  "rest": np.arange(K) >= velocitychannels,
@@ -1038,35 +1158,46 @@ def channel_mask(channels, K, velocitychannels):
                              f"indices or a boolean mask, got {channels!r}")
         mask = masks[channels]
     else:
-        channels = np.asarray(channels)
+        indices, channels = channels, np.asarray(channels)
+        if channels.size == 0:
+            raise ValueError(f"the channel set {indices!r} is empty in this model")
         if channels.dtype == bool:
             if channels.shape != (K,):
                 raise ValueError(f"a channel mask must have length K={K}")
             mask = channels
         else:
-            if channels.ndim != 1 or np.any((channels < 0) | (channels >= K)):
-                raise ValueError(f"channel indices must lie between 0 and {K - 1}")
+            if channels.ndim != 1 and np.issubdtype(channels.dtype, np.integer):
+                raise ValueError(f"channels must be 'all', 'rest', 'velocity', a sequence of channel indices or a "
+                                 f"boolean mask, got {indices!r}; write one channel as a list, e.g. [{K - 1}]")
+            if not np.issubdtype(channels.dtype, np.integer) or np.any((channels < 0) | (channels >= K)):
+                raise ValueError(f"channel indices must be integers between 0 and {K - 1}, got {indices!r}")
+            # an index may repeat and counts once: in 1D both neighbours of a direction are the same channel
+            # (and with one rest channel, a direction and its two neighbours are as many entries as channels)
+            if channels.size == K > 2 and channels.max() <= 1 and (K, velocitychannels) != (3, 2):
+                raise ValueError(f"channels has one 0 or 1 for each of the {K} channels, a 0/1 mask of integers, but "
+                                 "integers are channel indices: make a mask boolean, e.g. channels.astype(bool), or "
+                                 "write a set of indices without repeats, e.g. np.unique(channels)")
             mask = np.zeros(K, dtype=bool)
-            mask[channels] = True
+            mask[channels.astype(np.int64)] = True
     if not mask.any():
         raise ValueError(f"the channel set {channels!r} is empty in this model")
     return mask
 
 
-def _cells_from_nodes(state, interior):
-    """The table of cells from interior labels: an array (0 empty) or lists of labels per channel."""
-    from .cells import Cells
+def _cells_from_nodes(interior):
+    """The positions of the cells from interior labels: an array (0 empty) or lists of labels per channel."""
+    from .cells import cell_positions
 
     K = interior.shape[-1]
     flat = interior.reshape(-1)
     if interior.dtype != object:
         slot = np.flatnonzero(flat)
-        return Cells(state, flat[slot], slot // K, slot % K)
-    lengths = np.fromiter(map(len, flat), dtype=np.int64, count=flat.size)
+        return cell_positions(label=flat[slot], index=slot // K, channel=slot % K)
+    lengths = np.fromiter(map(len, flat), dtype=np.intp, count=flat.size)
     labels = np.fromiter((label for channel in flat for label in channel), dtype=np.int64,
                          count=int(lengths.sum()))
     slot = np.repeat(np.arange(flat.size), lengths)
-    return Cells(state, labels, slot // K, slot % K)
+    return cell_positions(label=labels, index=slot // K, channel=slot % K)
 
 
 def _nodes_from_cells(cells, counts, dtype):
@@ -1090,9 +1221,10 @@ def _nodes_from_cells(cells, counts, dtype):
 def _pad_field(lgca, name, values):
     """The interior ``values`` of the field ``name`` with its ghost nodes, filled by its boundary condition.
 
-    That is the condition of the ``pde`` operator that owns the field, otherwise the lattice's: the field
-    wraps around where the lattice does and takes the values at the edge elsewhere (no flux). Rules that
-    take a gradient read the ghost nodes, so a field gets them wherever it is written.
+    That is the condition of the ``pde`` operator that owns the field (of several, the one that updated it
+    last), otherwise the lattice's: the field wraps around where the lattice does and takes the values at the
+    edge elsewhere (no flux). Rules that take a gradient read the ghost nodes, so a field gets them wherever
+    it is written.
     """
     sides = getattr(lgca, "_field_sides", {}).get(name)
     if sides is None:
@@ -1150,7 +1282,7 @@ def place_labels(labels, counts, channels, rng):
         return np.where(channels, placed, labels).astype(labels.dtype)
     flat = labels.reshape(-1, labels.shape[-1])
     moving = flat[:, channels]
-    per_node = np.fromiter((sum(len(channel) for channel in node) for node in moving), dtype=np.int64,
+    per_node = np.fromiter((sum(len(channel) for channel in node) for node in moving), dtype=np.intp,
                            count=len(moving))
     cells = np.fromiter((label for node in moving for channel in node for label in channel),
                         dtype=np.intp, count=int(per_node.sum()))

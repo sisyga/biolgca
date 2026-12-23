@@ -24,12 +24,11 @@ simulator class from four main switches:
    or a list of labels in identity-based models).
 
 ``n_species``
-   Number of species. Values greater than one select the multi-species class
-   family. Multi-species classes have no identities.
-   They accept every interaction name whose rules work with several species,
-   e.g. ``random_walk`` (the default), ``alignment``, ``birthdeath`` or
-   ``excitable_medium_ms``; unknown names raise ``ValueError`` at
-   construction.
+   Number of species. Values greater than one select a multi-species class,
+   which has no identities. These classes accept every interaction name whose
+   rules work with several species, e.g. ``random_walk`` (the default),
+   ``alignment``, ``birthdeath`` or ``excitable_medium_ms``; unknown names
+   raise ``ValueError`` at construction.
 
 Model class matrix
 ------------------
@@ -96,18 +95,19 @@ Common keyword arguments
 
 ``restchannels``
    Number of resting channels in addition to velocity channels. Some
-   interactions require rest channels; some NoVE interactions require none.
+   interactions, such as ``go_or_grow``, need at least one.
 
 ``interaction``
    Name of a built-in interaction, or a function ``f(lgca)`` that performs the
    interaction step. The names and their defaults depend on the selected class
-   family; each runs a stack of rules (see :ref:`interaction_chapter`). With
-   a function, all other keyword arguments that the factory does not use itself
+   family; each runs a stack of rules (see :ref:`interaction_chapter`). With a
+   function, all other keyword arguments that the factory does not use itself
    are collected in ``lgca.interaction_params`` (see the example below).
 
 ``bc``
-   Boundary condition. Geometry-specific classes implement periodic,
-   reflecting and absorbing variants where available.
+   Boundary condition. Every lattice can be periodic, reflecting or absorbing;
+   square and hexagonal lattices also have ``"inflow"``, except in
+   identity-based models.
 
 ``seed``
    Seed passed to the simulator's NumPy random generator for deterministic
@@ -128,8 +128,11 @@ Examples
                            interaction="excitable_medium_ms", seed=1)
 
 A user-defined interaction function receives the LGCA object and changes its
-channel state in place. Ghost nodes are overwritten by the boundary conditions
-afterwards, so the function may act on the whole ``lgca.nodes`` array:
+channel state in place. ``lgca.nodes`` includes the ghost nodes around the
+lattice. A function that only removes or rearranges cells may act on the whole
+array, as below. One that adds cells must write to
+``lgca.nodes[lgca.nonborder]`` only: reflecting walls would return cells that
+it puts in the ghost nodes to the lattice.
 
 .. code-block:: python
 

@@ -57,19 +57,22 @@ The cues are values of the lattice state at every node:
     its ``K`` channels, for any number of species (with volume exclusion and
     several species a node holds up to ``n_species * K`` cells, so the cue
     can exceed 1); ``scope="neighbourhood"`` averages over the node and its
-    neighbours. ``kappa`` and ``theta`` of ``go_or_rest`` are this cue.
+    neighbours, where places beyond a wall count as empty nodes. ``kappa`` and ``theta`` of ``go_or_rest`` are this cue.
 ``"field"``
     the value of a field of ``StateSpec.fields`` (``field=`` its name).
 ``"gradient"``
     the length of the gradient of such a field.
 ``"flux"``
-    the length of the flux of the node's cells, the sum of their
-    velocities, divided by their number (``normalize=False``: not divided),
-    so 1 where all move in the same direction; ``scope="neighbourhood"``
-    includes the neighbouring nodes.
+    the length of the mean velocity of the node's cells, resting cells
+    included: 1 where all move in the same direction, up to ``sqrt(3)`` on
+    the 3D Moore lattice, whose diagonal velocities are longer than 1.
+    ``normalize=False`` gives the length of the flux, the sum of the
+    velocities; ``scope="neighbourhood"`` includes the neighbouring nodes.
 
 Every cue takes ``sensed_species`` (the species whose cells it reads, e.g.
-``[1]``; default all). In identity-based models ``kappa`` and ``theta`` may
+``[1]``; default all). In a reorientation term with ``sensed_species`` of its
+own, a cue reads only cells that the term senses too.
+In identity-based models ``kappa`` and ``theta`` may
 name cell traits, so that every cell responds with its own sensitivity, and
 ``{"name": "trait", "trait": "age"}`` is a cue with a value per cell. Cues of
 your own are functions of the lattice state that return a value per node,
@@ -87,6 +90,10 @@ from typing import Any
 
 import numpy as np
 
+from .operator_base import array_defaults, read_only
+from .operator_registry import register_function, reserved_parameters
+from .provenance import source_hash
+
 __all__ = ["Probability", "list_switch_cues", "parse_probability", "switch_cue"]
 
 _CUES: dict[str, Callable] = {}
@@ -97,11 +104,28 @@ _FORMS = ("a probability uses one form: 'cues' with 'max' (tanh), 'cues' with 'r
           "'hill'")
 
 
-def switch_cue(function: Callable | None = None, *, name: str | None = None):
+def switch_cue(function: Callable | None = None, *, name: str | None = None, replace: bool = False):
     """Register ``function(state, **parameters)``, a value per node, as a cue of switching probabilities.
 
-    The function returns an array of shape ``state.dims``. Model files refer
-    to it by name, ``{"name": "crowding", "kappa": 4.0, "theta": 0.5}``.
+    The function returns an array of shape ``state.dims``. It reads the state
+    and cannot change it: operations such as ``state.remove_cells`` raise
+    ``TypeError``. Model files refer to it by name,
+    ``{"name": "crowding", "kappa": 4.0, "theta": 0.5}``.
+
+    The keys of the response are not passed on to the cue, so its parameters
+    cannot be called ``name``, ``kappa``, ``theta``, ``beta`` or
+    ``sensed_species``, nor ``K`` or ``n`` if it is used in the Hill form.
+
+    Parameters
+    ----------
+    function : callable
+        The cue.
+    name : str, optional
+        Name in model files, but not ``"trait"``. Default: the function name.
+    replace : bool, default=False
+        Replace a cue of the same name registered by another module, e.g. the
+        built-in ``density``, for every rule that uses it; without it, that
+        name is refused.
 
     Examples
     --------
@@ -114,7 +138,15 @@ def switch_cue(function: Callable | None = None, *, name: str | None = None):
     """
 
     def register(function):
-        _CUES[name or function.__name__] = function
+        cue = name or function.__name__
+        if cue == "trait":
+            raise ValueError("the cue 'trait' reads a cell trait and cannot be replaced; choose another name")
+        reserved = reserved_parameters(function, _RESPONSE, 1)
+        if reserved:
+            raise TypeError(f"{cue}: {', '.join(reserved)} are set on the response to the cue and never reach "
+                            "the function; rename the parameter")
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
+        register_function(_CUES, cue, function, replace, "switch cue")
         return function
 
     return register if function is None else register(function)
@@ -373,6 +405,16 @@ def _rate(value, where):
     return float(value)
 
 
+def without_rounding(values):
+    """``values`` with those that miss the interval [0, 1] by a rounding error set to 0 or 1.
+
+    E.g. the last value of ``np.arange(0.3, 1.05, 0.1)``, 1.0000000000000002, or ``1 - 0.9 - 0.1``, -2.8e-17.
+    """
+    values = np.asarray(values, dtype=float)
+    nearest = np.clip(values, 0, 1)
+    return np.where(np.abs(values - nearest) <= 1e-9, nearest, values)
+
+
 def _probability(value, where):
     if isinstance(value, str):
         raise TypeError(f"{where} {value!r} looks like the name of a trait; for a probability per cell "
@@ -380,9 +422,10 @@ def _probability(value, where):
     if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
         raise TypeError(f"{where} must be a number or a response to cues ({{'max': ..., 'cues': [...]}}), "
                         f"got {value!r}")
-    if not 0 <= value <= 1:
+    probability = float(without_rounding(value))
+    if not 0 <= probability <= 1:
         raise ValueError(f"{where} must be a probability, got {value}")
-    return float(value)
+    return probability
 
 
 def _hill(spec, where) -> Probability:
@@ -403,6 +446,10 @@ def _hill_cue(spec, where) -> _Cue:
     if wrong:
         raise ValueError(f"{where} has {wrong}: the Hill form ('hill') has 'K', the cue value of half the "
                          f"maximum, and 'n', the steepness")
+    own = reserved_parameters(_CUES[name], _HILL, 1) if name in _CUES else []
+    if own:  # they reach the cue in the other forms
+        raise ValueError(f"{where}: the cue {name!r} has parameters called {', '.join(own)}, which are the 'K' and "
+                         "'n' of the Hill form and would not reach it; rename them")
     if "K" not in spec:
         raise ValueError(f"{where} needs 'K', the value of the cue at which the response is half its maximum")
     K, n = spec["K"], spec.get("n", 1.0)
@@ -454,13 +501,18 @@ def _trait(cells, name, which, cue):
 
 def _values(state, cue):
     """The cue at every node, shape ``state.dims``."""
-    view = state if cue.sensed_species is None else state.sensing(cue.sensed_species)
+    view = state._for_reading()  # the rule changes the cells, not its cues
+    if cue.sensed_species is not None:
+        view = view._sensing_of_model(cue.sensed_species)
     function = _CUES[cue.name]
     try:  # only the parameters: a TypeError of the cue's own code keeps its type and traceback
         inspect.signature(function).bind(view, **cue.parameters)
     except TypeError as exc:
         raise ValueError(f"cue {cue.name!r}: {exc}") from exc
-    values = np.asarray(function(view, **cue.parameters), dtype=float)
+    values = function(view, **read_only({**array_defaults(function), **cue.parameters}))
+    if values is None:
+        raise ValueError(f"the cue {cue.name!r} returned nothing; is a return missing?")
+    values = np.asarray(values, dtype=float)
     if values.shape != state.dims:
         raise ValueError(f"the cue {cue.name!r} must give one value per node, shape {state.dims}, "
                          f"got {values.shape}")

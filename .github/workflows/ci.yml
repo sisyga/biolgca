@@ -76,6 +76,43 @@ jobs:
         # the seed is printed: repeat a failure with -p randomly --randomly-seed=<seed>
         run: uv run --no-sync --with pytest-randomly==5.0.0 python -m pytest -q --run-slow -p randomly
 
+  pyodide:
+    name: Tests in Pyodide (Python in the browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYODIDE_VERSION: "314.0.8"  # the version of jupyterlite-pyodide-kernel 0.9.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Restore the Pyodide distribution
+        id: pyodide
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/pyodide
+          key: pyodide-${{ env.PYODIDE_VERSION }}
+      - name: Download the Pyodide distribution
+        if: steps.pyodide.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pyodide.tar.bz2" \
+            "https://github.com/pyodide/pyodide/releases/download/$PYODIDE_VERSION/pyodide-$PYODIDE_VERSION.tar.bz2"
+          tar -xjf "$RUNNER_TEMP/pyodide.tar.bz2" -C "$RUNNER_TEMP"
+      - name: Build biolgca and fetch the locked wheels that Pyodide does not ship
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/wheels"
+          uv export --locked --no-hashes --no-default-groups --no-emit-project \
+            | grep -E '^(comm|ipywidgets|jupyterlab-widgets|widgetsnbextension)==' > "$RUNNER_TEMP/widgets.txt"
+          python3 -m pip download --no-deps --only-binary :all: -d "$RUNNER_TEMP/wheels" -r "$RUNNER_TEMP/widgets.txt"
+          npm install --no-save --prefix tests/pyodide "pyodide@$PYODIDE_VERSION"
+      - name: Run tests
+        run: node tests/pyodide/run_tests.mjs "$RUNNER_TEMP/pyodide" "$RUNNER_TEMP/wheels" -q
+
   lowest-versions:
     name: Tests (Python 3.11, minimum dependency versions)
     runs-on: ubuntu-latest

@@ -8,4 +8,4 @@ Material for maintainers. It is not part of the built user documentation.
   `AGENTS.md` at the repository root.
 - `archive/`: finished plans, specs, reviews and reports, kept for reference
   (see its README). A plan, spec or review that is being worked on lives next
-  to the roadmap and moves here when its work is done.
+  to the roadmap and moves to `archive/` when its work is done.

@@ -64,7 +64,7 @@ def test_live_animation_uses_compiled_death_operator():
         "name": "birth_death", "parameters": {"death_rate": 1}
     }], timesteps=0))
     animation = compiled.lgca.live_animate_flux()
-    animation._func(0)
+    animation._func(1)  # frame 0 is the initial state
     assert compiled.lgca.total_population() == 0
     animation._draw_was_started = True
     plt.close(animation._fig)
@@ -696,7 +696,7 @@ def _state_for_plugin(plugin_name):
     family = plugin_name.split(".", 1)[0]
     if "." not in plugin_name and set(describe_plugin(plugin_name).backend_families) <= {"ib", "nove_ib"}:
         family = "nove_ib"  # e.g. the research models, stacks of rules for identity-based models
-    if plugin_name == "phenotype_switch":
+    if plugin_name in ("phenotype_switch", "blocks.phenotype_switch"):
         return StateSpec(density=0.35, restchannels=1, n_species=2)
     if plugin_name == "trait_switch":
         return StateSpec(density=0.35, restchannels=1, identity_based=True, traits={"alignment": 1.0})

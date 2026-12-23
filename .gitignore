@@ -57,9 +57,15 @@ __pycache__/
 *.svg
 *.eps
 
+# Files of biolgca Studio, which the package ships
+!lgca/studio/examples/*.json
+!lgca/studio/lessons/*.json
+!lgca/studio/static/**
+
 # Unless you specifically want to keep small documentation images
 !docs/images/*.png
 !docs/images/readme/*.png
+!docs/source/_static/studio/*.png
 
 # Patch and temporary files
 *.patch
@@ -77,3 +83,6 @@ docs/development/papers/
 
 # git worktrees of parallel agents
 .claude/worktrees/
+
+# npm package pyodide, for tests/pyodide/run_tests.mjs
+node_modules/

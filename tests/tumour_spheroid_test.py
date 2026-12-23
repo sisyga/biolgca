@@ -17,8 +17,9 @@ def test_the_physical_parameters_become_lattice_units():
     # 13 cells at the capacity consume 22 mmHg/s; relative to the medium's 140 mmHg, per hour and cell
     assert 13 * lattice["uptake"] * 140 / 3600 == pytest.approx(22)
     assert lattice["quiescence_oxygen"] == pytest.approx(5 / 140)
-    # a cell divides with probability 1 - 2^(-1/20) per hour: the number doubles in 20 hours
-    assert (1 - lattice["division"]) ** -20 == pytest.approx(2)
+    # a cell divides with probability p = 2^(1/20) - 1 per hour, which multiplies the cells by 1 + p: the
+    # number doubles in 20 hours
+    assert (1 + lattice["division"]) ** 20 == pytest.approx(2)
     assert ts.probability(10.0) == pytest.approx(1 - math.exp(-0.1))
 
 
@@ -27,7 +28,7 @@ def test_the_spheroid_grows_into_a_necrotic_core_a_quiescent_ring_and_a_prolifer
     result = run_model(ts.build_spec("hex", dims=(50, 50), steps=120, seed=seed), showprogress=False)
     density = np.asarray(result.data["density"])  # every 24 hours
     radii = ts.layers(density, "hex")
-    assert np.all(np.diff(radii["spheroid"]) > 30)  # µm per day
+    assert np.all(np.diff(radii["spheroid"]) > 25)  # µm per day: 33 +- 2 on the first, more later
     assert radii["necrotic"][0] == radii["quiescent"][0] == 0  # it starts with proliferating cells
     assert 0 < radii["necrotic"][-1] < radii["quiescent"][-1] < radii["spheroid"][-1]
     # outside in: proliferating cells (uptake 1), quiescent cells (0.4) and necrotic material (0)

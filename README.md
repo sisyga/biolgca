@@ -30,6 +30,8 @@ With biolgca you can:
   guidance, aggregation, birth and death, go-or-grow and phenotype switching;
 - write a new interaction as a decorated Python function and use it like a built-in;
 - track individual cells with heritable traits to study evolution;
+- build models and your own interactions from blocks in the browser, without
+  programming (`biolgca studio`);
 - watch a model run in a notebook while you change its parameters with sliders;
 - run on 1D, square, hexagonal and 3D lattices; and
 - save every model as a JSON file that reruns from its seed with the same data
@@ -45,11 +47,17 @@ space of LGCA. In this state space, alignment, chemotaxis and go-or-grow
 switching are rules for the reorientation of channel states, and mean-field
 equations can be derived systematically from the rules. biolgca provides this
 model class as a library: the rules of the BIO-LGCA literature as composable
-building blocks, a checked contract for new rules, model files that rerun from
-their seed, parameter sweeps, and a [model zoo](https://github.com/sisyga/biolgca/blob/master/docs/source/zoo/index.rst) that
-reproduces published LGCA models with these rules.
+building blocks, checks that a new rule keeps the conservation law it declares,
+model files that rerun from their seed, parameter sweeps, and a [model
+zoo](https://github.com/sisyga/biolgca/blob/master/docs/source/zoo/index.rst)
+that reproduces published LGCA models with these rules.
 
 ## Quick start
+
+To try biolgca without installing anything, open the
+[first tutorial in your browser](https://biolgca.readthedocs.io/en/latest/lite/notebooks/index.html?path=tutorials/01_fundamentals.ipynb)
+and choose *Run > Run All Cells*. Every notebook of the
+[documentation](https://biolgca.readthedocs.io/) has such a button. To install it:
 
 1. [Install uv](https://docs.astral.sh/uv/getting-started/installation/), which
    manages Python and all dependencies for you:
@@ -140,8 +148,8 @@ recorded densities in `measurements.npz`.
      alt="A dense spheroid of cells grown from one node">
 
 Interactions can also create and remove cells. In the go-or-grow model, cells
-either migrate or rest and divide, and crowding shifts the balance between them. One
-fully occupied node grows into a spheroid:
+either migrate or rest and divide, and crowding shifts the balance between
+them. One fully occupied node grows into a spheroid:
 
 ```python
 spec = ModelSpec(
@@ -216,8 +224,8 @@ shows how to test a rule and share it with a model.
 
 Eight notebooks take you from the first random walk to a reproducible project
 and to cells that act on the molecules around them.
-Each notebook builds its models in visible cells, and CI runs every notebook
-against the current code.
+Each notebook builds its models in visible cells, and automatic tests run every
+notebook against the current code.
 
 | Lesson | You will learn to |
 | --- | --- |
@@ -266,7 +274,7 @@ Matplotlib, pandas and ipywidgets. To check that the installation works, run
 
 ## Questions and contributing
 
-- **Questions** about using biolgca, and **bug reports** and **ideas**: open
+- **Questions** about using biolgca, **bug reports** and **ideas**: open
   an issue on the [issue tracker](https://github.com/sisyga/biolgca/issues),
   which offers templates for each.
 - **Contributions** are welcome: [CONTRIBUTING.md](https://github.com/sisyga/biolgca/blob/master/CONTRIBUTING.md) explains
@@ -290,7 +298,7 @@ code grew alongside the research that used it, with contributions from the
 people listed under [Acknowledgements](#acknowledgements); it was modernised
 in 2025 and is kept on branch [`v1`](https://github.com/sisyga/biolgca/tree/v1).
 Version 2.0 (2026) rewrote the package around declarative model
-specifications, a rule contract and the model zoo.
+specifications, rules with checked conservation laws, and the model zoo.
 
 ## Citing
 
@@ -298,7 +306,7 @@ If you use biolgca in published work, please cite:
 
 > Syga S, Nava-Sedeño JM, Deutsch A (2026). A novel cellular automaton approach
 > for modeling genotypic and phenotypic heterogeneity in cell systems.
-> *The European Physical Journal Special Topics*.
+> *The European Physical Journal Special Topics* 235: 8869–8877.
 > <https://doi.org/10.1140/epjs/s11734-026-02186-1>
 
 To cite the software itself, use its Zenodo DOI, which always resolves to the

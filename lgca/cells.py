@@ -17,11 +17,14 @@ A rule reaches the cells through :attr:`lgca.lattice_state.LatticeState.cells`:
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import numpy as np
 
 __all__ = ["Cells", "TraitArray"]
+
+_WARNING_FILTERS_LOCK = threading.Lock()
 
 
 class TraitArray:
@@ -81,7 +84,8 @@ class TraitArray:
         journal = getattr(self, "_journal", None)  # TraitArrays pickled before it existed have none
         if journal is not None:
             old = self.values[index]
-            journal.append((self._data, index.copy() if isinstance(index, np.ndarray) else index,
+            # with the view that the index refers to: the buffer has spare room at its end
+            journal.append((self.values, index.copy() if isinstance(index, np.ndarray) else index,
                             old.copy() if isinstance(old, np.ndarray) else old))
         self._fit(value)
         self.values[index] = value
@@ -158,7 +162,17 @@ def _position(name, doc):
         raise AttributeError(f"cells.{name} is read-only; change the cells with their operations (kill, "
                              "divide, move), which keep labels unique and every cell in a channel")
 
-    return property(lambda cells: getattr(cells, "_" + name), refuse, doc=doc)
+    return property(lambda cells: cells._positions[name], refuse, doc=doc)
+
+
+def cell_positions(**arrays) -> dict[str, np.ndarray]:
+    """Position arrays (label, index, channel) as read-only views, by name."""
+    positions = {}
+    for name, values in arrays.items():
+        values = np.asarray(values, dtype=np.int64).view()
+        values.flags.writeable = False
+        positions[name] = values
+    return positions
 
 
 class Cells:
@@ -174,7 +188,9 @@ class Cells:
     :class:`~lgca.lattice_state.LatticeState`).
 
     Masks select cells: a boolean array with one entry per cell, or an array
-    of cell positions. With volume exclusion, a cell can only enter a free
+    of cell positions, which may repeat (an integer 0/1 array is no mask: it
+    selects the cells at positions 0 and 1; use ``which == 1``).
+    With volume exclusion, a cell can only enter a free
     channel; when more cells compete for a node's free channels than there
     are, the successful ones are chosen at random.
     """
@@ -183,10 +199,19 @@ class Cells:
     index = _position("index", "Flat index of every cell's node in the lattice of shape ``dims`` (read-only).")
     channel = _position("channel", "The channel of every cell (read-only).")
 
-    def __init__(self, state, label, index, channel):
+    def __init__(self, state):
+        # The state owns the position arrays and does not refer to this object. In a reference cycle, the arrays of
+        # every step would stay in memory until Python's garbage collector runs, gigabytes in a growing population.
         self._state = state
         self._lgca = state._lgca
-        self._set(label=label, index=index, channel=channel)
+        self._positions = state._positions
+
+    def __setattr__(self, name, value):
+        from .lattice_state import _unknown_attribute
+
+        if not (name.startswith("_") or name in self.__dict__ or hasattr(type(self), name)):  # e.g. cells.r_b = 0.1
+            self._state._warn_once(f"cells attribute {name}", _unknown_attribute(self._state, "state.cells", name))
+        object.__setattr__(self, name, value)
 
     # ------------------------------------------------------------------ views
 
@@ -246,12 +271,19 @@ class Cells:
     def set_trait(self, which, name: str, values) -> None:
         """Set the trait ``name`` of the selected cells to ``values`` (one value or one per selected cell).
 
+        Several values belong to the cells in the order of ``which``, as in ``cells[name][which]``:
+        value ``i`` to position ``which[i]``, or to the ``i``-th cell that a boolean mask selects.
         For ``phenotype_switch`` and ``birth_death`` rules.
         """
         self._state._allow("set traits", "phenotype_switch")
         trait = trait_array(self._lgca, name)
-        labels = self.label[self._mask(which)]
-        trait[labels] = values
+        chosen, which = self._mask(which), np.asarray(which)
+        if which.dtype != bool and which.size:  # positions, in their order, which the mask does not keep
+            if np.size(values) > 1 and np.count_nonzero(chosen) != which.size:
+                raise ValueError("cell positions repeat, so a cell would get several values; give every position "
+                                 "once, or one value for all")
+            chosen = np.atleast_1d(which.astype(np.int64))
+        trait[self.label[chosen]] = values
 
     def found_families(self, which) -> None:
         """The selected cells found new families, each descending from the cell's current family.
@@ -276,12 +308,14 @@ class Cells:
         Without volume exclusion every cell moves to a uniformly chosen channel
         of the set. With it, cells move to channels that were free before the
         call; the rest stay where they are. Returns the mask of moved cells.
+        ``channels`` is one set for all cells, not a channel per cell; to give
+        cells channels of their own, move the cells of one channel at a time,
+        ``for i in range(state.K): cells.move(target == i, [i])``.
         Not for ``field`` rules.
         """
         self._state._allow("move cells", "reorientation")
         moving = self._mask(which)
-        allowed = self._state._channel_mask(channels)
-        winners, new = self._place(moving, allowed)
+        winners, new = self._place(moving, self._channel_set(channels, moving))
         channel = self.channel.copy()
         channel[winners] = new
         self._set(channel=channel)
@@ -301,7 +335,9 @@ class Cells:
         whose daughters found one.
 
         Returns the positions of the daughters in the cell arrays, e.g. to
-        mutate their traits with :meth:`set_trait`. For ``birth_death`` rules.
+        mutate their traits with :meth:`set_trait`. They come in the order of
+        their mothers in the cell table, also if ``which`` gives positions in
+        another order. For ``birth_death`` rules.
         """
         self._state._allow("divide cells", "birth_death")
         dividing = self._mask(which)
@@ -311,7 +347,7 @@ class Cells:
                                  "with it, the mother's channel is occupied")
             succeeded, channel = dividing, self.channel[dividing]
         else:
-            succeeded, channel = self._place(dividing, self._state._channel_mask(channels))
+            succeeded, channel = self._place(dividing, self._channel_set(channels, dividing))
         mothers = np.flatnonzero(succeeded)
         lgca = self._lgca
         first = int(lgca.maxlabel) + 1
@@ -332,11 +368,8 @@ class Cells:
     # --------------------------------------------------------------- helpers
 
     def _set(self, **arrays):
-        """Store new position arrays (label, index, channel) as read-only views."""
-        for name, values in arrays.items():
-            values = np.asarray(values, dtype=np.int64).view()
-            values.flags.writeable = False
-            setattr(self, "_" + name, values)
+        """Store new position arrays (label, index, channel) as read-only views, also for the state."""
+        self._positions.update(cell_positions(**arrays))
 
     def _mask(self, which) -> np.ndarray:
         which = np.asarray(which)
@@ -354,10 +387,30 @@ class Cells:
             return mask
         if not np.issubdtype(which.dtype, np.integer):
             raise ValueError("cell positions must be integers or a boolean mask with one entry per cell")
-        if np.any(which >= len(self)) or np.any(which < -len(self)):
+        low, high = int(which.min()), int(which.max())
+        if high >= len(self) or low < -len(self):
             raise ValueError(f"cell positions must lie between {-len(self)} and {len(self) - 1}")
+        # one 0 or 1 per cell looks like a mask (and one -1 or -2 like its ~), but positions with repeats may look
+        # the same, in a small population by chance: such a rule is right and must not stop
+        if which.size == len(self) >= 20 and (low >= 0 and high <= 1 or low >= -2 and high <= -1):
+            self._state._warn_once("mask of integers", (
+                "an integer array with one 0 or 1 per cell selects cells by position, here only the first two cells "
+                "(or, with -1 and -2, the last two); if it is meant as a mask of cells, make it boolean, e.g. "
+                "which == 1 or which.astype(bool)"))
         mask[which.astype(np.int64)] = True
         return mask
+
+    def _channel_set(self, channels, selected) -> np.ndarray:
+        """Mask of the channel set for the ``selected`` cells; warns where it looks like a channel per cell."""
+        allowed = self._state._channel_mask(channels)
+        # more entries than channels, so no set written by hand, but e.g. the channels of as many other cells
+        if np.size(channels) > self._state.K and np.size(channels) == np.count_nonzero(selected):
+            self._state._warn_once("channel per cell", (
+                "channels has as many entries as cells are selected, but it is one set for all cells, and each cell "
+                "gets a random channel of it. To send every cell to a channel of its own, move the cells of one "
+                "channel at a time, e.g. cells.move(target == i, [i]); if the set is meant, give every channel "
+                "once, e.g. np.unique(channels)"))
+        return allowed
 
     def _rank(self, selected) -> np.ndarray:
         """Rank of each selected cell among the selected cells of its node, in random order.
@@ -446,7 +499,8 @@ def _require_family_tree(lgca):
     """Refuse new families in a model that tracks families without their ancestry."""
     if not hasattr(lgca, "family_props"):
         raise ValueError("new_family=True needs family tracking with mutations; the model tracks "
-                         "families without them (init_families(mutation=False))")
+                         "families without them (init_families(mutation=False)). To start a new family tree "
+                         "with the cells on the lattice, call lgca.init_families(mutation=True)")
 
 
 def slot_maps(lgca):
@@ -472,10 +526,12 @@ def slot_maps(lgca):
 
     from . import get_lgca
 
-    with warnings.catch_warnings():
+    # (the filters are the process's: runs in other threads would restore the ones set here)
+    with _WARNING_FILTERS_LOCK, warnings.catch_warnings():
         warnings.simplefilter("ignore")
         clone = get_lgca(geometry=lgca.geometry, dims=lgca.dims, restchannels=lgca.restchannels, bc=lgca.bc,
                          ve=False, density=0, interaction="only_propagation", r_int=lgca.r_int)
+    clone._validate_evolution = lambda: None  # a lattice that cannot evolve is plotted, with the other tables
     shape = clone.nodes.shape
     n = int(np.prod(shape))
     spatial = np.zeros(shape[:-1], dtype=bool)

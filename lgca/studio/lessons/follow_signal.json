@@ -1,0 +1,458 @@
+{
+ "order": 3,
+ "title": "Cells that follow a signal",
+ "minutes": 8,
+ "level": "beginner",
+ "summary": "Cells eat a nutrient, sense where more of it is, and travel as a band.",
+ "learn": [
+  "Fields",
+  "Chemotaxis",
+  "Cells that change their surroundings",
+  "A travelling band"
+ ],
+ "document": {
+  "format": "biolgca-studio",
+  "version": 1,
+  "model": {
+   "description": {
+    "title": "A travelling band",
+    "details": "Cells start at the left edge of a strip that is full of nutrient.",
+    "tags": []
+   },
+   "space": {
+    "geometry": "hex",
+    "dims": [
+     80,
+     24
+    ],
+    "boundary": "reflecting"
+   },
+   "state": {
+    "density": null,
+    "nodes": {
+     "$pattern": "cells",
+     "regions": [
+      {
+       "shape": "rectangle",
+       "species": 0,
+       "density": 3,
+       "channels": "all",
+       "from": [
+        0,
+        0
+       ],
+       "to": [
+        0.1,
+        1
+       ]
+      }
+     ]
+    },
+    "restchannels": 0,
+    "volume_exclusion": true,
+    "identity_based": false,
+    "n_species": 1,
+    "fields": {
+     "nutrient": {
+      "$pattern": "constant",
+      "value": 1.0
+     }
+    },
+    "traits": {}
+   },
+   "time": {
+    "steps": 200,
+    "seed": 1
+   },
+   "dynamics": {
+    "operators": []
+   }
+  },
+  "studio": {
+   "species": [
+    {
+     "name": "cells",
+     "color": "#3ddc84"
+    }
+   ],
+   "view": {
+    "mode": "cells",
+    "overlay": "field",
+    "field": "nutrient",
+    "ranges": {
+     "field:nutrient": [
+      0,
+      1
+     ]
+    }
+   },
+   "notes": "",
+   "charts": [
+    "field:nutrient",
+    "alignment"
+   ]
+  }
+ },
+ "steps": [
+  {
+   "title": "A strip with food",
+   "text": "The cells sit at the left edge. Behind them lies a **field**: one number per node, here the amount of a nutrient, 1 everywhere.\n\nA field can be oxygen, a growth factor or a drug.",
+   "where": {
+    "at": [
+     ".stage-box"
+    ]
+   }
+  },
+  {
+   "title": "Start a rule of your own",
+   "text": "Press **Create your own interaction** on the left. The block builder opens.",
+   "where": {
+    "tab": "rules",
+    "at": [
+     "[data-tour=\"own-rule\"]",
+     {
+      "selector": ".library .own button"
+     },
+     "[data-tour=\"add-rule\"]",
+     {
+      "selector": "#panel-rules button",
+      "text": "Add a rule"
+     }
+    ]
+   },
+   "brief": "Choose “Start with an empty rule”",
+   "check": {
+    "all": [
+     {
+      "rule": "blocks"
+     },
+     {
+      "screen": "builder"
+     }
+    ]
+   },
+   "hint": "In the left panel, tab Rules. If the rule is there already, press **Build it from blocks**.",
+   "do": [
+    {
+     "own_rule": "My rule"
+    },
+    {
+     "screen": "builder"
+    }
+   ]
+  },
+  {
+   "title": "Follow the nutrient",
+   "text": "**Chemotaxis**: cells move towards more of a substance.\n\n- Drag in **each cell chooses its channel anew** (under Movement).\n- Replace its direction by **way to more nutrient** (under Directions).\n- Set the strength to 30.",
+   "where": {
+    "screen": "builder",
+    "block": [
+     {
+      "block": "choose_direction",
+      "until": {
+       "block": "choose_direction"
+      }
+     },
+     {
+      "block": "field_gradient"
+     }
+    ]
+   },
+   "check": {
+    "block": {
+     "block": "choose_direction",
+     "cues": {
+      "has": [
+       {
+        "block": "cue_along",
+        "vector": {
+         "block": "field_gradient"
+        },
+        "strength": {
+         "number": {
+          "between": [
+           10,
+           100
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "choose_direction",
+       "species": null,
+       "channels": "all",
+       "cues": [
+        {
+         "block": "cue_along",
+         "strength": 30,
+         "vector": {
+          "block": "field_gradient",
+          "field": "nutrient"
+         }
+        }
+       ]
+      }
+     ],
+     "kind": "reorientation",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Search for “way to more” and drop it onto the block in “go along …”. Drag the old one to the left to delete it."
+  },
+  {
+   "title": "Does it work?",
+   "text": "Run 30 steps.",
+   "where": {
+    "at": [
+     "[data-tour=\"play\"]"
+    ]
+   },
+   "check": {
+    "steps": 30
+   },
+   "do": [
+    {
+     "play": true
+    }
+   ],
+   "hint": "Press play.",
+   "question": "The cells spread but head nowhere. Why?",
+   "answer": "The nutrient is the same everywhere. Cells sense its **gradient**, the difference between neighbouring nodes, and here there is none."
+  },
+  {
+   "title": "Let the cells eat",
+   "text": "Drag **change nutrient by …** (under Fields) into the rule. Change 0.1 to **−0.02**: every cell takes up 0.02 per step.",
+   "where": {
+    "screen": "builder",
+    "block": "change_field"
+   },
+   "check": {
+    "all": [
+     {
+      "block": {
+       "block": "choose_direction",
+       "cues": {
+        "has": [
+         {
+          "block": "cue_along",
+          "vector": {
+           "block": "field_gradient"
+          },
+          "strength": {
+           "number": {
+            "between": [
+             10,
+             100
+            ]
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "block": {
+       "block": "change_field",
+       "by": {
+        "block": "arithmetic",
+        "op": "*",
+        "has": [
+         "count"
+        ],
+        "a": {
+         "number": {
+          "between": [
+           -0.15,
+           -0.004
+          ]
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "change_field",
+       "field": "nutrient",
+       "by": {
+        "block": "arithmetic",
+        "op": "*",
+        "a": -0.02,
+        "b": {
+         "block": "count",
+         "species": null,
+         "channels": "all",
+         "where": "here"
+        }
+       },
+       "low": 0
+      },
+      {
+       "block": "choose_direction",
+       "species": null,
+       "channels": "all",
+       "cues": [
+        {
+         "block": "cue_along",
+         "strength": 30,
+         "vector": {
+          "block": "field_gradient",
+          "field": "nutrient"
+         }
+        }
+       ]
+      }
+     ],
+     "kind": "reorientation",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Without the minus sign the cells would make nutrient. “not below 0” keeps the amount from becoming negative."
+  },
+  {
+   "title": "A band sets off",
+   "text": "Restart (the round arrow) and run 80 steps.",
+   "where": {
+    "at": [
+     "[data-tour=\"transport\"] .transport-main button:first-child"
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "restarted": true
+     },
+     {
+      "steps": 80
+     }
+    ]
+   },
+   "do": [
+    {
+     "restart": true
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "The round arrow is left of play.",
+   "question": "Who tells the band where to go?",
+   "answer": "The band itself. The nutrient is eaten behind it but not ahead, so the cells make the gradient that guides them. Julius Adler described such bands of *E. coli* in 1966."
+  },
+  {
+   "title": "Greedy cells",
+   "text": "Let the cells eat faster: −0.1 in place of −0.02. Restart and run 80 steps.",
+   "where": {
+    "screen": "builder",
+    "at": [
+     "[data-tour=\"transport\"] .transport-main button:first-child"
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "block": {
+       "block": "change_field",
+       "by": {
+        "block": "arithmetic",
+        "op": "*",
+        "has": [
+         "count"
+        ],
+        "a": {
+         "number": {
+          "between": [
+           -1,
+           -0.045
+          ]
+         }
+        }
+       }
+      }
+     },
+     {
+      "restarted": true
+     },
+     {
+      "steps": 80
+     }
+    ]
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "change_field",
+       "field": "nutrient",
+       "by": {
+        "block": "arithmetic",
+        "op": "*",
+        "a": -0.1,
+        "b": {
+         "block": "count",
+         "species": null,
+         "channels": "all",
+         "where": "here"
+        }
+       },
+       "low": 0
+      },
+      {
+       "block": "choose_direction",
+       "species": null,
+       "channels": "all",
+       "cues": [
+        {
+         "block": "cue_along",
+         "strength": 30,
+         "vector": {
+          "block": "field_gradient",
+          "field": "nutrient"
+         }
+        }
+       ]
+      }
+     ],
+     "kind": "reorientation",
+     "values": {},
+     "ranges": {}
+    },
+    {
+     "wait": 600
+    },
+    {
+     "restart": true
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "Change the number on the block, press the round arrow, then play.",
+   "question": "What happens to the band?",
+   "answer": "It travels about as fast, with far fewer cells. The first cells eat everything; those behind find no gradient."
+  },
+  {
+   "title": "What you have now",
+   "text": "Your cells read a field and change it: a **feedback**. Slime moulds and tumours short of oxygen work the same way.\n\n- Add **Let a field spread and react**, so that nutrient flows back.\n- Draw nutrient or cells.\n- Open the examples on slime moulds and oxygen.",
+   "where": {
+    "at": [
+     "[data-tour=\"examples\"]"
+    ]
+   }
+  }
+ ]
+}

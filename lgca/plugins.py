@@ -79,7 +79,7 @@ def list_plugins(kind: str | None = None, deprecated: bool = False) -> list[Plug
 
 
 def register_shipped(name) -> bool:
-    """Import the example or zoo entry that defines ``name``; return whether a module was imported.
+    """Import the example or zoo entry that defines ``name``; return whether there is such a module.
 
     The rules that an example or a zoo entry defines for itself are named
     after its module, e.g. ``tumour_spheroid.stir`` or ``jamming.influx``,
@@ -87,10 +87,12 @@ def register_shipped(name) -> bool:
     such a rule therefore runs in a new Python process without ``--plugins``.
     Only modules of ``lgca.examples`` and ``lgca.zoo`` are imported this way;
     rules of other modules still need an import by a trusted launcher.
+
+    After ``True``, look the name up again: the module may have been imported
+    before, or by another thread at the same time, which this call waits for.
     """
     import importlib
     import importlib.util
-    import sys
 
     from .zoo import ENTRIES
 
@@ -99,9 +101,9 @@ def register_shipped(name) -> bool:
         return False
     package = "lgca.zoo" if module in ENTRIES else "lgca.examples"
     target = f"{package}.{module}"
-    if target in sys.modules or importlib.util.find_spec(target) is None:
+    if importlib.util.find_spec(target) is None:
         return False
-    importlib.import_module(target)
+    importlib.import_module(target)  # waits if another thread is importing the module
     return True
 
 
@@ -163,27 +165,37 @@ def _validate_parameter_value(
         valid = ", ".join(str(item) for item in spec.allowed_values)
         raise ValueError(f"{info.name}.{name} must be one of: {valid}")
 
-    if spec.type_label == "probability":
-        values = np.asarray(value, dtype=float)
-        if np.any(~np.isfinite(values)) or np.any((values < 0.0) | (values > 1.0)):
-            raise ValueError(f"{info.name}.{name} must be a probability")
+    if spec.type_label == "probability":  # one value, or an array of them, e.g. one per species
+        if not _finite_numbers(value) or np.any(np.less(value, 0.0) | np.greater(value, 1.0)):
+            raise ValueError(f"{info.name}.{name} must be a probability, got {value!r}")
     elif spec.type_label == "finite scalar":
-        if isinstance(value, bool) or np.asarray(value).ndim != 0 or not np.isfinite(float(value)):
-            raise ValueError(f"{info.name}.{name} must be a finite scalar")
+        if not _finite_numbers(value, scalar=True):
+            raise ValueError(f"{info.name}.{name} must be a finite scalar, got {value!r}")
     elif spec.type_label == "positive integer":
-        if isinstance(value, bool) or int(value) != value or value < 1:
-            raise ValueError(f"{info.name}.{name} must be a positive integer")
+        if not _finite_numbers(value, scalar=True) or int(value) != value or value < 1:
+            raise ValueError(f"{info.name}.{name} must be a positive integer, got {value!r}")
     elif spec.type_label == "non-negative integer":
-        if isinstance(value, bool) or int(value) != value or value < 0:
-            raise ValueError(f"{info.name}.{name} must be a non-negative integer")
+        if not _finite_numbers(value, scalar=True) or int(value) != value or value < 0:
+            raise ValueError(f"{info.name}.{name} must be a non-negative integer, got {value!r}")
     elif spec.type_label == "string":
         if not isinstance(value, str):
             raise ValueError(f"{info.name}.{name} must be a string")
-    elif spec.type_label == "boolean":
-        if not isinstance(value, bool):
-            raise ValueError(f"{info.name}.{name} must be a boolean")
+    elif spec.type_label == "boolean" and not isinstance(value, bool):
+        raise ValueError(f"{info.name}.{name} must be a boolean")
 
     _validate_parameter_shape(info, name, spec, value, context)
+
+
+def _finite_numbers(value, scalar=False) -> bool:
+    """Whether ``value`` is a finite real number, or (unless ``scalar``) an array of them; text and booleans
+    are none."""
+    try:
+        values = np.asarray(value)
+    except ValueError:  # a list of lists of different lengths
+        return False
+    if not (np.issubdtype(values.dtype, np.integer) or np.issubdtype(values.dtype, np.floating)):
+        return False
+    return bool(np.all(np.isfinite(values))) and not (scalar and values.ndim)
 
 
 def _validate_parameter_shape(
@@ -333,8 +345,6 @@ _PARAMETER_MEANINGS = {
     "include_center": "Count the cells at the node itself in its neighbourhood, in addition to "
                       "the neighbouring nodes.",
     "track_inheritance": "Record which family (lineage) every cell belongs to.",
-    "r_int": "Interaction radius: the number of nodes around a node that count as its "
-             "neighbourhood.",
     "gradient": "Gradient of the attractant signal at every node, with ghost nodes; defaults to "
                 "that of a concentration peaked in the middle of the lattice.",
     "director": "Direction of the guiding fibres at every node, with ghost nodes; defaults to "

@@ -1,10 +1,17 @@
 """Multispecies birth-death example.
 
-Two species share the lattice and its free channels. Species 0 divides faster
-(birth rate 0.05) than species 1 (0.02); both die at rate 0.01. Both grow
-while free channels remain, and the faster species ends up with most of the
-cells (about 10400 of 10900 after 100 steps).
-Change the rates to explore coexistence and competitive exclusion.
+Two species compete for the room of a node. Species 0 divides faster (birth
+rate 0.05) than species 1 (0.02); both die at rate 0.01. The capacity of 5
+cells per node (``StateSpec.capacity``, the number of channels) is shared:
+cells divide with probability ``rate * (1 - n / 5)``, where ``n`` counts the
+cells of both species. At first both grow, and after 100 steps the faster
+species has most of the cells (about 1500 of 1800). It then fills the nodes,
+where the slow one dies faster than it divides: after 1000 steps a few cells of
+species 1 are left (1 to 20 in ten runs with different seeds), and after about
+1100 to 2100 steps it is extinct (competitive exclusion).
+Change the rates to explore this: with equal rates both species persist for a
+long time. Without the capacity (``capacity=None``) the species do not compete,
+since each is limited only by its own channels, and they coexist.
 """
 
 from __future__ import annotations
@@ -40,11 +47,11 @@ def build_spec() -> ModelSpec:
     return ModelSpec(
         description=Description(
             title=INFO.title,
-            details="Two species share a lattice but use different birth rates.",
+            details="Two species with different birth rates compete for the capacity of the nodes.",
             tags=("example", "multispecies", "birth-death"),
         ),
         space=SpaceSpec(geometry="square", dims=(50, 50), boundary="periodic"),
-        state=StateSpec(density=0.2, restchannels=1, n_species=2),
+        state=StateSpec(density=0.2, restchannels=1, n_species=2, capacity=5),
         time=TimeSpec(steps=100, seed=104),
         dynamics=InteractionPipelineSpec(
             operators=[

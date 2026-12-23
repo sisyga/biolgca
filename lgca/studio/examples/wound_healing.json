@@ -1,0 +1,46 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "What closes a wound: moving cells or dividing cells?", "level": "beginner", "order": 4},
+ "model": {
+  "description": {
+   "title": "Closing a wound",
+   "details": "A scratch separates two sheets. Cells wander into the gap and divide where there is room.",
+   "tags": ["wound healing", "growth", "migration"]
+  },
+  "space": {"geometry": "hex", "dims": [90, 60], "boundary": "reflecting"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [
+     {"shape": "rectangle", "species": 0, "density": 5, "channels": "all", "from": [0, 0], "to": [0.3, 1]},
+     {"shape": "rectangle", "species": 0, "density": 5, "channels": "all", "from": [0.7, 0], "to": [1, 1]}
+    ]
+   },
+   "restchannels": 1,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {"_id": "r0", "name": "birth_death", "parameters": {"birth_rate": 0.05, "death_rate": 0.005}},
+    {"_id": "r1", "name": "random_walk", "parameters": {}}
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "skin cells", "color": "#ff9a4d"}],
+  "view": {"mode": "density"},
+  "notes": "Try:\n- Division probability = 0: cells still fill the gap, but the sheet gets thin.\n- “Move randomly” off: cells run straight on, and the wound closes sooner.\n- Division probability = 0.3: how much faster?\n- Erase a wound of your own."
+ }
+}

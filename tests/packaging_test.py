@@ -21,7 +21,7 @@ def test_pyproject_separates_user_extras_from_contributor_groups():
 
     assert {"numpy", "scipy", "tqdm", "matplotlib", "ipywidgets"} <= dependencies
     assert "jupyterlab" not in dependencies
-    assert set(extras) == {"yaml", "notebooks", "plot3d"}
+    assert set(extras) == {"yaml", "notebooks", "gui", "plot3d"}
     assert {"jupyterlab"} <= {_name(requirement) for requirement in extras["notebooks"]}
     assert {"mayavi", "PySide6"} <= {_name(requirement) for requirement in extras["plot3d"]}
     assert any(requirement.startswith("pytest") for requirement in groups["test"])

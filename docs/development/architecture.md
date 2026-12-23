@@ -2,7 +2,8 @@
 
 Internal notes for maintainers, moved out of the user guide
 (`docs/source/how_to/model_specs_and_plugins.rst`). They describe which module
-owns which numerical update (see phase 2 of the [usability roadmap](archive/plans/2026-09-23-usability-roadmap.md)).
+owns which numerical update (see phase 2 of the [usability
+roadmap](archive/plans/2026-09-23-usability-roadmap.md)).
 
 ## Rules on the lattice state
 
@@ -66,13 +67,13 @@ name must equal it (`validate_plugin_parameters` rejects a conflict). For
 `get_lgca`, the capacity keyword or the legacy default of the interaction
 (8, or 512 for `steric_evolution`) becomes the capacity of the derived spec.
 
-Ordinary and multispecies NoVE initialization draw the excess rest contribution
-as one Poisson variable with the summed mean. Initialization uses one represented
-channel array plus one spatial (and, if present, species) array; memory does not
-grow with carrying capacity. Poisson additivity preserves the distribution, but
-for capacities above the channel count the random draw order and therefore exact
-trajectories for historical seeds change. Repeated runs of the new implementation
-with the same seed remain reproducible.
+The initialization of ordinary and multispecies NoVE models draws the excess
+rest contribution as one Poisson variable with the summed mean. Initialization
+uses one represented channel array plus one spatial (and, if present, species)
+array; memory does not grow with carrying capacity. Poisson additivity
+preserves the distribution, but for capacities above the channel count the
+random draw order and therefore exact trajectories for historical seeds change.
+Repeated runs of the new implementation with the same seed remain reproducible.
 
 The legacy interaction functions live in `tests/legacy`, with the
 `set_interaction` code that set them up, only as a reference for comparison
@@ -90,17 +91,22 @@ adds them up once per step. With volume exclusion it batches sites by
 occupancy, converts the candidate states of each occupancy once, and scores a
 batch with one matrix product; the candidate matrix and the score batches each
 have a 32 MiB budget, which are temporary array limits, not a total
-process-memory limit. The sampler retains one categorical uniform draw per
-nonempty site/species in spatial order, including fully occupied sites.
+process-memory limit. An occupancy whose candidate matrix exceeds the budget (on
+the Moore lattice 6 to 21 of 27 channels) is not enumerated: `_draw_occupations`
+decides channel by channel with the conditional probabilities, from elementary
+symmetric polynomials of the Boltzmann weights in log space. Up to 32 channels
+it turns a uniform draw into the same state as the enumeration, up to
+rounding. The sampler still makes one categorical uniform draw per
+nonempty site and species, in spatial order, including fully occupied sites.
 Without volume exclusion it draws one multinomial per node and species from the
 softmax of the weights, which reproduced the legacy `nove.random_walk` and
 `nove.dd_alignment` bit for bit (on hex only in distribution, since the
 neighbour sums round differently). Identity-based models reuse both samplers
 for their cell numbers and then place the node's labels on the occupied
 channels in random order (one extra uniform draw per channel or cell).
-Scalar-reference regressions preserve seeded trajectories for the tested mixed
-terms and species.
-Floating-point matrix evaluation can differ in its final bits across numerical
-libraries, so cross-platform bitwise trajectories are not promised. Boltzmann
-transition weights are unchanged. See `benchmarks/composed_reorientation.py`
-and the reopened milestone validation report for repeated multi-step timings.
+Regression tests against a scalar reference check that seeded trajectories stay
+the same for the tested mixed terms and species. The final bits of a matrix
+product can differ between numerical libraries, so we do not promise bitwise
+equal trajectories across platforms. Boltzmann transition weights are
+unchanged. See `benchmarks/composed_reorientation.py` and the reopened
+milestone validation report for repeated multi-step timings.

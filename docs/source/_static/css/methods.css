@@ -24,3 +24,26 @@ div.sphinxsidebarwrapper p.logo img {
     padding-top: 2px;
     padding-bottom: 2px;
 }
+
+/* the button of docs/lite.py on the pages of the notebooks, as high as the Colab badge beside it */
+a.try-it, a.try-it:hover {
+    display: inline-block;
+    box-sizing: border-box;
+    height: 20px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 3px;
+    background: #1d6f42;
+    color: #fff;
+    font: 600 11px/20px Verdana, "DejaVu Sans", sans-serif;
+    text-decoration: none;
+    vertical-align: middle;
+}
+
+a.try-it:hover {
+    background: #15522f;
+}
+
+a.try-it + a.reference img {
+    vertical-align: middle;
+}

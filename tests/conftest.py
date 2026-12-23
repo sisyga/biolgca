@@ -40,6 +40,11 @@ def pytest_addoption(parser):
 
 
 def pytest_collection_modifyitems(config, items):
+    if sys.platform in ("emscripten", "wasi"):  # Pyodide (Python in the browser) starts no processes or threads
+        for item in items:
+            for mark in ("needs_processes", "needs_threads"):
+                if mark in item.keywords:
+                    item.add_marker(pytest.mark.skip(reason=f"{mark}: not on {sys.platform}"))
     if config.getoption("--run-slow"):
         return
     skip = pytest.mark.skip(reason="slow: run with --run-slow (CI does)")

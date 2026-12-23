@@ -21,6 +21,7 @@ import sys
 from docutils.parsers.rst import Directive
 
 sys.path.insert(0, os.path.abspath('../..'))
+sys.path.insert(0, os.path.abspath('..'))  # docs/lite.py
 #sys.path.insert(0, pathlib.Path(__file__).parents[2].resolve().as_posix())
 
 
@@ -48,6 +49,7 @@ extensions = [
 	'numpydoc',
 	'sphinx_autodoc_typehints',
 	'myst_nb',
+	'lite',  # docs/lite.py: the notebooks in the browser, with a button on their pages
 	#'sphinx.ext.napoleon'  # enable numpydoc-style docstring parsing
 	#'myst_parser'
 	#'m2r2'

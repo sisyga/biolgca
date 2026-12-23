@@ -22,6 +22,7 @@ def broken_model():
                      time=TimeSpec(seed=1), dynamics=InteractionPipelineSpec(operators=[boom_later()]))
 
 
+@pytest.mark.needs_threads
 def test_error_while_playing_is_shown_and_kept_with_its_traceback(broken_model):
     explorer = explore(broken_model, interval=0.0)
     try:

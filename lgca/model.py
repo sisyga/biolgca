@@ -7,18 +7,20 @@ import importlib.metadata
 import importlib.resources
 import difflib
 import json
+import re
 from ._warnings import warn_user
 from copy import deepcopy
 from dataclasses import MISSING as dataclass_missing
 from dataclasses import dataclass, field, fields as dataclass_fields, is_dataclass, replace
-from pathlib import Path
-from typing import Any, Mapping, Sequence
+from pathlib import Path, PurePath
+from typing import Any, Collection, Mapping, Sequence
 
 import numpy as np
 
 from . import get_lgca
 from .base import normalize_dims
 from .lattice_state import _pad_field
+from .operator_base import InteractionOperator, _named_fields
 from .operator_registry import UnknownPluginError
 from .pipeline import (
     BirthDeathSpec,
@@ -28,11 +30,13 @@ from .pipeline import (
     ReorientationTermSpec,
     compile_pipeline,
 )
+from .rules import StackOperator
 from .simulation import DEFAULT_RECORDING_LIMIT_BYTES, RunData, SimulationRunner
 
 
 MODEL_SPEC_SCHEMA_VERSION = 1
 ARRAY_FILE_SUFFIX = ".arrays.npz"
+MODEL_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml"})
 DEFAULT_MAX_INLINE_ARRAY = 100  # arrays with more elements go to the array file of save_model_spec
 MODEL_SPEC_INITIALIZER_NAMES = frozenset({"region", "from_npz"})
 
@@ -100,12 +104,14 @@ class SpaceSpec:
         accepted and normalized.
     dims : int or tuple of int, optional
         Number of nodes along each axis, e.g. ``(50, 50)``. Defaults to 100
-        nodes in 1D, 50 x 50 in 2D and 10 x 10 x 10 in 3D. Periodic hexagonal
-        lattices need an even number of rows.
+        nodes in 1D, 50 x 50 in 2D and 10 x 10 x 10 in 3D. Hexagonal lattices
+        with periodic or inflow boundaries need an even number of rows.
     boundary : str, default="periodic"
         ``"periodic"`` (opposite edges connected), ``"reflecting"`` (no-flux
         walls; cells bounce back) or ``"absorbing"`` (cells leaving the domain
-        are lost). Aliases such as ``"pbc"`` or ``"refl"`` are accepted.
+        are lost). ``"inflow"`` (cells enter at the left edge) exists on square
+        and hexagonal lattices, in models without identities. Aliases such as
+        ``"pbc"`` or ``"refl"`` are accepted.
     """
 
     geometry: str = "hex"
@@ -125,16 +131,19 @@ class StateSpec:
     Attributes
     ----------
     density : float, optional
-        Mean number of cells per node, not the fraction of occupied channels.
-        With volume exclusion, each channel is occupied independently with
-        probability ``density / K``, where ``K`` is the number of channels per
-        node (velocity plus rest channels), so ``density <= K``. Without volume
+        Mean number of cells per node, of all species together, not the
+        fraction of occupied channels. With volume exclusion, each channel is
+        occupied independently with probability ``density / (n_species * K)``,
+        where ``K`` is the number of channels per node and species (velocity
+        plus rest channels), so ``density <= n_species * K``. Without volume
         exclusion, channel populations are Poisson distributed.
     nodes : array_like, optional
         Explicit initial channel state of shape ``dims + (K,)``, or
         ``dims + (n_species, K)`` for several species. Values are occupation
-        (0/1) with volume exclusion, cell counts without, and cell labels
-        (0 for empty) in identity-based models.
+        (0/1) with volume exclusion and cell counts without. In identity-based
+        models with volume exclusion they are cell labels (0 for empty);
+        without it, cell counts, whose cells get the labels 0, 1, ..., or an
+        object array with a list of labels per channel.
     restchannels : int, default=0
         Number of rest channels per node, in addition to the velocity channels
         of the geometry. Resting cells do not move; several growth and
@@ -155,7 +164,12 @@ class StateSpec:
         of ``birth_death``, reach zero. It is not a hard limit (only volume
         exclusion is, one cell per channel), except for ``birth_death`` with
         ``crowding=False``. Models without volume exclusion always have one;
-        with volume exclusion it is optional.
+        with volume exclusion it is optional. In models without volume
+        exclusion and without identities that have rest channels, a capacity
+        above ``K`` also changes a random start (``density`` or a region): a
+        share ``1 - velocity channels / capacity`` of the cells is then at rest,
+        most of them in the last rest channel, instead of all channels being
+        alike. Give ``nodes`` for another start.
     initializer : mapping, optional
         A named initial condition, e.g. a region in the centre with 4 cells
         per node (on a square lattice without rest channels, every channel):
@@ -163,7 +177,9 @@ class StateSpec:
         ``{"name": "from_npz", "parameters": {"path": "state.npz"}}``.
     parameters : mapping, default={}
         Further keyword arguments for the LGCA constructor, such as
-        ``r_int`` (interaction radius).
+        ``r_int``, the number of layers of ghost nodes around the lattice. The
+        built-in rules use the nearest neighbours whatever its value; more
+        layers are for functions ``f(lgca)`` of your own that look further.
     fields : mapping, default={}
         Named arrays that interactions can use, e.g. a scalar signal of shape
         ``dims`` for ``chemotaxis`` or a director field of shape
@@ -311,41 +327,44 @@ class ModelSpec:
 def model_spec_to_dict(spec: ModelSpec) -> dict[str, Any]:
     """Convert a :class:`ModelSpec` to a JSON-compatible dictionary."""
 
+    _validate_sections(spec)
+    _validate_description(spec.description)
     return {
         "schema_version": MODEL_SPEC_SCHEMA_VERSION,
         "model": {
             "description": {
-                "title": spec.description.title,
-                "details": spec.description.details,
-                "tags": list(spec.description.tags),
+                "title": _to_jsonable(spec.description.title, "model.description.title"),
+                "details": _to_jsonable(spec.description.details, "model.description.details"),
+                "tags": _to_jsonable(list(spec.description.tags), "model.description.tags"),
             },
             "space": {
-                "geometry": spec.space.geometry,
-                "dims": _to_jsonable(spec.space.dims),
-                "boundary": spec.space.boundary,
+                "geometry": _to_jsonable(spec.space.geometry, "model.space.geometry"),
+                "dims": _to_jsonable(spec.space.dims, "model.space.dims"),
+                "boundary": _to_jsonable(spec.space.boundary, "model.space.boundary"),
             },
             "state": {
-                "density": _to_jsonable(spec.state.density),
-                "nodes": _to_jsonable(spec.state.nodes),
-                "restchannels": _to_jsonable(spec.state.restchannels),
-                "volume_exclusion": _to_jsonable(spec.state.volume_exclusion),
-                "identity_based": _to_jsonable(spec.state.identity_based),
-                "n_species": _to_jsonable(spec.state.n_species),
-                "capacity": _to_jsonable(spec.state.capacity),
-                "initializer": _to_jsonable(spec.state.initializer),
-                "parameters": _to_jsonable(dict(spec.state.parameters)),
-                "fields": _to_jsonable(dict(spec.state.fields)),
-                "traits": _to_jsonable(dict(spec.state.traits)),
+                "density": _to_jsonable(spec.state.density, "model.state.density"),
+                "nodes": _to_jsonable(spec.state.nodes, "model.state.nodes"),
+                "restchannels": _to_jsonable(spec.state.restchannels, "model.state.restchannels"),
+                "volume_exclusion": _to_jsonable(spec.state.volume_exclusion, "model.state.volume_exclusion"),
+                "identity_based": _to_jsonable(spec.state.identity_based, "model.state.identity_based"),
+                "n_species": _to_jsonable(spec.state.n_species, "model.state.n_species"),
+                "capacity": _to_jsonable(spec.state.capacity, "model.state.capacity"),
+                "initializer": _to_jsonable(spec.state.initializer, "model.state.initializer"),
+                "parameters": _to_jsonable(dict(spec.state.parameters), "model.state.parameters"),
+                "fields": _to_jsonable(dict(spec.state.fields), "model.state.fields"),
+                "traits": _to_jsonable(dict(spec.state.traits), "model.state.traits"),
             },
             "time": {
-                "steps": _to_jsonable(spec.time.steps),
-                "seed": _to_jsonable(spec.time.seed),
-                "timing_trace": _to_jsonable(spec.time.timing_trace),
+                "steps": _to_jsonable(spec.time.steps, "model.time.steps"),
+                "seed": _to_jsonable(spec.time.seed, "model.time.seed"),
+                "timing_trace": _to_jsonable(spec.time.timing_trace, "model.time.timing_trace"),
             },
             "dynamics": {
-                "operators": [_operator_to_dict(operator) for operator in spec.dynamics.operators],
-                "propagation": _to_jsonable(spec.dynamics.propagation),
-                "field_updates": _to_jsonable(spec.dynamics.field_updates),
+                "operators": [_operator_to_dict(operator, f"model.dynamics.operators[{index}]")
+                              for index, operator in enumerate(spec.dynamics.operators)],
+                "propagation": _to_jsonable(spec.dynamics.propagation, "model.dynamics.propagation"),
+                "field_updates": _to_jsonable(spec.dynamics.field_updates, "model.dynamics.field_updates"),
             },
             "analysis": None if spec.analysis is None else {
                 "observers": [_observer_to_dict(observer) for observer in spec.analysis.observers],
@@ -427,10 +446,10 @@ def model_spec_from_json(source: str | Path) -> ModelSpec:
 
 
 def model_spec_to_yaml(spec: ModelSpec, path: str | Path | None = None) -> str:
-    """Serialize a :class:`ModelSpec` to YAML-compatible text.
+    """Serialize a :class:`ModelSpec` to YAML text.
 
-    The emitted text is indented JSON, which is valid YAML and avoids adding a
-    required YAML dependency.
+    Without PyYAML, an optional dependency, the text is indented JSON, which
+    :func:`model_spec_from_yaml` reads with and without PyYAML.
     """
 
     data = model_spec_to_dict(spec)
@@ -439,7 +458,11 @@ def model_spec_to_yaml(spec: ModelSpec, path: str | Path | None = None) -> str:
     except ImportError:
         text = json.dumps(data, indent=2)
     else:
-        text = yaml.safe_dump(data, sort_keys=False)
+        class Dumper(yaml.SafeDumper):
+            """Quotes the text "1e5", which :func:`_parse_yaml` would read as a number."""
+
+        Dumper.add_implicit_resolver("tag:yaml.org,2002:float", _YAML_EXPONENT, _YAML_EXPONENT_STARTS)
+        text = yaml.dump(data, Dumper=Dumper, sort_keys=False)
     if path is not None:
         Path(path).write_text(text, encoding="utf-8")
     return text
@@ -448,21 +471,42 @@ def model_spec_to_yaml(spec: ModelSpec, path: str | Path | None = None) -> str:
 def model_spec_from_yaml(source: str | Path) -> ModelSpec:
     """Read a :class:`ModelSpec` from YAML text or a YAML file path."""
 
-    text = _read_text_source(source)
+    data = _parse_yaml(_read_text_source(source))
+    with _array_files(source):
+        return model_spec_from_dict(data)
+
+
+# Numbers with an exponent as JSON and YAML 1.2 write them, e.g. 1e-05. PyYAML follows YAML 1.1, where a number
+# needs a decimal point and a signed exponent, and takes the others for text.
+_YAML_EXPONENT = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][-+]?[0-9]+$")
+_YAML_EXPONENT_STARTS = list("-+.0123456789")
+
+
+def _parse_yaml(text: str):
+    """The data of YAML text, or of JSON text (also without PyYAML); ``ValueError`` if it is neither."""
+    try:
+        return json.loads(text)  # as written without PyYAML; YAML would take its NaN and Infinity for text
+    except json.JSONDecodeError as exc:
+        broken = exc
     try:
         import yaml
     except ImportError:
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                "Reading YAML model specs requires PyYAML. Install biolgca[yaml] "
-                "or use a .json model spec."
-            ) from exc
-    else:
-        data = yaml.safe_load(text)
-    with _array_files(source):
-        return model_spec_from_dict(data)
+        raise RuntimeError(
+            "Reading YAML model specs requires PyYAML. Install biolgca[yaml] "
+            "or use a .json model spec."
+        ) from broken
+
+    class Loader(yaml.SafeLoader):  # a class of its own: the resolvers of SafeLoader hold for the whole process
+        """The safe loader, with the numbers of YAML 1.2."""
+
+    Loader.add_implicit_resolver("tag:yaml.org,2002:float", _YAML_EXPONENT, _YAML_EXPONENT_STARTS)
+    try:
+        return yaml.load(text, Loader=Loader)  # a SafeLoader
+    except yaml.YAMLError as exc:  # not a ValueError, and a text of several lines
+        mark = getattr(exc, "problem_mark", None)
+        where = "" if mark is None else f", line {mark.line + 1} column {mark.column + 1}"
+        problem = getattr(exc, "problem", None) or str(exc).splitlines()[0]
+        raise ValueError(f"not valid YAML: {problem}{where}") from exc
 
 
 def save_model_spec(
@@ -484,6 +528,8 @@ def save_model_spec(
     from there and warns if an array changed since. Keep the two files
     together. ``max_inline_array=None`` writes every array into the model file.
     Arrays of Python objects (lists of labels) always stay in the model file.
+    A model file that is saved again without large arrays removes its old array
+    file, unless another model file of the folder refers to it.
     """
 
     target = Path(path)
@@ -491,6 +537,7 @@ def save_model_spec(
     if selected not in ("json", "yaml"):
         raise ValueError("Use a .json, .yaml, or .yml file for model specs.")
     array_file = target.with_name(target.stem + ARRAY_FILE_SUFFIX)
+    owned = array_file.exists() and _refers_to_array_file(target, array_file.name, unknown=False)
     arrays: dict[str, np.ndarray] = {}
     token = _ARRAY_SINK.set((array_file.name, max_inline_array, arrays))
     try:
@@ -502,27 +549,59 @@ def save_model_spec(
         _ARRAY_SINK.reset(token)
     if arrays:
         np.savez_compressed(array_file, **arrays)
-    elif array_file.exists():
-        array_file.unlink()  # left from an earlier save of this model
+    elif owned and not any(_refers_to_array_file(path, array_file.name, unknown=True)
+                           for path in _model_files_beside(target)):
+        array_file.unlink()  # left from an earlier save of this model, and no other model file needs it
     return target
+
+
+def _model_files_beside(target: Path) -> list[Path]:
+    """The files in the folder of ``target`` that may be model files, also ``model`` beside ``model.json``."""
+    return [path for path in target.parent.iterdir() if path.is_file()
+            and (path.suffix.lower() in MODEL_FILE_SUFFIXES or path.name == target.stem)]
+
+
+def _refers_to_array_file(path: Path, name: str, *, unknown: bool) -> bool:
+    """Whether the model file ``path`` refers to the array file ``name``; ``unknown`` if it cannot be read."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = _parse_yaml(text) if "__ndarray_file__" in text else None
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, RuntimeError):
+        return unknown
+    pending = [data]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, Mapping):
+            # without regard to case, as the file systems of Windows and macOS find files
+            if str(value.get("__ndarray_file__")).casefold() == name.casefold():
+                return True
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    return False
 
 
 def load_model_spec(
     source: str | Path,
     file_format: str | None = None,
 ) -> ModelSpec:
-    """Load a model specification from a path or JSON/YAML text."""
+    """Load a model specification from a path or JSON/YAML text.
+
+    A string is a path if it ends in ``.json``, ``.yaml`` or ``.yml`` or names an
+    existing file, and text otherwise.
+    """
 
     path = _source_path(source)
     if path is not None:
         if not path.exists():
             raise FileNotFoundError(f"Could not find model spec file: {path}")
-        selected = _resolve_model_spec_format(path, file_format)
-        if selected == "json":
-            return model_spec_from_json(path)
-        if selected == "yaml":
-            return model_spec_from_yaml(path)
-        raise ValueError("Use a .json, .yaml, or .yml file for model specs.")
+        if isinstance(source, Path) or file_format is not None or path.suffix.lower() in MODEL_FILE_SUFFIXES:
+            selected = _resolve_model_spec_format(path, file_format)
+        else:  # a string that names a file without a known suffix: YAML, which reads JSON text too
+            selected = "yaml"
+        return model_spec_from_json(path) if selected == "json" else model_spec_from_yaml(path)
 
     selected = _normalize_model_spec_format(file_format)
     text = str(source)
@@ -619,12 +698,12 @@ def _validate_serialized_model(data: Mapping[str, Any]) -> None:
             raise TypeError("model.state.initializer.parameters must be a mapping")
     for key in ("restchannels", "n_species", "capacity"):
         value = state.get(key)
-        if value is not None and (isinstance(value, bool) or int(value) != value):
-            raise TypeError(f"model.state.{key} must be an integer")
+        if value is not None and not _is_whole_number(value):
+            raise TypeError(f"model.state.{key} must be an integer, got {value!r}")
     for key in ("steps", "timing_trace"):
         value = time_spec.get(key)
-        if value is not None and (isinstance(value, bool) or int(value) != value):
-            raise TypeError(f"model.time.{key} must be an integer")
+        if value is not None and not _is_whole_number(value):
+            raise TypeError(f"model.time.{key} must be an integer, got {value!r}")
     _validate_seed(time_spec.get("seed"))
     operators = dynamics.get("operators", ())
     if isinstance(operators, (str, bytes)) or not isinstance(operators, Sequence):
@@ -715,7 +794,7 @@ def _mapping_at(value, path: str) -> Mapping[str, Any]:
 
 
 def _reject_unknown_keys(mapping, allowed, path: str) -> None:
-    for key in sorted(set(mapping) - set(allowed)):
+    for key in sorted(set(mapping) - set(allowed), key=str):
         full_path = f"{path}.{key}" if path else str(key)
         matches = difflib.get_close_matches(str(key), sorted(allowed), n=1)
         suggestion = f"; did you mean {matches[0]!r}?" if matches else ""
@@ -723,7 +802,12 @@ def _reject_unknown_keys(mapping, allowed, path: str) -> None:
 
 
 def describe_model_graph(spec: ModelSpec) -> dict[str, Any]:
-    """Return a lightweight dependency graph for a model specification."""
+    """Return a lightweight dependency graph for a model specification.
+
+    It shows the fields that the parameters of the operators name, also in the
+    cues of their probabilities, and not those that a rule, term or reaction
+    reads or writes in its code.
+    """
 
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, str]] = []
@@ -740,13 +824,16 @@ def describe_model_graph(spec: ModelSpec) -> dict[str, Any]:
         name, dependencies = _operator_graph_info(operator)
         operator_id = f"operator:{index}:{name}"
         add_node(operator_id, "operator", name)
-        for dependency in dependencies:
+        for dependency in sorted(dependencies):
             add_node(f"field:{dependency}", "field", dependency)
             edges.append({"source": f"field:{dependency}", "target": operator_id})
         if name == "pde":  # a field operator writes its field, not the cells
             output = _operator_parameters(operator).get("field")
             add_node(f"field:{output}", "field", output)
             edges.append({"source": operator_id, "target": f"field:{output}"})
+            continue
+        info = getattr(operator, "info", None) or _registered_info(name)
+        if getattr(info, "operator_kind", None) == "field":  # its code says which fields it writes; not the cells
             continue
         add_node("output:nodes", "output", "nodes")
         edges.append({"source": operator_id, "target": "output:nodes"})
@@ -769,7 +856,12 @@ _ARRAY_SINK: contextvars.ContextVar = contextvars.ContextVar("lgca_array_sink", 
 _ARRAY_SOURCE: contextvars.ContextVar = contextvars.ContextVar("lgca_array_source", default=None)
 
 
-def _to_jsonable(value):
+def _to_jsonable(value, path):
+    """``value`` as JSON and YAML can hold it; ``path`` names it in the error for one that they cannot."""
+    if isinstance(value, np.generic) or (
+            isinstance(value, np.ndarray) and value.ndim == 0 and value.dtype != object):
+        # a 0-dimensional array, e.g. from np.squeeze or an NPZ file, is the number it holds
+        value = float(value) if value.dtype.kind == "f" else value.item()
     if isinstance(value, np.ndarray):
         sink = _ARRAY_SINK.get()
         if sink is not None and value.dtype != object and sink[1] is not None and value.size > sink[1]:
@@ -783,17 +875,28 @@ def _to_jsonable(value):
             return {"__ndarray_file__": filename, "name": name, "dtype": str(value.dtype),
                     "shape": list(value.shape), "sha256": array_hash(value)}
         return {
-            "__ndarray__": value.tolist(),
+            "__ndarray__": value.tolist() if value.dtype.kind in "biufU" else _to_jsonable(value.tolist(), path),
             "dtype": str(value.dtype),
             "shape": list(value.shape),
         }
-    if isinstance(value, np.generic):
-        return value.item()
-    if isinstance(value, (tuple, list)):  # tuples become lists
-        return [_to_jsonable(item) for item in value]
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return str.__str__(value)  # the text itself also of a subclass, which YAML refuses
+    for number in (int, float):
+        if isinstance(value, number):
+            return number(value)
+    if isinstance(value, (tuple, list, range)):  # tuples become lists
+        return [_to_jsonable(item, path) for item in value]
     if isinstance(value, Mapping):
-        return {str(key): _to_jsonable(item) for key, item in value.items()}
-    return value
+        return {str(key): _to_jsonable(item, f"{path}.{key}") for key, item in value.items()}
+    if isinstance(value, PurePath):
+        return value.as_posix()  # forward slashes name the same folder on every system
+    if hasattr(value, "__array__") and not isinstance(value, np.generic):  # e.g. a pandas object
+        return _to_jsonable(np.asarray(value), path)
+    raise TypeError(f"ModelSpec is not portable: {path} holds {_article(type(value).__name__)} "
+                    f"{type(value).__name__}, got {_compact_repr(value)}; a model file holds numbers, text, "
+                    "lists, mappings and arrays")
 
 
 def _from_jsonable(value):
@@ -808,7 +911,7 @@ def _from_jsonable(value):
 
                 def restore(items, index=()):
                     if len(index) == array.ndim:
-                        array[index] = items
+                        array[index] = _from_jsonable(items)
                     else:
                         if len(items) != array.shape[len(index)]:
                             raise ValueError("inline array data does not match its shape")
@@ -851,6 +954,8 @@ class _array_files:
 
 
 def _array_from_file(reference):
+    from .initializers import _npz_errors
+
     filename, name = reference.get("__ndarray_file__"), reference.get("name")
     if (not isinstance(filename, str) or not isinstance(name, str) or Path(filename).name != filename
             or "\\" in filename or not filename.endswith(".npz")):
@@ -865,11 +970,13 @@ def _array_from_file(reference):
         if not path.exists():
             raise FileNotFoundError(f"the model refers to arrays in {filename}, which is missing next to "
                                     f"the model file ({path}); keep the two files together")
-        opened[filename] = np.load(path, allow_pickle=False)
+        with _npz_errors(path):
+            opened[filename] = np.load(path, allow_pickle=False)
     archive = opened[filename]
     if name not in archive.files:
         raise ValueError(f"{filename} has no array {name!r}")
-    array = archive[name]
+    with _npz_errors(base / filename):
+        array = archive[name]
     if list(array.shape) != list(reference.get("shape", array.shape)) or (
             "dtype" in reference and str(array.dtype) != reference["dtype"]):
         raise ValueError(f"the array {name!r} in {filename} does not match the model file "
@@ -886,15 +993,16 @@ def _array_from_file(reference):
     return array
 
 
-def _operator_to_dict(operator) -> dict[str, Any]:
+def _operator_to_dict(operator, path: str) -> dict[str, Any]:
     if isinstance(operator, (BirthDeathSpec, PhenotypeSwitchSpec)):
-        return _registered_operator_to_dict(operator.name, operator.parameters)
+        return _registered_operator_to_dict(operator.name, operator.parameters, path)
     if isinstance(operator, ReorientationSpec):
         return {
             "type": "reorientation",
-            "sampler": operator.sampler,
-            "parameters": _to_jsonable(dict(operator.parameters)),
-            "terms": [_reorientation_term_to_dict(term) for term in operator.terms],
+            "sampler": _to_jsonable(operator.sampler, f"{path}.sampler"),
+            "parameters": _to_jsonable(dict(operator.parameters), f"{path}.parameters"),
+            "terms": [_reorientation_term_to_dict(term, f"{path}.terms[{index}]")
+                      for index, term in enumerate(operator.terms)],
         }
     if isinstance(operator, Mapping):
         if "name" not in operator:
@@ -907,7 +1015,7 @@ def _operator_to_dict(operator) -> dict[str, Any]:
                 "ModelSpec is not portable: registered operator mappings support only "
                 f"'name' and 'parameters', got {sorted(unexpected)}."
             )
-        return _registered_operator_to_dict(operator["name"], operator.get("parameters", {}))
+        return _registered_operator_to_dict(operator["name"], operator.get("parameters", {}), path)
     if isinstance(operator, ReorientationTermSpec):  # saved by name, it would lose beta, species and trait
         raise TypeError(
             f"ModelSpec is not portable: the reorientation term {operator.name!r} is given as an operator; "
@@ -916,13 +1024,52 @@ def _operator_to_dict(operator) -> dict[str, Any]:
     name = getattr(operator, "name", None)
     parameters = getattr(operator, "parameters", {})
     if name is not None:
-        return _registered_operator_to_dict(name, parameters)
+        data = _registered_operator_to_dict(name, parameters, path)
+        _warn_of_lost_attributes(operator, path)
+        return data
     raise TypeError(
         "ModelSpec is not portable: operators must reference a registered plugin by name."
     )
 
 
-def _registered_operator_to_dict(name, parameters) -> dict[str, Any]:
+def _warn_of_lost_attributes(operator, path: str) -> None:
+    """Warn if the operator object holds more than its name and parameters, all that a model file keeps of it.
+
+    ``InteractionPipelineSpec`` keeps such an object as it is (``pipeline._as_mapping``). An object that ran in a
+    model holds what it computed there, which cannot be told from attributes that were set on it.
+    """
+    from .operator_base import InteractionOperator
+    from .pipeline import _same
+    from .plugins import default_registry
+
+    if not isinstance(operator, InteractionOperator) or default_registry.describe(operator.name).deprecated:
+        return
+    try:
+        fresh = default_registry.resolve(operator.name)(operator.parameters)
+    except Exception:  # noqa: BLE001 - its parameters no longer make one: loading the file explains why
+        return
+    if type(fresh) is not type(operator):
+        lost = f"it is a {type(operator).__name__}, not the registered {type(fresh).__name__}"
+    else:
+        held, new = vars(operator), vars(fresh)
+        names = []
+        for name in sorted(held):
+            try:
+                same = name in new and _same(held[name], new[name])
+            except RecursionError:
+                same = False
+            if not same:
+                names.append(name)
+        if not names:
+            return
+        lost = f"its attributes {', '.join(names)} differ from those of a new one"
+    warn_user(f"{path}: a model file keeps only the name and the parameters of the operator object "
+              f"{operator.name!r}, but {lost}: the model of the file may run differently. Give the rule by name "
+              "and parameters, {'name': ..., 'parameters': {...}}; an object that only ran in a model loses "
+              "nothing")
+
+
+def _registered_operator_to_dict(name, parameters, path: str) -> dict[str, Any]:
     from .plugins import describe_plugin
 
     try:
@@ -934,7 +1081,7 @@ def _registered_operator_to_dict(name, parameters) -> dict[str, Any]:
         ) from exc
     return {
         "name": info.name,
-        "parameters": _to_jsonable(dict(parameters or {})),
+        "parameters": _to_jsonable(dict(parameters or {}), f"{path}.parameters"),
     }
 
 
@@ -952,13 +1099,13 @@ def _operator_from_dict(data: Mapping[str, Any]):
     }
 
 
-def _reorientation_term_to_dict(term: ReorientationTermSpec) -> dict[str, Any]:
+def _reorientation_term_to_dict(term: ReorientationTermSpec, path: str) -> dict[str, Any]:
     return {
-        "name": term.name,
-        "beta": _to_jsonable(term.beta),
-        "parameters": _to_jsonable(dict(term.parameters)),
-        "species": _to_jsonable(term.species),
-        "trait": _to_jsonable(term.trait),
+        "name": _to_jsonable(term.name, f"{path}.name"),
+        "beta": _to_jsonable(term.beta, f"{path}.beta"),
+        "parameters": _to_jsonable(dict(term.parameters), f"{path}.parameters"),
+        "species": _to_jsonable(term.species, f"{path}.species"),
+        "trait": _to_jsonable(term.trait, f"{path}.trait"),
         "sensed_species": np.asarray(term.sensed_species).tolist(),
     }
 
@@ -996,9 +1143,9 @@ def _observer_to_dict(observer) -> dict[str, Any]:
     elif observer.__class__.__name__ == "CSVSnapshotObserver":
         data.update(
             {
-                "kind": observer.kind,
-                "output_dir": str(observer.output_dir),
-                "filename": observer.filename,
+                "kind": _to_jsonable(observer.kind, "CSVSnapshotObserver.kind"),
+                "output_dir": observer.output_dir.as_posix(),  # the same folder on every system
+                "filename": _to_jsonable(observer.filename, "CSVSnapshotObserver.filename"),
             }
         )
     elif observer.__class__.__name__ == "ScalarTimeSeriesRecorder":
@@ -1008,9 +1155,9 @@ def _observer_to_dict(observer) -> dict[str, Any]:
             raise TypeError("ScalarTimeSeriesRecorder serialization only supports the default population metric; "
                             "attach recorders of your own metrics in Python, after loading the model")
         if observer.output_path is not None:
-            data["output_path"] = str(observer.output_path)
+            data["output_path"] = observer.output_path.as_posix()
     elif observer_type == "FieldRecorder":
-        data["fields"] = list(observer.fields)
+        data["fields"] = _to_jsonable(list(observer.fields), "FieldRecorder.fields")
     return data
 
 
@@ -1077,29 +1224,31 @@ def _schedule_from_dict(data):
 
 
 def _read_text_source(source: str | Path) -> str:
-    if isinstance(source, Path):
-        if not source.exists():
-            raise FileNotFoundError(f"Could not find model spec file: {source}")
-        return source.read_text(encoding="utf-8")
-    text = str(source)
-    if text.lstrip().startswith(("{", "[")) or "\n" in text or "\r" in text:
-        return text
-    path = Path(text)
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return text
+    path = _source_path(source)
+    if path is None:
+        return str(source)
+    if not path.exists():
+        raise FileNotFoundError(f"Could not find model spec file: {path}")
+    return path.read_text(encoding="utf-8")
 
 
 def _source_path(source: str | Path) -> Path | None:
+    """The path that ``source`` gives, or None if it is JSON or YAML text.
+
+    One line of text is a path if it has the suffix of a model file or names an existing file.
+    """
     if isinstance(source, Path):
         return source
     text = str(source)
-    if text.lstrip().startswith(("{", "[")) or "\n" in text:
+    if text.lstrip().startswith(("{", "[")) or "\n" in text or "\r" in text:
         return None
-    suffix = Path(text).suffix.lower()
-    if suffix in {".json", ".yaml", ".yml"}:
-        return Path(text)
-    return None
+    path = Path(text)
+    if path.suffix.lower() in MODEL_FILE_SUFFIXES:
+        return path
+    try:
+        return path if path.exists() else None
+    except (OSError, ValueError):  # no file name, e.g. longer than one can be
+        return None
 
 
 def _resolve_model_spec_format(path: Path, file_format: str | None) -> str:
@@ -1126,40 +1275,39 @@ def _normalize_model_spec_format(file_format: str | None) -> str | None:
 
 
 def _operator_graph_info(operator) -> tuple[str, set[str]]:
-    dependencies: set[str] = set()
+    """The name of ``operator`` and the fields that it reads according to its parameters."""
     if isinstance(operator, ReorientationSpec):
-        for term in operator.terms:
-            field = term.parameters.get("field")
-            if field is not None:
-                dependencies.add(str(field))
-        return "reorientation.boltzmann", dependencies
+        fields = (_named_fields(term.parameters, _registered_info(term.name)) | _block_fields(term.name, term.parameters)
+                  for term in operator.terms)
+        return "reorientation.boltzmann", set().union(*fields)
     if isinstance(operator, Mapping):
         name = str(operator.get("name", "<missing>"))
     else:
         name = str(getattr(operator, "name", "<missing>"))
     parameters = _operator_parameters(operator)
-    _cue_fields(parameters, dependencies)
-    if name == "pde":
-        production = parameters.get("production")
-        if isinstance(production, str):
-            dependencies.add(production)
-        return name, dependencies
-    field = parameters.get("field")
-    if field is not None:
-        dependencies.add(str(field))
-    return name, dependencies
+    if name == "pde":  # "field" is the one it writes
+        named = (parameters.get("production"), parameters.get("advection"))
+        return name, {field for field in named if isinstance(field, str)}
+    return name, _named_fields(parameters, _registered_info(name)) | _block_fields(name, parameters)
 
 
-def _cue_fields(value, fields: set[str]) -> None:
-    """Add the fields read by the cues (``{"name": "field", "field": ...}``) nested in ``value``."""
-    if isinstance(value, Mapping):
-        if value.get("name") in ("field", "gradient") and isinstance(value.get("field"), str):
-            fields.add(value["field"])
-        for item in value.values():
-            _cue_fields(item, fields)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            _cue_fields(item, fields)
+def _block_fields(name, parameters) -> set[str]:
+    """The fields that a rule or cue made of blocks uses."""
+    if not str(name).startswith("blocks."):
+        return set()
+    from .blocks import fields_read
+
+    return fields_read(parameters.get("program"))
+
+
+def _registered_info(name):
+    """The ``PluginInfo`` of ``name``, or None: the graph also shows a model that cannot be built."""
+    from .plugins import describe_plugin
+
+    try:
+        return describe_plugin(str(name))
+    except UnknownPluginError:
+        return None
 
 
 def _operator_parameters(operator) -> Mapping[str, Any]:
@@ -1191,6 +1339,9 @@ class ModelContext:
     spec: ModelSpec
     fields: dict[str, Any]
     metadata: dict[str, Any]
+    first_step: int = 1  # the first step that the operators compiled with this context run
+    # in a trial step: the memo with the copies of the lattice and the observers, for operators that refer to them
+    _copies: dict | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -1229,6 +1380,11 @@ class CompiledModel:
         runs one step on a copy of the model. If that fails, the error is
         raised and the model is unchanged.
 
+        Some stacks have parameters that give the first cells a trait, e.g.
+        ``r_b`` of ``evo_steric``. The living cells keep their traits, so a
+        new value has no effect on them, and a warning says so; set their
+        trait with ``model.lgca.props["r_b"][:] = value``.
+
         Parameters
         ----------
         changes : mapping
@@ -1266,13 +1422,16 @@ class CompiledModel:
         paths = {path: deepcopy(value) for path, value in paths.items()}  # the model's own, like its spec
         old = {path: deepcopy(_get(self.spec, _tokens(path))) for path in paths}
         spec = _normalize_and_validate_spec(vary(self.spec, paths))
-        _try_step(self, spec)
+        trial = _try_step(self, spec)
+        if trial is not None:
+            _warn_kept_traits(self.pipeline, trial)
         metadata = deepcopy(self.metadata)
         metadata["reconfigurations"] = [*metadata.get("reconfigurations", []), {
             "from_step": self._step + 1,
             "changes": {path: {"old": old[path], "new": deepcopy(value)} for path, value in paths.items()}}]
-        context = replace(self.context, spec=spec, metadata=metadata)  # earlier results keep their context
-        pipeline = _compile_running(context)
+        # earlier results keep their context
+        context = replace(self.context, spec=spec, metadata=metadata, first_step=self._step + 1)
+        pipeline = _compile_running(context, self._step)
         _pipeline_metadata(metadata, spec, pipeline, self.lgca)
         if self._initial_spec is None:
             self._initial_spec = self.spec
@@ -1300,15 +1459,17 @@ class CompiledModel:
             raise RuntimeError(f"step {self._step + 1} of this model failed ({self._failed}) and may have "
                                "been applied in part; rebuild the model to go on, e.g. with "
                                "build_model(model.spec) (Reset in lgca.explore)")
+        before = self._step
         transaction = self._begin() if self.rollback else None
         try:
-            self.pipeline.execute_step(self.context, self._step + 1, **timing)
+            self.pipeline.execute_step(self.context, before + 1, **timing)
+            self._step = before + 1
         except BaseException as exc:
+            self._step = before
             self._undo(exc, transaction)
             raise
-        if transaction is not None:
+        if transaction is not None:  # an interrupt from here on finds the step applied and counted
             transaction.commit()
-        self._step += 1
 
     def _begin(self):
         from .transaction import StepTransaction
@@ -1321,16 +1482,8 @@ class CompiledModel:
 
     def _undo(self, exc, transaction):
         """Roll the failed step back, or refuse further steps if it cannot be."""
-        step = self._step + 1
-        if transaction is not None:
-            try:
-                transaction.rollback()
-            except Exception as error:  # noqa: BLE001 - the step's own error is the one raised
-                exc.add_note(f"step {step} could not be rolled back ({type(error).__name__}: {error})")
-            else:
-                exc.add_note(f"step {step} was rolled back: the model is in the state before it")
-                return
-        self._failed = f"{type(exc).__name__}: {exc}"
+        if transaction is None or not transaction.undo(exc, f"step {self._step + 1}"):
+            self._failed = f"{type(exc).__name__}: {exc}"
 
     def run(self, showprogress: bool = True, *, max_recording_bytes=DEFAULT_RECORDING_LIMIT_BYTES):
         """Run with an explicit fixed-buffer recording budget (None disables it)."""
@@ -1493,21 +1646,21 @@ def _pipeline_metadata(metadata, spec, pipeline, lgca) -> None:
     metadata.setdefault("provenance", {}).update(pipeline_record(pipeline))
 
 
-def _compile_running(context):
-    """The pipeline of ``context.spec`` for a lattice that has run; a steady field is solved again."""
+def _compile_running(context, step):
+    """The pipeline of ``context.spec`` for a lattice that has run ``step`` steps; a steady field is solved again."""
     pipeline = compile_pipeline(context.spec.dynamics, context)
-    _attach_field_operators(context.lgca, pipeline)
+    _attach_field_operators(context.lgca, pipeline, step)
     return pipeline
 
 
-def _attach_field_operators(lgca, pipeline):
+def _attach_field_operators(lgca, pipeline, step=0):
     """Let the field operators (``pde``) own their fields: their boundary conditions fill the ghost nodes,
     also where rules write the fields; a field without one takes the lattice's."""
     from .pipeline import _attach_fields
 
     owned = getattr(lgca, "_field_sides", {})
     lgca._field_sides = {}
-    _attach_fields(pipeline.operators, lgca, pipeline.field_updates)
+    _attach_fields(pipeline.operators, lgca, pipeline.field_updates, step)
     for name in set(owned) - set(lgca._field_sides):  # no longer owned: padded by the lattice
         values = np.asarray(getattr(lgca, name))
         interior = values[lgca.nonborder] if values.shape[:len(lgca.dims)] != tuple(lgca.dims) else values
@@ -1526,16 +1679,52 @@ def _try_step(compiled, spec):
     """Run one step of a copy of the model with ``spec``, so that errors show before a change is made.
 
     Some values are checked only when the model steps, e.g. a rate that must be a probability.
+    Returns the pipeline of the trial, or None if the model could not be copied.
     """
-    try:  # the copy leaves out the running model, whose solvers may not be copied
-        lattice = deepcopy(compiled.lgca, {id(compiled): None})
+    from .pipeline import _copy_failure
+
+    # the copy leaves out the running model, whose solvers may not be copied; the list of all nodes never changes,
+    # and copying its thousands of tuples takes longer than a step
+    nodes = getattr(compiled.lgca, "coord_pairs", None)
+    copies = {id(compiled): None, id(nodes): nodes}
+    try:
+        lattice = deepcopy(compiled.lgca, copies)
         metadata = deepcopy(compiled.metadata)
-    except TypeError as exc:
-        warn_user(f"the change could not be tried on a copy of the model ({exc}); it is applied unchecked",
-                  UncheckedChangeWarning)
-        return
-    context = ModelContext(lgca=lattice, spec=spec, fields=dict(compiled.context.fields), metadata=metadata)
-    _compile_running(context).execute_step(context, compiled._step + 1)
+        if spec.analysis is not None and any(isinstance(operator, InteractionOperator)
+                                             for operator in spec.dynamics.operators):
+            # operator objects may refer to observers of the spec: the trial must not write into those
+            deepcopy(spec.analysis.observers, copies)
+    except Exception as exc:  # noqa: BLE001 - whatever the user's objects raise when they are copied
+        warn_user(f"the change could not be tried on a copy of the model ({_copy_failure(exc)}); it is applied "
+                  "unchecked", UncheckedChangeWarning)
+        return None
+    context = ModelContext(lgca=lattice, spec=spec, fields=dict(compiled.context.fields), metadata=metadata,
+                           first_step=compiled._step + 1, _copies=copies)
+    pipeline = _compile_running(context, compiled._step)
+    pipeline.execute_step(context, context.first_step)
+    return pipeline
+
+
+def _initial_traits(pipeline) -> dict[str, list]:
+    """Trait -> the values that parameters of the stacks of ``pipeline`` give the first cells."""
+    traits = {}
+    for operator in pipeline.operators:
+        if isinstance(operator, StackOperator):
+            for name, value in operator.initial_traits().items():
+                traits.setdefault(name, []).append(value)
+    return traits
+
+
+def _warn_kept_traits(old, new) -> None:
+    """Warn if ``new`` changes a parameter that gives cells their initial trait: the living cells keep theirs."""
+    before = _initial_traits(old)
+    for name, values in _initial_traits(new).items():
+        if name in before and not (len(values) == len(before[name])
+                                   and all(map(np.array_equal, values, before[name]))):
+            warn_user(f"the changed parameter gives cells their initial trait {name!r}; the living cells keep "
+                      f"their values, and only what the rule computes from the parameter itself follows it (e.g. "
+                      f"a default death rate). To change the living cells, set lgca.props[{name!r}][:] = value; "
+                      "for a run with the new initial value, build a new model")
 
 
 def _draw_seed() -> int:
@@ -1562,7 +1751,19 @@ def run_model(
     return compiled.run(showprogress=showprogress)
 
 
+def _validate_description(description: Description) -> None:
+    for name in ("title", "details"):
+        value = getattr(description, name)
+        if not isinstance(value, str):
+            raise TypeError(f"model.description.{name} must be a string, got {value!r}")
+    tags = description.tags
+    if (isinstance(tags, (str, bytes)) or not isinstance(tags, Collection)
+            or not all(isinstance(tag, str) for tag in tags)):
+        raise TypeError(f"model.description.tags must be a sequence of strings, such as ('growth',), got {tags!r}")
+
+
 def _validate_spec(spec: ModelSpec) -> None:
+    _validate_description(spec.description)
     _validate_non_negative_integer("model.time.steps", spec.time.steps)
     _validate_seed(spec.time.seed)
     _validate_non_negative_integer("model.time.timing_trace", spec.time.timing_trace)
@@ -1584,6 +1785,11 @@ def _validate_spec(spec: ModelSpec) -> None:
         raise ValueError("model.state.volume_exclusion must be a boolean")
     if not isinstance(spec.state.identity_based, bool):
         raise ValueError("model.state.identity_based must be a boolean")
+    if spec.space.boundary == "inflow" and spec.state.identity_based:
+        raise NotImplementedError(
+            "model.space.boundary 'inflow' is not implemented for identity-based models: the cells that enter "
+            "would need labels, traits and families of their own; use 'periodic', 'reflecting' or 'absorbing', "
+            "or a model without identities")
     if spec.state.density is not None:
         density = np.asarray(spec.state.density)
         if (
@@ -1632,7 +1838,8 @@ _RESERVED_STATE_PARAMETERS = {
 
 def _validate_sections(spec: ModelSpec) -> None:
     """Every section of a model specification is an object of its class; say how to write the ones that are not."""
-    sections = {"space": (SpaceSpec, "SpaceSpec(geometry=..., dims=...)"),
+    sections = {"description": (Description, "Description(title=...)"),
+                "space": (SpaceSpec, "SpaceSpec(geometry=..., dims=...)"),
                 "state": (StateSpec, "StateSpec(density=...)"),
                 "time": (TimeSpec, "TimeSpec(steps=...)"),
                 "dynamics": (InteractionPipelineSpec, "InteractionPipelineSpec(operators=[...])"),

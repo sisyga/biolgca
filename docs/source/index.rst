@@ -2,9 +2,10 @@ biolgca
 *******
 
 `biolgca <https://github.com/sisyga/biolgca>`_ is a Python package for
-simulating lattice-gas cellular automata in biological contexts. It supports
-models with and without identities, with and without volume exclusion, and
-models of several species, on one-, two- and three-dimensional lattices.
+simulating lattice-gas cellular automata in biological contexts. Its models
+count their cells or track each one individually, with or without volume
+exclusion (at most one cell per channel), and with one or several species, on
+one-, two- and three-dimensional lattices.
 
 Who it is for
 -------------
@@ -25,17 +26,19 @@ space of LGCA. In this state space, alignment, chemotaxis and go-or-grow
 switching are rules for the reorientation of channel states, and mean-field
 equations can be derived systematically from the rules. biolgca provides this
 model class as a library: the rules of the BIO-LGCA literature as composable building blocks,
-a checked contract for new rules (:doc:`how_to/custom_interactions`), model
-files that rerun from their seed, parameter sweeps, and a :doc:`zoo/index` that
-reproduces published LGCA models with these rules.
+checks that a new rule keeps the conservation law it declares
+(:doc:`how_to/custom_interactions`), model files that rerun from their seed,
+parameter sweeps, and a :doc:`zoo/index` that reproduces published LGCA models
+with these rules.
 
 Start with the notebooks
 ------------------------
 
-The maintained :doc:`tutorials/index` are the primary learning path. They show
-every model specification and interaction in editable notebook cells, beginning with a
-random walk and progressing to combined directional cues, population dynamics,
-evolution and a reproducible student project.
+The maintained :doc:`tutorials/index` are the primary learning path. They build
+every model in editable notebook cells, from a random walk to combined
+directional cues, population dynamics, evolution, a reproducible student
+project and cells coupled to fields. To try one right away, open it and press
+"Try it in your browser": it runs there without installing anything.
 
 Install `uv <https://docs.astral.sh/uv/getting-started/installation/>`_, then
 get biolgca and launch JupyterLab:
@@ -49,6 +52,13 @@ get biolgca and launch JupyterLab:
 
 :doc:`getting_started` explains the installation and alternatives to uv.
 Open ``docs/source/tutorials/01_fundamentals.ipynb`` for the first lesson.
+
+Or start without programming
+----------------------------
+
+``uv run biolgca studio`` opens biolgca Studio in the browser: examples to
+watch and change while they run, guided lessons, and a builder that puts your
+own interaction together from blocks. See :doc:`how_to/studio`.
 
 A first model in Python
 -----------------------
@@ -90,7 +100,7 @@ be combined, models saved as files and parameters swept:
 
 Where to go next:
 
-* :doc:`getting_started` introduces both ways;
+* :doc:`getting_started` introduces ``get_lgca`` and ``ModelSpec``;
 * :doc:`reference/factory_reference` lists the options of ``get_lgca``;
 * :doc:`how_to/model_specs_and_plugins` explains shareable JSON/YAML models
   and composed pipelines;
@@ -114,7 +124,7 @@ If you use biolgca in published work, please cite:
 
 * Syga S, Nava-Sedeño JM, Deutsch A (2026). A novel cellular automaton approach
   for modeling genotypic and phenotypic heterogeneity in cell systems.
-  *The European Physical Journal Special Topics*.
+  *The European Physical Journal Special Topics* 235: 8869–8877.
   `doi:10.1140/epjs/s11734-026-02186-1 <https://doi.org/10.1140/epjs/s11734-026-02186-1>`_
 
 To cite the software itself, use its Zenodo DOI, which always resolves to the

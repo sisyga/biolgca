@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: 2026-10-01. The open work and the decisions that hold. What was done,
+Status: 2026-12-23. The open work and the decisions that hold. What was done,
 and why, is in the archived plans and reviews ([archive/](archive/README.md));
 the history of every note is in git.
 
@@ -46,6 +46,11 @@ the 30 September review are done, apart from the items below:
   physical units. Not planned: irregular domains (they would need walls for
   the cells too) and VTK export.
 
+- biolgca Studio ([studio.md](studio.md)): try it in Firefox and Safari, on
+  a touch screen and with a real graphics card (so far only headless Chromium
+  with software rendering); measurements of one's own, built from blocks like
+  the rules.
+
 ### Optional engineering (when profiling or users ask)
 
 - Field solver, direct backend: a chord finishing step and SuperLU's
@@ -76,6 +81,15 @@ the 30 September review are done, apart from the items below:
 - A `TraitRecorder` for trait values or summaries per recorded step.
 - JOSS: a Zenodo DOI (the maintainer enables Zenodo and creates the
   release).
+
+### From the bug hunt (2026-12-23)
+
+Decisions for the maintainer; details and numbers are in
+[the report](archive/reviews/2026-12-23-bug-hunt.md), "Left for the maintainer".
+
+- Random starts with a capacity above `K` differ between models with and without
+  identities.
+- Tests for Mayavi (3D plots) are missing; they were not run.
 
 ## Decisions that hold
 
@@ -111,6 +125,9 @@ the 30 September review are done, apart from the items below:
   objects remain for class-based operators that are not registered, and for
   objects that hold more than their name and parameters or that another
   object refers to.
+- Rules built in Studio are data, not code: a block program in the parameters
+  of a registered operator (`lgca.blocks`), so that model files never run
+  code. The Python shown for a rule is the source that runs (2026-12-23).
 - Input files: a model made in Python finds them as `np.load` does; with
   `resource_base` (model files, the `biolgca` command) relative paths must
   stay inside it unless `trusted_paths=True`.

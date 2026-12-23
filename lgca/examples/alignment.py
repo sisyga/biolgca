@@ -2,9 +2,12 @@
 
 Cells on a hexagonal lattice with reflecting walls reorient towards the mean
 direction of their neighbours. Starting from random headings, they form
-coherent streams within 100 steps: the global polarization (length of the mean
-velocity) rises from about 0.03 to about 0.4. Lower ``beta`` or ``density``
-to see where order breaks down.
+coherent streams within 100 steps: the agreement of the cells at a node with
+their neighbours (``lgca.calc_velocity_correlation()``, the cosine of the angle
+between the fluxes) rises from about 0 to about 0.8 on average. The streams
+point in different directions, so the global polarization (length of the mean
+velocity) stays lower and varies from seed to seed. Lower ``beta`` or
+``density`` to see where order breaks down.
 """
 
 from __future__ import annotations

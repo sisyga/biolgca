@@ -63,6 +63,7 @@ def test_an_empty_current_figure_is_used_and_keeps_its_size():
 
     assert plt.get_fignums() == [fig.number]
     assert fig.axes
+    assert tuple(fig.get_size_inches()) == (3, 3)
 
 
 def test_hexagonal_row_ticks_are_whole_rows_at_round_intervals():

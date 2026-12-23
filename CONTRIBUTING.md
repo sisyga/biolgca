@@ -42,8 +42,9 @@ uv run python docs/build.py                # full docs build, runs the tutorials
 
 CI runs the tests, the slow ones included, on Linux with Python 3.11 to 3.14,
 on Windows and macOS with Python 3.13, and on Python 3.11 with the minimum
-dependency versions. It also runs the suite once in random order, executes the
-notebooks and builds the documentation.
+dependency versions. It also runs the suite once in random order and once under
+Pyodide (Python in the browser), executes the notebooks and builds the
+documentation.
 
 After changing dependencies in `pyproject.toml`, run `uv lock` and commit
 `uv.lock`.

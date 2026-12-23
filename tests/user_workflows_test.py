@@ -271,6 +271,7 @@ def test_higher_switching_threshold_pushes_the_invasion_front_further(glioma_rul
         assert high["mean"] - low["mean"] > 3 * np.hypot(low["sem"], high["sem"]) + 1e-9, stats
 
 
+@pytest.mark.needs_processes
 def test_command_line_runs_model_with_rules_module_next_to_it(glioma_rules, tmp_path):
     """Tutorial 6's layout: model.json and the rules module in one folder; ``biolgca run`` from that
     folder gives the population of the Python run."""
