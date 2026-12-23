@@ -13,9 +13,14 @@ can copy it, change it and sweep its parameters.
 Run the lessons in order the first time. Afterwards, each notebook can serve
 as the starting point of a project of your own.
 
-Every lesson also runs in Google Colab without installing anything: the
-"Open in Colab" badge at its top opens it there, and its first cell installs
-biolgca (about a minute).
+Every lesson also runs without installing anything. The button "Try it in your
+browser" at its top opens it in JupyterLite, where Python itself runs in the
+browser, without an account; choose *Run > Run All Cells* there. The first
+start takes a moment, because it downloads about 50 MB. Your changes stay in
+your browser: download a notebook (*File > Download*) to keep it. The "Open in
+Colab" badge opens the lesson on Google's computers instead, which needs a
+Google account but runs sweeps on several cores. In both, the first cell
+installs biolgca.
 
 .. toctree::
    :maxdepth: 1

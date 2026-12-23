@@ -1,6 +1,10 @@
 Getting started
 ===============
 
+To look around first, install nothing: every notebook of the
+:doc:`tutorials/index` and the :doc:`zoo/index` has a button "Try it in your
+browser" that runs it in the browser. For work of your own, install biolgca.
+
 Installation
 ------------
 

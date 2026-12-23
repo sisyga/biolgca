@@ -204,6 +204,10 @@ same seed.
 
 ### Added
 
+- Every tutorial, zoo and example notebook in the documentation has a button "Try it
+  in your browser". It opens the notebook in JupyterLite, where Python runs in the
+  browser: nothing to install and no account. The notebooks there use the version of
+  biolgca that the documentation describes.
 - The first cell of the tutorial, zoo and example notebooks installs biolgca
   in JupyterLite, as it does in Google Colab.
 

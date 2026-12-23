@@ -37,7 +37,8 @@ Start with the notebooks
 The maintained :doc:`tutorials/index` are the primary learning path. They build
 every model in editable notebook cells, from a random walk to combined
 directional cues, population dynamics, evolution, a reproducible student
-project and cells coupled to fields.
+project and cells coupled to fields. To try one right away, open it and press
+"Try it in your browser": it runs there without installing anything.
 
 Install `uv <https://docs.astral.sh/uv/getting-started/installation/>`_, then
 get biolgca and launch JupyterLab:
