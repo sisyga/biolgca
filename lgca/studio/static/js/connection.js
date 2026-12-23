@@ -3,12 +3,14 @@ import { signal, effect, batch } from './lib.js';
 import { catalogue, doc, info, status, problems, frame, series, speed, view, onDocumentChange } from './store.js';
 import { toast } from './ui.js';
 
-const sessionId = (() => {
-  const known = sessionStorage.getItem('studio.session');
-  const id = known || [...crypto.getRandomValues(new Uint8Array(9))].map((byte) => byte.toString(36)).join('');
+const newSession = () => {
+  const id = [...crypto.getRandomValues(new Uint8Array(9))].map((byte) => byte.toString(36)).join('');
   sessionStorage.setItem('studio.session', id);
   return id;
-})();
+};
+let sessionId = sessionStorage.getItem('studio.session') || newSession();
+/** The server closes a connection with this code when another tab goes on with its session (a copied tab). */
+const TAKEN_OVER = 4409;
 
 // -------------------------------------------------------------------- HTTP
 
@@ -49,7 +51,8 @@ export function connect() {
   socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?session=${sessionId}`);
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => { retry = 500; status.value = { ...status.value, connected: true }; subscribed = ''; pushDocument({}); quiet(send('speed', speed.value)); subscribe(); };
-  socket.onclose = () => {
+  socket.onclose = ({ code }) => {
+    if (code === TAKEN_OVER) sessionId = newSession();
     status.value = { ...status.value, connected: false, playing: false };
     for (const { reject } of waiting.values()) reject(new StudioError({ message: 'the connection was lost' }, 0));
     waiting.clear();
@@ -99,7 +102,10 @@ function onFrame(buffer) {
 function addSeries({ run, series: added }) {
   if (run !== series.run) Object.assign(series, { run, steps: [], values: {}, changes: [] });
   if (!added?.steps.length) return;
-  const start = series.steps.length;
+  // steps that come again replace the ones here: all of them after a reconnection, the last one after painting
+  let start = series.steps.length;
+  while (start && series.steps[start - 1] >= added.steps[0]) start -= 1;
+  if (start < series.steps.length) for (const column of [series.steps, ...Object.values(series.values)]) column.length = Math.min(column.length, start);
   series.steps.push(...added.steps);
   for (const [name, values] of Object.entries(added.values)) {
     (series.values[name] ||= new Array(start).fill(null)).push(...values);
@@ -109,23 +115,29 @@ function addSeries({ run, series: added }) {
 
 // ------------------------------------------------- the running model follows the document
 
-let timer = 0, sending = false, pending = null;
+let timer = 0, sending = false, pending = null, marked = false;
 onDocumentChange((options) => pushDocument(options));
 
-/** Send the document soon; the last of several quick changes wins. */
-export function pushDocument({ restart = false }) {
+/** Send the document soon; the last of several quick changes wins. `merged`: it continues the last step of undo. */
+export function pushDocument({ restart = false, merged = false }) {
   pending = { restart: restart || pending?.restart || false };
+  if (!merged) marked = false;
+  if (timer && !pending.restart) return;  // while a slider moves, send now and then rather than after it
   clearTimeout(timer);
   timer = setTimeout(flush, pending.restart ? 0 : 60);
 }
 async function flush() {
+  timer = 0;
   if (sending || !pending || !doc.value || socket?.readyState !== WebSocket.OPEN) return;
   const { restart } = pending; pending = null; sending = true;
   status.value = { ...status.value, busy: true };
   try {
     const answer = await send('sync', { document: doc.value, restart });
     batch(() => { info.value = answer.info; problems.value = (answer.warnings || []).map((message) => (typeof message === 'string' ? { level: 'warning', message, operator: null } : message)); });
-    if (!answer.restarted && answer.changed && series.steps.length) { series.changes.push(series.steps.at(-1)); series.version.value += 1; }
+    if (!answer.restarted && answer.changed && series.steps.length) {
+      if (marked) series.changes.pop();  // a slider that still moves: one mark, which goes along
+      series.changes.push(series.steps.at(-1)); series.version.value += 1; marked = true;
+    }
   } catch (error) {
     if (error.status !== 0) problems.value = [{ level: 'error', message: error.message, operator: error.operator ?? null, path: error.path ?? null }];
   } finally {

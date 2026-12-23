@@ -30,7 +30,16 @@ export const setUi = (changes) => { ui.value = { ...ui.value, ...changes }; };
 export const DEFAULT_VIEW = {
   mode: 'cells',          // cells | density | flux | species | field | trait (js/view)
   species: null,          // density of one species, or null for all
-  field: null, trait: null, overlay: 'none', colormap: null, background: 'dark', smooth: true, axes: true,
+  field: null, trait: null, background: 'dark', axes: true,
+  overlay: 'none',        // none | field | contours (of the field) | arrows (of the flux)
+  smooth: false,          // heat maps between the nodes too
+  colouring: 'species',   // of the cells: species | direction | trait
+  colormaps: {},          // name of the colormap per mode, where it is not the usual one
+  ranges: {},             // fixed ranges of colour scales: {'density': [0, 6], 'field:oxygen': [0, 1]}
+  channels: true,         // channels of the nodes when zoomed in
+  glide: true,            // cells move between two steps
+  cut: null,              // 3D: {axis: 'x' | 'y' | 'z', at} cuts the box open
+  rotate: false,          // 3D: turns slowly
 };
 export const view = signal({ ...DEFAULT_VIEW });
 export const setView = (changes) => { view.value = { ...view.value, ...changes }; };
@@ -63,14 +72,14 @@ export function edit(label, change, { merge = null, restart = false } = {}) {
   const draft = structuredClone(before);
   const result = change(draft);
   const after = result && typeof result === 'object' && result.model ? result : draft;
+  const merged = !!merge && past.value.at(-1)?.merge === merge && !future.value.length;
   batch(() => {
-    const last = past.value.at(-1);
-    if (!(merge && last?.merge === merge && !future.value.length)) past.value = [...past.value.slice(-99), { label, merge, doc: before }];
+    if (!merged) past.value = [...past.value.slice(-99), { label, merge, doc: before }];
     future.value = [];
     doc.value = after;
     dirty.value = true;
   });
-  sync({ restart });
+  sync({ restart, merged });
 }
 
 /** The next edit starts a new step of undo, e.g. when a slider is let go. */

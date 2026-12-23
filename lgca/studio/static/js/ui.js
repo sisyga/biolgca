@@ -85,8 +85,9 @@ export function NumberField({ value, onChange, min = -Infinity, max = Infinity, 
 }
 
 /** Slider with a number field. `onInput(value)` while dragging, `onChange(value)` at the end (both get
- *  called; give one). A number typed beyond the range is accepted within `hardMin`..`hardMax`. */
-export function Slider({ label, help, value, min = 0, max = 1, step, log, integer, onInput, onChange, hardMin = -Infinity, hardMax = Infinity, hideNumber, disabled }) {
+ *  called; give one). A number typed beyond the range is accepted within `hardMin`..`hardMax`.
+ *  `onReset`: a double click on the label, announced by `resetTip`. */
+export function Slider({ label, help, value, min = 0, max = 1, step, log, integer, onInput, onChange, hardMin = -Infinity, hardMax = Infinity, hideNumber, disabled, onReset, resetTip }) {
   const id = useId();
   const low = Math.min(min, value ?? min), high = Math.max(max, value ?? max);
   const to = (v) => (log ? Math.log10(Math.max(v, 1e-12)) : v), from = (v) => (log ? 10 ** v : v);
@@ -97,7 +98,7 @@ export function Slider({ label, help, value, min = 0, max = 1, step, log, intege
   };
   const fill = high > low ? (100 * (to(value ?? low) - to(low || (log ? 1e-6 : 0)))) / (to(high) - to(low || (log ? 1e-6 : 0))) : 0;
   return html`<div class="slider-field">
-    <label class="label" for=${id}><span>${label}</span><${Help} text=${help} /></label>
+    <label class="label" for=${id}><span onDblClick=${onReset} data-tip=${onReset && resetTip}>${label}</span><${Help} text=${help} /></label>
     <input id=${id} type="range" min=${to(low || (log ? 1e-6 : 0))} max=${to(high)} step=${fine} value=${to(value ?? low)} disabled=${disabled}
       style=${{ '--fill': `${Math.max(0, Math.min(100, fill))}%` }}
       onInput=${(event) => onInput?.(read(event))} onChange=${(event) => onChange?.(read(event))} />
@@ -193,7 +194,8 @@ export function Popover({ button, children, align = 'start', class: cls, onToggl
     const outside = (event) => { if (!panel.current?.contains(event.target) && !anchor.current?.contains(event.target) && !event.target.closest?.('.popover, .backdrop')) close(); };
     const onKey = (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); anchor.current?.querySelector('button')?.focus(); } };
     document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', onKey, true); addEventListener('resize', place);
-    return () => { document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', onKey, true); removeEventListener('resize', place); };
+    const grown = new ResizeObserver(place); grown.observe(panel.current);  // what it shows may change
+    return () => { grown.disconnect(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', onKey, true); removeEventListener('resize', place); };
   }, [open]);
   const toggle = () => { setOpen(!open); onToggle?.(!open); };
   return html`<span ref=${anchor} style="display:inline-flex">${button({ open, toggle })}</span>
