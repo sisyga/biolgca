@@ -324,6 +324,8 @@ A ``pde`` operator is written into model files like every other operator:
    }}
 
 :func:`~lgca.model.describe_model_graph` shows which operators write and read
-each field. :func:`lgca.study.vary` reaches its parameters by path, e.g.
+each field, as far as their parameters name it; fields that a reaction, term or
+rule reads or writes in its code are not shown. :func:`lgca.study.vary` reaches
+the parameters of the operator by path, e.g.
 ``"dynamics.operators[pde].parameters.cells[0].uptake"``, or by a short name
 such as ``"decay"``.

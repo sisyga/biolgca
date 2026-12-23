@@ -31,7 +31,7 @@ import numpy as np
 
 from ._warnings import warn_user
 from .lattice_state import _WIDTH, ContractWarning, LatticeState
-from .operator_base import InteractionOperator, PluginInfo
+from .operator_base import InteractionOperator, PluginInfo, _named_fields
 from .operator_registry import UnknownPluginError
 from .plugins import _law_for_kind, register_plugin, validate_plugin_parameters
 
@@ -252,6 +252,10 @@ class FunctionInteractionOperator(InteractionOperator):
                 raise ValueError(f"{self.rule.name} declares that it conserves momentum, but the sum of "
                                  f"the cell velocities changed at {int(changed.sum())} nodes")
         state.commit()
+
+    def dependencies(self) -> set[str]:
+        """The fields that the parameters name; those the rule reads in its code are not known."""
+        return _named_fields(self.parameters, self.info)
 
 
 def stack(

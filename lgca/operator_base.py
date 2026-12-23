@@ -215,6 +215,29 @@ class PluginInfo:
         return self
 
 
+def _named_fields(parameters: Mapping[str, Any], info: PluginInfo | None) -> set[str]:
+    """The fields that ``parameters`` of the rule or term ``info`` name: ``field``, or its default, and the
+    cues nested in them."""
+    field = parameters.get("field")
+    if field is None and info is not None and "field" in info.parameter_specs:
+        field = info.parameter_specs["field"].default
+    fields = {field} if isinstance(field, str) else set()
+    _add_cue_fields(parameters, fields)
+    return fields
+
+
+def _add_cue_fields(value, fields: set[str]) -> None:
+    """Add the fields read by the cues (``{"name": "field", "field": ...}``) nested in ``value``."""
+    if isinstance(value, Mapping):
+        if value.get("name") in ("field", "gradient") and isinstance(value.get("field"), str):
+            fields.add(value["field"])
+        for item in value.values():
+            _add_cue_fields(item, fields)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _add_cue_fields(item, fields)
+
+
 class InteractionOperator:
     """Base class for an explicitly registered interaction-phase operator."""
 

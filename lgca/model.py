@@ -20,6 +20,7 @@ import numpy as np
 from . import get_lgca
 from .base import normalize_dims
 from .lattice_state import _pad_field
+from .operator_base import _named_fields
 from .operator_registry import UnknownPluginError
 from .pipeline import (
     BirthDeathSpec,
@@ -788,7 +789,12 @@ def _reject_unknown_keys(mapping, allowed, path: str) -> None:
 
 
 def describe_model_graph(spec: ModelSpec) -> dict[str, Any]:
-    """Return a lightweight dependency graph for a model specification."""
+    """Return a lightweight dependency graph for a model specification.
+
+    It shows the fields that the parameters of the operators name, also in the
+    cues of their probabilities, and not those that a rule, term or reaction
+    reads or writes in its code.
+    """
 
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, str]] = []
@@ -805,13 +811,16 @@ def describe_model_graph(spec: ModelSpec) -> dict[str, Any]:
         name, dependencies = _operator_graph_info(operator)
         operator_id = f"operator:{index}:{name}"
         add_node(operator_id, "operator", name)
-        for dependency in dependencies:
+        for dependency in sorted(dependencies):
             add_node(f"field:{dependency}", "field", dependency)
             edges.append({"source": f"field:{dependency}", "target": operator_id})
         if name == "pde":  # a field operator writes its field, not the cells
             output = _operator_parameters(operator).get("field")
             add_node(f"field:{output}", "field", output)
             edges.append({"source": operator_id, "target": f"field:{output}"})
+            continue
+        info = getattr(operator, "info", None) or _registered_info(name)
+        if getattr(info, "operator_kind", None) == "field":  # its code says which fields it writes; not the cells
             continue
         add_node("output:nodes", "output", "nodes")
         edges.append({"source": operator_id, "target": "output:nodes"})
@@ -1249,40 +1258,29 @@ def _normalize_model_spec_format(file_format: str | None) -> str | None:
 
 
 def _operator_graph_info(operator) -> tuple[str, set[str]]:
-    dependencies: set[str] = set()
+    """The name of ``operator`` and the fields that it reads according to its parameters."""
     if isinstance(operator, ReorientationSpec):
-        for term in operator.terms:
-            field = term.parameters.get("field")
-            if field is not None:
-                dependencies.add(str(field))
-        return "reorientation.boltzmann", dependencies
+        fields = (_named_fields(term.parameters, _registered_info(term.name)) for term in operator.terms)
+        return "reorientation.boltzmann", set().union(*fields)
     if isinstance(operator, Mapping):
         name = str(operator.get("name", "<missing>"))
     else:
         name = str(getattr(operator, "name", "<missing>"))
     parameters = _operator_parameters(operator)
-    _cue_fields(parameters, dependencies)
-    if name == "pde":
-        production = parameters.get("production")
-        if isinstance(production, str):
-            dependencies.add(production)
-        return name, dependencies
-    field = parameters.get("field")
-    if field is not None:
-        dependencies.add(str(field))
-    return name, dependencies
+    if name == "pde":  # "field" is the one it writes
+        named = (parameters.get("production"), parameters.get("advection"))
+        return name, {field for field in named if isinstance(field, str)}
+    return name, _named_fields(parameters, _registered_info(name))
 
 
-def _cue_fields(value, fields: set[str]) -> None:
-    """Add the fields read by the cues (``{"name": "field", "field": ...}``) nested in ``value``."""
-    if isinstance(value, Mapping):
-        if value.get("name") in ("field", "gradient") and isinstance(value.get("field"), str):
-            fields.add(value["field"])
-        for item in value.values():
-            _cue_fields(item, fields)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            _cue_fields(item, fields)
+def _registered_info(name):
+    """The ``PluginInfo`` of ``name``, or None: the graph also shows a model that cannot be built."""
+    from .plugins import describe_plugin
+
+    try:
+        return describe_plugin(str(name))
+    except UnknownPluginError:
+        return None
 
 
 def _operator_parameters(operator) -> Mapping[str, Any]:

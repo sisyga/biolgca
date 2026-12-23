@@ -9,7 +9,9 @@ from pathlib import PureWindowsPath
 import numpy as np
 import pytest
 
+import lgca
 from lgca.cli import main
+from lgca.fields import PDESpec
 from lgca.model import (
     AnalysisSpec,
     Description,
@@ -17,6 +19,8 @@ from lgca.model import (
     SpaceSpec,
     StateSpec,
     TimeSpec,
+    build_model,
+    describe_model_graph,
     load_model_spec,
     model_spec_from_json,
     model_spec_from_yaml,
@@ -388,3 +392,53 @@ def test_text_with_carriage_returns_only_is_text():
     pytest.importorskip("yaml")
     assert load_model_spec("model:\r  description: {title: model.json}\r  space: {geometry: lin}").space.geometry == "lin"
     assert load_model_spec("model:\r  description:\r    title: model.json").description.title == "model.json"
+
+
+# ----------------------------------------------------------------------- fields in the model graph and the schedule
+
+CUE = {"max": 0.5, "cues": [{"name": "field", "field": "oxygen"}]}
+FIELDS = {"signal": 1.0, "oxygen": 1.0, "wind": np.ones((6, 6, 2)), "director": np.ones((6, 6, 2))}
+
+
+def _reads(spec):
+    edges = describe_model_graph(spec)["edges"]
+    return {edge["source"].removeprefix("field:") for edge in edges if edge["target"].startswith("operator:")}
+
+
+@pytest.mark.parametrize("operator, reads", [
+    (PDESpec("signal", diffusion=0.1, production="oxygen", advection="wind"), {"oxygen", "wind"}),
+    (PDESpec("signal", diffusion=0.1, advection=[0.1, 0.0]), set()),
+    ({"name": "contact_guidance"}, {"director"}),
+    ({"name": "contact_guidance", "parameters": {"field": "wind"}}, {"wind"}),
+    ({"name": "chemotaxis", "parameters": {"field": "signal"}}, {"signal"}),
+    (ReorientationSpec([ReorientationTermSpec("contact_guidance"),
+                        ReorientationTermSpec("chemotaxis", parameters={"field": "signal"})]), {"director", "signal"}),
+    (ReorientationSpec([ReorientationTermSpec("resting", parameters={"probability": CUE})]), {"oxygen"}),
+    ({"name": "birth_death", "parameters": {"birth_rate": CUE}}, {"oxygen"}),
+    ({"name": "go_or_rest", "parameters": {"probability": CUE}}, {"oxygen"}),
+    ({"name": "birth_death", "parameters": {"birth_rate": 0.1}}, set()),
+])
+def test_the_graph_and_the_schedule_show_the_fields_an_operator_reads(operator, reads):
+    spec = _spec([operator], fields=FIELDS)
+    assert _reads(spec) == reads
+    compiled = build_model(spec)
+    own = {"signal"} if isinstance(operator, PDESpec) else set()  # a pde also reads the field it updates
+    assert compiled.pipeline.operators[0].dependencies() == reads | own
+    assert f"inputs={','.join(sorted(reads | own)) or '-'};" in compiled.metadata["schedule"]
+
+
+def test_the_graph_does_not_draw_a_field_rule_as_writing_the_cells():
+    @lgca.interaction(kind="field", families="classical", name="spec_io.consume")
+    def consume(state, rate=0.1):
+        state.set_field("oxygen", state.field("oxygen") * (1 - rate))
+
+    spec = _spec([consume(), {"name": "random_walk"}], fields=FIELDS)
+    targets = {edge["source"]: edge["target"] for edge in describe_model_graph(spec)["edges"]}
+    assert targets == {"operator:1:random_walk": "output:nodes"}
+    assert run_model(spec, showprogress=False).lgca.oxygen.max() < 1
+
+
+def test_the_graph_describes_a_model_with_unknown_names():
+    spec = _spec([{"name": "nowhere", "parameters": {"field": "signal"}},
+                  ReorientationSpec([ReorientationTermSpec("nothing", parameters={"field": "oxygen"})])])
+    assert _reads(spec) == {"signal", "oxygen"}
