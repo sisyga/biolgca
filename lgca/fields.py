@@ -56,6 +56,7 @@ from scipy.sparse import linalg as spla
 from ._warnings import warn_user
 from .lattice_state import LatticeState, _pad_by_sides, _species_indices, channel_mask
 from .operator_base import _COPYING_TEMPLATES, FieldOperator, ParameterSpec, PluginInfo
+from .operator_registry import register_function, reserved_parameters
 from .plugins import _law_for_kind, register_plugin
 
 __all__ = ["FieldSolverError", "PDEOperator", "PDESpec", "laplacian", "list_reactions", "reaction"]
@@ -97,7 +98,7 @@ _CELL_TERM_KEYS = {"production", "uptake", "saturation", "n", "species", "channe
 _REACTIONS: dict[str, Any] = {}
 
 
-def reaction(function=None, *, name: str | None = None):
+def reaction(function=None, *, name: str | None = None, replace: bool = False):
     """Register ``function(state, c, **parameters)`` as a reaction of the ``pde`` operator.
 
     The function gets the lattice state (the cells as the previous operator
@@ -135,6 +136,8 @@ def reaction(function=None, *, name: str | None = None):
     not matter (``InteractionPipelineSpec.field_updates="sequential"`` makes
     each read the fields as the operators before it left them).
 
+    A name that another module registered is refused unless ``replace=True``.
+
     Examples
     --------
     Self-activation that saturates, lost in proportion to an inhibitor:
@@ -150,7 +153,10 @@ def reaction(function=None, *, name: str | None = None):
         if len(parameters) < 2:
             raise TypeError(f"a reaction takes the lattice state and the field's values, "
                             f"function(state, c, **parameters); {function.__name__} takes {parameters}")
-        _REACTIONS[name or function.__name__] = function
+        if reserved_parameters(function, ("name",), 2):
+            raise TypeError(f"{function.__name__}: 'name' is the name of the reaction in a model and never "
+                            "reaches the function; rename the parameter")
+        register_function(_REACTIONS, name or function.__name__, function, replace, "reaction")
         return function
 
     return register if function is None else register(function)

@@ -54,6 +54,7 @@ from typing import Any
 
 import numpy as np
 
+from .operator_registry import register_function, reserved_parameters
 from .switching import Probability, parse_probability
 
 __all__ = ["mutation_effect"]
@@ -66,16 +67,20 @@ _DISTRIBUTIONS = frozenset({
     "standard_cauchy", "standard_exponential", "standard_gamma", "standard_normal", "standard_t",
     "triangular", "uniform", "vonmises", "wald", "weibull", "zipf",
 })
+_EFFECT_KEYS = ("distribution", "value", "function", "operation", "bounds", "at_bounds")
 _OPERATIONS = ("add", "subtract", "multiply", "set")
 _REDRAWS = 100
 
 
-def mutation_effect(function: Callable | None = None, *, name: str | None = None):
+def mutation_effect(function: Callable | None = None, *, name: str | None = None, replace: bool = False):
     """Register ``function(rng, size, **parameters)`` as a distribution of mutation effects.
 
     The function returns ``size`` effects, which change a trait like the draws
     of a NumPy distribution (see :mod:`lgca.mutations`). Model files refer to
-    it by name, ``{"function": "driver_effect", "scale": 0.1}``.
+    it by name, ``{"function": "driver_effect", "scale": 0.1}``. A name that
+    another module registered is refused unless ``replace=True``. The keys of
+    an effect (``operation``, ``bounds``, ``at_bounds``, ``function``,
+    ``distribution``, ``value``) cannot be parameters of the function.
 
     Examples
     --------
@@ -87,7 +92,11 @@ def mutation_effect(function: Callable | None = None, *, name: str | None = None
     ...     return np.where(rng.random(size) < p_large, large, rng.exponential(scale, size))
     """
     def register(function):
-        _EFFECTS[name or function.__name__] = function
+        reserved = reserved_parameters(function, _EFFECT_KEYS, 2)
+        if reserved:
+            raise TypeError(f"{name or function.__name__}: {', '.join(reserved)} are keys of the effect and never "
+                            "reach the function; rename the parameter")
+        register_function(_EFFECTS, name or function.__name__, function, replace, "mutation effect")
         return function
 
     return register(function) if function is not None else register

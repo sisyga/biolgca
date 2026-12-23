@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 from typing import Callable, Mapping, Any
 
 from .operator_base import InteractionOperator, PluginInfo
@@ -17,6 +18,30 @@ class UnknownPluginError(KeyError):
     A subclass of ``KeyError``, so that callers can tell an unknown name from a
     ``KeyError`` raised while a registered operator is built or validated.
     """
+
+
+def register_function(registry: dict[str, Callable], name: str, function: Callable, replace: bool, kind: str) -> None:
+    """Register a ``kind`` of function (a switch cue, a reaction, a mutation effect) under ``name``.
+
+    As for plugins, the module that registered a name may register it again
+    (re-running a notebook cell), another one needs ``replace=True``.
+    """
+    previous = registry.get(name)
+    if previous is not None and not replace:
+        module = getattr(previous, "__module__", None)
+        if module != getattr(function, "__module__", None):
+            raise ValueError(f"The {kind} {name!r} is already registered by module {module!r}. "
+                             "Choose another name or pass replace=True.")
+    registry[name] = function
+
+
+def reserved_parameters(function: Callable, reserved, arguments: int) -> list[str]:
+    """The parameters of ``function``, after its first ``arguments`` arguments, whose names are ``reserved``."""
+    try:
+        parameters = list(inspect.signature(function).parameters)[arguments:]
+    except ValueError:  # a compiled function without a signature
+        return []
+    return [name for name in parameters if name in reserved]
 
 
 class PluginRegistry:

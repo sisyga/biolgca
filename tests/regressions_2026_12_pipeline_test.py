@@ -1,16 +1,21 @@
 """Regression tests of the December 2026 bug hunt: registration and compilation of operators, terms and cues."""
 
+import types
+
 import numpy as np
 import pytest
 
-from lgca import interaction, reorientation_term, stack
+from lgca import interaction, mutation_effect, reorientation_term, stack, switch_cue
+from lgca.fields import _REACTIONS, reaction
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
+from lgca.mutations import _EFFECTS
 from lgca.pipeline import (
     InteractionPipelineSpec,
     ReorientationSpec,
     ReorientationTermSpec,
 )
 from lgca.plugins import create_plugin, default_registry, describe_plugin
+from lgca.switching import _CUES, parse_probability
 
 
 def _model(*operators, geometry="square", dims=(12, 12), steps=1, seed=1, propagation=False, **state):
@@ -191,3 +196,90 @@ def test_a_rule_description_is_not_an_entry():
 def test_entries_that_are_no_reorientation_terms_are_refused(terms, message):
     with pytest.raises(ValueError, match=r"dynamics.operators\[0\]" + message):
         build_model(_model(ReorientationSpec(terms=terms(_uncalled()[2]))))
+
+
+# Registered functions: switch cues, reactions, mutation effects
+
+
+def _cue(state):
+    return state.density.astype(float)
+
+
+def _reaction(state, c):
+    return 1.0, 0.0
+
+
+def _effect(rng, size):
+    return rng.normal(size=size)
+
+
+_DECORATORS = {"switch cue": (switch_cue, _cue, _CUES), "reaction": (reaction, _reaction, _REACTIONS),
+               "mutation effect": (mutation_effect, _effect, _EFFECTS)}
+
+
+def _of_module(function, module):
+    copy = types.FunctionType(function.__code__, function.__globals__, function.__name__)
+    copy.__module__ = module
+    return copy
+
+
+@pytest.mark.parametrize("kind", list(_DECORATORS))
+def test_a_function_of_another_module_is_not_replaced_silently(kind):
+    register, function, registry = _DECORATORS[kind]
+    first = register(_of_module(function, "tumour"), name="test_shared")
+    with pytest.raises(ValueError, match=f"The {kind} 'test_shared' is already registered by module 'tumour'"):
+        register(_of_module(function, "stroma"), name="test_shared")
+    assert registry["test_shared"] is first
+
+    again = register(_of_module(function, "tumour"), name="test_shared")  # a notebook cell that is run again
+    assert registry["test_shared"] is again
+    other = register(name="test_shared", replace=True)(_of_module(function, "stroma"))
+    assert registry["test_shared"] is other
+
+
+@pytest.mark.parametrize("name", ["density", "field", "gradient", "flux"])
+def test_the_built_in_cues_are_not_replaced_silently(name):
+    with pytest.raises(ValueError, match=f"'{name}' is already registered by module 'lgca.switching'"):
+        switch_cue(_cue, name=name)
+
+
+def test_a_cue_cannot_be_called_trait():
+    with pytest.raises(ValueError, match="choose another name"):
+        switch_cue(_cue, name="trait", replace=True)
+
+
+@pytest.mark.parametrize("parameter, cue", [
+    ("name", lambda state, name="": _cue(state)),
+    ("kappa", lambda state, kappa=1.0: _cue(state)),
+    ("theta", lambda state, theta=1.0: _cue(state)),
+    ("beta", lambda state, beta=1.0: _cue(state)),
+    ("sensed_species", lambda state, sensed_species=None: _cue(state)),
+])
+def test_a_cue_parameter_that_is_never_passed_on_is_refused(parameter, cue):
+    with pytest.raises(TypeError, match=f"test_crowd: {parameter} .* rename the parameter"):
+        switch_cue(cue, name="test_crowd")
+    assert "test_crowd" not in _CUES
+
+
+def test_cue_parameters_called_K_and_n_work_in_all_forms_but_hill():
+    received = []
+
+    @switch_cue(name="test_crowd_power")
+    def crowd_power(state, n=1, K=1.0):
+        received.append((n, K))
+        return state.density.astype(float)
+
+    cue = {"name": "test_crowd_power", "K": 2.0, "n": 3}
+    for probability in ({"cues": [{**cue, "kappa": 1.0}]}, {"rate": 0.1, "cues": [{**cue, "beta": 1.0}]}):
+        rates = {"rates": [[0, probability], [0, 0]]}
+        build_model(_model({"name": "phenotype_switch", "parameters": rates}, n_species=2)).step()
+    assert received and set(received) == {(3, 2.0)}
+    with pytest.raises(ValueError, match="'test_crowd_power' has parameters called n, K, .* rename them"):
+        parse_probability({"hill": [cue]})
+
+
+def test_keys_of_reactions_and_effects_are_no_parameters():
+    with pytest.raises(TypeError, match="'name' is the name of the reaction"):
+        reaction(lambda state, c, name="a": (1.0, 0.0))
+    with pytest.raises(TypeError, match="bounds are keys of the effect"):
+        mutation_effect(lambda rng, size, bounds=(0, 1): rng.normal(size=size))
