@@ -2,7 +2,7 @@
 .lesson { display: flex; flex: none; flex-direction: column; min-height: 0; max-height: 62%; border-bottom: 1px solid var(--line); background: var(--panel); color: var(--ink); }
 .lesson.at-right { box-shadow: 0 4px 14px -10px rgba(8, 15, 20, .5); }
 .lesson.at-stage { max-height: 50%; border-left: 1px solid var(--line); }
-.lesson > header { flex: none; padding: var(--s2) var(--s4) 0; background: var(--accent-soft); }
+.lesson > header { flex: none; padding: var(--s2) var(--s4) 0; }
 .lesson-head { display: flex; align-items: center; gap: 6px; margin-right: -8px; color: var(--ink-2); font-size: var(--text-s); }
 .lesson-head > .icon { color: var(--accent); }
 .lesson-title { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -34,7 +34,7 @@
 .lesson-nav { display: flex; align-items: center; gap: 4px; }
 .lesson-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-3); font-size: var(--text-s); font-weight: 500; }
 .lesson-state i { flex: none; width: 7px; height: 7px; border: 1.5px solid currentColor; border-radius: 50%; }
-.lesson-state.done { color: var(--accent); animation: lesson-done .5s var(--ease); }
+.lesson-state.done { color: var(--ok); animation: lesson-done .5s var(--ease); }
 @keyframes lesson-done { from { transform: scale(.8); opacity: 0; } 60% { transform: scale(1.08); } }
 .lesson-actions { display: flex; gap: 6px; margin-top: var(--s3); }
 
@@ -53,7 +53,7 @@
 .lesson-card.next .lesson-words ul { color: var(--ink-2); }
 .lesson-words li:not(:last-child)::after { content: "·"; margin: 0 7px; }
 .lesson-go { display: flex; flex-direction: column; align-items: stretch; gap: 6px; } .lesson-go > .num { color: var(--ink-2); font-size: var(--text-s); text-align: center; } .lesson-go .btn { justify-content: center; } .lesson-go .text-link { align-self: center; }
-.lessons-line { display: flex; align-items: center; gap: var(--s3); margin: var(--s3) 0 var(--s4); padding: var(--s3) var(--s4); border: 1px solid var(--accent-line); border-radius: var(--r3); background: var(--accent-soft); }
+.lessons-line { display: flex; align-items: center; gap: var(--s3); margin: var(--s3) 0 var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r3); background: var(--panel-2); }
 .lessons-line > .icon { color: var(--accent); } .lessons-line strong { display: block; font-size: var(--text-l); font-weight: 600; } .lessons-line span { color: var(--ink-2); }
 .lessons-hint { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); color: var(--ink-2); } .lessons-hint .icon { color: var(--accent); }
 @media (max-width: 700px) { .lesson-card { grid-template-columns: 30px minmax(0, 1fr); } .lesson-go { grid-column: 2; align-items: flex-start; } .lessons-line { flex-wrap: wrap; } }

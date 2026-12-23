@@ -40,7 +40,7 @@ export class RuleWorkspace {
     for (const [name, work] of Object.entries({ parameter: () => create('parameter', {}), trait: () => create('trait', {}), species: () => ensure.species(2), rest: () => ensure.rest() })) this.workspace.registerButtonCallback(`studio:${name}`, work);
     this.listener = (event) => this.onEvent(event);
     this.workspace.addChangeListener(this.listener);
-    this.workspace.flyoutLimit = () => { const room = this.workspace.getMetricsManager().getViewMetrics().width; return this.empty ? Math.max(360, room - FRAME) : room - 24; };
+    this.workspace.flyoutLimit = () => { const room = this.workspace.getMetricsManager().getViewMetrics().width; return this.empty ? Math.max(360, room - FRAME) : Math.max(360, Math.min(room - 24, room * 0.66)); };
     this.workspace.rowRoom = () => Math.max(400, this.workspace.getMetricsManager().getViewMetrics().width - 64);
     // a name typed into a number makes a parameter (js/blocks/fields.js)
     this.workspace.hasParameter = (name) => name in (rule.value?.values ?? {});

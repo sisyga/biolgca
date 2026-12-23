@@ -16,17 +16,17 @@ const range = signal(0);  // 0: the whole run, else the last so many steps
 /** The charts that this model offers: `{id, title, help, lines, spread, histogram}`. */
 export function charts(model, species, theme) {
   if (!model) return [];
-  const known = new Map(model.measures.map((item) => [item.name, item])), list = [], accent = css('--accent');
+  const known = new Map(model.measures.map((item) => [item.name, item])), list = [], ink = css('--data');
   const label = (name) => known.get(name)?.label || name;
   if (model.n_species > 1) {
     list.push({ id: 'cells', title: 'Cells', whole: true, help: 'The number of cells of every type.', lines: Array.from({ length: model.n_species }, (_, i) => ({ name: `cells:${i}`, label: species[i]?.name || `type ${i + 1}`, colour: lineColour(species[i]?.color || '#888888', theme) })) });
-  } else list.push({ id: 'cells', title: 'Cells', whole: true, help: known.get('cells')?.help || 'The number of cells on the lattice.', lines: [{ name: 'cells', label: 'cells', colour: accent }] });
+  } else list.push({ id: 'cells', title: 'Cells', whole: true, help: known.get('cells')?.help || 'The number of cells on the lattice.', lines: [{ name: 'cells', label: 'cells', colour: lineColour(species[0]?.color || '#888888', theme) }] });
   for (const { name, help } of model.measures) {
     if (/^(cells(:.*)?|trait_sd:.*)$/.test(name)) continue;
-    const trait = /^trait:(.*)/.exec(name)?.[1], spread = trait && known.has(`trait_sd:${trait}`) ? { name: `trait_sd:${trait}`, fill: css('--accent-soft') } : null;
-    list.push({ id: name, title: label(name), help, lines: [{ name, label: label(name), colour: accent }], spread, unit: known.get(name)?.unit });
+    const trait = /^trait:(.*)/.exec(name)?.[1], spread = trait && known.has(`trait_sd:${trait}`) ? { name: `trait_sd:${trait}`, fill: css('--data-soft') } : null;
+    list.push({ id: name, title: label(name), help, lines: [{ name, label: label(name), colour: ink }], spread, unit: known.get(name)?.unit });
   }
-  list.push({ id: 'per-node', title: 'Cells per node, now', help: 'How crowded the nodes are: the share of the nodes that hold so many cells.', histogram: true, trait: null });
+  list.push({ id: 'per-node', title: 'Cells per node', help: 'How crowded the nodes are: the share of the nodes that hold so many cells.', histogram: true, trait: null });
   for (const trait of model.traits) list.push({ id: `spread:${trait}`, title: `${trait} of the cells, now`, help: `How the trait ${trait} is spread over the cells.`, histogram: true, trait });
   return list;
 }

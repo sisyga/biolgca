@@ -20,7 +20,7 @@ function RangeEditor({ shown, close }) {
     <${Button} size="small" onClick=${close}>Done<//></div>`;
 }
 
-function Wheel({ size = 30 }) {
+function Wheel({ size = 24 }) {
   const ref = useRef(null), light = paper.value;
   useEffect(() => { const canvas = ref.current, r = Math.min(3, devicePixelRatio || 1); canvas.width = canvas.height = size * r; const ctx = canvas.getContext('2d'); ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, size, size); drawWheel(ctx, size / 2, size / 2, size / 2, light); }, [light, size]);
   return html`<canvas class="wheel" ref=${ref} style=${{ width: `${size}px`, height: `${size}px` }} aria-hidden="true"></canvas>`;

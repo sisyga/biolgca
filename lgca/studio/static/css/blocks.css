@@ -50,9 +50,9 @@
 .blk-tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--ink); }
 .blk-tabs button .num { color: var(--ink-3); font-weight: 500; }
 .blk-state { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: var(--text-s); white-space: nowrap; }
-.blk-state.ok { color: var(--accent); } .blk-state.warning { color: var(--warn); }
+.blk-state.ok { color: var(--ok); } .blk-state.warning { color: var(--warn); }
 .blk-body { flex: 1; min-height: 0; padding: var(--s2) var(--s4) var(--s4); }
-.blk-words { display: grid; gap: 8px; max-width: 68ch; font-size: 14px; line-height: 1.55; }
+.blk-words { display: grid; gap: 8px; max-width: 68ch; line-height: 1.55; }
 .blk-words span { border-radius: 4px; cursor: pointer; }
 .blk-words span:hover { background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }
 .studio-marked > .blocklyPath { stroke: var(--accent); stroke-width: 3px; }

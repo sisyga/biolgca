@@ -1,11 +1,11 @@
 /* The lattice view (js/view). The stage has colours of its own: a dark field in both themes, or white for
    print (data-ground="bright"); --field is the colour behind the lattice, read by js/view/stage.js. */
-.stage { --field: #070d12; --on: #e4edf2; --on-2: #a3b4bf; --on-3: #7f929e; --bar: #0e161c; --hold: rgba(160, 195, 212, .14); --edge: rgba(160, 195, 212, .16); --lit: #3ddc97;
+.stage { --field: #070d12; --on: #e4edf2; --on-2: #a3b4bf; --on-3: #7f929e; --bar: #0e1216; --hold: rgba(160, 195, 212, .14); --edge: rgba(160, 195, 212, .16); --lit: #eef1f3;
   position: relative; display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--field); color: var(--on); container: stage / inline-size; }
-.stage[data-ground="bright"] { --field: #ffffff; --on: #15202a; --on-2: #46545f; --on-3: #677480; --bar: #f6f8f9; --hold: rgba(30, 55, 72, .09); --edge: rgba(30, 55, 72, .15); --lit: #0b7a5e; }
+.stage[data-ground="bright"] { --field: #ffffff; --on: #15202a; --on-2: #46545f; --on-3: #677480; --bar: #f6f8f9; --hold: rgba(30, 55, 72, .09); --edge: rgba(30, 55, 72, .15); --lit: #12181d; }
 .stage :focus-visible { box-shadow: 0 0 0 2px var(--lit); }
 
-.stage-bar { display: flex; align-items: center; gap: 2px; flex: none; height: 40px; padding: 0 6px; border-bottom: 1px solid var(--edge); background: var(--bar); }
+.stage-bar { display: flex; align-items: center; gap: 2px; flex: none; height: 38px; padding: 0 6px; background: var(--field); }
 .stage-bar button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 0; border-radius: var(--r2); background: none; color: var(--on-2); font-size: var(--text-s); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .12s, color .12s; }
 .stage-bar button:hover:not(:disabled) { background: var(--hold); color: var(--on); }
 .stage-bar button[aria-pressed="true"], .stage-bar button[aria-expanded="true"] { background: var(--hold); color: var(--on); }
@@ -37,7 +37,7 @@
 .cut input[type=range] { --accent: var(--lit); --line-2: var(--hold); }
 .cut .btn.ghost:hover:not(:disabled) { background: var(--hold); color: var(--on); }
 
-.stage-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex: none; height: 40px; padding: 0 12px; border-top: 1px solid var(--edge); background: var(--bar); font-size: var(--text-s); }
+.stage-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex: none; height: 30px; padding: 0 12px 2px; background: var(--field); font-size: var(--text-s); }
 .readout { display: flex; align-items: center; gap: var(--s3); min-width: 0; overflow: hidden; color: var(--on); white-space: nowrap; }
 .readout > * { flex: none; }
 .readout.idle, .readout .weak { color: var(--on-3); }
@@ -53,7 +53,7 @@
 .legend.species { gap: var(--s3); min-width: 0; flex: 0 1 auto; overflow: hidden; }
 .legend .words { overflow: hidden; color: var(--on-2); text-overflow: ellipsis; white-space: nowrap; }
 .legend .words em { margin-left: 4px; padding: 0 5px; border-radius: 7px; background: var(--hold); font-style: normal; font-size: var(--text-xs); }
-.legend.bar { max-width: 100%; min-width: 0; flex: 0 1 auto; height: 28px; padding: 0 8px; border: 0; border-radius: var(--r2); background: none; font-size: var(--text-s); cursor: pointer; }
+.legend.bar { max-width: 100%; min-width: 0; flex: 0 1 auto; height: 26px; padding: 0 8px; border: 0; border-radius: var(--r2); background: none; font-size: var(--text-s); cursor: pointer; }
 .legend.bar:hover, .legend.bar[aria-expanded="true"] { background: var(--hold); }
 .legend .ramp { flex: none; width: clamp(70px, 18cqw, 150px); height: 10px; border-radius: 2px; box-shadow: 0 0 0 1px var(--edge); }
 .legend .low, .legend .high { min-width: 1.6em; } .legend .low { text-align: right; }

@@ -41,9 +41,8 @@ export function RulesPanel() {
     <header class="rules-head"><h2>Each time step</h2><${Help} text="The rules act on all nodes of the lattice, one after the other from top to bottom. The order matters. Then the cells move, and the next step begins." />
       <span class="grow"></span>
       ${all.length > 1 && html`<${Button} size="small" kind="ghost" icon=${folded ? 'maximize' : 'minimize'} tip=${folded ? 'Show all settings' : 'Fold all cards'} onClick=${() => foldAll(!folded)} />`}
-      <${Button} size="small" icon="plus" kind=${all.length ? undefined : 'ghost'} onClick=${() => openLibrary()}>Add a rule<//></header>
-    ${all.length ? html`<ol class="rule-list" ref=${list}>${all.map((rule, index) => html`<${RuleCard} key=${`${rule._id}.${rule.name}`} rule=${rule} index=${index} count=${all.length} listRef=${list} say=${say} />`)}</ol>
-      <button type="button" class="add-rule" data-tour="add-rule" onClick=${() => openLibrary()}><${Icon} name="plus" size=${15} />Add a rule</button>` : html`<${NoRules} />`}
+      <${Button} size="small" icon="plus" kind=${all.length ? undefined : 'ghost'} data-tour="add-rule" onClick=${() => openLibrary()}>Add a rule<//></header>
+    ${all.length ? html`<ol class="rule-list" ref=${list}>${all.map((rule, index) => html`<${RuleCard} key=${`${rule._id}.${rule.name}`} rule=${rule} index=${index} count=${all.length} listRef=${list} say=${say} />`)}</ol>` : html`<${NoRules} />`}
     <${Propagation} />
     <p class="again"><${Icon} name="repeat" size=${13} />Then the next time step begins.</p>
     <div class="unseen" role="status" aria-live="polite">${said}</div><${Library} /></div>`;

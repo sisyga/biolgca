@@ -34,9 +34,9 @@ function Curve({ axis, groups, title, chosen, onChoose }) {
     <text class="title" x=${(W + M.left) / 2} y=${H - 7} text-anchor="middle">${short(axis.label)}</text>
     ${marked && html`<line x1=${px(marked.values[0])} x2=${px(marked.values[0])} y1=${M.top} y2=${H - M.bottom} stroke="var(--ink-3)" />`}
     ${points.flatMap((group) => group.results.map((v) => html`<circle cx=${px(group.values[0])} cy=${py(v)} r="3" fill="var(--ink-3)" opacity=".5" />`))}
-    <polyline points=${points.map((group) => `${px(group.values[0])},${py(group.mean)}`).join(' ')} fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" />
-    ${points.map((group) => html`<g stroke="var(--accent)" stroke-width="2"><line x1=${px(group.values[0])} x2=${px(group.values[0])} y1=${py(group.mean - group.error)} y2=${py(group.mean + group.error)} />
-      <circle cx=${px(group.values[0])} cy=${py(group.mean)} r=${marked === group ? 6.5 : 4.5} fill="var(--accent)" stroke="var(--panel)" /></g>`)}
+    <polyline points=${points.map((group) => `${px(group.values[0])},${py(group.mean)}`).join(' ')} fill="none" stroke="var(--data)" stroke-width="2" stroke-linejoin="round" />
+    ${points.map((group) => html`<g stroke="var(--data)" stroke-width="2"><line x1=${px(group.values[0])} x2=${px(group.values[0])} y1=${py(group.mean - group.error)} y2=${py(group.mean + group.error)} />
+      <circle cx=${px(group.values[0])} cy=${py(group.mean)} r=${marked === group ? 6.5 : 4.5} fill="var(--data)" stroke="var(--panel)" /></g>`)}
   </svg>`;
 }
 
@@ -44,7 +44,7 @@ const mix = (a, b, share) => a.map((v, i) => Math.round(v + (b[i] - v) * share))
 const rgb = (name) => { const hex = css(name); return [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16)); };
 /** One hue from the panel to the accent colour, which works in both themes: more is further from the panel. */
 export function ramp(share) {
-  const [panel, accent, ink] = ['--panel-3', '--accent', '--ink'].map(rgb);
+  const [panel, accent, ink] = ['--panel-3', '--data', '--ink'].map(rgb);
   return `rgb(${(share < 0.7 ? mix(panel, accent, share / 0.7) : mix(accent, ink, ((share - 0.7) / 0.3) * 0.55)).join(' ')})`;
 }
 

@@ -21,15 +21,18 @@ const Builder = lazy(() => import('../blocks/builder.js'), 'Builder');
 // ------------------------------------------------------------ widths of the panels
 
 const LIMITS = { left: [300, 560], right: [260, 560], stage: [28, 62] };   // px, px, % of the window
-const DEFAULTS = { left: 360, right: 320, stage: 38 };
+/** The usual widths follow the window: in a small one the panels give way to the lattice. */
+const usual = () => ({ left: Math.round(Math.max(300, Math.min(360, innerWidth * 0.25))), right: Math.round(Math.max(272, Math.min(340, innerWidth * 0.22))), stage: 38 });
 const saved = (() => { try { return JSON.parse(localStorage.getItem('studio.widths')) || {}; } catch { return {}; } })();
-export const widths = signal({ ...DEFAULTS, ...saved });
+export const widths = signal({ ...usual(), ...saved });   // `saved` holds only what the user has set
+addEventListener('resize', () => { widths.value = { ...usual(), ...saved }; });
 function setWidth(name, value) {
   const [low, high] = LIMITS[name];
   // the stage keeps at least 340 px next to both panels
   const room = name === 'stage' ? high : innerWidth - 340 - (name === 'left' ? (ui.value.right ? widths.value.right : 0) : widths.value.left);
-  widths.value = { ...widths.value, [name]: Math.round(Math.max(low, Math.min(high, Math.max(low, room), value)) * 10) / 10 };
-  localStorage.setItem('studio.widths', JSON.stringify(widths.value));
+  saved[name] = Math.round(Math.max(low, Math.min(high, Math.max(low, room), value)) * 10) / 10;
+  widths.value = { ...usual(), ...saved };
+  localStorage.setItem('studio.widths', JSON.stringify(saved));
 }
 
 /** The line between two panels: drag it, or use the arrow keys; double click for the usual width. */
@@ -52,7 +55,7 @@ function Divider({ name, side, label }) {
   };
   return html`<div class=${`divider ${side}`} role="separator" aria-orientation="vertical" tabindex="0" aria-label=${label}
     aria-valuenow=${Math.round(value)} aria-valuemin=${LIMITS[name][0]} aria-valuemax=${LIMITS[name][1]}
-    onPointerDown=${down} onKeyDown=${key} onDblClick=${() => setWidth(name, DEFAULTS[name])}></div>`;
+    onPointerDown=${down} onKeyDown=${key} onDblClick=${() => setWidth(name, usual()[name])}></div>`;
 }
 
 // ------------------------------------------------------------------- panels
@@ -104,7 +107,7 @@ export function Window() {
     <main class="centre" key="stage" data-theme="dark">
       <${LessonPanel} at="stage" />
       <div class="stage-box"><${StageView} /><${Lost} /></div>
-      <${HistoryBar} /><${Transport} />
+      <div class="deck"><div class="deck-row"><${HistoryBar} /><${Transport} /></div></div>
     </main>
     <${RightPanel} key="right" hidden=${building || (!right && drawer !== 'right')} />
     ${!building && html`<${Divider} key="d-left" name="left" side="at-left" label="Width of the left panel" />`}

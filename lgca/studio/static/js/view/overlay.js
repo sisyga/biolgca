@@ -54,7 +54,7 @@ function drawScaleBar(ctx, layout, camera, width, height, ink) {
 
 function drawMark(ctx, layout, camera, { nodes, colour, width = 1.5 }, paper) {
   if (!nodes?.length) return;
-  ctx.lineWidth = width; ctx.strokeStyle = colour || (paper ? '#0b7a5e' : '#ffffff');
+  ctx.lineWidth = width; ctx.strokeStyle = colour || (paper ? '#12181d' : '#ffffff');
   if (layout.d === 1) { for (const node of nodes) { const [x] = camera.toScreen(node, 0), w = Math.max(3, camera.scale); ctx.strokeRect(x - w / 2, 4, w, LANES - 8); } return; }
   if (layout.d === 3) {
     for (const node of nodes) { const [x, y, z] = nodePosition(layout, node), [px, py, w] = camera.toScreen(x, y, z); ctx.beginPath(); ctx.arc(px, py, Math.max(4, (0.52 * camera.pixelsPerUnit) / w), 0, 2 * Math.PI); ctx.stroke(); }

@@ -3,6 +3,8 @@ import { html, useRef, useEffect, useState, effect } from '../lib.js';
 import { frame, info, ui } from '../store.js';
 import { formatNumber } from '../ui.js';
 import { css } from './colour.js';
+import { lookingBack } from '../view/tools/lookback.js';
+import { stage } from '../view/stage.js';
 
 /** Bars of the numbers of cells per node (at most ~40 bars). */
 export function cellsPerNode({ counts, shape }) {
@@ -34,13 +36,15 @@ export function Histogram({ trait }) {
     let timer = 0, drawn = 0;
     const draw = () => {
       timer = 0; drawn = performance.now();
-      const shown = frame.peek(), values = trait ? shown?.traitValues[trait] : null;
+      // a kept frame of the past has the cells, but not the traits of every cell
+      const past = trait || lookingBack.peek() === null ? null : stage.shown.peek();
+      const shown = past ?? frame.peek(), values = trait ? shown?.traitValues[trait] : null;
       if (!shown?.counts || (trait && !values)) return;
       state.current = trait ? valuesOf(values) : cellsPerNode(shown);
       paint(element, state.current, element.hover ?? null);
     };
     element.redraw = draw;
-    const stop = effect(() => { void frame.value; if (!timer) timer = setTimeout(draw, Math.max(0, 150 - (performance.now() - drawn))); });
+    const stop = effect(() => { void frame.value; void lookingBack.value; void stage.shown.value; if (!timer) timer = setTimeout(draw, Math.max(0, 150 - (performance.now() - drawn))); });
     const resize = new ResizeObserver(draw); resize.observe(element);
     return () => { stop(); clearTimeout(timer); resize.disconnect(); };
   }, [trait, theme]);
@@ -82,7 +86,7 @@ function paint(canvas, { bars, low, width, whole }, hover) {
   bars.forEach((value, i) => {
     if (!value) return;
     const y = bottom - Math.max(1, (value / top) * height), radius = Math.min(3, (step - gap) / 2);
-    ctx.fillStyle = css('--accent'); ctx.globalAlpha = hover === null || hover === i ? 1 : 0.55;
+    ctx.fillStyle = css('--data'); ctx.globalAlpha = hover === null || hover === i ? 1 : 0.55;
     ctx.beginPath(); ctx.roundRect(LEFT + i * step + gap / 2, y, step - gap, bottom - y, [radius, radius, 0, 0]); ctx.fill();
   });
   ctx.globalAlpha = 1;

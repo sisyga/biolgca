@@ -165,7 +165,7 @@ function adopt(model) {
 }
 function measurePadding() {
   const axes = view.value.axes !== false, tools = 52;       // the tool bar, 46 px wide, at the left edge
-  plane.pad = layout?.d === 1 ? { left: tools + 52, right: 18, top: 0, bottom: 0 } : { left: tools + (axes ? 28 : 4), right: 18, top: 14, bottom: 30 };
+  plane.pad = layout?.d === 1 ? { left: tools + 52, right: 18, top: 0, bottom: 0 } : { left: tools + (axes ? 28 : 4), right: 14, top: 6, bottom: 24 };
 }
 
 // ------------------------------------------------------------ drawing
