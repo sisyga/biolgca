@@ -236,7 +236,8 @@ class FunctionInteractionOperator(InteractionOperator):
 
     def setup(self, context) -> None:
         lgca = context.lgca
-        if self.info.mutates_families and "family" not in lgca.props:
+        # (models without identities have no families: the rule says so itself)
+        if self.info.mutates_families and context.spec.state.identity_based and "family" not in lgca.props:
             lgca.init_families(type="homogeneous", mutation=True)
         self._contract_breaches = set()  # operations its kind does not allow, warned about once per model
 
@@ -366,6 +367,7 @@ class Stack(Interaction):
             return StackOperator(self, parameters)
 
         factory.__module__ = self.__module__
+        factory.rule = self
         self._factory = factory
 
     def __call__(self, *args, **parameters):
@@ -741,6 +743,7 @@ def _factory_for(rule, module):
 
     # the registry lets the defining module replace its own rule (re-run notebook cells)
     factory.__module__ = module
+    factory.rule = rule  # check_interaction finds what the rule of a name declares
     return factory
 
 

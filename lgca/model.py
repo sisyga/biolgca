@@ -127,10 +127,11 @@ class StateSpec:
     Attributes
     ----------
     density : float, optional
-        Mean number of cells per node, not the fraction of occupied channels.
-        With volume exclusion, each channel is occupied independently with
-        probability ``density / K``, where ``K`` is the number of channels per
-        node (velocity plus rest channels), so ``density <= K``. Without volume
+        Mean number of cells per node, of all species together, not the
+        fraction of occupied channels. With volume exclusion, each channel is
+        occupied independently with probability ``density / (n_species * K)``,
+        where ``K`` is the number of channels per node and species (velocity
+        plus rest channels), so ``density <= n_species * K``. Without volume
         exclusion, channel populations are Poisson distributed.
     nodes : array_like, optional
         Explicit initial channel state of shape ``dims + (K,)``, or

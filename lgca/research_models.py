@@ -175,10 +175,10 @@ def go_or_grow_kappa(state, r_b=0.2, r_d=0.01, kappa=5.0, theta=0.5, kappa_std=0
     """Go-or-grow with a switch steepness kappa per cell that mutates, sensing the neighbourhood density.
 
     Cells rest with probability ``(1 + tanh(kappa * (rho - theta))) / 2``,
-    with ``rho`` the mean density of the node and its neighbours over the
-    capacity; then they die; resting cells divide, and their daughters rest
-    and inherit kappa with a normal change; moving cells pick new velocity
-    channels.
+    with ``rho`` the mean density of the node and its neighbours (places beyond
+    a wall count as empty nodes) over the capacity; then they die; resting cells
+    divide, and their daughters rest and inherit kappa with a normal change;
+    moving cells pick new velocity channels.
 
     Parameters
     ----------

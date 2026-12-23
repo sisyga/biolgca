@@ -293,11 +293,16 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
     death_rate : float, sequence, str or dict
         Probability per time step that a cell dies, given like ``birth_rate``;
         e.g. death under hypoxia, ``{"max": 0.05, "hill": [{"name": "field",
-        "field": "oxygen", "K": 0.05, "n": -2}]}``.
+        "field": "oxygen", "K": 0.05, "n": -2}]}``. Numbers must lie between 0
+        and 1; a trait that mutates beyond acts as 0 or 1. In models with
+        volume exclusion and without identities, probabilities that respond to
+        cues are resolved to about 1e-7.
     crowding : bool
         False: cells divide with ``birth_rate`` regardless of crowding;
-        daughters take free channels, and ``state.capacity`` is a hard limit
-        on the cells per node. Divisions beyond either fail, chosen at random.
+        daughters take free channels, and a capacity is a hard limit on the
+        cells per node. Divisions beyond either fail, chosen at random. With
+        volume exclusion and no ``StateSpec.capacity``, only the channels limit
+        growth.
     mutation_matrix : array_like or None
         Models without identities and with several species: entry ``[a][b]`` is the
         probability that a daughter of species ``a`` belongs to species ``b``
@@ -348,6 +353,9 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
         still = np.setdiff1d(np.arange(n_species), _species_indices(species, n_species))
         death, birth = death.copy(), birth.copy()  # not the caller's arrays
         death[..., still] = birth[..., still] = 0.0
+    # float32 random numbers are multiples of 2**-24 = 6e-8, too coarse for rare events
+    rare = any(rates.ndim == 1 and np.any((rates > 0) & (rates < 1e-4)) for rates in (birth, death))
+    dtype = np.float64 if rare else np.float32
     matrix = _mutation_matrix(mutation_matrix, n_species)
     in_set = channel_mask(channels, state.K, state.velocitychannels)
     every = in_set.all()
@@ -363,9 +371,9 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
     if state.volume_exclusion:  # a cell per channel: one random number decides both, independently
         # booleans and float32 keep the temporaries small, which is what makes this fast
         occupied = nodes.astype(bool)
-        b = np.asarray(birth[..., None], dtype=np.float32)
-        d = np.asarray(death[..., None], dtype=np.float32)
-        draw = rng.random(nodes.shape, dtype=np.float32)
+        b = np.asarray(birth[..., None], dtype=dtype)
+        d = np.asarray(death[..., None], dtype=dtype)
+        draw = rng.random(nodes.shape, dtype=dtype)
         dying = occupied & ((draw < b * d) | ((draw >= b) & (draw < b + d * (1 - b))))
         births = (occupied & (draw < b)).view(np.uint8) @ np.ones(state.K, dtype=np.int64)
     else:
@@ -386,7 +394,9 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
         return
     if state.volume_exclusion:
         deaths = dying.astype(np.int64)
-    if not crowding:
+    if not crowding and state.has_capacity:
+        if state.volume_exclusion and n_species > 1:  # a daughter without a free channel takes no room from others
+            births = np.minimum(births, ((state.counts == 0) & in_set).sum(axis=-1))
         births = _at_most(rng, births, np.maximum(state.capacity - density, 0))
     state.add_cells(births, channels=in_set)  # into channels that were free at the start of the step
     state.counts = state.counts - deaths
@@ -469,9 +479,16 @@ def _per_species(value, name, n_species, probability=True):
         rates = np.full(n_species, float(rates))
     if rates.shape != (n_species,):
         raise ValueError(f"{name} must be one number or one per species ({n_species}), got {value!r}")
-    if probability and np.any((rates < 0) | (rates > 1)):
-        raise ValueError(f"{name} must be probabilities, got {value!r}")
+    if probability:
+        _check_probabilities(value, name)
     return rates
+
+
+def _check_probabilities(value, name):
+    """Refuse constants outside [0, 1], NaN and None (which NumPy reads as NaN)."""
+    rates = np.asarray(value, dtype=float)
+    if not np.all((rates >= 0) & (rates <= 1)):
+        raise ValueError(f"{name} must be probabilities, got {value!r}")
 
 
 def _species_rates(state, value, name):
@@ -496,6 +513,8 @@ def _cell_rates(state, value, name):
     cells = state.cells
     if isinstance(value, (Mapping, Probability)):
         return np.broadcast_to(parse_probability(value, name).cells(state, np.arange(len(cells))), len(cells))
+    if not isinstance(value, str):  # a trait may mutate beyond [0, 1], where it acts as 0 or 1
+        _check_probabilities(value, name)
     return _per_cell(cells, value, name)
 
 
@@ -723,8 +742,9 @@ def go_or_rest(state, probability=None, kappa=None, theta=None, when_full="legac
         Relative density at which half of the cells rest, given like
         ``kappa``. The relative density is the number of cells at the node
         over ``state.capacity``, as for the density cue: ``StateSpec.capacity``
-        if the model sets one, else the cells a node holds (``K`` per species
-        with volume exclusion).
+        if the model sets one, else its ``K`` channels, for any number of
+        species (with volume exclusion and several species the relative density
+        can exceed 1).
     when_full : {"legacy", "reject"}
         With volume exclusion, what happens when a switching cell finds no free
         channel. "legacy" reproduces the original rule: the number of switching
@@ -733,7 +753,8 @@ def go_or_rest(state, probability=None, kappa=None, theta=None, when_full="legac
     density : {"node", "neighbourhood"}
         The cells that set the relative density of ``kappa`` and ``theta``:
         those at the node, or the mean over the node and its neighbours (for
-        ``probability``, the density cue's ``scope``).
+        ``probability``, the density cue's ``scope``). Places beyond a wall
+        count as empty nodes, so the mean is lower at the edge.
     species : int, list of int or None
         Models without identities and with several species: the species whose cells switch;
         the others keep their channels (but count for the density). Default:
@@ -821,7 +842,8 @@ def go_or_grow_switch(state, kappa=5.0, theta=0.75, when_full="legacy", density=
         fails if it is occupied (as in ``phenotype_switch``).
     density : {"node", "neighbourhood"}
         The cells that set the relative density: those at the node, or the
-        mean over the node and its neighbours.
+        mean over the node and its neighbours (places beyond a wall count as
+        empty nodes).
     """
     _check_layout(state)
     _check_mode(when_full)
@@ -863,7 +885,8 @@ def go_or_grow_growth(state, r_b=0.2, r_d=0.01, r_d_resting=None, when_full="leg
     r_b : float or str
         Division probability of a resting cell. Without volume exclusion it is
         scaled by 1 - density / capacity. In identity-based models, the name
-        of a cell trait gives every cell its own value.
+        of a cell trait gives every cell its own value (one that mutates
+        beyond 0 or 1 acts as 0 or 1).
     r_d : float or str
         Death probability of a moving cell, and of a resting cell unless
         r_d_resting is given; or the name of a cell trait.
@@ -883,9 +906,15 @@ def go_or_grow_growth(state, r_b=0.2, r_d=0.01, r_d_resting=None, when_full="leg
         without ``mutation``, every daughter founds one.
     """
     _check_mode(when_full)
+    for name, rate in (("r_b", r_b), ("r_d", r_d), ("r_d_resting", r_d if r_d_resting is None else r_d_resting)):
+        if not isinstance(rate, str):
+            _check_probabilities(rate, name)
     if state.identity_based:
         _growth_cells(state, r_b, r_d, r_d_resting, when_full, mutation, new_family)
         return
+    if mutation or new_family:
+        raise ValueError("mutation and new_family change cell traits and families, which only "
+                         "identity-based models have")
     r_b, r_d = _number(r_b, "r_b"), _number(r_d, "r_d")
     r_d_resting = None if r_d_resting is None else _number(r_d_resting, "r_d_resting")
     if state.n_species == 1:
@@ -995,7 +1024,7 @@ def go_or_grow_layout(state):
 
 def _relative_density(state, density, capacity=None):
     """Cells over ``capacity`` (default ``state.capacity``) at every node, or averaged over the node and its
-    neighbours."""
+    neighbours (places beyond a wall count as empty nodes, the convention of the published models)."""
     if density == "node":
         cells = state.density
     elif density == "neighbourhood":

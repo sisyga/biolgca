@@ -145,9 +145,10 @@ conditions; without any, cells are placed at random with a mean of 0.1 cells
 per node.
 
 ``density``
-   The mean number of cells per node, everywhere. With volume exclusion each
-   channel is occupied with probability ``density / K``; without it, channel
-   populations are Poisson distributed.
+   The mean number of cells per node, of all species together, everywhere.
+   With volume exclusion each channel is occupied with probability
+   ``density / (n_species * K)``, so the density is at most
+   ``n_species * K``; without it, channel populations are Poisson distributed.
 
 ``initializer``
    A named initial condition (:func:`lgca.initializers.list_initializers`):

@@ -673,7 +673,7 @@ class LGCA_base(ABC):
         self.set_dims(dims=dims, restchannels=restchannels, nodes=nodes)
         self._validate_model_setup(nodes=nodes)
         if nodes is None:
-            _validate_density(density, max_density=self.K)
+            _validate_density(density, max_density=self.K * getattr(self, "n_species", 1))
         # define self.nonborder, self.xcoords, (self.ycoords), self.coord_pairs
         self.init_coords()
         # define self.init_nodes

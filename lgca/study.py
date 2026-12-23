@@ -47,7 +47,8 @@ from typing import Any
 
 import numpy as np
 
-from ._warnings import warn_user
+from ._warnings import is_error, warn_user
+from .lattice_state import ContractWarning
 from .model import _draw_seed
 
 __all__ = ["final_population", "resolve_path", "sweep", "vary"]
@@ -733,9 +734,10 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
             pool = ProcessPoolExecutor(n_jobs, mp_context=_start_method())
         else:
             pool = ThreadPoolExecutor(n_jobs)
+        run = _guarded_strictly if processes and is_error(ContractWarning) else _guarded
         try:
             with pool:
-                futures = {pool.submit(_guarded, spec, job, measures, plugins if processes else (), columns,
+                futures = {pool.submit(run, spec, job, measures, plugins if processes else (), columns,
                                        backend, resources, errors, preloaded[index] if preloaded else None): index
                            for index, job in enumerate(jobs)}
                 try:
@@ -808,6 +810,14 @@ def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="
         if errors == "record":
             return _RunError(f"{type(exc).__name__}: {exc}.{hint}")
         raise RuntimeError(f"the run with {label} failed: {type(exc).__name__}: {exc}.{hint}") from exc
+
+
+def _guarded_strictly(*args):
+    """``_guarded`` in a worker process, which does not inherit that ContractWarning is an error in the caller."""
+    from .testing import strict_contracts
+
+    with strict_contracts():
+        return _guarded(*args)
 
 
 def _run_one(spec, combination, seed, measures, resources, folder=None):

@@ -689,28 +689,34 @@ def _as_mapping(operator: InteractionOperator) -> dict[str, Any] | None:
     try:
         if not _same(vars(operator), vars(fresh)):
             return None
-    except RecursionError:
+    except (RecursionError, ValueError):  # ValueError: a function whose closure is not filled yet
         return None
     if any(isinstance(value, InteractionOperator) for value in _reachable([operator.parameters]).values()):
         return None
     return {"name": operator.name, "parameters": dict(operator.parameters)}
 
 
-def _same(a, b) -> bool:
+def _same(a, b, comparing=frozenset()) -> bool:
     """Whether ``a`` and ``b`` hold the same values; containers, arrays and objects without ``__eq__`` are
-    compared by their contents."""
-    if a is b:
+    compared by their contents, functions by their code and the values it uses. ``comparing`` holds the pairs of
+    functions under comparison: a rule refers to its factory, whose closure refers to the rule."""
+    if a is b or (id(a), id(b)) in comparing:
         return True
     if type(a) is not type(b):
         return False
+    if isinstance(a, types.FunctionType):
+        used = [(function.__defaults__, function.__kwdefaults__, vars(function),
+                 [cell.cell_contents for cell in function.__closure__ or ()]) for function in (a, b)]
+        return (a.__code__ == b.__code__ and a.__globals__ is b.__globals__
+                and _same(*used, comparing | {(id(a), id(b))}))
     if isinstance(a, np.ndarray):
         return a.shape == b.shape and a.dtype == b.dtype and bool(np.array_equal(a, b))
     if isinstance(a, Mapping):
-        return a.keys() == b.keys() and all(_same(a[key], b[key]) for key in a)
+        return a.keys() == b.keys() and all(_same(a[key], b[key], comparing) for key in a)
     if isinstance(a, (list, tuple)):
-        return len(a) == len(b) and all(map(_same, a, b))
+        return len(a) == len(b) and all(_same(x, y, comparing) for x, y in zip(a, b))
     if type(a).__eq__ is object.__eq__ and hasattr(a, "__dict__"):
-        return _same(vars(a), vars(b))
+        return _same(vars(a), vars(b), comparing)
     try:
         return bool(a == b)
     except Exception:  # noqa: BLE001 - not comparable: not known to be the same
