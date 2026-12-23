@@ -6,7 +6,7 @@ import pytest
 from lgca.fields import PDESpec, reaction
 from lgca.lattice_state import LatticeState
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
-from lgca.mutations import mutation_effect
+from lgca.mutations import mutation_effect, parse_mutation
 from lgca.pipeline import (
     InteractionPipelineSpec,
     ReorientationSpec,
@@ -333,3 +333,45 @@ def test_an_array_parameter_keeps_its_value_and_the_callers_array_stays_writable
         model.step()
     assert seen == [0.2] * 3
     assert rates.flags.writeable and rates[0, 1] == 0.4
+
+
+# ------------------------------------------------------------------ mutations
+
+
+@pytest.mark.parametrize("options", [{}, {"operation": "multiply"}, {"operation": "set"},
+                                     {"bounds": [-9, 9], "at_bounds": "redraw"}])
+@pytest.mark.parametrize("returned", ["a number", "one entry"])
+def test_an_effect_function_must_return_one_effect_per_daughter(options, returned):
+    """One number gave all daughters that mutated in the same step the same effect."""
+    @mutation_effect(name="forgets_size")
+    def forgets_size(rng, size):
+        return rng.normal() if returned == "a number" else rng.normal(size=1)
+
+    (event,) = parse_mutation({"x": {"function": "forgets_size", **options}})
+    effect, rng = event.traits["x"], np.random.default_rng(1)
+    with pytest.raises(ValueError, match="one value per daughter.*pass size"):
+        effect.apply(rng, np.zeros(5))
+    with pytest.raises(ValueError, match="one value per daughter"):
+        effect.apply(rng, np.zeros(0))  # so the error does not depend on whether a daughter mutates
+
+
+@pytest.mark.parametrize("scale", [np.int64(1), np.float32(0.5), np.float64(0.5), 1])
+def test_a_mutation_takes_numpy_numbers_as_standard_deviations(scale):
+    effect = parse_mutation({"kappa": scale})[0].traits["kappa"]
+    expected = np.random.default_rng(1).normal(0, scale, 4)
+    np.testing.assert_array_equal(effect.apply(np.random.default_rng(1), np.zeros(4)), expected)
+
+
+def test_a_mutation_takes_arrays_as_bounds_and_ranges():
+    (event,) = parse_mutation({"when": {"x": np.array([0, 5]), "y": np.float32(2)}, "traits": {
+        "kappa": {"value": 9.0, "bounds": np.array([0, 5])}, "theta": {"value": 9.0, "bounds": []}}})
+    assert event.when == {"x": (0, 5), "y": (2, 2)}
+    assert event.traits["kappa"].apply(None, np.zeros(2)).tolist() == [5, 5]
+    assert event.traits["theta"].apply(None, np.zeros(2)).tolist() == [9, 9]
+
+
+@pytest.mark.parametrize("key,value", [("probability", 0.1), ("when", {"x": 0})])
+def test_an_event_without_traits_is_not_read_as_a_dict_of_traits(key, value):
+    with pytest.raises(ValueError, match=f"mutation has .'{key}'. but no 'traits'"):
+        parse_mutation({key: value, "r_b": {"value": 0.1}})
+    assert list(parse_mutation({"traits": {key: 0.1}})[0].traits) == [key]  # a trait of that name
