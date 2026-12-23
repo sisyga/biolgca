@@ -92,7 +92,8 @@ def resting(state, probability=None):
     that every cell rests by its own sensitivity.
 
     The score is ``log(p / (1 - p)) + log(v / r)`` per cell in a rest channel,
-    with ``v`` velocity and ``r`` rest channels. Without volume exclusion
+    with ``v`` velocity and ``r`` rest channels among those that take part (all, or
+    the ``channels`` of the reorientation). Without volume exclusion
     every cell rests with probability ``p``, as after ``go_or_rest`` and a
     random walk over the velocity channels. With volume exclusion the cells
     of a node choose a channel state together, ``P(s) ∝ exp(score · cells at
@@ -113,7 +114,12 @@ def resting(state, probability=None):
     if state.restchannels < 1:
         raise ValueError("resting needs at least one rest channel")
     chance = parse_probability(_GO_OR_REST if probability is None else probability, "probability")
-    offset = np.log(state.velocitychannels / state.restchannels)
+    velocity, taking_part = state.velocitychannels, state._taking_part
+    moving, rest = velocity, state.restchannels
+    if taking_part is not None:
+        moving, rest = taking_part[:velocity].sum(), taking_part[velocity:].sum()
+    # among channels of one kind there is nothing to choose
+    offset = np.log(moving / rest) if moving and rest else 0.0
     if chance.reads_traits:
         if not state.identity_based:
             raise ValueError("the probability of resting reads cell traits, which only identity-based "

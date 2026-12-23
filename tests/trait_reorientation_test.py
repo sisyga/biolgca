@@ -1,6 +1,6 @@
 """Reorientation terms scaled by a cell trait: a weight per cell in identity-based models.
 
-With volume exclusion the labelled node states follow P(σ) ∝ exp(Σ_a s_a w_σ(a)) (Metropolis);
+With volume exclusion the labelled node states follow P(σ) ∝ exp(Σ_a s_a w_σ(a)) (sampled by a Markov chain);
 without it every cell draws its channel from its own softmax.
 """
 

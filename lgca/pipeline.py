@@ -104,9 +104,10 @@ class ReorientationTermSpec:
         ``∇f · J(s')`` for the scalar field named by ``parameters["field"]``
         in :attr:`StateSpec.fields <lgca.model.StateSpec.fields>`.
     ``"contact_guidance"``
-        ``Σ (d · c_i)²`` over occupied velocity channels ``i``: cells move along
-        the axis of the director field ``d`` named by ``parameters["field"]``
-        (default ``"director"``).
+        ``Σ ((n · c_i)² - |c_i|² / dim)`` over occupied velocity channels ``i``,
+        with ``n`` the unit director and ``dim`` the spatial dimension: cells move
+        along the axis of the director field named by ``parameters["field"]``
+        (default ``"director"``). Only its direction matters.
     ``"resting_bias"``
         Number of cells in rest channels: cells prefer to rest.
     ``"resting"``
@@ -171,12 +172,15 @@ class ReorientationSpec:
     weight, so the cells of a node are no longer interchangeable. Without
     volume exclusion each cell still chooses its channel on its own, exactly.
     With volume exclusion, the labelled state of every node is sampled with
-    a Metropolis chain that starts from a random arrangement of the node's
-    cells and proposes to swap the contents of a channel holding a cell with
-    another channel, ``sweeps * K`` times per node, so the chain grows with
-    the number of channels ``K``. With a strong cue, ten sweeps reached the
-    Boltzmann distribution within sampling noise from 5 channels (square) to
-    27 (Moore) and with 6 rest channels on hex; five did not.
+    a Markov chain that starts from a random arrangement of the node's
+    cells. In each of its ``sweeps``, every pair of the node's channels swaps
+    its contents once with the heat-bath probability, whatever the number of
+    cells; the cost of a sweep grows with the square of the number of
+    channels. With strong cues, the default of ten sweeps reached the
+    Boltzmann distribution within sampling noise at all cell numbers tested
+    from 3 (1D) to 27 channels (Moore). Where every cell of a crowded node
+    strongly prefers other channels (:class:`~lgca.rules.CellWeights`), the
+    chain can need more sweeps.
 
     Attributes
     ----------
@@ -188,7 +192,7 @@ class ReorientationSpec:
         ``{"species": [0]}``: only the cells of these species move; the
         others keep their channels. ``{"channels": "velocity"}``: only the
         cells in these channels move, and only among them.
-        ``{"sweeps": 10}``: length of the Metropolis chain for terms with a
+        ``{"sweeps": 10}``: length of the Markov chain for terms with a
         ``trait`` in identity-based models with volume exclusion.
 
     Examples
@@ -804,6 +808,7 @@ class _FieldTerm(_ReorientationTerm):
         self.weights = None
         self.cell_weights = None  # (labels, values of shape (cells, K)) for terms with a weight per cell
         self.step = 0
+        self.taking_part = None  # mask of the channels the cells move among, None for all
         self.fields_read: set[str] = set()
 
     def validate(self, context) -> None:
@@ -821,6 +826,7 @@ class _FieldTerm(_ReorientationTerm):
 
         state = LatticeState(lgca, step=self.step)
         state._read_only = True  # a term scores the channels; the reorientation moves the cells
+        state._taking_part = self.taking_part
         if self.sensed_species is not None:
             state = state.sensing(self.sensed_species)
         try:
@@ -976,6 +982,20 @@ def _draw_occupations(weights, cells, draws, rng):
     return states
 
 
+_NODES_PER_CHAIN_BATCH = 1024  # few enough that the scores of their cells stay in the processor's cache
+
+
+def _channel_pairs(K):
+    """Rounds of disjoint channel pairs that hold every pair once: in round ``r``, ``(a + b) % K == r``."""
+    channels = np.arange(K)
+    rounds = []
+    for r in range(K):
+        partner = (r - channels) % K
+        a = np.flatnonzero(channels < partner)
+        rounds.append((a, partner[a]))
+    return rounds
+
+
 class BoltzmannReorientationOperator(ReorientationOperator):
     """Reorientation that combines the scores of several terms in one decision.
 
@@ -996,8 +1016,8 @@ class BoltzmannReorientationOperator(ReorientationOperator):
             backend_families=("classical", "multispecies", "nove", "ib", "nove_ib"),
             conservation_law=ConservationLaw(True, True, False, ("channel occupancy",)),
             parameters={"sweeps": {"default": 10, "description": (
-                "Metropolis proposals per node, in units of the channel number, for terms with a trait "
-                "in identity-based models with volume exclusion.")},
+                "Length of the Markov chain for terms with a trait in identity-based models with volume "
+                "exclusion: how often every pair of a node's channels may swap its cells.")},
                         "channels": {"default": "all", "description": (
                 "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells "
                 "in these channels move, and only among them.")},
@@ -1030,6 +1050,10 @@ class BoltzmannReorientationOperator(ReorientationOperator):
                 _species_indices(self.species, context.spec.state.n_species)
             except ValueError as exc:
                 raise ValueError(f".parameters.{exc}") from exc
+        try:
+            channel_mask(self.channels, context.lgca.K, context.lgca.velocitychannels)
+        except ValueError as exc:
+            raise ValueError(f".parameters.channels: {exc}") from exc
         for index, term in enumerate(self.terms):
             try:
                 term.validate(context)
@@ -1047,11 +1071,12 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         from .nove_ib_base import NoVE_IBLGCA_base
 
         lgca = context.lgca
-        for term in self.terms:
-            term.step = step
-            term.prepare(lgca)
         mask = channel_mask(self.channels, lgca.K, lgca.velocitychannels)
         mask = None if mask.all() else mask
+        for term in self.terms:
+            term.step = step
+            term.taking_part = mask
+            term.prepare(lgca)
         # only these species move; with one species (identity-based models) that is all cells
         still = self._still_species(getattr(lgca, "n_species", 1))
         if any((term.trait is not None or term.cell_weights is not None) and term.beta != 0
@@ -1241,7 +1266,7 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         return scores
 
     def _apply_traits(self, lgca, step, volume_exclusion, mask=None):
-        """Reorientation with a weight per cell: exact without volume exclusion, Metropolis with it.
+        """Reorientation with a weight per cell: exact without volume exclusion, a Markov chain with it.
 
         With a channel ``mask``, only the cells in these channels move, among them.
         """
@@ -1253,7 +1278,7 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         moving = np.ones(len(cells), dtype=bool) if mask is None else mask[cells.channel]
         scores = self._cell_scores(lgca, cells)[moving][:, channels]
         if volume_exclusion:
-            new = self._metropolis(cells.index[moving], scores, len(channels), lgca.rng)
+            new = self._arrange(cells.index[moving], scores, len(channels), lgca.rng)
         else:  # every cell draws its channel from its own weights
             cumulative = np.cumsum(_softmax_last_axis(scores), axis=-1)
             draws = lgca.rng.random(len(scores)) * cumulative[:, -1]
@@ -1264,13 +1289,19 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         state._cells_changed()
         state.commit()
 
-    def _metropolis(self, index, scores, K, rng):
-        """New channels of the cells: a Metropolis chain per node, all nodes at once.
+    def _arrange(self, index, scores, K, rng):
+        """New channels of the cells: a Markov chain per node, all nodes at once.
 
-        The chain starts from a random arrangement of each node's cells and
-        proposes to swap the contents of a channel holding a cell (chosen
-        uniformly among the node's cells) with another channel. The number
-        of cells is fixed, so the proposal is symmetric.
+        The chain starts from a random arrangement of each node's cells. In
+        every sweep each pair of channels swaps its contents (cells or
+        nothing) once with the heat-bath probability ``1 / (1 + exp(-delta))``,
+        with ``delta`` the change of the score. The pairs of a round
+        (:func:`_channel_pairs`) are disjoint and the score is a sum over
+        cells, so they swap independently. The number of swaps a cell is
+        offered does not depend on how many cells share its node. Every sweep
+        takes the rounds in a new random order: in the order of ``r``, two
+        rounds in a row move a cell by one channel, and channels with equal
+        scores mix slowly.
         """
         n = len(index)
         if n == 0 or K == 1:
@@ -1282,29 +1313,28 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         starts = np.r_[0, np.cumsum(per_row)[:-1]]
         rank = np.empty(n, dtype=np.int64)
         rank[order] = np.arange(n) - np.repeat(starts, per_row)
-        members = np.full((len(nodes), per_row.max()), -1, dtype=np.int64)
-        members[row, rank] = np.arange(n)
         # random start: the node's cells on the first channels of a random permutation
         permutation = np.argsort(rng.random((len(nodes), K)), axis=-1)
-        channel = permutation[row, rank]
-        occupant = np.full((len(nodes), K), -1, dtype=np.int64)
-        occupant[row, channel] = np.arange(n)
-        # the score of a cell in a channel; row -1: an empty channel, score 0
-        padded = np.concatenate([scores, np.zeros((1, K))])
-        rows = np.arange(len(nodes))
-        for _ in range(int(self.sweeps) * K):
-            cell = members[rows, (rng.random(len(nodes)) * per_row).astype(np.int64)]
-            here = channel[cell]
-            there = (here + rng.integers(1, K, len(nodes))) % K
-            other = occupant[rows, there]
-            delta = (padded[cell, there] - padded[cell, here]) + (padded[other, here] - padded[other, there])
-            accept = rng.random(len(nodes)) < np.exp(np.minimum(delta, 0))
-            r, c, o, h, t = rows[accept], cell[accept], other[accept], here[accept], there[accept]
-            channel[c] = t
-            moved = o >= 0
-            channel[o[moved]] = h[moved]
-            occupant[r, t] = c
-            occupant[r, h] = o
+        occupant = np.full((len(nodes), K), n, dtype=np.int64)
+        occupant[row, permutation[row, rank]] = np.arange(n)
+        # the score of a cell in a channel; row n: an empty channel, score 0
+        padded = np.concatenate([scores, np.zeros((1, K))]).ravel()
+        rounds = [(a, b, a[:, None], b[:, None]) for a, b in _channel_pairs(K)]
+        for first in range(0, len(nodes), _NODES_PER_CHAIN_BATCH):
+            batch = slice(first, first + _NODES_PER_CHAIN_BATCH)
+            content = np.ascontiguousarray(occupant[batch].T) * K  # where the occupant's scores start
+            for _ in range(int(self.sweeps)):
+                for r in rng.permutation(K):
+                    a, b, to_a, to_b = rounds[r]
+                    in_a, in_b = content[a], content[b]
+                    loss = (padded[in_a + to_a] + padded[in_b + to_b]) - (padded[in_a + to_b] + padded[in_b + to_a])
+                    swap = rng.random(loss.shape) * (1 + np.exp(np.minimum(loss, 700))) < 1
+                    content[a] = np.where(swap, in_b, in_a)
+                    content[b] = np.where(swap, in_a, in_b)
+            occupant[batch] = content.T // K
+        channel = np.empty(n, dtype=np.int64)
+        held = np.nonzero(occupant < n)
+        channel[occupant[held]] = held[1]
         return channel
 
     def _apply_nove_identity(self, lgca, weights, mask=None):

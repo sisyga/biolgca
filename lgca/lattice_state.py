@@ -154,6 +154,7 @@ class LatticeState:
         self._law = kind  # the contract the state keeps: the kind, or a wider one after a ContractWarning
         self._owner = None  # the operator whose rule changes the state: warnings name it, once per operator
         self._read_only = False  # states given to reorientation terms, reactions and stack builders
+        self._taking_part = None  # for reorientation terms: mask of the channels the cells move among, None for all
         # what commit() compares with: counts may be assigned in classical models (identity-based cells
         # change only through operations, which check the kind before they change anything)
         self._initial = (None if self._identity or kind not in _KEPT
@@ -1039,14 +1040,17 @@ def channel_mask(channels, K, velocitychannels):
                              f"indices or a boolean mask, got {channels!r}")
         mask = masks[channels]
     else:
-        channels = np.asarray(channels)
+        indices, channels = channels, np.asarray(channels)
+        if channels.size == 0:
+            raise ValueError(f"the channel set {indices!r} is empty in this model")
         if channels.dtype == bool:
             if channels.shape != (K,):
                 raise ValueError(f"a channel mask must have length K={K}")
             mask = channels
         else:
-            if channels.ndim != 1 or np.any((channels < 0) | (channels >= K)):
-                raise ValueError(f"channel indices must lie between 0 and {K - 1}")
+            if (channels.ndim != 1 or not np.issubdtype(channels.dtype, np.integer)
+                    or np.any((channels < 0) | (channels >= K))):
+                raise ValueError(f"channel indices must be integers between 0 and {K - 1}, got {indices!r}")
             mask = np.zeros(K, dtype=bool)
             mask[channels] = True
     if not mask.any():

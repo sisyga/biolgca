@@ -117,8 +117,8 @@ reorientation: a lone cell rests with a switching probability ``p``
 (:mod:`lgca.switching`; by default the go-or-grow switch of the density,
 ``kappa`` 5 and ``theta`` 0.75) and otherwise moves to a random velocity
 channel. The rest channels get the score ``log(p / (1 - p)) + log(v / r)``,
-where ``v`` and ``r`` are the numbers of velocity and rest channels; the
-second part cancels the larger number of velocity channels.
+where ``v`` and ``r`` are the numbers of velocity and rest channels that take
+part; the second part cancels the larger number of velocity channels.
 
 .. code-block:: python
 
@@ -141,7 +141,7 @@ cell rests by its own sensitivity.
   weighted by the preferences of all of them, and the rest channel fills more
   often in crowded nodes. For a square lattice with one rest channel,
   ``kappa`` 5 and ``theta`` 0.75, it is occupied with probability 0.03, 0.18
-  and 0.62 at 2, 3 and 4 cells with ``go_or_rest``, and with 0.08, 0.57 and
+  and 0.62 at 2, 3 and 4 cells with ``go_or_rest``, and with 0.07, 0.57 and
   0.96 with ``resting``.
 
 ``go_or_rest`` remains the rule of the classical go-or-grow model and of the
@@ -374,10 +374,11 @@ trait="alignment")`` for an alignment strength per cell: cell ``a`` scores
 ``beta * alignment_a * w_i`` in channel ``i``. Without volume exclusion
 every cell still chooses its channel on its own. With it, the cells of a
 node are no longer interchangeable, and the labelled state follows
-``P(σ) ∝ exp(Σ_a s_a w_σ(a))``. It is sampled with a Metropolis chain per
+``P(σ) ∝ exp(Σ_a s_a w_σ(a))``. It is sampled with a Markov chain per
 node (all nodes at once) that starts from a random arrangement and swaps the
-contents of two channels; ``ReorientationSpec(parameters={"sweeps": 10})``
-sets its length, ``sweeps * K`` proposals per node. Placing the cells one
+contents of two channels with the heat-bath probability;
+``ReorientationSpec(parameters={"sweeps": 10})`` sets its length, how often
+every pair of channels is tried. Placing the cells one
 after another would be faster but samples a different distribution.
 
 Supported reorientation terms
