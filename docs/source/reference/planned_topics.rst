@@ -33,10 +33,15 @@ Plots
 -----
 
 :doc:`/how_to/observers_and_plotting` describes the plots and animations.
+Identity-based models also draw the mean of a trait over time
+(``plot_prop_timecourse``) and at every node (``plot_prop_spatial``) and,
+without volume exclusion, histograms of one or two traits
+(``plot_prop_hist``, ``plot_prop_2dhist``).
 Still missing: a choice between absolute and relative colour scales in all
-plots, plots of the traits and families of identity-based models beyond the
-Muller plot, and a style for publication figures in 1D and 2D (the 3D plots
-and movies share one, :mod:`lgca.mayavi_style`).
+plots, animations of traits, trait histograms for models with volume
+exclusion, plots of families beyond the Muller plot, and a style for
+publication figures in 1D and 2D (the 3D plots and movies share one,
+:mod:`lgca.mayavi_style`).
 
 Parameter studies and the explorer
 ----------------------------------

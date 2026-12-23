@@ -375,8 +375,9 @@ movie directly:
 The 3D plots are ``plot_density`` (nested translucent isosurfaces at
 ``contours=`` levels), ``plot_density_cubes`` (one coloured cube per occupied
 node), ``plot_flux``, ``plot_config``, ``plot_scalarfield`` and, for
-identity-based models, ``plot_prop_spatial``. Each has an ``animate_*``
-counterpart for a recorded run (``animate_scalarfield(result.data["oxygen"],
+identity-based models, ``plot_prop_spatial``. Each except
+``plot_prop_spatial`` has an ``animate_*`` counterpart for a recorded run
+(``animate_scalarfield(result.data["oxygen"],
 steps=result.data.steps("oxygen"))`` for a field), and density, flux and
 configuration also a ``live_animate_*`` one that simulates while it draws.
 Isosurface levels and colour scales stay fixed for a whole animation. A field
