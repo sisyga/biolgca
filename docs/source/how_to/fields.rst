@@ -158,6 +158,10 @@ takes the values at the edge beyond walls. A ramp on a periodic lattice
 therefore falls back where the edges meet, and cells there sense a steep
 gradient the other way; give a ramp a lattice with walls.
 
+A rule may take from a field that a ``pde`` updates, but not more than is
+there: the operator stops the run with an error if it finds negative values.
+Write ``np.maximum(values, 0)`` where a rule removes a fixed amount per cell.
+
 Choosing a solver
 -----------------
 
@@ -189,7 +193,31 @@ says so. The linear systems are solved by SciPy; the steady solver uses an
 algebraic multigrid preconditioner (pyamg) and costs about as much as one
 go-or-grow step on lattices of 100² to 400² nodes (``benchmarks/fields.py``).
 ``solver_options`` sets tolerances and the method; see
-:class:`~lgca.fields.PDESpec`. The explicit solver's ``atol`` is an absolute
+:class:`~lgca.fields.PDESpec`.
+
+With uptake the implicit solver iterates at every step, and the number of its
+iterations rises with :math:`D`. Where :math:`D` is more than about 50, use
+``solver_options={"backend": "amg"}`` (multigrid, needs pyamg), or the steady
+solver if the field follows the cells at once. For cells that move and take up
+the field on a hexagonal lattice of 200 x 200 nodes, one update took
+
+.. list-table::
+   :header-rows: 1
+
+   * - :math:`D`
+     - default (``"cg"``)
+     - ``"amg"``
+   * - 1
+     - 17 iterations, 10 ms
+     - 4 iterations, 40 ms
+   * - 50
+     - 95 iterations, 55 ms
+     - 5 iterations, 47 ms
+   * - 1000
+     - 260 iterations, 110 ms
+     - 6 iterations, 40 ms
+
+The explicit solver's ``atol`` is an absolute
 error, in the units of the field: if you set it, make it small against the
 field's values (about 1e-6 of them). By default it is 1e-6 and smaller for a
 field of small values, so the unit of concentration does not matter. After a run, ``result.metadata["fields"]``
@@ -203,7 +231,9 @@ below the field) can take 20 to 30 where cells enter or leave a node.
 Where a reaction enhances itself, the solver is more careful and slower (see
 `Reactions of your own`_). A steady field that only the cells remove (no
 decay, no fixed boundary value) has a steady state only if the cells can take
-up more than is produced; otherwise the operator says so.
+up more than is produced; otherwise the operator says so. Such a field may
+start at 0, also where only a reaction with a loss like :math:`k c^2` removes it
+(with Picard iteration, below, it must start above 0).
 
 ``solver_options={"nonlinear": "picard"}`` uses Picard iteration instead, as
 earlier versions did: the terms are evaluated at the last iterate and the

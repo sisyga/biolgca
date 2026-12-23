@@ -362,14 +362,18 @@ class LatticeState:
 
         ``values`` has the shape of :meth:`field`, ``dims + (...)``. Beyond the lattice edge the
         field takes the values of its boundary condition, which later rules see in
-        :meth:`gradient`: that of the ``pde`` operator that owns the field, otherwise the
-        lattice's (the field wraps around where the lattice does, and takes the values at the edge
-        elsewhere). Rules that change fields but no cells have the kind ``"field"``, e.g. a matrix
-        degraded by the cells::
+        :meth:`gradient`: that of the ``pde`` operator that owns the field (of several, the one that
+        updated it last), otherwise the lattice's (the field wraps around where the lattice does, and
+        takes the values at the edge elsewhere). Rules that change fields but no cells have the kind
+        ``"field"``, e.g. a matrix degraded by the cells::
 
             @interaction(kind="field", families="classical")
             def degradation(state, rate=0.1):
                 state.set_field("ecm", state.field("ecm") * (1 - rate * state.density / state.capacity))
+
+        A ``pde`` operator needs a field that is nowhere negative and raises ``ValueError`` otherwise. A
+        rule that takes a fixed amount per cell must not take more than is there, e.g.
+        ``np.maximum(state.field("food") - rate * state.density, 0)``.
         """
         self._allow("set fields", "field")
         current = self.field(name)
@@ -1167,9 +1171,10 @@ def _nodes_from_cells(cells, counts, dtype):
 def _pad_field(lgca, name, values):
     """The interior ``values`` of the field ``name`` with its ghost nodes, filled by its boundary condition.
 
-    That is the condition of the ``pde`` operator that owns the field, otherwise the lattice's: the field
-    wraps around where the lattice does and takes the values at the edge elsewhere (no flux). Rules that
-    take a gradient read the ghost nodes, so a field gets them wherever it is written.
+    That is the condition of the ``pde`` operator that owns the field (of several, the one that updated it
+    last), otherwise the lattice's: the field wraps around where the lattice does and takes the values at the
+    edge elsewhere (no flux). Rules that take a gradient read the ghost nodes, so a field gets them wherever
+    it is written.
     """
     sides = getattr(lgca, "_field_sides", {}).get(name)
     if sides is None:

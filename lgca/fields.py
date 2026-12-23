@@ -293,8 +293,10 @@ class PDESpec:
     solver_options : mapping, default={}
         Implicit and steady: ``backend`` (``"auto"``, ``"direct"``,
         ``"cg"``, ``"amg"``), ``rtol`` (1e-6, for the iterative solver,
-        relative to the change of the field in an implicit step, and for
-        the iteration of saturating uptake and reactions), ``max_iterations``
+        relative to the change of the field in an implicit step and at most
+        to the field itself, and for the iteration of saturating uptake and
+        reactions; with uptake and fast diffusion, ``D`` of more than about
+        50, ``"amg"`` is faster, see Notes), ``max_iterations``
         (50, with Picard iteration 20), ``nonlinear`` (``"newton"``;
         ``"picard"`` restores the iteration of earlier versions);
         implicit also ``substeps`` (1). Explicit: ``method`` (``"RK45"``;
@@ -333,9 +335,12 @@ class PDESpec:
     matrix of the last iteration, is at most ``rtol`` times the largest
     value of the field (but not less than ``rtol`` times its largest value
     at the start, for a field that a reaction takes to 0), or when the
-    residual is as small as rounding makes it; unlike a residual relative
-    to the source terms, the estimate does not loosen when a fixed boundary
-    value supplies most of the field.
+    residual is as small as rounding makes it. (Without diffusion and
+    advection, a node of a steady field with reactions that would still rise
+    by more than ``rtol`` relative to its own value goes on to its
+    equilibrium.) Unlike a residual relative to the source terms, the
+    estimate does not loosen when a fixed boundary value supplies most of
+    the field.
 
     Where the production of the reactions rises with the field, or their
     loss falls, they enter ``J`` with their loss rate, as in Picard
@@ -353,19 +358,27 @@ class PDESpec:
     has a steady state only if the cells can take up more than is produced
     in total; the solver checks this, and starts from the current values
     shifted uniformly until uptake and production balance. With reactions
-    it does neither,
-    as a reaction may balance the production at several uniform fields
-    (logistic growth at 0 and at its capacity).
+    it does neither, as a reaction may balance the production at several
+    uniform fields (logistic growth at 0 and at its capacity), except where
+    nothing that removes the field responds to it, as a loss ``k c²`` at
+    ``c = 0``, and ``J`` is singular: from there it raises the field
+    uniformly (or lowers it in proportion) to the first balance, or at every
+    node on its own without diffusion and advection. Picard iteration does
+    not, and needs a start above 0.
 
     The ``"auto"`` backend factors a matrix that does not depend on the cells
     once (no uptake) on lattices of up to 1 000 000 nodes in 1D, 100 000 in
     2D and 6 000 in 3D (the steady solver in 3D up to 20 000), where the
     factorization stays cheap; larger lattices use the iterative backend.
     Otherwise the implicit solver uses conjugate gradients with a Jacobi
-    preconditioner, and the steady solver conjugate gradients preconditioned
-    by an algebraic multigrid hierarchy (pyamg) that is rebuilt only when the
-    number of iterations has doubled, and built with a fixed seed so that runs
-    repeat; without pyamg (Python 3.14) it factors 1D and 2D lattices of up to
+    preconditioner (its iterations rise with ``D`` per substep; from ``D`` of
+    about 50 set ``backend="amg"``, whose number hardly changes: with uptake
+    by moving cells on 200 x 200 hexagonal nodes 10 against 40 ms per step
+    at ``D = 1``, 55 against 47 at 50 and 110 against 40 at 1000), and the
+    steady solver conjugate gradients preconditioned by an algebraic
+    multigrid hierarchy (pyamg) that is rebuilt only when the number of
+    iterations has doubled, and built with a fixed seed so that runs repeat;
+    without pyamg (Python 3.14) it factors 1D and 2D lattices of up to
     20 000 nodes and uses the Jacobi preconditioner above and in 3D. With
     advection the matrix is not symmetric: BiCGSTAB replaces conjugate
     gradients, and the multigrid hierarchy is pyamg's approximate ideal
@@ -649,6 +662,11 @@ class PDEOperator(FieldOperator):
 
     def _store(self, lgca, values):
         getattr(lgca, self.field)[...] = self._pad(values)
+        # of several operators of one field, the one that stored it last gives the condition by which rules pad it
+        # and take its gradient; a new dict, as the step may be rolled back
+        owned = getattr(lgca, "_field_sides", {})
+        if owned.get(self.field) != self._sides:
+            lgca._field_sides = {**owned, self.field: self._sides}
 
     # matrices that setup computes again for every model: a copy as a template for a new model leaves them out
     _SETUP_MATRICES: ClassVar[tuple[str, ...]] = (
@@ -675,6 +693,10 @@ class PDEOperator(FieldOperator):
         if isinstance(self.advection, str) and not np.array_equal(self._read_velocity(lgca), self._velocity):
             self._assemble(lgca)  # the velocity field has changed
         c = np.array(getattr(lgca, self.field)[self._interior], dtype=float).ravel()
+        if c.min() < -1e-12 * c.max():  # (not rounding, which the solvers set to 0)
+            raise ValueError(f"pde {self.field!r}: the field has negative values (down to {c.min():.3g}) before its "
+                             "update, probably as a rule took more from it than was there (state.set_field): limit "
+                             "what the rule takes, or write np.maximum(values, 0)")
         production, loss, saturating = self._sources(lgca, step)
         if self.solver == "explicit":
             c = self._explicit(c, production, loss, saturating)
@@ -819,7 +841,8 @@ class PDEOperator(FieldOperator):
     def _no_unique_solution(self):
         return FieldSolverError(f"pde {self.field!r}: the steady problem has no unique solution; something must "
                                 "remove the field (decay, uptake, a reaction's loss rate or a fixed boundary "
-                                "value)", "singular")
+                                "value), also at the values that it starts from (a loss k c² is 0 at c = 0)",
+                                "singular")
 
     def _solve_system(self, base, scale, right, start, loss, nonlinear):
         """Solve ``base c + scale (L + L_c(c)) c = right + scale P_c(c)`` for c, starting from ``start``.
@@ -873,7 +896,17 @@ class PDEOperator(FieldOperator):
                 residual_ratio = 0.0 if relative_residual == 0 else np.inf
             history.append(max(residual_ratio, relative_change / options["rtol"]))
             if history[-1] <= 1:
-                break
+                if not self._separable:
+                    break
+                equation = _FieldEquation(base, scale, right, loss, nonlinear, self._symmetric)
+                evaluation = equation.evaluate(new)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    correction = -evaluation.residual / (equation.diagonal + scale * new_lost)
+                behind = self._left_behind(equation, new, evaluation, correction)
+                if behind is None:
+                    break
+                previous = self._balance_reactions(equation, new, new, behind)
+                new_made, new_lost = _evaluate(nonlinear, previous, loss)
             made, lost = new_made, new_lost
         else:
             self._not_converged(
@@ -931,6 +964,7 @@ class PDEOperator(FieldOperator):
         history = []  # per iteration, the estimated error relative to the tolerance: at most 1 is converged
         iteration = backtracks = floored = 0
         eta, estimate, relative_error = _ETA_MAX, None, np.inf
+        previous, behind = c, None  # the iterate before c; the nodes that _left_behind finds
         norms = [norm]  # the residual before every iteration and after the last
         converged = equation.at_rounding(c, current)
         while not converged:
@@ -946,6 +980,18 @@ class PDEOperator(FieldOperator):
                 break
             iteration += 1
             d, anti = equation.derivative(c, current)
+            stuck = np.zeros(len(c), dtype=bool) if behind is None else behind.copy()
+            if self._singular and equation.reactions:  # where Newton's matrix is singular
+                stuck |= (d == 0) & (F != 0) if self._separable else not np.any(d)
+            if stuck.any():  # go on from where loss and production balance
+                c = self._balance_reactions(equation, c, previous if behind is None else np.where(behind, c, previous),
+                                            stuck)
+                current = equation.evaluate(c)
+                F = current.residual
+                norm = _norm(F)
+                if equation.at_rounding(c, current):
+                    break
+                d, anti = equation.derivative(c, current)
             floored += anti is not None
             matrix, solve = self._newton_solver(base, scale, d)
             if iteration == 1:  # for the new iterate, from c
@@ -974,13 +1020,18 @@ class PDEOperator(FieldOperator):
                 if not np.isfinite(error):
                     raise self._non_finite()
                 converged = full_step and error <= rtol * largest
+                # the estimate is worth nothing where the matrix at c is far from that at c_new (a long step to 0)
+                if converged and self._singular and equation.reactions:
+                    converged = not np.sum(F_new) < -0.5 * np.sum(new.source)
+                behind = self._left_behind(equation, c_new, new, -estimate) if converged else None
+                converged = converged and behind is None
             relative_error = error / largest if largest > 0 else np.inf
             history.append(relative_error / rtol)
             # the next correction: as accurate as the residual falls, and half the tolerance suffices
             eta = min(_ETA_MAX, max(0.9 * (norm_new / norm) ** 2 if 0 < norm < np.inf else 0.0,
                                     0.5 * rtol * largest / error if error > 0 else _ETA_MAX))
             norms.append(norm_new)
-            c, F, norm, current = c_new, F_new, norm_new, new
+            previous, c, F, norm, current = c, c_new, F_new, norm_new, new
         stats["max_iterations_used"] = max(stats.get("max_iterations_used", 0), iteration)
         if backtracks:
             stats["backtracks"] = stats.get("backtracks", 0) + backtracks
@@ -1076,6 +1127,68 @@ class PDEOperator(FieldOperator):
                                        "production and uptake", "no_steady_state")
         shift = brentq(excess, low, high, xtol=1e-14 * max(abs(low), abs(high), _TINY), rtol=1e-12)
         return np.maximum(c + shift, 0.0)
+
+    def _left_behind(self, equation, c, evaluation, correction):
+        """The nodes of a converged iterate ``c`` of a steady problem that still have to rise by more than rtol
+        relative to their own value (``correction``: the next one), or None if there are none.
+
+        The tolerance is relative to the largest value of the lattice. Where every node has an equation of
+        its own, a smaller one may lie next to the unstable equilibrium 0 of a reaction (growth), from where
+        it goes up to any value. One that falls is within the tolerance: it cannot fall below 0.
+        """
+        if self.solver != "steady" or not self._separable or not equation.reactions:
+            return None
+        behind = ((correction > self.options["rtol"] * c)
+                  & (evaluation.residual < -_ROUNDING * equation.size(c, evaluation)))
+        return behind if behind.any() else None
+
+    def _balance_reactions(self, equation, c, previous, stuck):
+        """An iterate for a steady problem with reactions in place of ``c``, where Newton's matrix is singular:
+        nothing but cells and reactions removes the field, and their loss does not respond to it at ``c`` (0
+        for a loss ``k c²`` at c = 0). Also for the nodes of :meth:`_left_behind`.
+
+        The nodes ``stuck`` go from ``previous``, the iterate before (c at the start), the way that the field's own
+        dynamics go: up where it is produced faster than lost, shifted uniformly, down where it is lost
+        faster, in proportion, until loss and production first balance: in total, as ``1ᵀ base = 0``, or at
+        every node on its own where the nodes are independent. The way is searched in factors of 2, so of
+        several equilibria this finds the first unless two lie closer together.
+        """
+        def excess(values):
+            evaluation = equation.evaluate(values)
+            if self._separable:
+                return evaluation.residual
+            return np.full(len(values), np.sum(equation.scale * evaluation.lost * values - evaluation.source))
+
+        def at(t):
+            return np.where(stuck, np.where(down, previous * t, previous + t), c)
+
+        with np.errstate(over="ignore", invalid="ignore"):
+            balance = excess(np.where(stuck, previous, c))
+            down = balance > 0
+            size = np.abs(balance) if self._separable else np.abs(balance) / len(c)
+            near = np.where(down, 1.0, 0.0)  # the end of the interval on the side of previous, and the other
+            far = np.where(down, 0.5, np.maximum(1e-12 * size, 1e-6 * previous) if self._separable else 1e-12 * size)
+            searching = stuck & (balance != 0)
+            for _ in range(2100 if self._separable else 100):  # (a node may start at any small value)
+                try:
+                    beyond = excess(at(far))
+                except ValueError:  # a reaction that overflows
+                    raise self._no_unique_solution() from None
+                if np.any(searching & np.isnan(beyond)):
+                    raise self._no_unique_solution()
+                searching &= np.where(down, beyond > 0, beyond < 0)
+                if not searching.any():
+                    break
+                near = np.where(searching, far, near)
+                far = np.where(searching, far * np.where(down, 0.5, 2.0), far)
+            if np.any(searching & ~down):  # nothing removes what is produced
+                raise self._no_unique_solution()
+            for _ in range(40):
+                middle = 0.5 * (near + far)
+                balance = excess(at(middle))
+                before = np.where(down, balance > 0, balance < 0)
+                near, far = np.where(before, middle, near), np.where(before, far, middle)
+        return at(far)
 
     def _not_converged(self, history, state, cause, approaching=False):
         """The end of an iteration that did not converge in ``max_iterations``: warn and use the last
@@ -1190,7 +1303,10 @@ class PDEOperator(FieldOperator):
         An implicit step solves for the change from ``start``, and rtol is relative to that change. Relative
         to ``right``, which the old field dominates, a change of less than rtol times the norm of the field
         over the lattice (slow uptake, few cells, many substeps) would be within the tolerance at every step
-        and never happen.
+        and never happen. The change is judged by the residual at ``start``, which for a rough field and fast
+        diffusion (a release at one node) is about dt D Δc, much larger than the field; the slow modes, among
+        them the total, would take up a residual of that size undamped. So the tolerance is never looser than
+        rtol relative to ``right``.
 
         Where every node has an equation of its own, the solution is exact: a tolerance relative to the largest
         values would leave small ones wrong, down to 0, from where a reaction may not bring them back."""
@@ -1200,8 +1316,11 @@ class PDEOperator(FieldOperator):
             residual = right - matrix @ start
             size = _norm(residual)
             if np.isfinite(size):  # (else the solution is not finite either, which the callers report)
-                if size <= 1e-14 * _norm(right):  # rounding
+                bound = _norm(right)
+                if size <= 1e-14 * bound:  # rounding
                     return start
+                if size > bound:  # (not below rounding: Newton's right side may cancel, also to 0)
+                    rtol = max(rtol * bound / size, min(rtol, 1e-14))
                 return start + self._iterate_from(matrix, residual, np.zeros_like(start), rtol)
         return self._iterate_from(matrix, right, start, rtol)
 

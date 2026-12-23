@@ -384,18 +384,14 @@ def test_saturating_uptake_written_as_a_reaction_is_solved_like_the_cell_term():
     np.testing.assert_allclose(_u(_model(pde, np.ones(10, dtype=int))), 19.0, rtol=1e-6)
 
 
-def test_the_balanced_start_of_saturating_uptake_is_not_applied_to_reactions():
+def test_reactions_are_balanced_only_where_the_matrix_is_singular():
     # a steady field that only the cells remove, from 0: with uptake by the cells the start is shifted to the
-    # uniform field that balances the production; a reaction gets no such start (it may have several such
-    # fields, as logistic growth has 0 and 1), and from 0 its loss rate makes the first matrix singular
+    # uniform field that balances the production; a reaction gets such a start only where its loss does not
+    # respond to the field, as here at 0 (it may have several such fields, as logistic growth has 0 and 1)
     reactions = [{"name": "test_newton_consumption", "rate": 2.0, "n": 2}]
-    for u0 in (0.5, 5.0):
+    for u0 in (0.0, 0.5, 5.0):
         pde = PDESpec(field="u", diffusion=1.0, production=1.0, reactions=reactions, solver="steady")
         np.testing.assert_allclose(_u(_model(pde, [1, 1, 1], u0=u0)), 1.0, rtol=1e-6)
-    with pytest.raises(FieldSolverError, match="no unique solution") as error:
-        _model(PDESpec(field="u", diffusion=1.0, production=1.0, reactions=reactions, solver="steady"), [1, 1, 1],
-               u0=0.0)
-    assert error.value.kind == "singular"
 
 
 @pytest.mark.parametrize("solver", ["steady", "implicit"])
