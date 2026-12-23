@@ -100,6 +100,7 @@ _ROUNDING = 32 * np.finfo(float).eps
 # the derivative of a reaction is a forward difference with this step relative to c (floored where the reaction
 # enhances itself, see _FieldEquation.derivative)
 _DIFFERENCE_STEP = np.sqrt(np.finfo(float).eps)
+_BICGSTAB_RESTARTS = 20  # of the iterative solver with advection, see PDEOperator._cg
 _AMG_LOCK = threading.Lock()  # multigrid setups of runs in threads take turns with np.random
 _SIDES = ("x-", "x+", "y-", "y+", "z-", "z+")
 _PER_SIDE_GEOMETRIES = ("lin", "square", "cubic")
@@ -572,9 +573,10 @@ class PDEOperator(FieldOperator):
             return
         fixed = self._fixed
         uptake = any(term.kind == "uptake" for term in self.cell_terms)
-        if self.diffusion == 0 and self.decay == 0:
+        if self.diffusion == 0 and self.decay == 0 and (self.advection is None or not fixed):
             raise ValueError(f"pde {self.field!r}: the steady solver without diffusion needs decay, so that "
-                             "every node, also one without cells, has a steady state")
+                             "every node, also one without cells, has a steady state (or a flow, advection, that "
+                             "carries the field over a boundary with a fixed value)")
         if self.decay == 0 and not fixed and not uptake:
             raise ValueError(f"pde {self.field!r}: the steady solver needs something that removes the field "
                              "(decay, uptake by cells, or a fixed value at the boundary); with periodic or "
@@ -1189,9 +1191,12 @@ class PDEOperator(FieldOperator):
     def _iterate_from(self, matrix, right, start, rtol):
         """Solve with the iterative backend from ``start`` to the tolerance rtol relative to ``right``."""
         self.statistics["backend"] = self._backend
+        diagonal = matrix.diagonal()
+        if not np.all(diagonal):  # nothing leaves this node, e.g. where a flow without diffusion meets a wall
+            raise self._no_unique_solution()
         if self._backend == "amg":
             return self._solve_amg(matrix, right, start, rtol)
-        values, _ = self._cg(matrix, right, start, sp.diags(1.0 / matrix.diagonal()), rtol=rtol)
+        values, _ = self._cg(matrix, right, start, sp.diags(1.0 / diagonal), rtol=rtol)
         return values
 
     def _solve_amg(self, matrix, right, start, rtol=None):
@@ -1236,20 +1241,33 @@ class PDEOperator(FieldOperator):
 
     def _cg(self, matrix, right, start, preconditioner, maxiter=None, rtol=None):
         """Values and number of iterations; values None if a given ``maxiter`` was reached. The relative
-        tolerance is the operator's ``rtol`` unless given."""
+        tolerance is the operator's ``rtol`` unless given.
+
+        BiCGSTAB updates its residual rather than computing it. Where advection dominates and nothing but the
+        boundary removes the field, the two part (by orders of magnitude, without a sign), or it breaks down:
+        it starts again from its last iterate until the residual itself is small."""
+        rtol = self.options["rtol"] if rtol is None else rtol
         count = [0]
 
         def counted(_):
             count[0] += 1
 
-        method = spla.cg if self._symmetric else spla.bicgstab
+        method, restarts = (spla.cg, 0) if self._symmetric else (spla.bicgstab, _BICGSTAB_RESTARTS)
         # SciPy's BiCGSTAB takes scalar products below eps² for a breakdown, whatever the unit of the field:
         # solve for a right side of norm near 1 (a power of 2 as the scale leaves the iterates as they are)
         size = _norm(right)
         unit = 2.0 ** np.clip(np.frexp(size)[1], -1000, 1000) if 0 < size < np.inf else 1.0
-        values, info = method(matrix, right / unit, x0=start / unit,
-                              rtol=self.options["rtol"] if rtol is None else rtol, atol=0.0,
-                              M=preconditioner, callback=counted, maxiter=maxiter or 10 * len(right))
+        scaled, values = right / unit, start / unit
+        for attempt in range(restarts + 1):
+            values, info = method(matrix, scaled, x0=values, rtol=rtol, atol=0.0, M=preconditioner,
+                                  callback=counted, maxiter=maxiter or 10 * len(right))
+            if restarts == 0 or info > 0:
+                break
+            residual = _norm(scaled - matrix @ values)
+            rounding = 1e-13 * _norm(matrix.diagonal() * values)
+            if not np.isfinite(residual) or (info == 0 and residual <= 10 * rtol * _norm(scaled) + rounding):
+                break
+            info = info or -1
         values = values * unit
         stats = self.statistics
         stats["max_linear_iterations"] = max(stats.get("max_linear_iterations", 0), count[0])

@@ -3,6 +3,7 @@
 import importlib.util
 import threading
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -314,7 +315,7 @@ def _overlapping(monkeypatch, owner, name, run):
     """Two threads call ``run`` so that the first leaves ``owner.name`` while the second is still in it (if the
     code lets it in)."""
     first_inside, second_inside, first_done = threading.Event(), threading.Event(), threading.Event()
-    original, errors = getattr(owner, name), []
+    original = getattr(owner, name)
 
     def waiting(*args, **kwargs):
         if not first_inside.is_set():
@@ -325,21 +326,14 @@ def _overlapping(monkeypatch, owner, name, run):
             first_done.wait(0.5)
         return original(*args, **kwargs)
 
-    def thread():
-        try:
-            run()
-        except Exception as error:  # reported by the test, not by the thread
-            errors.append(error)
-
     monkeypatch.setattr(owner, name, waiting)
-    first, second = threading.Thread(target=thread), threading.Thread(target=thread)
-    first.start()
-    assert first_inside.wait(10)
-    second.start()
-    first.join(10)
-    first_done.set()
-    second.join(10)
-    assert not errors
+    with ThreadPoolExecutor(2) as threads:
+        first = threads.submit(run)
+        assert first_inside.wait(10)
+        second = threads.submit(run)
+        first.result(10)
+        first_done.set()
+        second.result(10)
 
 
 @pytest.mark.needs_threads
@@ -369,3 +363,35 @@ def test_identity_based_models_built_in_threads_leave_the_warning_filters(monkey
     before = list(warnings.filters)
     _overlapping(monkeypatch, lgca, "get_lgca", lambda: slot_maps(lattice))
     assert list(warnings.filters) == before
+
+
+# ------------------------------------------------------------------------------------------- advection, steady
+
+BACKENDS = ["auto", "direct", "cg", AMG]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_steady_field_carried_by_the_flow_alone(backend):
+    """Refused without diffusion and decay, although the fixed value at the inflow makes the solution unique."""
+    pde = {"field": "u", "production": 0.1, "solver": "steady", "solver_options": {"backend": backend}}
+    values = {"x-": {"value": 1.0}, "x+": {"value": 0.0}}
+    model = _model(PDESpec(**pde, advection=[0.5], boundary=values), dims=6)
+    np.testing.assert_allclose(_u(model), 1 + 0.1 * np.arange(1, 7) / 0.5, rtol=1e-5)
+    model = _model(PDESpec(**pde, advection=[-0.5], boundary={"x-": {"value": 1.0}}), dims=6)  # out of a wall
+    np.testing.assert_allclose(_u(model), 0.1 * np.arange(6, 0, -1) / 0.5, rtol=1e-5)
+    with pytest.raises(FieldSolverError) as error:  # into a wall, where it piles up
+        _model(PDESpec(**pde, advection=[0.5], boundary={"x-": {"value": 1.0}}), dims=6)
+    assert error.value.kind == "singular"
+    for boundary in ("no_flux", None):
+        with pytest.raises(ValueError, match="needs decay"):
+            _model(PDESpec(**pde, advection=[0.5], boundary=boundary), dims=6)
+
+
+@pytest.mark.parametrize("D", [0.003, 0.01])
+def test_a_flow_that_dominates_diffusion_is_solved_by_the_iterative_backend(D):
+    """BiCGSTAB reported convergence for fields that were wrong by 1 % and up to a factor of 800."""
+    for v in np.linspace(-1, 1, 20):
+        u = [_u(_model(PDESpec(field="u", diffusion=D, advection=[v], production=0.1, boundary={"value": 1.0},
+                               solver="steady", solver_options={"backend": backend}), dims=40))
+             for backend in ("direct", "cg")]
+        np.testing.assert_allclose(u[1], u[0], rtol=1e-4)
