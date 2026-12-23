@@ -744,9 +744,17 @@ class LGCA_base(ABC):
     def _check_fields_follow(self, r):
         """Refuse ``r`` layers of ghost nodes if a field was set up for the present number."""
         fixed = set(self.__dict__.get("_field_sides", {}))
-        if self.__dict__.get("_compiled_model") is not None:  # a user's function may read any array it was given
+        model = self.__dict__.get("_compiled_model")
+        if model is not None:  # a user's function may read any array it was given
+            from .rules import StackOperator
+
+            given, operators = [self.interaction_params], list(model.pipeline.operators)
+            for operator in operators:  # those of the stacks are added on the way
+                if isinstance(operator, StackOperator):
+                    given.append(operator.parameters)
+                    operators += operator.operators
             padded = self.cell_density.shape
-            fixed |= {name for name, value in self.interaction_params.items()
+            fixed |= {name for parameters in given for name, value in parameters.items()
                       if np.shape(value)[:len(padded)] == padded}
         if fixed:
             raise ValueError(
@@ -809,17 +817,22 @@ class LGCA_base(ABC):
             identities). Or a function ``f(lgca)`` that updates
             ``lgca.nodes`` in place of the interaction step; it reads its
             parameters from ``lgca.interaction_params``, which receives all
-            other keyword arguments.
+            other keyword arguments. Or an interaction kept from before
+            (``kept = lgca.interaction``): as its name, with the parameters it
+            was set with where no others are given. The cells keep their
+            traits, and the capacity stays the one the model has now.
         **kwargs
             Interaction parameters.
 
         """
-        from .legacy_names import compile_legacy_interaction
+        from .legacy_names import LegacyInteraction, compile_legacy_interaction
 
-        if self._set_callable_interaction(kwargs):
+        interaction, kept = kwargs.get("interaction"), {}
+        if isinstance(interaction, LegacyInteraction):  # kept from before: its name with its parameters
+            interaction, kept = interaction.__name__, interaction.given_parameters(self)
+        elif self._set_callable_interaction(kwargs):
             return
-        interaction = kwargs.get("interaction")
-        compile_legacy_interaction(self, interaction, kwargs)
+        compile_legacy_interaction(self, interaction, kwargs, kept)
         self._warn_if_nonlocal_ensemble_interaction(self.interaction.__name__)
 
     def set_bc(self, bc):

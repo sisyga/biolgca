@@ -84,7 +84,7 @@ class StepTransaction:
 
     def begin(self) -> None:
         """Take the checkpoint; the step starts after this."""
-        self._end()  # what an interrupt between two steps left open
+        self._close_journals()  # what an interrupt between two steps left open
         failed = self.lgca.__dict__.get("_failed_step")
         if failed is not None:
             raise RuntimeError(f"a step of this model failed ({failed}) and could not be rolled back, so the model "
@@ -244,10 +244,13 @@ class StepTransaction:
                     del values[length:]
 
     def _end(self):
+        self._close_journals()
+        if self._lends_buffers:  # only now: a transaction within this step would overwrite the checkpoint in them
+            _BUFFERS[self.lgca] = self._buffers
+
+    def _close_journals(self):
         for trait, _, began in self._journals:
             if began:
                 trait._journal = None
         self._journals = []
         self._active = False
-        if self._lends_buffers:
-            _BUFFERS[self.lgca] = self._buffers

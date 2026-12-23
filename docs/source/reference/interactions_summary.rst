@@ -214,6 +214,30 @@ instance, reads its parameters from ``lgca.interaction_params`` and changes
 example. Such a function runs as it is, without the checks of the rules, and
 a model with it cannot be saved as a model file.
 
+The function can call built-in interactions that were set before, e.g. to
+combine two of them or to add a treatment. Each runs with the parameters it was
+set with; ``lgca.interaction_params`` then belongs to the function, and changes
+to it do not reach them:
+
+.. code-block:: python
+
+   lgca = get_lgca(interaction="birthdeath", r_b=0.2, r_d=0.01, restchannels=2)
+   grow = lgca.interaction
+
+   def treated_growth(lgca):
+       grow(lgca)
+       lgca.nodes &= lgca.rng.random(lgca.nodes.shape) >= lgca.interaction_params["dose"]
+
+   lgca.set_interaction(interaction=treated_growth, dose=0.05)
+
+``lgca.set_interaction(interaction=grow)`` ends the treatment. It sets the
+interaction by its name again, with the parameters ``grow`` was set with, or
+with new ones that are given; without a new value the cells keep their traits.
+
+Fields belong to the model, not to the interaction: if two interactions were
+given a ``gradient`` or a ``director``, both use the one that was set last when
+a function calls them.
+
 For reusable rules, write a function of the lattice state and decorate it
 with :func:`lgca.interaction <lgca.rules.interaction>`, or with
 :func:`lgca.reorientation_term <lgca.rules.reorientation_term>` for a cue of

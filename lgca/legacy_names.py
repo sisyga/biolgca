@@ -169,7 +169,7 @@ def legacy_interaction(family: str, name: str | None, ve: bool = True, ndim: int
                      f"{', '.join(legacy_names(family, ndim, ve=ve, n_species=n_species))}")
 
 
-def compile_legacy_interaction(lgca, name, parameters) -> None:
+def compile_legacy_interaction(lgca, name, parameters, kept_parameters=None) -> None:
     """Give a model built with get_lgca the pipeline of a legacy interaction name.
 
     ``parameters`` are the keyword arguments of get_lgca; those the stack
@@ -177,7 +177,8 @@ def compile_legacy_interaction(lgca, name, parameters) -> None:
     ``lgca.interaction_params`` and the compiled model that
     ``lgca.timestep()`` runs. Parameters that are initial values of a cell
     trait are set for all cells if they are given; without one, cells that
-    have the trait keep it. If this fails, the model stays as it was.
+    have the trait keep it. ``kept_parameters`` replace the defaults, also for
+    traits: cells that have one keep it. If this fails, the model stays as it was.
     """
     from .model import CompiledModel, _attach_traits
     from .nove_base import NoVE_LGCA_base
@@ -189,6 +190,7 @@ def compile_legacy_interaction(lgca, name, parameters) -> None:
     # the capacity is the model's (StateSpec.capacity below), not a parameter of the stack
     given = {key: value for key, value in parameters.items()
              if key in legacy.stack.parameters and key != "capacity"}
+    new, given = given, {**(kept_parameters or {}), **given}
     known = {key for table in _NAMES.values() for entry in table.values() for key in entry.stack.parameters}
     for key in sorted(known.intersection(parameters) - set(legacy.stack.parameters) - {"capacity"}):
         warn_user(f"parameter `{key}` defined but unused")  # a parameter of other interactions
@@ -209,7 +211,7 @@ def compile_legacy_interaction(lgca, name, parameters) -> None:
         lgca._legacy_fields = {field: False for field in ("concentration", "director") if hasattr(lgca, field)}
         spec, context, pipeline = _compile_stack(lgca, legacy.stack, given, capacity)
         traits = pipeline.operators[0].initial_traits()
-        _attach_traits(lgca, {key: value for key, value in traits.items() if key in given})
+        _attach_traits(lgca, {key: value for key, value in traits.items() if key in new})
         lgca._compiled_model = CompiledModel(lgca=lgca, spec=spec, context=context, pipeline=pipeline,
                                              metadata={"operator_names": pipeline.operator_names})
         lgca.interaction = LegacyInteraction(name, lgca._compiled_model, given, lgca.interaction_params)
@@ -280,6 +282,9 @@ def _model_capacity(lgca, legacy, given):
 class LegacyInteraction:
     """``lgca.interaction`` of a model built with get_lgca: applies the stack once, without propagation.
 
+    A function can call it after another interaction was set, e.g. to combine two of them. It then runs with
+    the parameters it was set with: ``lgca.interaction_params`` holds those of the interaction that is set.
+
     ``given`` are the parameters that do not have their default, ``parameters`` is
     ``lgca.interaction_params`` as compiled.
     """
@@ -289,6 +294,12 @@ class LegacyInteraction:
         self._compiled = compiled
         self._given = set(given)
         self._parameters = deepcopy(parameters)
+
+    def given_parameters(self, lgca) -> dict:
+        """The parameters to set it with again in ``lgca``; the capacity is not among them, it is the model's."""
+        if lgca.__dict__.get("_compiled_model") is self._compiled:
+            self.follow_parameters(lgca)
+        return {key: deepcopy(self._parameters[key]) for key in self._given if key in self._parameters}
 
     def follow_parameters(self, lgca) -> None:
         """Compile the stack again if ``lgca.interaction_params`` was changed since.
@@ -333,8 +344,12 @@ class LegacyInteraction:
     def __call__(self, lgca) -> None:
         from .transaction import StepTransaction
 
-        self.follow_parameters(lgca)
         compiled = self._compiled
+        if compiled.lgca is not lgca:
+            raise ValueError(f"this interaction {self.__name__!r} belongs to another model and would step that one; "
+                             "in a copy of a model, set the interaction and the function that calls it anew")
+        if lgca.__dict__.get("_compiled_model") is compiled:  # else the dictionary is another interaction's
+            self.follow_parameters(lgca)
         transaction = StepTransaction.of(lgca)  # applied as a whole or not at all, like a step
         try:
             transaction.begin()

@@ -237,6 +237,13 @@ class IBLGCA_base(LGCA_base, ABC):
         density : float
             Desired average number of particles per node.
             ``density = total_number_of_particles / number_of_nodes``.
+
+        Raises
+        ------
+        ValueError
+            If the cells have traits that cannot be set again for the new ones: in a model built from a
+            :class:`~lgca.model.ModelSpec`, or if the interaction is a function or has one value per cell. The
+            model is then unchanged.
         """
         _validate_density(density, max_density=self.K)
         self._check_cells_replaceable()
@@ -260,11 +267,15 @@ class IBLGCA_base(LGCA_base, ABC):
 
     def _check_cells_replaceable(self):
         """Refuse to replace the cells of a model whose traits cannot be set again, before anything changes."""
-        if (getattr(self, "props", None) and not self._legacy_traits()
-                and self.__dict__.get("_compiled_model") is not None):
-            raise ValueError("random_reset replaces all cells, but the traits and families of this model "
-                             "were set for its cells when it was built; build a new model with the "
-                             "density you want, StateSpec(density=...)")
+        if getattr(self, "props", None) and not self._legacy_traits():
+            if self.__dict__.get("_compiled_model") is not None:
+                raise ValueError("random_reset replaces all cells, but the traits and families of this model "
+                                 "were set for its cells when it was built; build a new model with the "
+                                 "density you want, StateSpec(density=...)")
+            raise ValueError("random_reset replaces all cells, but the interaction is a function, so the new cells "
+                             f"would get the traits of the old ones ({', '.join(map(str, self.props))}); set a "
+                             "built-in interaction first, which gives them its traits, or remove the traits with "
+                             "lgca.props.clear() and set those of the new cells afterwards")
         if getattr(self, "props", None) and self._legacy_traits():
             per_cell = [name for name, value in self.interaction_params.items()
                         if name in self.props and np.ndim(value) > 0]
@@ -283,12 +294,12 @@ class IBLGCA_base(LGCA_base, ABC):
         again instead.
         """
         self.update_dynamic_fields()
+        for name in ("family_props", "maxfamily"):  # also if the user has removed the traits
+            self.__dict__.pop(name, None)
         if not getattr(self, "props", None):  # under construction, or cells without traits
             return
         if self._legacy_traits():
             self.props = {}
-            for name in ("family_props", "maxfamily"):
-                self.__dict__.pop(name, None)
             parameters = dict(self.interaction_params)
             if not self.__dict__.get("_capacity_given") and parameters.get("capacity") == self.capacity:
                 del parameters["capacity"]  # a default, which leaves with the interaction; not one that was given

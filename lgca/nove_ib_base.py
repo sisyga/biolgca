@@ -43,6 +43,7 @@ def _store_aware(list_method):
 
     def propagation(self, *args, **kwargs):
         if self.__dict__.get("_store") is not None:
+            self._validate_evolution()  # as the list propagation does
             return self._store_move("propagation")
         return list_method(self, *args, **kwargs)
 
@@ -141,13 +142,6 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         super().init_coords()
         # the lookup tables of the cell table are those of one padded shape (set_r_int changes it)
         self.__dict__["_slot_maps"] = None
-
-    def set_r_int(self, r):
-        super().set_r_int(r)
-        self.apply_boundaries()  # init_nodes of these models leaves the ghost nodes empty
-        self.update_dynamic_fields()
-
-    set_r_int.__doc__ = NoVE_LGCA_base.set_r_int.__doc__
 
     def _use_boundaries(self, apply_boundaries):
         self.__dict__["_slot_maps"] = None
@@ -358,7 +352,11 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         return tempnodes
 
     def random_reset(self, density):
-        """Populate the lattice from a Poisson distribution with mean ``density`` per node."""
+        """Populate the lattice from a Poisson distribution with mean ``density`` per node.
+
+        Raises a ``ValueError`` as :meth:`lgca.ib_base.IBLGCA_base.random_reset` does if the traits of the cells
+        cannot be set again for the new ones.
+        """
         _validate_density(density)
         self._check_cells_replaceable()
         lam = density / self.K
@@ -370,12 +368,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self._cells_replaced()
 
     def set_r_int(self, r):
-        """Change the interaction radius; see :meth:`lgca.base.LGCA_base.set_r_int`."""
         maxlabel = self.maxlabel
         super().set_r_int(r)
         self.maxlabel = maxlabel  # init_nodes counts living cells only, but no cell gets the label of a dead one
-        self.apply_boundaries()
+        self.apply_boundaries()  # init_nodes of these models leaves the ghost nodes empty
         self.update_dynamic_fields()
+
+    set_r_int.__doc__ = NoVE_LGCA_base.set_r_int.__doc__
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, recordchanneldens=False,
                 showprogress=True, recordfampop=False, recordpertype=False):
