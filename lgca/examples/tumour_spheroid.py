@@ -14,8 +14,10 @@ later measurements allow a closer model: the nutrient is oxygen, with its
 measured diffusion, consumption and thresholds; quiescent cells are a class
 of their own, which consumes less oxygen; and there is no chemotaxis up a
 signal from necrotic cells, which Dormann & Deutsch needed for their growth
-plateau and later work disputed (McElwain & Pettet 1993). The physical
-parameters, with their sources, are those of :class:`Parameters`.
+plateau. McElwain & Pettet (1993) had argued that pressure gradients from cell
+division and death carry cells towards the core, and that chemotaxis acts
+against this movement. The physical parameters, with their sources, are those
+of :class:`Parameters`.
 
 The three classes are species 0 (proliferating), 1 (quiescent) and 2
 (necrotic) of a model without volume exclusion: a node is a voxel of tissue
