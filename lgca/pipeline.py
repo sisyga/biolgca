@@ -441,17 +441,19 @@ def _apply_operators(operators, context, step: int, field_updates: str, record=N
             record(operator, time.perf_counter() - start)
 
 
-def _attach_fields(operators, lgca, field_updates: str) -> None:
-    """Let the field operators of ``operators`` own their fields, and solve the steady ones, by group."""
-    from .fields import _attach_together
+def _attach_fields(operators, lgca, field_updates: str, step: int = 0) -> None:
+    """Let the field operators of ``operators`` own their fields, and solve the steady ones, by group, for the
+    ``step`` that the model has reached."""
+    from .fields import PDEOperator, _attach_together
+    from .rules import StackOperator
 
     for group in _field_groups(operators, field_updates):
         if len(group) > 1:
-            _attach_together(group, lgca)
+            _attach_together(group, lgca, step)
             continue
         attach = getattr(group[0], "attach_field", None)
-        if attach is not None:
-            attach(lgca)
+        if attach is not None:  # (an operator class of the user's own may take the lattice only)
+            attach(lgca, **({"step": step} if isinstance(group[0], (PDEOperator, StackOperator)) else {}))
 
 
 def _zoo_hint(name) -> str:

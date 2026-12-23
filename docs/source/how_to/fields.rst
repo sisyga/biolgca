@@ -83,8 +83,9 @@ with these parameters:
      - ``"implicit"``
 
 The Laplacian uses the neighbourhood of the cells, the velocity channels of
-the lattice, and is exact for quadratic functions on every lattice; it is
-available as :func:`lgca.fields.laplacian`. The operator changes no cells, and
+the lattice, and is exact for quadratic functions on every lattice (away from
+no-flux walls, see `Boundaries`_); it is available as
+:func:`lgca.fields.laplacian`. The operator changes no cells, and
 the operators after it read the new values. Several fields need one operator
 each.
 
@@ -134,6 +135,18 @@ Boundaries
   from left to right: ``{"x-": {"value": 1.0}, "x+": {"value": 0.0},
   "default": "no_flux"}``.
 
+A no-flux wall drops the exchange with every neighbour beyond it, which
+conserves the field on every lattice. On the 3D Moore lattice and the
+hexagonal lattice some of these are diagonal neighbours, which also carry
+the field along the wall, so diffusion parallel to a wall is slower in the
+layer of nodes next to it: on the Moore lattice 2/3 of :math:`D` at a wall and
+4/9 along an edge. The effect on the whole lattice falls with its width: for a
+gradient along a channel, the effective :math:`D` is 0.75 of the given one in
+a Moore channel of 5 × 5 nodes, 0.87 at 10 × 10 and 0.93 at 20 × 20, and 0.95
+to 0.97 on a hexagonal lattice 10 nodes wide. On 1D, square and cubic lattices
+there is no such effect; use a cubic lattice where diffusion in a narrow 3D
+domain has to be right.
+
 The boundary of the field is independent of that of the cells, except that a
 periodic lattice needs a periodic field. The model stores the field with its
 ghost nodes filled by the condition, also after a rule writes the field with
@@ -176,13 +189,17 @@ says so. The linear systems are solved by SciPy; the steady solver uses an
 algebraic multigrid preconditioner (pyamg) and costs about as much as one
 go-or-grow step on lattices of 100² to 400² nodes (``benchmarks/fields.py``).
 ``solver_options`` sets tolerances and the method; see
-:class:`~lgca.fields.PDESpec`. After a run, ``result.metadata["fields"]``
+:class:`~lgca.fields.PDESpec`. The explicit solver's ``atol`` is an absolute
+error, in the units of the field: if you set it, make it small against the
+field's values (about 1e-6 of them). By default it is 1e-6 and smaller for a
+field of small values, so the unit of concentration does not matter. After a run, ``result.metadata["fields"]``
 reports per field how it was solved, e.g. the number of iterations.
 
 Saturating uptake and reactions make the equation nonlinear. The implicit and
 steady solvers solve them by Newton's method, until the estimated error of
 the field is at most ``rtol`` (1e-6) relative to its largest value: usually
-one to three linear solves per step, also for steep uptake with ``n > 1``.
+one to three linear solves per step. Steep uptake (``n > 1`` with ``K`` far
+below the field) can take 20 to 30 where cells enter or leave a node.
 Where a reaction enhances itself, the solver is more careful and slower (see
 `Reactions of your own`_). A steady field that only the cells remove (no
 decay, no fixed boundary value) has a steady state only if the cells can take
@@ -195,10 +212,11 @@ linear problem solved again, until an iteration changes the field by at most
 most ``rtol`` relative to its source terms.
 
 If either iteration is still above its tolerance after ``max_iterations``
-(20), but within a factor of 1000 of it, it converges slowly: the operator
-warns once and uses the last iterate. Further off, the operator stops the run
-with an error that says about how many iterations would suffice, or that more
-do not help; ``solver="explicit"`` then works. The solver raises
+(50 with Newton's method, 20 with Picard iteration), but within a factor of
+1000 of it, it converges slowly: the operator warns once and uses the last
+iterate. Further off, the operator stops the run with an error that says
+about how many iterations would suffice, or that more do not help;
+``solver="explicit"`` then works. The solver raises
 :class:`~lgca.fields.FieldSolverError` when it fails, with a ``kind`` that
 says why, and ``result.metadata["fields"]`` counts the failures by kind and
 records which iteration a run used (``"nonlinear"``).

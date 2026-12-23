@@ -37,11 +37,11 @@ Cells that secrete a signal, which diffuses and decays:
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import inspect
 import threading
-import warnings
 from collections.abc import Mapping, Sequence
 from math import isfinite, prod
 from numbers import Integral, Real
@@ -72,10 +72,18 @@ __all__ = ["FieldSolverError", "PDEOperator", "PDESpec", "laplacian", "list_reac
 SOLVERS = ("explicit", "implicit", "steady")
 _EXPLICIT_METHODS = ("RK23", "RK45", "DOP853", "BDF", "Radau")
 _SOLVER_OPTIONS = {
-    "explicit": {"method": "RK45", "rtol": 1e-4, "atol": 1e-6, "warn_evaluations": 200},
-    "implicit": {"substeps": 1, "backend": "auto", "rtol": 1e-6, "max_iterations": 20, "nonlinear": "newton"},
-    "steady": {"backend": "auto", "rtol": 1e-6, "max_iterations": 20, "nonlinear": "newton"},
+    "explicit": {"method": "RK45", "rtol": 1e-4, "atol": None, "warn_evaluations": 200},
+    "implicit": {"substeps": 1, "backend": "auto", "rtol": 1e-6, "max_iterations": None, "nonlinear": "newton"},
+    "steady": {"backend": "auto", "rtol": 1e-6, "max_iterations": None, "nonlinear": "newton"},
 }
+# the default of max_iterations: Newton's method took up to 30 for steep saturating uptake (n > 1, K of 1 %
+# of the field), where it starts with shortened steps
+_MAX_ITERATIONS = {"newton": 50, "picard": 20}
+# the default of the explicit solver's atol: at most _ATOL, and at most _RELATIVE_ATOL of the largest value that
+# the field has had. The explicit methods leave noise of the size of atol, and setting its negative half to 0
+# creates field: up to 3 % in 100 steps of diffusion with atol 1e-4 of the largest value, below 1e-6 with 1e-5
+_ATOL = 1e-6
+_RELATIVE_ATOL = 1e-5
 _BACKENDS = ("auto", "direct", "cg", "amg")
 _NONLINEAR = ("newton", "picard")
 # without pyamg, the steady solver factors matrices of up to this many nodes (in 3D only constant ones) and
@@ -88,10 +96,13 @@ _DIRECT_LIMIT = 20_000
 _FACTOR_LIMIT = {1: 1_000_000, 2: 100_000, 3: 6_000}
 # a nonlinear solve that stops within this factor of its tolerance is slow, not wrong: warn and use it
 _SLOW_CONVERGENCE_FACTOR = 1e3
-# Newton's method: the line search halves the step down to _MIN_STEP until the residual falls by the fraction
-# _ARMIJO of the step; a correction is solved to a relative tolerance of at most _ETA_MAX (Eisenstat-Walker),
-# the error estimate to _ESTIMATE_RTOL; a residual within _ROUNDING of the terms that make it is rounding
-_MIN_STEP = 2.0**-10
+# Newton's method: the line search halves the step down to _MIN_STEP (small, as a step of the size of the field
+# may have to end near a saturation constant orders of magnitude below) until the residual falls by the
+# fraction _ARMIJO of the step; a correction is solved to a relative tolerance of at most _ETA_MAX
+# (Eisenstat-Walker), the error estimate to _ESTIMATE_RTOL; a residual within _ROUNDING of the terms that make
+# it is rounding
+_MIN_STEP = 2.0**-60
+_SHORT_STEP = 2.0**-10  # from here on the search ends where the residual does not respond to the step, at rounding
 _ARMIJO = 1e-4
 _ETA_MAX = 0.1
 _ESTIMATE_RTOL = 0.1
@@ -99,6 +110,7 @@ _ROUNDING = 32 * np.finfo(float).eps
 # the derivative of a reaction is a forward difference with this step relative to c (floored where the reaction
 # enhances itself, see _FieldEquation.derivative)
 _DIFFERENCE_STEP = np.sqrt(np.finfo(float).eps)
+_BICGSTAB_RESTARTS = 20  # of the iterative solver with advection, see PDEOperator._cg
 _AMG_LOCK = threading.Lock()  # multigrid setups of runs in threads take turns with np.random
 _SIDES = ("x-", "x+", "y-", "y+", "z-", "z+")
 _PER_SIDE_GEOMETRIES = ("lin", "square", "cubic")
@@ -266,7 +278,9 @@ class PDESpec:
         lattices), ``"no_flux"`` (the default otherwise), ``{"value": c_b}``
         (fixed value beyond the edge) or, on 1D, square and cubic lattices,
         one condition per side, e.g. ``{"x-": {"value": 1.0}, "x+":
-        {"value": 0.0}, "default": "no_flux"}``.
+        {"value": 0.0}, "default": "no_flux"}``. On hexagonal and Moore
+        lattices, no-flux walls slow diffusion along the wall in the layer of
+        nodes next to it (to 2/3 of ``D`` on the Moore lattice).
     solver : {"implicit", "explicit", "steady"}, default="implicit"
         ``"implicit"``: backward Euler, stable for any ``D`` and keeping
         ``c ≥ 0``; first order in time (use substeps for accuracy).
@@ -278,13 +292,17 @@ class PDESpec:
         the field (decay, uptake or a fixed value at the boundary).
     solver_options : mapping, default={}
         Implicit and steady: ``backend`` (``"auto"``, ``"direct"``,
-        ``"cg"``, ``"amg"``), ``rtol`` (1e-6, for the iterative solver and
+        ``"cg"``, ``"amg"``), ``rtol`` (1e-6, for the iterative solver,
+        relative to the change of the field in an implicit step, and for
         the iteration of saturating uptake and reactions), ``max_iterations``
-        (20), ``nonlinear`` (``"newton"``; ``"picard"`` restores the
-        iteration of earlier versions);
+        (50, with Picard iteration 20), ``nonlinear`` (``"newton"``;
+        ``"picard"`` restores the iteration of earlier versions);
         implicit also ``substeps`` (1). Explicit: ``method`` (``"RK45"``;
         also ``"RK23"``, ``"DOP853"``, ``"BDF"``, ``"Radau"``), ``rtol``
-        (1e-4), ``atol`` (1e-6), ``warn_evaluations`` (200).
+        (1e-4), ``atol``, ``warn_evaluations`` (200). ``atol`` is an error
+        in the units of the field, which must be small against its values;
+        by default 1e-6, or 1e-5 of the largest value that the field has
+        had in the run where that is smaller.
         The terms that depend on the field, saturating uptake and reactions,
         are solved by Newton's method (see Notes) until the estimated error
         of the field is at most ``rtol`` relative to its largest value.
@@ -333,8 +351,9 @@ class PDESpec:
     terms, so the backends below apply. A steady field without decay or
     fixed boundary value whose only nonlinear terms are saturating uptake
     has a steady state only if the cells can take up more than is produced
-    in total; the solver checks this, and starts from the uniform field at
-    which uptake and production balance. With reactions it does neither,
+    in total; the solver checks this, and starts from the current values
+    shifted uniformly until uptake and production balance. With reactions
+    it does neither,
     as a reaction may balance the production at several uniform fields
     (logistic growth at 0 and at its capacity).
 
@@ -387,7 +406,7 @@ class PDESpec:
                                         if isinstance(value, (list, tuple)) else value)
             elif name == "advection" and isinstance(value, (tuple, np.ndarray)):
                 parameters[name] = np.asarray(value).tolist()  # a list in model files
-            elif value != defaults[name]:
+            elif isinstance(value, np.ndarray) or value != defaults[name]:  # (the operator refuses an array)
                 parameters[name] = value
         return parameters
 
@@ -398,7 +417,8 @@ def laplacian(lgca, boundary=None) -> tuple[sp.csr_matrix, np.ndarray]:
     Returns the sparse matrix ``A`` and the vector ``s`` with ``Δc ≈ A c + s``
     for the interior values ``c`` flattened in C order; ``s`` holds the
     contributions of fixed values beyond the edge. ``boundary`` as in
-    :class:`PDESpec`.
+    :class:`PDESpec`. No flux drops the neighbours beyond the edge, so ``A``
+    is symmetric and conserves the total on every lattice.
 
     Examples
     --------
@@ -429,6 +449,9 @@ class PDEOperator(FieldOperator):
         self.diffusion = _non_negative(parameters.get("diffusion", 0.0), "pde.diffusion")
         self.decay = _non_negative(parameters.get("decay", 0.0), "pde.decay")
         production = parameters.get("production", 0.0)
+        if np.ndim(production) != 0:
+            raise ValueError("pde.production must be a non-negative number or the name of a field: declare a map "
+                             "in StateSpec.fields, e.g. fields={'vessels': array}, and give production='vessels'")
         self.production = production if isinstance(production, str) else _non_negative(production,
                                                                                         "pde.production")
         cells = parameters.get("cells", ())
@@ -501,6 +524,7 @@ class PDEOperator(FieldOperator):
         # a fresh record for this model, also on a copy of an operator that ran in another model
         self.statistics = {"solver": self.solver, "calls": 0}
         self._warned = False
+        self._largest = 0.0  # the largest value of the field so far, for the explicit solver's tolerance
         if self.solver != "explicit":
             self.statistics["backend"] = self._backend
             if self.reactions or any(term.saturation is not None for term in self.cell_terms):
@@ -571,17 +595,19 @@ class PDEOperator(FieldOperator):
             return
         fixed = self._fixed
         uptake = any(term.kind == "uptake" for term in self.cell_terms)
-        if self.diffusion == 0 and self.decay == 0:
+        if self.diffusion == 0 and self.decay == 0 and (self.advection is None or not fixed):
             raise ValueError(f"pde {self.field!r}: the steady solver without diffusion needs decay, so that "
-                             "every node, also one without cells, has a steady state")
+                             "every node, also one without cells, has a steady state (or a flow, advection, that "
+                             "carries the field over a boundary with a fixed value)")
         if self.decay == 0 and not fixed and not uptake:
             raise ValueError(f"pde {self.field!r}: the steady solver needs something that removes the field "
                              "(decay, uptake by cells, or a fixed value at the boundary); with periodic or "
                              "no-flux boundaries and no loss there is no unique steady state")
 
-    def attach_field(self, lgca, solve: bool = True) -> None:
+    def attach_field(self, lgca, solve: bool = True, step: int = 0) -> None:
         """Store the field as a float array with ghost nodes filled by its boundary condition; a steady field is
-        solved, unless ``solve`` is false (see :func:`_attach_together`)."""
+        solved, unless ``solve`` is false (see :func:`_attach_together`). ``step`` is the step that the model has
+        reached (0 when it is built), which reactions may read."""
         values = np.asarray(getattr(lgca, self.field), dtype=float)
         if values.shape != self._dims:
             values = values[self._interior]
@@ -591,7 +617,7 @@ class PDEOperator(FieldOperator):
         lgca._field_sides = {**getattr(lgca, "_field_sides", {}), self.field: self._sides}
         setattr(lgca, self.field, self._pad(values))
         if solve and self.solver == "steady":  # the first operators see the field at equilibrium
-            self._store(lgca, self._new_values(lgca, step=0))
+            self._store(lgca, self._new_values(lgca, step))
 
     def apply(self, context, step: int) -> None:
         self.store(context, self.solve(context, step))
@@ -705,11 +731,16 @@ class PDEOperator(FieldOperator):
     def _explicit(self, c, production, loss, nonlinear):
         options = self.options
         A = self._A
+        atol = options["atol"]
+        if atol is None:
+            atol = self._default_atol(c, production, loss, nonlinear)
 
+        # the stages of the integrators go slightly below 0 where the field is near 0; reactions are functions of
+        # c >= 0 (saturating uptake sees to it itself)
         def rhs(_t, values):
             change = A @ values + production - loss * values
             for term in nonlinear:
-                made, lost = term(values)
+                made, lost = term(np.maximum(values, 0.0))
                 change += made - lost * values
             return change
 
@@ -719,14 +750,15 @@ class PDEOperator(FieldOperator):
             def jacobian(_t, values):
                 """d(rhs)/dc: saturating uptake by its derivative, reactions by their current loss rate."""
                 rate = loss.copy()
+                positive = np.maximum(values, 0.0)
                 for term in nonlinear:
-                    rate += term.derivative(values) if isinstance(term, _HillUptake) else term(values)[1]
+                    rate += term.derivative(positive) if isinstance(term, _HillUptake) else term(positive)[1]
                 return (A - sp.diags(rate)).tocsc()
 
             implicit = {"jac": jacobian if nonlinear else jacobian(0.0, c)}
         # t_eval keeps only the final state: solve_ivp stores every step otherwise
         solution = solve_ivp(rhs, (0.0, 1.0), c, method=method, t_eval=[1.0], rtol=options["rtol"],
-                             atol=options["atol"], **implicit)
+                             atol=atol, **implicit)
         if not solution.success:
             raise FieldSolverError(f"pde {self.field!r}: the explicit solver failed ({solution.message}); "
                                    "try solver='implicit'", "explicit")
@@ -741,11 +773,22 @@ class PDEOperator(FieldOperator):
                       "step, a sign of a field that changes fast compared with the cells; "
                       "solver='implicit' is faster")
         c = solution.y[:, -1]
-        if c.min() < -options["atol"]:
+        if c.min() < -atol:
             raise FieldSolverError(f"pde {self.field!r}: the explicit solver produced negative values (down to "
                                    f"{c.min():.3g}); use solver='implicit', which keeps the field non-negative",
                                    "explicit")
         return np.maximum(c, 0.0)
+
+    def _default_atol(self, c, production, loss, nonlinear):
+        """The absolute tolerance of the explicit solver where none is given: it follows the field to small
+        values (a concentration in mol/l), but not one that dies out."""
+        made, lost = _evaluate(nonlinear, c, loss)
+        # a field that starts at 0 has the size that its sources give it, here by a Jacobi step
+        first = (c + production + made) / (1 - self._A.diagonal() + lost)
+        self._largest = max(self._largest, np.max(c, initial=0.0), np.max(first, initial=0.0))
+        if not 0 < self._largest < np.inf:
+            return _ATOL
+        return min(_ATOL, max(_RELATIVE_ATOL * self._largest, 1e-300))
 
     def _implicit(self, c, production, loss, nonlinear):
         dt = 1.0 / self.options["substeps"]
@@ -771,14 +814,7 @@ class PDEOperator(FieldOperator):
                         f"step in total, and the cells take up at most {capacity:.4g} (the sum of their "
                         "saturating uptake rates); add decay or a fixed value at the boundary, or lower the "
                         "production", "no_steady_state")
-        # SuperLU finds the matrix singular where nothing removes the field; other non-finite values (an
-        # overflowing solution) are reported as such
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", spla.MatrixRankWarning)
-            try:
-                return self._solve_system(self._steady_base, 1.0, production, c, loss, nonlinear)
-            except spla.MatrixRankWarning:
-                raise self._no_unique_solution() from None
+        return self._solve_system(self._steady_base, 1.0, production, c, loss, nonlinear)
 
     def _no_unique_solution(self):
         return FieldSolverError(f"pde {self.field!r}: the steady problem has no unique solution; something must "
@@ -883,6 +919,8 @@ class PDEOperator(FieldOperator):
         c = np.maximum(start, 0.0)
         if self._singular and not equation.reactions:  # (every term is monotone: see _balance)
             c = self._balance(equation, c)
+            zero = np.zeros_like(c)
+            equation.degenerate = not np.any(equation.derivative(zero, equation.evaluate(zero))[0])
         current = equation.evaluate(c)
         F = current.residual
         norm = _norm(F)
@@ -893,6 +931,7 @@ class PDEOperator(FieldOperator):
         history = []  # per iteration, the estimated error relative to the tolerance: at most 1 is converged
         iteration = backtracks = floored = 0
         eta, estimate, relative_error = _ETA_MAX, None, np.inf
+        norms = [norm]  # the residual before every iteration and after the last
         converged = equation.at_rounding(c, current)
         while not converged:
             if iteration == options["max_iterations"]:
@@ -902,7 +941,8 @@ class PDEOperator(FieldOperator):
                     f"largest value of the field, rtol {rtol:.3g})",
                     "no step along Newton's direction reduces the residual" if not floored else
                     "a reaction that enhances itself, solved at Picard iteration's rate, next to an equilibrium "
-                    "that is nearly unstable")
+                    "that is nearly unstable",
+                    approaching=norms[-1] < 0.9 * norms[-5:][0])
                 break
             iteration += 1
             d, anti = equation.derivative(c, current)
@@ -939,6 +979,7 @@ class PDEOperator(FieldOperator):
             # the next correction: as accurate as the residual falls, and half the tolerance suffices
             eta = min(_ETA_MAX, max(0.9 * (norm_new / norm) ** 2 if 0 < norm < np.inf else 0.0,
                                     0.5 * rtol * largest / error if error > 0 else _ETA_MAX))
+            norms.append(norm_new)
             c, F, norm, current = c_new, F_new, norm_new, new
         stats["max_iterations_used"] = max(stats.get("max_iterations_used", 0), iteration)
         if backtracks:
@@ -954,8 +995,7 @@ class PDEOperator(FieldOperator):
         decrease; every node then has a step of its own. ``anti``, if given, marks the nodes where F falls
         as c rises: the step, Picard's there, need not reduce |F| at them, and they take it in full, as does
         a coupled problem in which there are any."""
-        trial = np.maximum(c + delta, 0.0) if full is None else full
-        evaluation = equation.evaluate(trial)
+        trial, evaluation = self._trial(equation, np.maximum(c + delta, 0.0) if full is None else full)
         if not np.isfinite(norm):  # the start overflowed: the full step, or fail
             if not (np.all(np.isfinite(trial)) and np.isfinite(_norm(evaluation.residual))):
                 raise self._non_finite()
@@ -983,20 +1023,29 @@ class PDEOperator(FieldOperator):
                 return trial, evaluation, step == 1, halvings
             if np.isfinite(norm_trial) and (best is None or norm_trial < best[0]):
                 best = (norm_trial, trial, evaluation, step == 1)
-            if step <= _MIN_STEP:
+            if step <= _MIN_STEP or (step <= _SHORT_STEP and norm_trial <= (1 + 1e-6) * norm):
                 if best is None:
                     raise self._non_finite()
                 return best[1], best[2], best[3], halvings  # no step decreases |F|: the best one
             step *= 0.5
             halvings += 1
-            trial = np.maximum(c + step * delta, 0.0)
-            evaluation = equation.evaluate(trial)
+            trial, evaluation = self._trial(equation, np.maximum(c + step * delta, 0.0))
+
+    def _trial(self, equation, c):
+        """An iterate that the line search tries, and its evaluation. Where Newton's matrix is singular at
+        c = 0 (see :meth:`_balance`), an iterate at which the cells take up less than half of what is
+        produced is balanced first: long steps end near 0, from where Newton's method cannot go on."""
+        evaluation = equation.evaluate(c)
+        if equation.degenerate and np.sum(evaluation.residual) < -0.5 * np.sum(equation.right):
+            c = self._balance(equation, c)
+            evaluation = equation.evaluate(c)
+        return c, evaluation
 
     def _balance(self, equation, c):
         """The start of Newton's method for a steady problem from which only the cells remove the field.
 
         There ``1ᵀ base = 0``, so the uptake must balance the production in total; c is shifted uniformly
-        until it does. (At c = 0 with n > 1 Newton's first matrix would be singular.) The total uptake rises
+        until it does. (At c = 0 with n > 1 Newton's matrix would be singular.) The total uptake rises
         with the shift, as every term is monotone, and :meth:`_steady` has checked that it can exceed the
         production.
         """
@@ -1028,13 +1077,14 @@ class PDEOperator(FieldOperator):
         shift = brentq(excess, low, high, xtol=1e-14 * max(abs(low), abs(high), _TINY), rtol=1e-12)
         return np.maximum(c + shift, 0.0)
 
-    def _not_converged(self, history, state, cause):
+    def _not_converged(self, history, state, cause, approaching=False):
         """The end of an iteration that did not converge in ``max_iterations``: warn and use the last
         iterate if it is within _SLOW_CONVERGENCE_FACTOR of the tolerance, else raise.
 
         ``history`` holds per iteration how far from the tolerance it was (at most 1 is converged),
         ``state`` describes the last iteration, ``cause`` what makes an iteration cycle or stall; the
-        advice comes from the rate at which the iteration converged.
+        advice comes from the rate at which the iteration converged. ``approaching`` says that the residual
+        still fell: while Newton's method shortens its steps, its error need not.
         """
         options = self.options
         # the rate per iteration from the last two against two three iterations earlier: an iteration that
@@ -1047,6 +1097,9 @@ class PDEOperator(FieldOperator):
         elif rate < 0.9:
             needed = options["max_iterations"] + int(np.ceil(np.log(history[-1]) / -np.log(rate)))
             advice = f"it converges slowly: set solver_options 'max_iterations' to about {needed}"
+        elif approaching:
+            advice = ("the residual still falls: set solver_options 'max_iterations' to about "
+                      f"{2 * options['max_iterations']}")
         else:
             advice = (f"the iteration cycles or stalls, which more iterations do not cure ({cause}); "
                       + ("use solver='explicit'" if self.solver == "implicit"
@@ -1082,7 +1135,7 @@ class PDEOperator(FieldOperator):
             matrix = base
         else:
             matrix = (base + sp.diags(scale * d)).tocsr()
-        if self._backend == "direct":
+        if self._backend == "direct" and not self._separable:
             factors = self._factor(matrix)
             self.statistics["backend"] = "direct"
             return matrix, lambda right, start, rtol: factors.solve(right)
@@ -1122,9 +1175,9 @@ class PDEOperator(FieldOperator):
         return np.maximum(factors.solve(right), 0.0)
 
     def _solve(self, matrix, right, start):
-        if self._backend == "direct":
+        if self._backend == "direct" and not self._separable:
             self.statistics["backend"] = "direct"
-            values = spla.spsolve(matrix.tocsc(), right)
+            values = self._factor(matrix).solve(right)  # (spsolve warns of a singular matrix, this raises)
         else:
             values = self._iterate(matrix, right, start, self.options["rtol"])
         # the exact solution is non-negative; rounding may leave tiny negative values where c is nearly zero
@@ -1132,11 +1185,45 @@ class PDEOperator(FieldOperator):
 
     def _iterate(self, matrix, right, start, rtol):
         """Solve with the iterative backend to the relative tolerance rtol (signed values): conjugate
-        gradients (BiCGSTAB with advection) preconditioned by multigrid, or else by Jacobi."""
+        gradients (BiCGSTAB with advection) preconditioned by multigrid, or else by Jacobi.
+
+        An implicit step solves for the change from ``start``, and rtol is relative to that change. Relative
+        to ``right``, which the old field dominates, a change of less than rtol times the norm of the field
+        over the lattice (slow uptake, few cells, many substeps) would be within the tolerance at every step
+        and never happen.
+
+        Where every node has an equation of its own, the solution is exact: a tolerance relative to the largest
+        values would leave small ones wrong, down to 0, from where a reaction may not bring them back."""
+        if self._separable:
+            return self._divide(matrix.diagonal(), right, start)
+        if self.solver == "implicit":
+            residual = right - matrix @ start
+            size = _norm(residual)
+            if np.isfinite(size):  # (else the solution is not finite either, which the callers report)
+                if size <= 1e-14 * _norm(right):  # rounding
+                    return start
+                return start + self._iterate_from(matrix, residual, np.zeros_like(start), rtol)
+        return self._iterate_from(matrix, right, start, rtol)
+
+    def _divide(self, diagonal, right, start):
+        """Solve with a diagonal matrix. A node that nothing produces at and nothing removes from keeps its start."""
+        self.statistics["backend"] = "direct"
+        free = diagonal == 0
+        if free.any():
+            if np.any(right[free]):
+                raise self._no_unique_solution()
+            return np.where(free, start, right / np.where(free, 1.0, diagonal))
+        return right / diagonal
+
+    def _iterate_from(self, matrix, right, start, rtol):
+        """Solve with the iterative backend from ``start`` to the tolerance rtol relative to ``right``."""
         self.statistics["backend"] = self._backend
+        diagonal = matrix.diagonal()
+        if not np.all(diagonal):  # nothing leaves this node, e.g. where a flow without diffusion meets a wall
+            raise self._no_unique_solution()
         if self._backend == "amg":
             return self._solve_amg(matrix, right, start, rtol)
-        values, _ = self._cg(matrix, right, start, sp.diags(1.0 / matrix.diagonal()), rtol=rtol)
+        values, _ = self._cg(matrix, right, start, sp.diags(1.0 / diagonal), rtol=rtol)
         return values
 
     def _solve_amg(self, matrix, right, start, rtol=None):
@@ -1185,15 +1272,34 @@ class PDEOperator(FieldOperator):
 
     def _cg(self, matrix, right, start, preconditioner, maxiter=None, rtol=None):
         """Values and number of iterations; values None if a given ``maxiter`` was reached. The relative
-        tolerance is the operator's ``rtol`` unless given."""
+        tolerance is the operator's ``rtol`` unless given.
+
+        BiCGSTAB updates its residual rather than computing it. Where advection dominates and nothing but the
+        boundary removes the field, the two part (by orders of magnitude, without a sign), or it breaks down:
+        it starts again from its last iterate until the residual itself is small."""
+        rtol = self.options["rtol"] if rtol is None else rtol
         count = [0]
 
         def counted(_):
             count[0] += 1
 
-        method = spla.cg if self._symmetric else spla.bicgstab
-        values, info = method(matrix, right, x0=start, rtol=self.options["rtol"] if rtol is None else rtol, atol=0.0,
-                              M=preconditioner, callback=counted, maxiter=maxiter or 10 * len(right))
+        method, restarts = (spla.cg, 0) if self._symmetric else (spla.bicgstab, _BICGSTAB_RESTARTS)
+        # SciPy's BiCGSTAB takes scalar products below eps² for a breakdown, whatever the unit of the field:
+        # solve for a right side of norm near 1 (a power of 2 as the scale leaves the iterates as they are)
+        size = _norm(right)
+        unit = 2.0 ** np.clip(np.frexp(size)[1], -1000, 1000) if 0 < size < np.inf else 1.0
+        scaled, values = right / unit, start / unit
+        for attempt in range(restarts + 1):
+            values, info = method(matrix, scaled, x0=values, rtol=rtol, atol=0.0, M=preconditioner,
+                                  callback=counted, maxiter=maxiter or 10 * len(right))
+            if restarts == 0 or info > 0:
+                break
+            residual = _norm(scaled - matrix @ values)
+            rounding = 1e-13 * _norm(matrix.diagonal() * values)
+            if not np.isfinite(residual) or (info == 0 and residual <= 10 * rtol * _norm(scaled) + rounding):
+                break
+            info = info or -1
+        values = values * unit
         stats = self.statistics
         stats["max_linear_iterations"] = max(stats.get("max_linear_iterations", 0), count[0])
         if info != 0:
@@ -1211,13 +1317,13 @@ class PDEOperator(FieldOperator):
         return _pad_by_sides(values, self._sides, int(self._interior[0].start))
 
 
-def _attach_together(operators, lgca) -> None:
+def _attach_together(operators, lgca, step: int = 0) -> None:
     """Attach the fields of ``pde`` operators that update them simultaneously: the steady ones are solved from
     the fields as they were before any of them, as at every step."""
     for operator in operators:
         operator.attach_field(lgca, solve=False)
     steady = [operator for operator in operators if operator.solver == "steady"]
-    solutions = [operator._new_values(lgca, step=0) for operator in steady]
+    solutions = [operator._new_values(lgca, step) for operator in steady]
     for operator, values in zip(steady, solutions):
         operator._store(lgca, values)
 
@@ -1397,6 +1503,7 @@ class _FieldEquation:
     def __init__(self, base, scale, right, loss, terms, symmetric):
         self.base, self.scale, self.right, self.loss, self.terms = base, scale, right, loss, terms
         self.symmetric = symmetric
+        self.degenerate = False  # Newton's matrix is singular at c = 0
         self.diagonal = base.diagonal()
         self.monotone = [getattr(term, "monotone", False) for term in terms]
         self.uptake = [term for term, monotone in zip(terms, self.monotone) if monotone]
@@ -1573,14 +1680,34 @@ _TINY = np.finfo(float).tiny  # the smallest normal number
 
 
 
+_BLAS_LOCK = threading.Lock()
+_BLAS_USERS = [0, None]  # the threads in _single_threaded_blas, and the limit that the first of them set
+
+
+@contextlib.contextmanager
 def _single_threaded_blas():
     """Limit NumPy's and SciPy's BLAS to one thread while a field is updated.
 
     The solvers spend their time in vector operations (dot products, norms) of lattice size, for
     which waking the BLAS threads costs more than the arithmetic: with 16 threads, a steady solve
     at 200² took 75 ms instead of 21 ms, an implicit step 18 ms instead of 3.6 ms.
+
+    The limit holds for the process: of runs in several threads (a sweep with ``backend="threads"``) the first
+    sets it and the last restores it, else one would restore the limit of another for good.
     """
-    return _blas_controller().limit(limits=1, user_api="blas")
+    controller = _blas_controller()
+    with _BLAS_LOCK:
+        if _BLAS_USERS[0] == 0:
+            _BLAS_USERS[1] = controller.limit(limits=1, user_api="blas")
+        _BLAS_USERS[0] += 1
+    try:
+        yield
+    finally:
+        with _BLAS_LOCK:
+            _BLAS_USERS[0] -= 1
+            if _BLAS_USERS[0] == 0:
+                _BLAS_USERS[1].restore_original_limits()
+                _BLAS_USERS[1] = None
 
 
 @functools.cache
@@ -1647,7 +1774,7 @@ def _solver_options(solver, options):
                              "solver='implicit'")
         if merged["method"] not in _EXPLICIT_METHODS:
             raise ValueError(f"pde.solver_options method must be one of {', '.join(_EXPLICIT_METHODS)}")
-        for name in ("rtol", "atol"):
+        for name in ("rtol", "atol") if "atol" in options else ("rtol",):
             merged[name] = _non_negative(merged[name], f"pde.solver_options {name}")
             if merged[name] == 0:
                 raise ValueError(f"pde.solver_options {name} must be positive")
@@ -1656,13 +1783,13 @@ def _solver_options(solver, options):
     else:
         if solver == "implicit":
             merged["substeps"] = _positive_integer(merged["substeps"], "pde.solver_options substeps")
-        merged["max_iterations"] = _positive_integer(merged["max_iterations"],
-                                                     "pde.solver_options max_iterations")
         if merged["backend"] not in _BACKENDS:
             raise ValueError(f"pde.solver_options backend must be one of {', '.join(_BACKENDS)}")
         if not isinstance(merged["nonlinear"], str) or merged["nonlinear"] not in _NONLINEAR:
             raise ValueError(f"pde.solver_options nonlinear must be one of {', '.join(_NONLINEAR)}, got "
                              f"{merged['nonlinear']!r}")
+        merged["max_iterations"] = _positive_integer(
+            options.get("max_iterations", _MAX_ITERATIONS[merged["nonlinear"]]), "pde.solver_options max_iterations")
         merged["rtol"] = _non_negative(merged["rtol"], "pde.solver_options rtol")
         if merged["rtol"] == 0:
             raise ValueError("pde.solver_options rtol must be positive")

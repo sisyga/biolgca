@@ -1286,7 +1286,7 @@ class CompiledModel:
             "changes": {path: {"old": old[path], "new": deepcopy(value)} for path, value in paths.items()}}]
         # earlier results keep their context
         context = replace(self.context, spec=spec, metadata=metadata, first_step=self._step + 1)
-        pipeline = _compile_running(context)
+        pipeline = _compile_running(context, self._step)
         _pipeline_metadata(metadata, spec, pipeline, self.lgca)
         if self._initial_spec is None:
             self._initial_spec = self.spec
@@ -1501,21 +1501,21 @@ def _pipeline_metadata(metadata, spec, pipeline, lgca) -> None:
     metadata.setdefault("provenance", {}).update(pipeline_record(pipeline))
 
 
-def _compile_running(context):
-    """The pipeline of ``context.spec`` for a lattice that has run; a steady field is solved again."""
+def _compile_running(context, step):
+    """The pipeline of ``context.spec`` for a lattice that has run ``step`` steps; a steady field is solved again."""
     pipeline = compile_pipeline(context.spec.dynamics, context)
-    _attach_field_operators(context.lgca, pipeline)
+    _attach_field_operators(context.lgca, pipeline, step)
     return pipeline
 
 
-def _attach_field_operators(lgca, pipeline):
+def _attach_field_operators(lgca, pipeline, step=0):
     """Let the field operators (``pde``) own their fields: their boundary conditions fill the ghost nodes,
     also where rules write the fields; a field without one takes the lattice's."""
     from .pipeline import _attach_fields
 
     owned = getattr(lgca, "_field_sides", {})
     lgca._field_sides = {}
-    _attach_fields(pipeline.operators, lgca, pipeline.field_updates)
+    _attach_fields(pipeline.operators, lgca, pipeline.field_updates, step)
     for name in set(owned) - set(lgca._field_sides):  # no longer owned: padded by the lattice
         values = np.asarray(getattr(lgca, name))
         interior = values[lgca.nonborder] if values.shape[:len(lgca.dims)] != tuple(lgca.dims) else values
@@ -1551,7 +1551,7 @@ def _try_step(compiled, spec):
         return None
     context = ModelContext(lgca=lattice, spec=spec, fields=dict(compiled.context.fields), metadata=metadata,
                            first_step=compiled._step + 1, _copies=copies)
-    pipeline = _compile_running(context)
+    pipeline = _compile_running(context, compiled._step)
     pipeline.execute_step(context, context.first_step)
     return pipeline
 

@@ -17,11 +17,14 @@ A rule reaches the cells through :attr:`lgca.lattice_state.LatticeState.cells`:
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import numpy as np
 
 __all__ = ["Cells", "TraitArray"]
+
+_WARNING_FILTERS_LOCK = threading.Lock()
 
 
 class TraitArray:
@@ -489,7 +492,8 @@ def slot_maps(lgca):
 
     from . import get_lgca
 
-    with warnings.catch_warnings():
+    # (the filters are the process's: runs in other threads would restore the ones set here)
+    with _WARNING_FILTERS_LOCK, warnings.catch_warnings():
         warnings.simplefilter("ignore")
         clone = get_lgca(geometry=lgca.geometry, dims=lgca.dims, restchannels=lgca.restchannels, bc=lgca.bc,
                          ve=False, density=0, interaction="only_propagation", r_int=lgca.r_int)
