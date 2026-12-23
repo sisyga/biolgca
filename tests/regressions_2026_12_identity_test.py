@@ -259,3 +259,87 @@ def test_random_reset_refuses_traits_given_per_cell_before_anything_changes(ve):
     lgca.set_interaction(interaction="go_or_grow", kappa=2.0, theta=0.5)  # as the message says
     lgca.random_reset(1.0)
     lgca.timeevo(2, showprogress=False)
+
+
+# family tracking
+
+def _check_family_tree(lgca):
+    """Families are numbered 1 to maxfamily, and both directions of the tree agree."""
+    ancestor, descendants = lgca.family_props["ancestor"], lgca.family_props["descendants"]
+    assert len(ancestor) == len(descendants) == lgca.maxfamily + 1 == lgca.num_families_total() + 1
+    for family, children in enumerate(descendants):
+        assert children == [child for child in range(1, len(ancestor)) if ancestor[child] == family]
+
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_every_living_cell_founds_a_family(ve):
+    """Families were founded for every label up to ``maxlabel``, also for those of dead cells."""
+    lgca = get_lgca(geometry="lin", dims=20, ib=True, ve=ve, density=1, restchannels=1, seed=1,
+                    interaction="birthdeath", r_b=0.3, r_d=0.2)
+    lgca.timeevo(20, showprogress=False)
+    labels = _labels(lgca)
+    assert 0 < labels.size < lgca.maxlabel
+    lgca.init_families("heterogeneous")
+    _check_family_tree(lgca)
+    np.testing.assert_array_equal(np.asarray(lgca.props["family"])[labels], np.arange(1, labels.size + 1))
+    assert len(lgca.props["family"]) == lgca.maxlabel + 1
+    population, founders = lgca.calc_init_families_pop()
+    np.testing.assert_array_equal(population, 1)
+    np.testing.assert_array_equal(founders, np.arange(1, labels.size + 1))
+    lgca.timeevo(3, showprogress=False, recordfampop=True)
+    assert lgca.fam_pop_t.shape == (4, labels.size + 1)
+
+
+def test_labels_given_by_the_user_do_not_count_as_families():
+    nodes = np.array([[5, 0, 0], [0, 9, 0]])
+    lgca = get_lgca(geometry="lin", nodes=nodes, restchannels=1, ib=True, interaction="birthdeath",
+                    track_inheritance=True)
+    assert lgca.maxfamily == 2
+    assert np.asarray(lgca.props["family"])[[5, 9]].tolist() == [1, 2]
+
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("type", ["homogeneous", "heterogeneous"])
+def test_families_of_a_new_model(type, ve):
+    """For the labels of a new model the numbers are those of earlier versions."""
+    lgca = get_lgca(geometry="lin", dims=6, ib=True, ve=ve, density=1, seed=1, interaction="random_walk")
+    cells = _labels(lgca).size
+    lgca.init_families(type)
+    placeholder = [0] if ve else []  # label 0 is a cell without volume exclusion
+    families = [1] * cells if type == "homogeneous" else list(range(1, cells + 1))
+    assert list(lgca.props["family"]) == placeholder + families
+    _check_family_tree(lgca)
+    # a list of its own: a function interaction may append the families of daughters to props["family"]
+    assert lgca.family_props["descendants"][0] is not lgca.props["family"]
+
+
+def test_families_without_a_tree_replace_an_earlier_tree():
+    """The tree of the earlier interaction stayed, and the family analyses combined it with the new families."""
+    lgca = get_lgca(geometry="lin", dims=20, ib=True, density=1, restchannels=2, seed=1,
+                    interaction="go_and_grow_mutations", r_m=0.5)
+    lgca.timeevo(5, showprogress=False)
+    assert lgca.num_families_total() > 1
+    lgca.set_interaction(interaction="birthdeath", track_inheritance=True)
+    assert lgca.maxfamily == _labels(lgca).size
+    for analysis in (lgca.num_families_total, lgca.calc_init_families_pop, lgca.calc_generation_pop):
+        with pytest.raises(RuntimeError, match="no family tree"):
+            analysis()
+
+    # an interaction with mutations says how to start a tree again
+    lgca.set_interaction(interaction="go_and_grow_mutations", r_m=1.0, r_b=1.0)
+    with pytest.raises(ValueError, match=r"lgca.init_families\(mutation=True\)"):
+        lgca.timeevo(5, showprogress=False)
+    lgca.init_families(mutation=True)
+    lgca.timeevo(5, showprogress=False)
+    _check_family_tree(lgca)
+
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_an_unknown_type_of_families_is_an_error(ve):
+    """A misspelt type did nothing."""
+    lgca = get_lgca(geometry="lin", dims=6, ib=True, ve=ve, density=1, seed=1, interaction="random_walk")
+    lgca.init_families("heterogeneous")
+    families, tree = list(lgca.props["family"]), lgca.family_props
+    with pytest.raises(ValueError, match="'homogeneous' or 'heterogeneous', got 'heterogenous'"):
+        lgca.init_families("heterogenous")
+    assert lgca.props["family"] == families and lgca.family_props is tree

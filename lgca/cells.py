@@ -446,7 +446,8 @@ def _require_family_tree(lgca):
     """Refuse new families in a model that tracks families without their ancestry."""
     if not hasattr(lgca, "family_props"):
         raise ValueError("new_family=True needs family tracking with mutations; the model tracks "
-                         "families without them (init_families(mutation=False))")
+                         "families without them (init_families(mutation=False)). To start a new family tree "
+                         "with the cells on the lattice, call lgca.init_families(mutation=True)")
 
 
 def slot_maps(lgca):

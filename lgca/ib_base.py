@@ -548,12 +548,13 @@ class IBLGCA_base(LGCA_base, ABC):
         mutation : bool, default=True
             If true, mutation can occur so that offspring can have different properties and found its own family.
             The additional dictionary ``self.family_props`` and the counter ``self.maxfamily`` keep track of this.
-            If false, the number of families is not supposed to increase during the simulation so that
-            ``self.family_props`` and ``self.maxfamily`` are not needed.
+            If false, the number of families is not supposed to increase during the simulation, so there is no family
+            tree; one of an earlier interaction is removed.
         type : {'homogeneous', 'heterogeneous'}, default='homogeneous'
             Family composition for the initial population. If homogeneous, all initial cells belong to the same family
-            and have the same properties. If heterogeneous, each initial cell founds its own family and can have
-            individual properties that it passes on to its offspring.
+            and have the same properties. If heterogeneous, each cell that is alive founds its own family and can have
+            individual properties that it passes on to its offspring; the families are numbered from 1 in the order of
+            the cells' labels.
 
         See Also
         --------
@@ -561,31 +562,32 @@ class IBLGCA_base(LGCA_base, ABC):
         muller_plot : Draw a Muller plot for a simulation timecourse.
 
         """
-        # all cells at the beginning of the simulation belong to the same family, have the same properties
+        if type not in ('homogeneous', 'heterogeneous'):
+            raise ValueError(f"type must be 'homogeneous' or 'heterogeneous', got {type!r}")
         if type == 'homogeneous':
-            # all cells belong to the same family
+            # all cells belong to the same family; label 0 marks an empty channel
             families = [0] + [1] * self.maxlabel
-            self.props.update(family=families)
             self.maxfamily = 1
-            if mutation:
-                self.family_props = {}  # properties of families
-                # family 1 is the semantic root of the tree, family 0 is the root for implementation purposes
-                self.family_props.update(ancestor=[0, 0])
-                self.family_props.update(descendants=[[1], []])
-        # each cell in the beginning of the simulation represents an own family with own properties
-        elif type == 'heterogeneous':
-            # each initial cell founds its own family
-            families = list(np.arange(self.maxlabel+1))
-            self.props.update(family=families)
-            self.maxfamily = self.maxlabel
-            if mutation:
-                self.family_props = {}  # properties of families
-                # family 0 is the root for implementation purposes, all initial families descend from it
-                self.family_props.update(ancestor=[0] * (self.maxlabel + 1))
-                self.family_props.update(descendants=[families[1:]])
-                # create lists for each family's future descendants
-                for i in range(self.maxlabel):
-                    self.family_props['descendants'].append([])
+        else:
+            # each living cell founds its own family; labels without a cell belong to the placeholder family 0
+            labels = np.sort(self._labels_alive())
+            families = np.zeros(int(self.maxlabel) + 1, dtype=int)
+            families[labels] = np.arange(1, len(labels) + 1)
+            families = families.tolist()
+            self.maxfamily = len(labels)
+        self.props.update(family=families)
+        # properties of families; those of an earlier interaction belong to other families
+        self.__dict__.pop('family_props', None)
+        if mutation:
+            # family 0 is the root for implementation purposes, all initial families descend from it
+            self.family_props = {'ancestor': [0] * (self.maxfamily + 1),
+                                 'descendants': [list(range(1, self.maxfamily + 1))]
+                                                + [[] for _ in range(self.maxfamily)]}
+
+    def _labels_alive(self):
+        """Labels of the cells at interior nodes."""
+        nodes = self.nodes[self.nonborder]
+        return nodes[nodes > 0].astype(np.intp)
 
     def calc_family_pop_alive(self):
         """
