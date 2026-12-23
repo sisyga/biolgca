@@ -51,6 +51,62 @@ def _spec(operators, dims=(8, 8), steps=3, observers=(), family="classical", **s
         dynamics=InteractionPipelineSpec(operators=operators), analysis=AnalysisSpec(observers=observers))
 
 
+# ---------------------------------------------------- parameters that give the first cells a trait
+
+STACKS = [("evo_steric", "r_b"), ("birthdeath_discrete", "r_b"), ("go_or_grow_kappa", "kappa"),
+          ("nove_ib.evo_steric", "r_b")]  # the last one is a stack that holds the first
+
+
+@pytest.mark.parametrize(("name", "trait"), STACKS)
+def test_reconfigure_says_that_living_cells_keep_their_trait(name, trait):
+    model = build_model(_spec([{"name": name}], family="nove_ib"))
+    model.step()
+    before = np.array(model.lgca.props[trait])
+
+    with pytest.warns(UserWarning, match=f"initial trait '{trait}'.*living cells keep") as caught:
+        model.reconfigure({trait: 0.6})
+    assert sum("initial trait" in str(warning.message) for warning in caught) == 1  # not also for the trial step
+    np.testing.assert_array_equal(np.array(model.lgca.props[trait]), before)
+
+    model.lgca.props[trait][:] = 0.6  # as the warning advises
+    assert set(np.array(model.lgca.props[trait])) == {0.6}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)  # (the old name warns with a FutureWarning)
+        model.reconfigure({trait: 0.6})  # no new value
+        model.step()
+
+
+def test_reconfigure_of_another_parameter_does_not_warn_about_traits():
+    model = build_model(_spec([{"name": "go_or_grow_kappa"}], family="nove_ib"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model.reconfigure({"r_d": 0.05})
+
+
+def test_the_trait_warning_as_an_error_leaves_the_model_unchanged():
+    model = build_model(_spec([{"name": "evo_steric"}], family="nove_ib"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(UserWarning, match="initial trait"):
+            model.reconfigure({"r_b": 0.6})
+    assert "reconfigurations" not in model.metadata
+    assert model.spec is model.initial_spec
+
+
+def test_the_explorer_builds_a_new_model_for_an_initial_trait():
+    pytest.importorskip("ipywidgets")
+    explorer = lgca.explore(_spec([{"name": "evo_steric"}], family="nove_ib"), {"r_b": (0.0, 1.0), "alpha": (0.0, 5.0)})
+    try:
+        explorer.advance(2)
+        explorer.set(alpha=1.0)  # changes the running model
+        assert explorer.step == 2
+        explorer.set(r_b=0.5)
+        assert explorer.step == 0 and explorer.last_error is None
+        assert set(np.array(explorer.lgca.props["r_b"])) == {0.5}
+    finally:
+        explorer.close()
+
+
 # ------------------------------------------------------------------ rollback of trait[index] = values
 
 INDICES = {
@@ -293,3 +349,43 @@ def test_a_worker_process_returns_the_result():
     with ProcessPoolExecutor(1) as pool:
         result = pool.submit(_run_in_worker, spec).result(timeout=120)
     np.testing.assert_array_equal(result.lgca.cell_density, _run_in_worker(spec).lgca.cell_density)
+
+
+# ------------------------------------------------------------------- the trial step of reconfigure
+
+class _Log:
+    def __init__(self):
+        self.steps = []
+
+    def on_step(self, lattice, step):
+        pass
+
+
+class _Logging(BirthDeathOperator):
+    def __init__(self, log):
+        super().__init__(info=PluginInfo("logging", "birth_death", ("classical",)))
+        self.log = log
+
+    def apply(self, context, step):
+        self.log.steps.append(step)
+
+
+def test_the_trial_step_does_not_write_into_the_observers():
+    log = _Log()
+    model = build_model(_spec([_Logging(log), {"name": "polar_alignment"}], observers=(log,)))
+    for _ in range(3):
+        model.step()
+    log.lattice = model.lgca  # copied with the trial's lattice, not a second time
+    model.reconfigure({"beta": 2.0})
+    assert log.steps == [1, 2, 3]
+    model.step()
+    assert log.steps == [1, 2, 3, 4]
+
+
+def test_an_observer_that_cannot_be_copied_leaves_the_change_unchecked():
+    log = _Log()
+    log.lock = (entry for entry in ())  # like an open file or a lock
+    model = build_model(_spec([_Logging(log), {"name": "polar_alignment"}], observers=(log,)))
+    with pytest.warns(UncheckedChangeWarning, match="applied unchecked"):
+        model.reconfigure({"beta": 2.0})
+    assert model.pipeline.operators[1].terms[0].beta == 2.0 and log.steps == []

@@ -388,6 +388,15 @@ class StackOperator(InteractionOperator):
                           f"kind={operator.operator_kind!r}", ContractWarning)
             self.operators.append(operator)
 
+    def initial_traits(self) -> dict[str, Any]:
+        """The parameters that give the first cells their traits, with those of nested stacks."""
+        values = {}
+        for operator in self.operators:
+            if isinstance(operator, StackOperator):
+                values.update(operator.initial_traits())
+        given = {**self.rule.defaults(), **self.parameters}
+        return {**values, **{name: given[name] for name in self.rule.traits}}
+
     def setup(self, context) -> None:
         for operator in self.operators:
             operator.setup(context)

@@ -148,7 +148,8 @@ def evo_steric(state, r_b=0.1, r_d=None, r_m=1e-3, fitness_increase=1.1, alpha=2
     r_b : float
         Initial birth rate of the cells (the trait ``r_b``).
     r_d : float
-        Death rate. Default: ``0.98 * r_b``.
+        Death rate. Default: ``0.98 * r_b``; it follows a change of ``r_b`` in a running model, whose
+        living cells keep their birth rates.
     r_m : float
         Probability that a daughter acquires a driver mutation, which founds
         a new family and multiplies its birth rate by ``fitness_increase``.
