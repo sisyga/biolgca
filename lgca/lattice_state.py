@@ -156,7 +156,7 @@ class LatticeState:
         self._capacity = int(capacity)
         self._law = kind  # the contract the state keeps: the kind, or a wider one after a ContractWarning
         self._owner = None  # the operator whose rule changes the state: warnings name it, once per operator
-        self._read_only = False  # states given to reorientation terms, reactions and stack builders
+        self._read_only = False  # states given to cues, reorientation terms, reactions and stack builders
         self._taking_part = None  # for reorientation terms: mask of the channels the cells move among, None for all
         self._sensing_only = False  # states from sensing(), to read as well
         self._model_species = n_species
@@ -256,6 +256,14 @@ class LatticeState:
         view._counts = self._counts[..., rows, :]
         view._shown = self._shown[rows]
         view._sensing_only = True
+        return view
+
+    def _for_reading(self) -> LatticeState:
+        """The state for a function that only reads it, e.g. a cue; it shares the arrays and changes nothing."""
+        if self._read_only:
+            return self
+        view = self._copy()
+        view._read_only = True
         return view
 
     def _copy(self) -> LatticeState:
@@ -660,7 +668,7 @@ class LatticeState:
         ContractWarning, and the state then keeps the law of ``kind``, as if the rule were declared so.
         """
         if self._read_only:
-            raise TypeError(f"this state is for reading only and cannot {operation}: reorientation terms, "
+            raise TypeError(f"this state is for reading only and cannot {operation}: cues, reorientation terms, "
                             "reactions and stack builders read the model; interactions change it")
         if self._sensing_only:
             raise TypeError(f"a state from sensing() is for reading only and cannot {operation}: change the state "

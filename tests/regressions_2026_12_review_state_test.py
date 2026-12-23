@@ -274,3 +274,73 @@ def test_a_view_of_a_view_names_the_species_of_the_model():
 def test_a_cue_that_senses_none_of_the_terms_species_is_refused_at_build():
     with pytest.raises(ValueError, match=r"species \[0\] .*species \[1, 2\]"):
         _resting_model([1, 2], [0])
+
+
+# ------------------------------------------------------------------ cues only read
+
+
+_CHANGES = {
+    "remove_cells": lambda state: state.remove_cells(0.5),
+    "shuffle_cells": lambda state: state.shuffle_cells(),
+    "counts": lambda state: setattr(state, "counts", 0 * state.counts),
+    "set_field": lambda state: state.set_field("signal", np.zeros(state.dims)),
+    "commit": lambda state: state.commit(),
+    "kill": lambda state: state.cells.kill([0, 1]),
+    "set_trait": lambda state: state.cells.set_trait([0, 1], "x", 5.0),
+}
+
+
+def _rules(probability, family):
+    """The rules that take a probability with cues, for models of ``family``."""
+    rules = {"birth_death": {"birth_rate": probability}, "go_or_rest": {"probability": probability}}
+    if family in IDENTITY:
+        rules["trait_switch"] = {"switch": {
+            "probability": probability, "traits": {"x": {"value": 1.0, "operation": "set"}}}}
+    else:
+        rules["phenotype_switch"] = {"rates": [[0, probability], [0, 0]]}
+    return rules
+
+
+@pytest.mark.parametrize("rule,family,change", [
+    (rule, family, change) for family in FAMILIES for rule in _rules(None, family) for change in _CHANGES
+    if not (change in ("kill", "set_trait") and family not in IDENTITY or change == "counts" and family in IDENTITY)])
+@pytest.mark.parametrize("sensed", [{}, {"sensed_species": 0}])
+def test_a_cue_cannot_change_the_state(rule, family, change, sensed):
+
+    @switch_cue
+    def meddling(state):
+        _CHANGES[change](state)
+        return state.density / state.capacity
+
+    parameters = _rules({"max": 0.0, "cues": [{"name": "meddling", **sensed}]}, family)[rule]
+    model = build_model(_spec([{"name": rule, "parameters": parameters}], family,
+                              n_species=2 if rule == "phenotype_switch" else 1, fields={"signal": 1.0},
+                              **({"traits": {"x": 0.0}} if family in IDENTITY else {})))
+    before = LatticeState(model.lgca)
+    with pytest.raises(TypeError, match="for reading only and cannot .*: cues|cannot be committed"):
+        model.step()
+    np.testing.assert_array_equal(LatticeState(model.lgca).counts, before.counts)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_a_cue_reads_the_state_of_its_rule(family):
+    """Cells, traits, fields and the cells' own positions, as they are when the rule asks."""
+    seen = {}
+
+    @switch_cue
+    def looking(state):
+        seen["density"], seen["signal"] = state.density, state.field("signal").copy()
+        if state.identity_based:
+            seen["label"], seen["x"] = state.cells.label, state.cells["x"]
+        return state.density / state.capacity
+
+    model = build_model(_spec([{"name": "birth_death", "parameters": {
+        "birth_rate": {"max": 0.0, "cues": [{"name": "looking"}]}}}], family, fields={"signal": 3.0},
+        propagation=False, **({"traits": {"x": 2.0}} if family in IDENTITY else {})))
+    state = LatticeState(model.lgca)
+    model.step()
+    np.testing.assert_array_equal(seen["density"], state.density)
+    assert np.all(seen["signal"] == 3)
+    if family in IDENTITY:
+        np.testing.assert_array_equal(seen["label"], state.cells.label)
+        assert np.all(seen["x"] == 2)
