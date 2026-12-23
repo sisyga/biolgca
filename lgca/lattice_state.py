@@ -993,6 +993,7 @@ def random_occupancy(rng, number, channels):
     rank random keys per channel instead. All ways give every state the same probability.
     """
     number = np.asarray(number, dtype=np.int64)
+    channels = int(channels)  # 2 ** channels overflows as a NumPy integer, and would seem to fit the limits
     table = _state_table(channels)
     if table is not None:
         states, first, sizes = table
