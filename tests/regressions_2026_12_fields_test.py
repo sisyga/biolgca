@@ -395,3 +395,20 @@ def test_a_flow_that_dominates_diffusion_is_solved_by_the_iterative_backend(D):
                                solver="steady", solver_options={"backend": backend}), dims=40))
              for backend in ("direct", "cg")]
         np.testing.assert_allclose(u[1], u[0], rtol=1e-4)
+
+
+# ------------------------------------------------------------------------------------------------ messages
+
+@pytest.mark.parametrize("value", [np.full((4, 4), 0.1), [[0.1, 0.2], [0.3, 0.4]]], ids=["array", "list"])
+@pytest.mark.parametrize("form", ["PDESpec", "mapping"])
+def test_a_map_given_as_the_production_says_how_to_declare_it(value, form):
+    pde = (PDESpec(field="u", production=value) if form == "PDESpec"
+           else {"name": "pde", "parameters": {"field": "u", "production": value}})
+    with pytest.raises(ValueError, match=r"pde.production must be .*StateSpec.fields.*production='vessels'"):
+        _model(pde, dims=(4, 4))
+
+
+@pytest.mark.parametrize("name", ["diffusion", "decay"])
+def test_an_array_as_a_rate_is_refused_with_the_name_of_the_parameter(name):
+    with pytest.raises(ValueError, match=f"pde.{name} must be a non-negative number"):
+        _model(PDESpec(field="u", **{name: np.full((4, 4), 0.1)}), dims=(4, 4))

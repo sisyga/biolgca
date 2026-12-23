@@ -388,7 +388,7 @@ class PDESpec:
                                         if isinstance(value, (list, tuple)) else value)
             elif name == "advection" and isinstance(value, (tuple, np.ndarray)):
                 parameters[name] = np.asarray(value).tolist()  # a list in model files
-            elif value != defaults[name]:
+            elif isinstance(value, np.ndarray) or value != defaults[name]:  # (the operator refuses an array)
                 parameters[name] = value
         return parameters
 
@@ -430,6 +430,9 @@ class PDEOperator(FieldOperator):
         self.diffusion = _non_negative(parameters.get("diffusion", 0.0), "pde.diffusion")
         self.decay = _non_negative(parameters.get("decay", 0.0), "pde.decay")
         production = parameters.get("production", 0.0)
+        if np.ndim(production) != 0:
+            raise ValueError("pde.production must be a non-negative number or the name of a field: declare a map "
+                             "in StateSpec.fields, e.g. fields={'vessels': array}, and give production='vessels'")
         self.production = production if isinstance(production, str) else _non_negative(production,
                                                                                         "pde.production")
         cells = parameters.get("cells", ())
