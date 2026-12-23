@@ -1,11 +1,22 @@
 """Regression tests for the review of the December 2026 fixes: runs, rollback, reconfigure and changed lattices."""
 
 import copy
+import warnings
 
 import numpy as np
 import pytest
 
 from lgca import get_lgca
+from lgca.model import (
+    AnalysisSpec,
+    ModelSpec,
+    SpaceSpec,
+    StateSpec,
+    TimeSpec,
+    build_model,
+)
+from lgca.operator_base import ConservationLaw, InteractionOperator, PluginInfo
+from lgca.pipeline import InteractionPipelineSpec
 
 FAMILIES = {"classical": {}, "nove": {"ve": False}, "ib": {"ib": True}, "nove_ib": {"ve": False, "ib": True}}
 GROWING = ["classical", "ib", "nove_ib"]  # the families with birthdeath
@@ -111,3 +122,46 @@ def test_a_function_that_changes_the_cells_before_a_named_interaction_is_rolled_
     lgca.set_interaction(interaction=walk)
     lgca.timestep()
     assert _cells(lgca) == density[lgca.nonborder].sum()
+
+
+# ------------------------------------------------------------------------- reconfigure
+
+class _Counter(InteractionOperator):
+    """An operator object of a user's own, which stays an object in the spec."""
+
+    def __init__(self):
+        super().__init__(info=PluginInfo(name="mine.counter", operator_kind="reorientation",
+                                         backend_families=("classical", "nove_ib"),
+                                         conservation_law=ConservationLaw(True, True, False)))
+        self.calls = 0
+
+    def apply(self, context, step):
+        self.calls += 1
+
+
+@pytest.mark.parametrize("analysis", [None, AnalysisSpec()])
+def test_reconfigure_tries_the_change_in_a_model_without_analysis(analysis):
+    """The trial failed on analysis=None, so a wrong value was applied unchecked."""
+    birth_death = {"name": "birth_death", "parameters": {"birth_rate": 0.1, "death_rate": 0.1}}
+    model = build_model(ModelSpec(
+        space=SpaceSpec("square", (6, 6)), state=StateSpec(density=1.0), time=TimeSpec(steps=2, seed=1),
+        dynamics=InteractionPipelineSpec(operators=[_Counter(), birth_death]), analysis=analysis))
+    model.step()
+    before = model.spec
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="birth_rate must be probabilities"):
+            model.reconfigure({"birth_rate": 7.0})
+        assert model.spec is before
+        model.reconfigure({"birth_rate": 0.2})
+        model.step()
+    assert model.pipeline.operators[0].calls == 1  # of the operators of the model, compiled again: one step
+
+
+def test_reconfigure_without_analysis_says_that_living_cells_keep_their_trait():
+    model = build_model(ModelSpec(
+        space=SpaceSpec("square", (6, 6)), time=TimeSpec(steps=2, seed=1), analysis=None,
+        state=StateSpec(density=1.0, restchannels=1, capacity=8, volume_exclusion=False, identity_based=True),
+        dynamics=InteractionPipelineSpec(operators=[_Counter(), {"name": "evo_steric"}])))
+    with pytest.warns(UserWarning, match="initial trait 'r_b'.*living cells keep"):
+        model.reconfigure({"r_b": 0.6})

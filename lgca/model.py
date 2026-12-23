@@ -1677,7 +1677,8 @@ def _try_step(compiled, spec):
     try:
         lattice = deepcopy(compiled.lgca, copies)
         metadata = deepcopy(compiled.metadata)
-        if any(isinstance(operator, InteractionOperator) for operator in spec.dynamics.operators):
+        if spec.analysis is not None and any(isinstance(operator, InteractionOperator)
+                                             for operator in spec.dynamics.operators):
             # operator objects may refer to observers of the spec: the trial must not write into those
             deepcopy(spec.analysis.observers, copies)
     except Exception as exc:  # noqa: BLE001 - whatever the user's objects raise when they are copied
