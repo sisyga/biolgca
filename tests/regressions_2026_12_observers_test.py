@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+
 from lgca import get_lgca, interaction
 from lgca.model import (
     AnalysisSpec,
@@ -13,6 +14,7 @@ from lgca.model import (
     run_model,
 )
 from lgca.pipeline import InteractionPipelineSpec
+from lgca.plotting import PlotSnapshotObserver
 from lgca.simulation import (
     ChannelDensityRecorder,
     DensityRecorder,
@@ -306,3 +308,35 @@ def test_the_recording_estimate_of_channel_states(family):
                     interaction="only_propagation")
     estimate = estimate_recording_bytes(lgca, 0, [NodeRecorder()]) - np.dtype(int).itemsize
     assert estimate == (24 * _cells(lgca) if family == "nove_ib" else lgca.nodes[lgca.nonborder].nbytes)
+
+
+def _snapshots(folder, **options):
+    return PlotSnapshotObserver(output_dir=folder, cbar=False, **options)
+
+
+@pytest.mark.parametrize("first, second", [
+    ({"kind": "density", "species": 0}, {"kind": "density", "species": 1}),
+    ({"kind": "scalarfield", "field": "oxygen"}, {"kind": "scalarfield", "field": "drug"}),
+    ({"kind": "density", "schedule": Schedule(every=2)}, {"kind": "density", "schedule": Schedule(steps=[4])}),
+    ({"kind": "density", "filename": "last.png"}, {"kind": "flux", "filename": "last.png"}),
+])
+def test_plot_snapshots_do_not_overwrite_each_other(tmp_path, first, second):
+    """The files of the second observer replaced those of the first, which listed them as its own."""
+    folder = tmp_path / "plots"
+    spec = _spec("nove", "random_walk", n_species=2, fields={"oxygen": np.ones((6, 6)), "drug": np.zeros((6, 6))},
+                 observers=[_snapshots(folder, **first), _snapshots(tmp_path / "a" / ".." / "plots", **second)])
+    with pytest.raises(ValueError, match="filename=.*output_dir="):
+        run_model(spec, showprogress=False)
+    assert not folder.exists()
+
+
+def test_plot_snapshots_share_a_folder_if_their_files_differ(tmp_path):
+    observers = [_snapshots(tmp_path, schedule=Schedule(steps=[0, 50])),
+                 _snapshots(tmp_path, schedule=Schedule(steps=[1, 50])),
+                 _snapshots(tmp_path, kind="flux", schedule=Schedule(steps=[0])),
+                 _snapshots(tmp_path, filename="again_{step}.png", schedule=Schedule(steps=[0])),
+                 _snapshots(tmp_path / "more", schedule=Schedule(steps=[0])),
+                 PlotSnapshotObserver(cbar=False, schedule=Schedule(steps=[0]))]
+    run_model(_spec("classical", "random_walk", steps=2, observers=observers), showprogress=False)
+    paths = [path for observer in observers for path in observer.paths]
+    assert len(paths) == len(set(paths)) == 5 and all(path.is_file() for path in paths)
