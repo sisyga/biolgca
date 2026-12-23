@@ -93,6 +93,7 @@ _SLOW_CONVERGENCE_FACTOR = 1e3
 # (Eisenstat-Walker), the error estimate to _ESTIMATE_RTOL; a residual within _ROUNDING of the terms that make
 # it is rounding
 _MIN_STEP = 2.0**-60
+_SHORT_STEP = 2.0**-10  # from here on the search ends where the residual does not respond to the step, at rounding
 _ARMIJO = 1e-4
 _ETA_MAX = 0.1
 _ESTIMATE_RTOL = 0.1
@@ -999,7 +1000,7 @@ class PDEOperator(FieldOperator):
                 return trial, evaluation, step == 1, halvings
             if np.isfinite(norm_trial) and (best is None or norm_trial < best[0]):
                 best = (norm_trial, trial, evaluation, step == 1)
-            if step <= _MIN_STEP:
+            if step <= _MIN_STEP or (step <= _SHORT_STEP and norm_trial <= (1 + 1e-6) * norm):
                 if best is None:
                     raise self._non_finite()
                 return best[1], best[2], best[3], halvings  # no step decreases |F|: the best one
