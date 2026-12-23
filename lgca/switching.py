@@ -401,6 +401,16 @@ def _rate(value, where):
     return float(value)
 
 
+def without_rounding(values):
+    """``values`` with those that miss the interval [0, 1] by a rounding error set to 0 or 1.
+
+    E.g. the last value of ``np.arange(0.3, 1.05, 0.1)``, 1.0000000000000002, or ``1 - 0.9 - 0.1``, -2.8e-17.
+    """
+    values = np.asarray(values, dtype=float)
+    nearest = np.clip(values, 0, 1)
+    return np.where(np.abs(values - nearest) <= 1e-9, nearest, values)
+
+
 def _probability(value, where):
     if isinstance(value, str):
         raise TypeError(f"{where} {value!r} looks like the name of a trait; for a probability per cell "
@@ -408,9 +418,10 @@ def _probability(value, where):
     if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
         raise TypeError(f"{where} must be a number or a response to cues ({{'max': ..., 'cues': [...]}}), "
                         f"got {value!r}")
-    if not 0 <= value <= 1:
+    probability = float(without_rounding(value))
+    if not 0 <= probability <= 1:
         raise ValueError(f"{where} must be a probability, got {value}")
-    return float(value)
+    return probability
 
 
 def _hill(spec, where) -> Probability:

@@ -9,6 +9,7 @@ from lgca import interaction, mutation_effect, reorientation_term, stack, switch
 from lgca.fields import PDESpec, reaction
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec
+from lgca.switching import without_rounding
 
 
 def _model(*operators, seed=1, **state):
@@ -93,3 +94,59 @@ def test_an_array_default_behind_a_decorator_that_hands_it_on_stays_read_only(ki
     with pytest.raises(ValueError, match="read-only"):
         _decorated_model(kind, _hands_on, default, halve).step()
     np.testing.assert_array_equal(default, 0.5)
+
+
+# probabilities that miss 0 or 1 by a rounding error
+
+_FAMILIES = {"classical": {"volume_exclusion": True}, "nove": {}, "ib": {"volume_exclusion": True, "identity_based": True},
+             "nove_ib": {"identity_based": True}}
+_ABOVE, _BELOW = float(np.arange(0.3, 1.05, 0.1)[-1]), 1 - 0.9 - 0.1  # 1.0000000000000002 and -2.8e-17
+_SWITCH = {"max": _ABOVE, "cues": [{"name": "density", "kappa": 2.0, "theta": 0.3}]}
+
+
+def _cells(entry, family, n_species):
+    model = _model(entry, n_species=n_species, traits={"x": 0} if "ib" in family else {}, **_FAMILIES[family])
+    model.step()
+    return model.lgca.nodes.tolist()
+
+
+@pytest.mark.parametrize("name, parameters, families, n_species", [
+    ("birth_death", {"birth_rate": _ABOVE, "death_rate": _BELOW}, tuple(_FAMILIES), 1),
+    ("birth_death", {"birth_rate": 0.2, "death_rate": _ABOVE}, tuple(_FAMILIES), 1),
+    ("birth_death", {"birth_rate": _ABOVE, "crowding": False}, tuple(_FAMILIES), 1),
+    ("birth_death", {"birth_rate": _SWITCH}, tuple(_FAMILIES), 1),
+    ("birth_death", {"birth_rate": [_ABOVE, _SWITCH], "death_rate": [_BELOW, 0.1]}, ("classical", "nove"), 2),
+    ("birth_death", {"birth_rate": 0.5, "mutation_matrix": [[_ABOVE, _BELOW], [0.5, 0.5]]}, ("classical", "nove"), 2),
+    ("go_or_grow.growth", {"r_b": _ABOVE, "r_d": _BELOW, "r_d_resting": _ABOVE}, tuple(_FAMILIES), 1),
+    ("phenotype_switch", {"rates": [[0, _ABOVE], [_BELOW, 0]]}, ("classical", "nove"), 2),
+    ("trait_switch", {"switch": {"probability": _ABOVE, "traits": {"x": {"value": 1, "operation": "set"}}}},
+     ("ib", "nove_ib"), 1)])
+def test_a_probability_may_miss_0_or_1_by_a_rounding_error(name, parameters, families, n_species):
+    """A sweep over np.arange(0.3, 1.05, 0.1) stopped at its last value, 1.0000000000000002."""
+    def exact(value):
+        if isinstance(value, dict):
+            return {key: exact(entry) for key, entry in value.items()}
+        if isinstance(value, list):
+            return [exact(entry) for entry in value]
+        return {_ABOVE: 1.0, _BELOW: 0.0}.get(value, value)
+
+    assert _ABOVE > 1 and _BELOW < 0
+    for family in families:
+        assert (_cells({"name": name, "parameters": parameters}, family, n_species)
+                == _cells({"name": name, "parameters": exact(parameters)}, family, n_species)), family
+
+
+@pytest.mark.parametrize("family", _FAMILIES)
+@pytest.mark.parametrize("name, parameter", [("birth_death", "birth_rate"), ("birth_death", "death_rate"),
+                                             ("go_or_grow.growth", "r_b"), ("go_or_grow.growth", "r_d"),
+                                             ("go_or_grow.growth", "r_d_resting")])
+@pytest.mark.parametrize("value", [1 + 1e-6, -1e-6, np.nan, np.inf])
+def test_other_values_beyond_0_and_1_are_still_refused(name, parameter, family, value):
+    with pytest.raises(ValueError, match=f"{parameter} must be probabilities"):
+        _cells({"name": name, "parameters": {parameter: value}}, family, 1)
+
+
+def test_only_values_beyond_0_and_1_are_rounded():
+    values = [1e-12, 0.0, 0.3, 1 - 1e-12, 1.0]
+    assert without_rounding(values).tolist() == values
+    assert without_rounding([_BELOW, _ABOVE, -1e-6]).tolist() == [0.0, 1.0, -1e-6]
