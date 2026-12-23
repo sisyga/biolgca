@@ -99,6 +99,78 @@ def test_a_named_interaction_that_is_set_follows_changed_parameters_when_it_is_c
     assert _cells(lgca) == 0
 
 
+@pytest.mark.parametrize("family", GROWING)
+@pytest.mark.parametrize("between", [{"interaction": "random_walk"}, {"interaction": lambda lattice: None, "dose": 1}])
+def test_a_kept_interaction_can_be_set_again(family, between):
+    """It ran, but lgca.interaction_params did not hold its parameters, and new ones were ignored."""
+    lgca, expected = _growing(family), _growing(family)
+    grow, parameters = lgca.interaction, dict(lgca.interaction_params)
+    lgca.set_interaction(**between)
+    lgca.set_interaction(interaction=grow)
+    assert lgca.interaction.__name__ == "birthdeath" and lgca.interaction_params == parameters
+    for _ in range(2):
+        lgca.timestep()
+        expected.timestep()
+    assert np.array_equal(lgca.nodes, expected.nodes)
+
+    lgca.set_interaction(**between)
+    before = dict(lgca.__dict__)
+    with pytest.raises(ValueError, match="r_d must be"):
+        lgca.set_interaction(interaction=grow, r_d=7.0)
+    assert all(lgca.__dict__[name] is value for name, value in before.items())
+    lgca.set_interaction(interaction=grow, r_d=1.0)
+    expected.interaction_params["r_d"] = 1.0
+    assert lgca.interaction_params == {**parameters, "r_d": 1.0}
+    cells = _cells(lgca)
+    lgca.timestep()
+    expected.timestep()
+    assert np.array_equal(lgca.nodes, expected.nodes)
+    assert _cells(lgca) < cells  # only new daughters are left
+
+
+@pytest.mark.parametrize("family", ["ib", "nove_ib"])
+def test_cells_keep_their_traits_when_a_kept_interaction_is_set_again(family):
+    """As with the name: a value reaches the living cells only if it is given now."""
+    lgca = _growing(family)
+    grow = lgca.interaction
+    lgca.set_interaction(interaction=lambda lattice: grow(lattice))
+    lgca.props["r_b"][:] = 0.4
+    lgca.set_interaction(interaction=grow)
+    assert set(lgca.props["r_b"]) == {0.4} and lgca.interaction_params["r_b"] == 0.9
+    lgca.random_reset(1.0)
+    assert set(lgca.props["r_b"]) == {0.9}
+    lgca.set_interaction(interaction=grow, r_b=0.1)
+    assert set(lgca.props["r_b"]) == {0.1}
+
+
+def test_a_kept_interaction_that_is_set_again_brings_its_field():
+    """It ran with the gradient of the interaction before it."""
+    lgca = _growing("classical")
+    gradient = np.zeros(lgca.nodes.shape[:-1] + (2,))
+    gradient[..., 0] = 1.0
+    lgca.set_interaction(interaction="chemotaxis", beta=50.0, gradient=gradient)
+    climb = lgca.interaction
+    lgca.set_interaction(interaction="chemotaxis", beta=50.0, gradient=-gradient)
+    lgca.set_interaction(interaction=climb)
+    lgca.timestep()
+    assert lgca.calc_flux(lgca.nodes[lgca.nonborder])[..., 0].sum() > 50
+
+
+def test_an_interaction_with_changed_parameters_can_be_set_again_or_in_another_model():
+    """In another model it stepped the model it came from."""
+    lgca, other = _growing("classical"), _growing("classical")
+    other.set_interaction(interaction="random_walk")
+    lgca.interaction_params["r_d"] = 1.0  # not used by a step yet
+    nodes = lgca.nodes.copy()
+    other.set_interaction(interaction=lgca.interaction)
+    other.timestep()
+    assert np.array_equal(lgca.nodes, nodes) and _cells(other) > nodes[lgca.nonborder].sum()  # as compiled: r_d=0
+    lgca.set_interaction(interaction=lgca.interaction)
+    assert lgca.interaction_params == {"r_b": 0.9, "r_d": 1.0}
+    lgca.timestep()
+    assert _cells(lgca) < nodes[lgca.nonborder].sum()
+
+
 @pytest.mark.parametrize("family", FAMILIES)
 def test_a_function_that_changes_the_cells_before_a_named_interaction_is_rolled_back(family):
     """The checkpoint of the named interaction overwrote the one of the step, so the change stayed."""

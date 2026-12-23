@@ -230,6 +230,14 @@ to it do not reach them:
 
    lgca.set_interaction(interaction=treated_growth, dose=0.05)
 
+``lgca.set_interaction(interaction=grow)`` ends the treatment. It sets the
+interaction by its name again, with the parameters ``grow`` was set with, or
+with new ones that are given; without a new value the cells keep their traits.
+
+Fields belong to the model, not to the interaction: if two interactions were
+given a ``gradient`` or a ``director``, both use the one that was set last when
+a function calls them.
+
 For reusable rules, write a function of the lattice state and decorate it
 with :func:`lgca.interaction <lgca.rules.interaction>`, or with
 :func:`lgca.reorientation_term <lgca.rules.reorientation_term>` for a cue of
