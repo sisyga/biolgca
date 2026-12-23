@@ -346,7 +346,7 @@ def test_programs_without_limits_are_refused_rather_than_followed(monkeypatch):
     # `json` follows a program recursively, which ends Python where the stack is small (in a browser)
     monkeypatch.setattr("lgca.blocks.compiler.json.dumps", lambda *args, **settings: pytest.fail("followed"))
     deep = 1
-    for _ in range(5000):
+    for _ in range(500):  # freeing 5000 ends Python in a browser too
         deep = b("function", f="abs", a=deep)
     endless = [b("die")]
     endless[0]["p"] = endless
