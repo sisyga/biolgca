@@ -71,6 +71,7 @@ class IBLGCA_Square(IBLGCA_base, LGCA_Square):
 
         empty = ~np.any(nodes, axis=-1)
         meanprop = self.calc_prop_mean(propname=propname, props=props, nodes=nodes)
+        kwargs.setdefault('cbarlabel', str(propname))
         fig, pc, cmap = self.plot_scalarfield(meanprop, mask=empty, **kwargs)
         return fig, pc, cmap
 

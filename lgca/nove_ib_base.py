@@ -29,6 +29,7 @@ from .base import (
 
 from .ib_base import IBLGCA_base, _NO_FAMILIES
 from .nove_base import NoVE_LGCA_base
+from .plots import lattice_axes
 
 logger = logging.getLogger(__name__)
 
@@ -431,7 +432,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         :return:
         """
         if nodes_t is None:
-            nodes_t = self.nodes_t
+            nodes_t = self._recorded_nodes()
         if props is None:
             props = self.props
         for key in props:
@@ -439,7 +440,8 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         return self.mean_prop_t
 
 
-    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, **kwargs):
+    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, ax=None,
+                             **kwargs):
         """
         Plot the time course of the mean of the cell property `propname`, with its standard error as a band.
 
@@ -452,11 +454,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         propname : str, optional
             Name of the property. Default: the first one.
         figindex : int or str, optional
-            Identifier of the figure. Default: the current figure.
+            Identifier of the figure. Default: a new figure.
         figsize : tuple of float, optional
             Figure size in inches.
+        ax : :py:class:`matplotlib.axes.Axes`, optional
+            Axes to draw into, e.g. those of an earlier call to compare two curves. Default: a new figure.
         **kwargs
-            Passed to :py:func:`matplotlib.pyplot.plot`.
+            Passed to :py:meth:`matplotlib.axes.Axes.plot`; ``steps`` gives the time steps of `nodes_t`.
 
         Returns
         -------
@@ -469,38 +473,25 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         implicit = nodes_t is None
         steps = kwargs.pop("steps", None)
         if nodes_t is None:
-            nodes_t = self.nodes_t
-
-        if props is None:
-            props = self.props
-
-        if propname is None:
-            propname = next(iter(self.props))
+            nodes_t = self._recorded_nodes()
+        nodes_t, props, propname = self._prop_arguments(nodes_t, props, propname)
 
         proparray = np.array(props[propname])
         prop_t = [proparray[_flatten_ids(nodes)] for nodes in nodes_t]
         mean_prop_t = np.array([np.mean(prop) if len(prop) > 0 else np.nan for prop in prop_t])
         std_mean_prop_t = np.array \
             ([np.std(prop, ddof=1) / np.sqrt(len(prop)) if len(prop) > 0 else np.nan for prop in prop_t])
-        if figindex is None:
-            fig = plt.gcf()
-
-        else:
-            fig = plt.figure(num=figindex)
-
-        if figsize is not None:
-            fig.set_size_inches(figsize)
-
         tmax = nodes_t.shape[0]
         yerr = std_mean_prop_t
         x = history_steps(self, tmax, "nodes_steps", steps, implicit=implicit)
         y = mean_prop_t
 
-        plt.xlabel('$t$')
-        plt.ylabel('${}$'.format(propname))
-        plt.title('Time course of the cell property')
-        line = plt.plot(x, y, **kwargs)
-        errors = plt.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
+        _, ax = lattice_axes(figindex=figindex, figsize=figsize, ax=ax)
+        ax.set_xlabel('$t$')
+        ax.set_ylabel(str(propname))
+        ax.set_title('Time course of the cell property')
+        line = ax.plot(x, y, **kwargs)[0]
+        errors = ax.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
         return line, errors
 
     def plot_prop_hist(self, nodes=None, props=None, propname=None, figindex=None, figsize=None, **kwargs):

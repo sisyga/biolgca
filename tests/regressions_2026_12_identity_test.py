@@ -424,3 +424,67 @@ def test_1d_cells_without_a_rest_channel_move_left(channels):
     lgca = get_lgca(geometry="lin", nodes=nodes, ib=True, ve=False, interaction=lambda lgca: lgca.nodes)
     lgca.timeevo(2, showprogress=False)
     np.testing.assert_array_equal(lgca.cell_density[lgca.nonborder], [0, 1, 0, 0, 0, 1, 0])
+
+
+# plots of cell properties
+
+def _recorded_model(ve, geometry="lin", dims=8, record=True):
+    lgca = get_lgca(geometry=geometry, dims=dims, ib=True, ve=ve, density=2, restchannels=1, seed=1,
+                    interaction="birthdeath")
+    lgca.timeevo(3, record=record, showprogress=False)
+    lgca.props["r_b_max"] = np.asarray(lgca.props["r_b"]) * 2
+    return lgca
+
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_property_plots_can_be_drawn_for_every_name(ve):
+    """The name was set in math mode: "Double subscript" for r_b_max, when the figure was drawn."""
+    lgca = _recorded_model(ve)
+    line, _ = lgca.plot_prop_timecourse(propname="r_b_max")
+    assert line.axes.get_ylabel() == "r_b_max"
+    line.figure.canvas.draw()
+    image = lgca.plot_prop_spatial(propname="r_b_max")
+    assert "Property r_b_max" in [axis.get_ylabel() for axis in image.figure.axes + image.axes.child_axes]
+    image.figure.canvas.draw()
+
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_plot_prop_timecourse_has_the_defaults_and_results_of_its_docstring(ve):
+    lgca = _recorded_model(ve)
+    line, _ = lgca.plot_prop_timecourse()  # labelled None with volume exclusion, a list of lines without
+    assert line.axes.get_ylabel() == "r_b"
+    # a table of one's own: KeyError of the first property of the model without volume exclusion
+    line, _ = lgca.plot_prop_timecourse(props={"mine": np.full(lgca.maxlabel + 1, 0.25)})
+    assert line.axes.get_ylabel() == "mine"
+    np.testing.assert_allclose(line.get_ydata(), 0.25)
+
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("geometry, dims", [("square", (5, 5)), ("hex", (6, 6))])
+def test_plot_prop_spatial_names_the_property(geometry, dims, ve):
+    """With volume exclusion, the colour bar said "Scalar field"."""
+    figure, _, _ = _recorded_model(ve, geometry, dims).plot_prop_spatial()
+    axes = figure.axes + [child for axis in figure.axes for child in axis.child_axes]
+    assert "r_b" in [axis.get_ylabel() for axis in axes]
+
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_plot_prop_timecourse_opens_a_figure_of_its_own(ve):
+    """The curve was drawn over the previous plot."""
+    lgca = _recorded_model(ve, "square", (5, 5))
+    figure, *_ = lgca.plot_density()
+    title, artists = figure.axes[0].get_title(), len(figure.axes[0].get_children())
+    line, _ = lgca.plot_prop_timecourse()
+    assert line.figure is not figure
+    assert figure.axes[0].get_title() == title and len(figure.axes[0].get_children()) == artists
+    second, _ = lgca.plot_prop_timecourse(propname="r_b_max", ax=line.axes)
+    assert second.axes is line.axes and len(line.axes.lines) == 2
+
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("plot", ["plot_prop_timecourse", "plot_prop_spatial"])
+def test_property_plots_say_which_recording_they_need(plot, ve):
+    """A bare AttributeError of nodes_t."""
+    lgca = _recorded_model(ve, record=False)
+    with pytest.raises(RuntimeError, match="record=True, or run the model with a NodeRecorder"):
+        getattr(lgca, plot)()

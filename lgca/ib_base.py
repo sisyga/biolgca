@@ -19,13 +19,12 @@ from numpy import random as npr
 
 from .base import (
     warn_user,
-    plt,
     LGCA_base,
     _validate_density,
     _validate_nonnegative_int,
     _validate_positive_int,
 )
-from .plots import _fraction, muller_plot
+from .plots import _fraction, lattice_axes, muller_plot
 
 _NO_FAMILIES = ("Family properties are not recorded by the LGCA, choose suitable interaction: families are "
                 "founded by birth_death(..., new_family=True), by cells.found_families(...) in a rule of your "
@@ -384,6 +383,14 @@ class IBLGCA_base(LGCA_base, ABC):
             propname = next(iter(props))
         return nodes, props, propname
 
+    def _recorded_nodes(self):
+        """The nodes recorded in the last run, for the plots of their history."""
+        if not hasattr(self, 'nodes_t'):
+            raise RuntimeError("Channel-wise state of the lattice required for this plot but not recorded in the "
+                               "last run: call lgca.timeevo() with keyword record=True, or run the model with a "
+                               "NodeRecorder")
+        return self.nodes_t
+
     def get_prop(self, nodes=None, props=None, propname=None):
         """
         Obtain the value of property `propname` for all particles in the lattice configuration `nodes`.
@@ -465,7 +472,8 @@ class IBLGCA_base(LGCA_base, ABC):
         mean_prop = prop.mean(-1)
         return mean_prop
 
-    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, **kwargs):
+    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, ax=None,
+                             **kwargs):
         """
         Plot the time course of the mean of the particle property `propname` across the lattice.
 
@@ -488,8 +496,10 @@ class IBLGCA_base(LGCA_base, ABC):
             Property dictionary that maps a property identifier, e.g. a name like ``'r_b'``, to a 1d array or list of
             values for this property. Indices in the list/array must reflect the ID of the particle that the value
             is associated with. The value at the 0th element is used for empty lattice sites.
+        ax : :py:class:`matplotlib.axes.Axes`, optional
+            Axes to draw into, e.g. those of an earlier call to compare two curves. Default: a new figure.
         **kwargs
-            Keyword arguments for the :py:func:`matplotlib.pyplot.plot` command.
+            Keyword arguments for :py:meth:`matplotlib.axes.Axes.plot`; ``steps`` gives the time steps of `nodes_t`.
 
         Returns
         -------
@@ -503,7 +513,8 @@ class IBLGCA_base(LGCA_base, ABC):
         implicit = nodes_t is None
         steps = kwargs.pop("steps", None)
         if nodes_t is None:
-            nodes_t = self.nodes_t
+            nodes_t = self._recorded_nodes()
+        nodes_t, props, propname = self._prop_arguments(nodes_t, props, propname)
 
         # get particle property values and calculate their mean and its standard error
         prop = self.get_prop(nodes=nodes_t, props=props, propname=propname)
@@ -513,26 +524,18 @@ class IBLGCA_base(LGCA_base, ABC):
         tocollapse = tuple(range(1, prop.ndim))
         mean_prop_t = np.mean(prop, axis=tocollapse)
         std_mean_prop_t = np.std(prop, axis=tocollapse, ddof=1) / np.sqrt(np.sum(occupied, axis=tocollapse))
-        if figindex is None:
-            fig = plt.gcf()
-
-        else:
-            fig = plt.figure(num=figindex)
-
-        if figsize is not None:
-            fig.set_size_inches(figsize)
-
         tmax = nodes_t.shape[0]
         x = history_steps(self, tmax, "nodes_steps", steps, implicit=implicit)
         y = mean_prop_t
         yerr = std_mean_prop_t
-        plt.xlabel('$t$')
-        plt.ylabel('${}$'.format(propname))
-        plt.title('Time course of the cell property')
 
         # plot
-        line = plt.plot(x, y, **kwargs)[0]
-        errors = plt.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
+        _, ax = lattice_axes(figindex=figindex, figsize=figsize, ax=ax)
+        ax.set_xlabel('$t$')
+        ax.set_ylabel(str(propname))
+        ax.set_title('Time course of the cell property')
+        line = ax.plot(x, y, **kwargs)[0]
+        errors = ax.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
         return line, errors
 
     def init_families(self, type='homogeneous', mutation=True):
