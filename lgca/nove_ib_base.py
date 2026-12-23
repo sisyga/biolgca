@@ -263,7 +263,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         :param restchannels: these models have one rest channel; default: one, or that of ``nodes``
         :param density:
         :param bc:
-        :param r_int:
+        :param r_int: number of layers of ghost nodes
         :param kwargs:
         :param propagation: execute propagation step during a timestep
         """

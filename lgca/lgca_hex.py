@@ -79,7 +79,7 @@ class LGCA_Hex(LGCA_Square):
         --------
         set_dims : Set LGCA dimensions.
         init_nodes : Initialize LGCA lattice configuration.
-        set_r_int : Change the interaction radius.
+        set_r_int : Change the number of layers of border nodes.
 
         Notes
         -----
@@ -117,7 +117,7 @@ class LGCA_Hex(LGCA_Square):
 
         Summing along the last axis means summing over all channels of a node since we are interested in the geometry.
         The first and the last row and column in the output of ``lgca.nodes.sum(-1)`` are the contents of the border
-        (=shadow) nodes, which reflects the interaction radius of 1. The innermost four elements are the contents of
+        (=shadow) nodes, one layer on each side (``r_int=1``). The innermost four elements are the contents of
         the non-border nodes. Accordingly we find their indices to be:
 
         >>> lgca.nonborder
@@ -127,12 +127,12 @@ class LGCA_Hex(LGCA_Square):
                 [1, 2]]))
 
         The first element of the tuple is the index in x-direction, the second element the index in y-direction.
-        Changing the interaction radius updates the shape of :py:attr:`self.nodes` by including more border (=shadow)
-        nodes. This also changes the coordinates. With an interaction radius of 2, there is 2 border nodes on each side
+        Changing ``r_int`` updates the shape of :py:attr:`self.nodes` by including more border (=shadow)
+        nodes. This also changes the coordinates. With ``r_int=2`` there are 2 border nodes on each side
         enveloping the non-border nodes whose contents remain the same. Therefore the first non-border node has the
         index 2 in each direction.
 
-        >>> lgca.set_r_int(2)  # change the interaction radius
+        >>> lgca.set_r_int(2)  # change the number of border layers
         >>> lgca.r_int
         2
         >>> lgca.nodes.sum(-1)  # show contents of the lattice

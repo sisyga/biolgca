@@ -165,7 +165,9 @@ class StateSpec:
         ``{"name": "from_npz", "parameters": {"path": "state.npz"}}``.
     parameters : mapping, default={}
         Further keyword arguments for the LGCA constructor, such as
-        ``r_int`` (interaction radius).
+        ``r_int``, the number of layers of ghost nodes around the lattice. The
+        built-in rules use the nearest neighbours whatever its value; more
+        layers are for functions ``f(lgca)`` of your own that look further.
     fields : mapping, default={}
         Named arrays that interactions can use, e.g. a scalar signal of shape
         ``dims`` for ``chemotaxis`` or a director field of shape

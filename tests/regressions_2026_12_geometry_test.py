@@ -473,3 +473,8 @@ def test_print_nodes(family, capsys):
     lgca.print_nodes()
     printed = capsys.readouterr().out
     assert printed == f"{lgca.nodes if family == 'nove_ib' else lgca.nodes.astype(int)}\n"
+
+
+def test_print_says_what_r_int_is():
+    text = str(_lgca("lin", (4,), "ve", r_int=2))
+    assert "Ghost layers (r_int): 2" in text

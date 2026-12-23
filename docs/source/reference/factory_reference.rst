@@ -96,7 +96,7 @@ Common keyword arguments
 
 ``restchannels``
    Number of resting channels in addition to velocity channels. Some
-   interactions require rest channels; some NoVE interactions require none.
+   interactions require rest channels.
 
 ``interaction``
    Name of a built-in interaction, or a function ``f(lgca)`` that performs the

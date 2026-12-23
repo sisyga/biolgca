@@ -55,7 +55,7 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         :param restchannels: number of resting channels; default: one, or those of ``nodes``
         :param density: float, if nodes is None, initialize lattice randomly with this particle density
         :param bc: boundary conditions
-        :param r_int: interaction range
+        :param r_int: number of layers of ghost nodes
         :param propagation: execute propagation step during a timestep
         """
 

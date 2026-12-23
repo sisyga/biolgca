@@ -81,7 +81,9 @@ Reading the state after a run
 
 ``lgca.nodes`` (the channels of every node) and ``lgca.cell_density`` include
 *ghost nodes* around the lattice, which implement the boundary conditions:
-``r_int`` layers, the interaction radius, which is one by default. So ``lgca.nodes.shape`` is ``(22, 22, 4)`` for ``dims=(20, 20)``.
+``r_int`` layers, one by default. So ``lgca.nodes.shape`` is ``(22, 22, 4)`` for ``dims=(20, 20)``.
+The built-in rules use the nearest neighbours whatever ``r_int`` is; more layers are for
+functions ``f(lgca)`` of your own that look further.
 With periodic boundaries the ghosts hold copies of the cells at the opposite
 edge, so a sum over the whole array counts those cells twice. Index the
 interior with ``lgca.nonborder``:

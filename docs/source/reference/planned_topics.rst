@@ -67,7 +67,7 @@ The removed wetting interaction
 -------------------------------
 
 The former ``wetting`` interaction was removed because it relied on
-undocumented model attributes and silently changed the interaction radius.
+undocumented model attributes and silently changed ``r_int``.
 The model of cell–cell adhesion, matrix confinement and jamming in breast
 cancer invasion (Ilina et al., *Nat. Cell Biol.* 2020,
 https://doi.org/10.1038/s41556-020-0552-6) is available in

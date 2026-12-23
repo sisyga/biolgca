@@ -112,8 +112,8 @@ class LGCA_1D(LGCA_base):
         channels in the nodes.
 
         Initializes :py:attr:`self.nodes`. If `nodes` is not provided, the lattice is initialized randomly so that
-        each node contains on average ``density`` particles. For the random initialization there is a choice between
-        a fixed or random number of particles per node.
+        each node contains on average ``density`` particles. For a fixed number of particles
+        per node, pass `nodes`.
 
         Parameters
         ----------
@@ -151,7 +151,7 @@ class LGCA_1D(LGCA_base):
         --------
         set_dims : Set LGCA dimensions.
         init_nodes : Initialize LGCA lattice configuration.
-        set_r_int : Change the interaction radius.
+        set_r_int : Change the number of layers of border nodes.
 
         Notes
         -----
@@ -177,19 +177,19 @@ class LGCA_1D(LGCA_base):
 
         Summing along the last axis means summing over all channels of a node since we are interested in the geometry.
         The first and the last element in the output of ``lgca.nodes.sum(-1)`` are the contents of the border (=shadow)
-        nodes, which reflects the interaction radius of 1. The innermost three elements are the contents of the
+        nodes, one layer on each side (``r_int=1``). The innermost three elements are the contents of the
         non-border nodes. Accordingly we find their indices to be:
 
         >>> lgca.nonborder
         (array([1, 2, 3]),)
 
         In one dimension the y component of the tuple is empty.
-        Changing the interaction radius updates the shape of :py:attr:`self.nodes` by including more border (=shadow)
-        nodes. This also changes the coordinates. With an interaction radius of 3, there is 3 border nodes on each side
+        Changing ``r_int`` updates the shape of :py:attr:`self.nodes` by including more border (=shadow)
+        nodes. This also changes the coordinates. With ``r_int=3`` there are 3 border nodes on each side
         enveloping the non-border nodes whose contents remain the same. Therefore the first non-border node has the
         index 3.
 
-        >>> lgca.set_r_int(3)  # change the interaction radius
+        >>> lgca.set_r_int(3)  # change the number of border layers
         >>> lgca.r_int
         3
         >>> lgca.nodes.sum(-1)  # show contents of the lattice
@@ -742,7 +742,7 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
     def init_nodes(self, density, nodes=None):
         """
         Initialize nodes for the instance.
-        :param density: desired particle density in the lattice: number of particles/(dimensions*number of channels)
+        :param density: mean number of particles per node of the random start, used if no nodes are given
         :param nodes: existing lattice to use, optionally containing particles (ndarray)
         """
         # create lattice according to size specified earlier
@@ -873,8 +873,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
         Parameters
         ----------
         density : float
-            Average number of cells in each channel when ``nodes`` is not
-            supplied.
+            Mean number of cells per node when ``nodes`` is not supplied.
         nodes : numpy.ndarray, optional
             Custom initial state. Integer arrays are interpreted as cell counts
             per channel. Object arrays must contain lists of unique cell labels.

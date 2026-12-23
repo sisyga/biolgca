@@ -362,35 +362,24 @@ class LGCA_base(ABC):
         Function implementing the boundary conditions.
     c
     cell_density : :py:class:`numpy.ndarray`
-        Number of particles at each lattice node in the current LGCA state. Computed field. Dimensions:
-        :py:attr:`lgca.dims`.
-    cij : :py:class:`numpy.ndarray`
-        Nematic tensor. Element-wise multiplication of neighborhood vectors with themselves. Computed from the geometry.
-        Dimensions:
-        ``(lgca.c.shape[1], lgca.c.shape[0], lgca.c.shape[0])``. First dimension: neighborhood vector, second and
-        third dimension: combination of x and y components of the vector as
-        ``[[cix*cix, cix*ciy], [ciy*cix, ciy*ciy]]``.
-    concentration
-        Internal variable for the chemotaxis interaction.
+        Number of particles at each lattice node in the current LGCA state. Computed field. Includes shadow nodes
+        as :py:attr:`lgca.nodes` does: ``2*lgca.r_int`` more nodes per axis than :py:attr:`lgca.dims`.
     dens_t : :py:class:`numpy.ndarray`
-        Number of particles at each lattice node for all timesteps in the previous simulation.
-        Only available after a simulation performed with ``timeevo(recorddens=True)``.
-        Dimensions: ``(timesteps,) + lgca.dims``.
+        Number of particles at each lattice node for all timesteps in the previous simulation, the initial state
+        first. Only available after a simulation performed with ``timeevo(recorddens=True)``.
+        Dimensions: ``(timesteps + 1,) + lgca.dims``.
     dims : tuple
         Lattice dimensions/size of the lattice as ``(xdim,)`` (1D LGCA) or ``(xdim, ydim)`` (2D LGCA),
         excluding shadow nodes on the border.
-    guiding_tensor
-        Internal variable for the contact_guidance interaction.
     interaction : callable
         Interaction rule assigned to the LGCA.
     interactions
-    j : list of :py:class:`numpy.ndarray`
-        Flux for each possible channel configuration. Dimensions: ``(lgca.K + 1, len(lgca.c))``.
     K : int
         Number of channels per node. Equal to ``lgca.velocitychannels + lgca.restchannels``.
     n_t : :py:class:`numpy.ndarray`
         Sum of particles in the lattice for all timesteps in the previous simulation.
-        Only available after a simulation performed with ``timeevo(recordN=True)``. Dimensions: ``(timesteps,)``.
+        Only available after a simulation performed with ``timeevo(recordN=True)``.
+        Dimensions: ``(timesteps + 1,)``.
     nodes : :py:class:`numpy.ndarray`
         State of the lattice, configuration of all channels. Dimensions: ``(lgca.l + 2*lgca.r_int, lgca.K)``
         (in 1D LGCA) or ``(lgca.lx + 2*lgca.r_int, lgca.ly + 2*lgca.r_int, lgca.K)``. Includes shadow nodes
@@ -398,27 +387,21 @@ class LGCA_base(ABC):
     nodes_t : :py:class:`numpy.ndarray`
         Full lattice configuration of non-border nodes for all timesteps in the previous simulation.
         Only available after a simulation performed with ``timeevo(record=True)``.
-        Dimensions: ``(timesteps,) + lgca.dims + (K,)``.
+        Dimensions: ``(timesteps + 1,) + lgca.dims + (K,)``.
     nonborder : tuple of :py:class:`numpy.ndarray`
         Indices of non-border nodes in the :py:attr:`lgca.nodes` array as ``(x-indices,)`` (in 1D LGCA) or
         ``(x-indices, y-indices)`` (in 2D LGCA), i.e. all nodes excluding shadow nodes for boundary conditions.
         Both arrays x-indices and y-indices have the dimensions :py:attr:`lgca.dims`.
-    permutations : list of :py:class:`numpy.ndarray`
-        All possible configurations for a lattice site with :py:attr:`lgca.K` channels. Dimensions:
-        ``(lgca.K + 1, n, lgca.K)``. n is the number of possible permutations for the
-        node if x channels are occupied, where x is given by the first dimension.
     r_int : int, default=1
-        Interaction radius. Must be at least 1 to handle propagation.
+        Number of layers of ghost nodes (shadow nodes) around the lattice, at least 1 to handle propagation. The
+        built-in rules, ``nb_sum``, ``gradient`` and ``channel_weight`` use the nearest neighbours whatever its
+        value; more layers are for interaction functions of your own that read :py:attr:`lgca.nodes` further away.
     restchannels : int
         Number of resting channels.
-    si : list of :py:class:`numpy.ndarray`
-        Nematic tensor for all possible node configurations, obtained from :py:attr:`lgca.permutations` and
-        :py:attr:`py.cij`. Dimensions: ``(lgca.K + 1, n, len(lgca.c), len(lgca.c))``. n is the number of possible
-        permutations for the node if x channels are occupied, where x is given by the first dimension.
     velcells_t, restcells_t : :py:class:`numpy.ndarray`
         Sum of particles in velocity/rest channels, respectively, for all timesteps in the previous simulation.
         Only available after a simulation performed with ``timeevo(recordpertype=True)``.
-        Dimensions: ``(timesteps,) + lgca.dims``.
+        Dimensions: ``(timesteps + 1,) + lgca.dims``.
     velocitychannels
 
     See Also
@@ -543,7 +526,7 @@ class LGCA_base(ABC):
 
         The first element of the gradient holds the gradient in x direction, the second element the gradient in
         y direction. Note that ``(1, 3)`` is the index corresponding to a logical non-border coordinate ``(0, 2)``
-        if the interaction radius is 1. This is relevant for defining a custom field qty: Only the field values at
+        if there is one layer of ghost nodes (``r_int=1``). This is relevant for defining a custom field qty: Only the field values at
         non-border indices will be "felt" by the particles in the LGCA if the interaction is defined accordingly,
         but border nodes can be used to specify the field's boundary conditions.
 
@@ -1277,7 +1260,7 @@ class LGCA_base(ABC):
             f"Dimensions: {self.dims}",
             f"Rest channels: {self.restchannels}",
             f"Carrying capacity: {capacity}",
-            f"Interaction radius: {self.r_int}",
+            f"Ghost layers (r_int): {self.r_int}",
             f"Boundary conditions: {bc}",
             f"Propagation mode: {prop_mode}",
             f"Propagation enabled: {prop_flag}",
