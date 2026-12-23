@@ -693,7 +693,7 @@ def register_single_cue(cue: ReorientationCue, aliases: str | Iterable[str] = ()
             "Identity-based models: a cell trait that scales beta for every cell.")},
         "sweeps": {"default": 10, "description": (
             "Length of the Markov chain for a trait with volume exclusion: how often every pair of a "
-            "node's channels may swap its cells.")},
+            "node's channels may swap its cells. Up to 8 channels, the draw is exact and needs no chain.")},
         "channels": {"default": "all", "description": (
             "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells in "
             "these channels move, and only among them.")},
