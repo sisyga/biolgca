@@ -189,9 +189,8 @@ def discreteness(capacity: float) -> float:
     ``1 - c / ln(K)²`` goes back to Brunet and Derrida (1997,
     https://doi.org/10.1103/PhysRevE.56.2597), who derived c = π²/2 ≈ 4.9 for the Fisher-KPP
     equation in the limit of large K. At the capacities of an LGCA, c can be fitted to simulations,
-    as Hatzikirou did for a model of tumour invasion (2009, thesis, TU Dresden, section 6.3.2.3,
-    https://nbn-resolving.org/urn:nbn:de:bsz:14-qucosa-21387). The paper's code uses c = 4, i.e. a
-    factor of 0.81 for K = 100.
+    as Hatzikirou et al. (2010, Eq 36, https://doi.org/10.1016/j.camwa.2009.08.041) did for a model
+    of tumour invasion. The paper's code uses c = 4, i.e. a factor of 0.81 for K = 100.
     """
     return 1 - 4 / np.log(capacity) ** 2
 
