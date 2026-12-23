@@ -22,6 +22,8 @@ from lgca.model import (
     build_model,
     describe_model_graph,
     load_model_spec,
+    load_model_spec_schema,
+    model_spec_from_dict,
     model_spec_from_json,
     model_spec_from_yaml,
     model_spec_to_dict,
@@ -33,7 +35,7 @@ from lgca.pipeline import (
     ReorientationSpec,
     ReorientationTermSpec,
 )
-from lgca.plugins import create_plugin
+from lgca.plugins import create_plugin, describe_plugin
 from lgca.simulation import CSVSnapshotObserver, FieldRecorder, ScalarTimeSeriesRecorder
 
 
@@ -442,3 +444,48 @@ def test_the_graph_describes_a_model_with_unknown_names():
     spec = _spec([{"name": "nowhere", "parameters": {"field": "signal"}},
                   ReorientationSpec([ReorientationTermSpec("nothing", parameters={"field": "oxygen"})])])
     assert _reads(spec) == {"signal", "oxygen"}
+
+
+# ----------------------------------------------------------------------- the JSON schema
+
+
+def _pde(**parameters):
+    return {"name": "pde", "parameters": {"field": "signal", **parameters}}
+
+
+PDE_DEFAULTS = {name: spec.default for name, spec in describe_plugin("pde").parameter_specs.items() if name != "field"}
+
+
+@pytest.mark.parametrize("operator", [
+    _pde(**PDE_DEFAULTS),
+    _pde(advection=None),
+    _pde(advection=[0.1, 0.0]),
+    _pde(advection=np.array([0.1, 0.0])),
+    _pde(cells=[{"production": 0.1, "species": None}]),
+    _pde(cells=[{"production": 0.1, "species": np.array([0])}]),
+    _pde(cells=[{"uptake": 0.1, "saturation": None}]),
+    _pde(cells=[{"production": 0.1, "channels": [True, False, True, False, True]}]),
+    _pde(cells=[{"production": 0.1, "channels": np.array([0, 2])}]),
+    _pde(cells=[{"production": 0.1, "channels": [0, 2]}]),
+])
+def test_the_schema_accepts_the_pde_parameters_that_run(operator):
+    jsonschema = pytest.importorskip("jsonschema")
+    spec = _spec([operator], fields={"signal": 1.0})
+    data = model_spec_to_dict(spec)
+    jsonschema.validate(data, load_model_spec_schema())
+    run_model(model_spec_from_dict(data), showprogress=False)
+
+
+@pytest.mark.parametrize("operator", [
+    _pde(advection=0.1),
+    _pde(cells=[{"production": 0.1, "channels": None}]),
+    _pde(cells=[{"production": 0.1, "channels": [-1]}]),
+    _pde(cells=[{"uptake": 0.1, "saturation": 0}]),
+])
+def test_the_schema_refuses_the_pde_parameters_that_do_not_run(operator):
+    jsonschema = pytest.importorskip("jsonschema")
+    data = model_spec_to_dict(_spec([operator], fields={"signal": 1.0}))
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(data, load_model_spec_schema())
+    with pytest.raises((TypeError, ValueError)):
+        run_model(model_spec_from_dict(data), showprogress=False)
