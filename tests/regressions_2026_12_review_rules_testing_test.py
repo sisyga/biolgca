@@ -101,15 +101,46 @@ def test_a_decorated_function_with_an_array_default_runs(kind, decorator):
     _decorated_model(kind, decorator, np.array([0.5])).step()
 
 
-@pytest.mark.parametrize("kind", _KINDS)
-def test_an_array_default_behind_a_decorator_that_hands_it_on_stays_read_only(kind):
+def _sets_a_default(function):
+    """A decorator that gives the parameter another default."""
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        kwargs.setdefault("a", np.array([0.25]))
+        return function(*args, **kwargs)
+    return wrapper
+
+
+def _sets_the_value(function):
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        return function(*args, a=np.array([0.25]), **kwargs)
+    return wrapper
+
+
+@pytest.mark.parametrize("decorator", [_sets_a_default, _sets_the_value])
+@pytest.mark.parametrize("kind", [kind for kind in _KINDS if kind != "stack"])
+def test_a_decorator_may_set_a_parameter_with_an_array_default(kind, decorator):
+    """The default of the function inside was passed to the wrapper, as if the user had given it."""
+    seen = []
+
+    def change(values):
+        seen.append(float(values[0]))
+        return values[0]
+
+    _decorated_model(kind, decorator, np.array([0.5]), change).step()
+    assert set(seen) == {0.25}
+
+
+@pytest.mark.parametrize("kind, decorator", [*((kind, lambda function: function) for kind in _KINDS),
+                                             ("stack", _hands_on)])
+def test_an_array_default_is_read_only(kind, decorator):
     def halve(values):
         values *= 0.5
         return values[0]
 
     default = np.array([0.5])
     with pytest.raises(ValueError, match="read-only"):
-        _decorated_model(kind, _hands_on, default, halve).step()
+        _decorated_model(kind, decorator, default, halve).step()
     np.testing.assert_array_equal(default, 0.5)
 
 
