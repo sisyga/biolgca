@@ -136,8 +136,10 @@ class StateSpec:
     nodes : array_like, optional
         Explicit initial channel state of shape ``dims + (K,)``, or
         ``dims + (n_species, K)`` for several species. Values are occupation
-        (0/1) with volume exclusion, cell counts without, and cell labels
-        (0 for empty) in identity-based models.
+        (0/1) with volume exclusion and cell counts without. In identity-based
+        models with volume exclusion they are cell labels (0 for empty);
+        without it, cell counts, whose cells get the labels 0, 1, ..., or an
+        object array with a list of labels per channel.
     restchannels : int, default=0
         Number of rest channels per node, in addition to the velocity channels
         of the geometry. Resting cells do not move; several growth and
@@ -158,7 +160,12 @@ class StateSpec:
         of ``birth_death``, reach zero. It is not a hard limit (only volume
         exclusion is, one cell per channel), except for ``birth_death`` with
         ``crowding=False``. Models without volume exclusion always have one;
-        with volume exclusion it is optional.
+        with volume exclusion it is optional. In models without volume
+        exclusion and without identities that have rest channels, a capacity
+        above ``K`` also changes a random start (``density`` or a region): a
+        share ``1 - velocity channels / capacity`` of the cells is then at rest,
+        most of them in the last rest channel, instead of all channels being
+        alike. Give ``nodes`` for another start.
     initializer : mapping, optional
         A named initial condition, e.g. a region in the centre with 4 cells
         per node (on a square lattice without rest channels, every channel):
