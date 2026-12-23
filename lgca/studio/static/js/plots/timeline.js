@@ -21,7 +21,7 @@ export function select(names, from) {
   return [rows.map((i) => steps[i]), ...names.map((name) => rows.map((i) => values[name]?.[i] ?? null))];
 }
 
-/** `lines`: `{name, colour, label}`; `band`: `[lower, upper]` indices of helper series; `onCursor(index values)`. */
+/** `lines`: `{name, colour, label}`; `spread`: `{name, fill}`, the measure drawn as a band of plus and minus its value. */
 export function Timeline({ lines, spread, last, log, whole, unit, onCursor }) {
   const host = useRef(null), plot = useRef(null), props = useRef({});
   props.current = { last, onCursor };
@@ -30,7 +30,7 @@ export function Timeline({ lines, spread, last, log, whole, unit, onCursor }) {
 
   useEffect(() => {
     const element = host.current, ink = css('--ink-3'), grid = css('--line');
-    const font = `11px ${css('--font')}`;
+    const font = `11px ${css('--font')}`, first = spread ? 3 : 1;
     const spreadOf = (row, sign) => row[1].map((value, i) => (value === null || row[2][i] === null ? null : value + sign * row[2][i]));
     const options = {
       width: Math.max(80, element.clientWidth), height: element.clientHeight, legend: { show: false }, pxAlign: true, padding: [6, 6, 0, 0],
@@ -41,11 +41,12 @@ export function Timeline({ lines, spread, last, log, whole, unit, onCursor }) {
         { stroke: ink, font, size: 22, gap: 3, grid: { show: false }, ticks: { show: false }, space: 60, values: (u, ticks) => ticks.map((v) => (Number.isInteger(v) ? short(v) : '')) },
         { stroke: ink, font, size: 42, gap: 4, grid: { stroke: grid, width: 1 }, ticks: { show: false }, space: 28, values: (u, ticks) => ticks.map((v) => (v === null || (whole && !Number.isInteger(v)) ? '' : short(v))) },
       ],
-      series: [{}, ...lines.map((line) => ({ stroke: line.colour, _colour: line.colour, width: 2, points: { show: false }, spanGaps: true })),
-        ...(spread ? [-1, 1].map(() => ({ stroke: 'transparent', width: 0, points: { show: false } })) : [])],
-      bands: spread ? [{ series: [3, 2], fill: spread.fill }] : [],
+      // the band lies below the line, so its two edges come first
+      series: [{}, ...(spread ? [-1, 1].map(() => ({ stroke: 'transparent', _colour: 'transparent', width: 0, points: { show: false } })) : []),
+        ...lines.map((line) => ({ stroke: line.colour, _colour: line.colour, width: 2, points: { show: false }, spanGaps: true }))],
+      bands: spread ? [{ series: [2, 1], fill: spread.fill }] : [],
       hooks: {
-        setCursor: [(u) => props.current.onCursor?.(u.cursor.idx === null || u.cursor.idx === undefined ? null : { step: u.data[0][u.cursor.idx], values: lines.map((_, i) => u.data[i + 1][u.cursor.idx]) })],
+        setCursor: [(u) => props.current.onCursor?.(u.cursor.idx === null || u.cursor.idx === undefined ? null : { step: u.data[0][u.cursor.idx], values: lines.map((_, i) => u.data[i + first][u.cursor.idx]) })],
         draw: [(u) => drawChanges(u, ink)],
       },
     };
@@ -53,7 +54,7 @@ export function Timeline({ lines, spread, last, log, whole, unit, onCursor }) {
       const from = props.current.last ? (series.steps.at(-1) ?? 0) - props.current.last : 0;
       if (!spread) return select(lines.map((line) => line.name), from);
       const rows = select([lines[0].name, spread.name], from);
-      return [rows[0], rows[1], spreadOf(rows, -1), spreadOf(rows, 1)];
+      return [rows[0], spreadOf(rows, -1), spreadOf(rows, 1), rows[1]];
     };
     const chart = plot.current = new uPlot(options, data(), element);
     let timer = 0, drawn = 0;

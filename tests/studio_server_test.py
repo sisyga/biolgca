@@ -548,7 +548,8 @@ def test_the_installed_package_holds_the_page():
     assert packages == set(settings["packages"])
     folder = ROOT / "lgca" / "studio"
     declared = {path for pattern in settings["package-data"]["lgca.studio"] for path in folder.glob(pattern) if path.is_file()}
-    assert declared == {path for path in (folder / "static").rglob("*") if path.is_file()}
+    shipped = [*(folder / "static").rglob("*"), *(folder / "examples").glob("*.json")]
+    assert declared == {path for path in shipped if path.is_file()}
     assert folder / "static" / "index.html" in declared and any(path.suffix == ".mjs" for path in declared)
 
 
