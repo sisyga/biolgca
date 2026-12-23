@@ -528,6 +528,33 @@ def test_a_sweep_can_be_stopped_and_tells_what_failed(studio):
     assert job["state"] == "done" and good["error"] is None and bad["result"] is None and bad["error"], (job, rule)
 
 
+@pytest.mark.needs_processes
+def test_a_sweep_that_is_stopped_while_its_first_worker_starts_leaves_none_behind(studio, monkeypatch):
+    from lgca.studio import sweeps
+
+    starting, workers = threading.Event(), []
+
+    class SlowStart(sweeps.ProcessPoolExecutor):
+        def _spawn_process(self):
+            starting.set()  # `cancel` comes now, when there is no worker yet
+            time.sleep(1)
+            super()._spawn_process()
+            workers[:] = self._processes.values()
+
+    monkeypatch.setattr(sweeps, "ProcessPoolExecutor", SlowStart)
+    _, _, job = ask(studio, "/api/sweep", {"document": small_document(studio), "changes": {"state.density": [0.5]}, "seeds": 4,
+                                           "steps": 10_000_000})
+    assert starting.wait(30)
+    assert ask(studio, f"/api/sweep/{job['id']}", method="DELETE")[2]["state"] == "cancelled"
+    try:
+        for worker in workers:
+            worker.join(10)
+        assert workers and not any(worker.is_alive() for worker in workers)
+    finally:
+        for worker in workers:
+            worker.kill()
+
+
 # --------------------------------------------------------------------- starting
 
 def test_a_taken_port_gives_the_next_one():
