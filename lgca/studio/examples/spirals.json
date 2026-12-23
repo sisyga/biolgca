@@ -1,0 +1,43 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "How do waves of excitation organise themselves into spirals?", "level": "intermediate", "order": 1},
+ "model": {
+  "description": {
+   "title": "Spiral waves",
+   "details": "One cell type excites its surroundings, the other holds the wave back until the tissue has recovered. A broken wave curls into spirals, as in heart muscle.",
+   "tags": ["excitable medium", "waves", "spirals"]
+  },
+  "space": {"geometry": "hex", "dims": [100, 100], "boundary": "absorbing"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [
+     {"shape": "rectangle", "species": 1, "density": 6, "channels": "velocity", "from": [0, 0], "to": [0.5, 1]},
+     {"shape": "rectangle", "species": 0, "density": 14, "channels": "rest", "from": [0, 0], "to": [1, 0.5]}
+    ]
+   },
+   "restchannels": 14,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 2,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [{"_id": "r0", "name": "excitable_medium", "parameters": {"alpha": 1.0, "beta": 0.05, "N": 30}}],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "inhibitor", "color": "#5aa2ff"}, {"name": "activator", "color": "#ffc845"}],
+  "view": {"mode": "species"},
+  "notes": "The wave is blocked in one half, so its end curls up.\n\nTry:\n- Excitability α = 1.3: do the spirals survive?\n- Threshold β = 0.3: the waves die out.\n- Draw cells into the path of a wave."
+ }
+}

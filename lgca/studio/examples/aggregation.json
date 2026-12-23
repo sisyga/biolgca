@@ -1,0 +1,37 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "How can cells form clusters without a leader?", "level": "beginner", "order": 3},
+ "model": {
+  "description": {
+   "title": "Cells gather in clusters",
+   "details": "Cells move towards more cells. Small random crowds grow into clusters.",
+   "tags": ["aggregation", "pattern formation"]
+  },
+  "space": {"geometry": "hex", "dims": [80, 80], "boundary": "periodic"},
+  "state": {
+   "density": 2.0,
+   "nodes": null,
+   "restchannels": 2,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [{"_id": "r0", "name": "aggregation", "parameters": {"beta": 1.5}}],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "cells", "color": "#35d6e6"}],
+  "view": {"mode": "density"},
+  "notes": "Try:\n- β = 0.3: too weak, the cells stay spread out.\n- β = -2: cells avoid each other and spread evenly.\n- Setup > Starting cells: few cells form spots, many form stripes."
+ }
+}

@@ -1,0 +1,321 @@
+{
+ "order": 6,
+ "title": "From the page to Python",
+ "minutes": 8,
+ "level": "intermediate",
+ "summary": "Your model as code to change and as a file to run anywhere.",
+ "learn": [
+  "Your rule as Python",
+  "A script and a model file",
+  "Many runs at once",
+  "How to go on in Python"
+ ],
+ "document": {
+  "format": "biolgca-studio",
+  "version": 1,
+  "model": {
+   "description": {
+    "title": "Growth for Python",
+    "details": "Logistic growth, built from blocks as in lesson 2.",
+    "tags": []
+   },
+   "space": {
+    "geometry": "hex",
+    "dims": [
+     40,
+     40
+    ],
+    "boundary": "periodic"
+   },
+   "state": {
+    "density": null,
+    "nodes": {
+     "$pattern": "cells",
+     "regions": [
+      {
+       "shape": "everywhere",
+       "species": 0,
+       "density": 0.3,
+       "channels": "all"
+      }
+     ]
+    },
+    "restchannels": 0,
+    "volume_exclusion": true,
+    "identity_based": false,
+    "n_species": 1,
+    "fields": {},
+    "traits": {}
+   },
+   "time": {
+    "steps": 150,
+    "seed": 1
+   },
+   "dynamics": {
+    "operators": [
+     {
+      "_id": "walk",
+      "name": "random_walk",
+      "parameters": {}
+     },
+     {
+      "_id": "growth",
+      "name": "blocks.birth_death",
+      "parameters": {
+       "title": "Logistic growth",
+       "program": [
+        {
+         "block": "divide",
+         "species": null,
+         "channels": "all",
+         "p": {
+          "block": "arithmetic",
+          "op": "*",
+          "a": {
+           "block": "parameter",
+           "name": "r_b"
+          },
+          "b": {
+           "block": "arithmetic",
+           "op": "-",
+           "a": 1,
+           "b": {
+            "block": "crowding",
+            "where": "here"
+           }
+          }
+         },
+         "into": "all"
+        },
+        {
+         "block": "die",
+         "species": null,
+         "channels": "all",
+         "p": {
+          "block": "parameter",
+          "name": "r_d"
+         }
+        }
+       ],
+       "values": {
+        "r_b": 0.2,
+        "r_d": 0.05
+       },
+       "ranges": {
+        "r_b": [
+         0,
+         1
+        ],
+        "r_d": [
+         0,
+         0.4
+        ]
+       }
+      }
+     }
+    ]
+   }
+  },
+  "studio": {
+   "species": [
+    {
+     "name": "cells",
+     "color": "#3ddc84"
+    }
+   ],
+   "view": {
+    "mode": "cells"
+   },
+   "notes": "",
+   "charts": [
+    "cells"
+   ]
+  }
+ },
+ "steps": [
+  {
+   "title": "The rule as Python",
+   "text": "This is the growth rule of lesson 2. Press **Edit blocks**, then **Python** below the blocks.",
+   "where": {
+    "at": [
+     {
+      "selector": ".blk-tabs button",
+      "text": "Python"
+     },
+     {
+      "selector": "#panel-rules button",
+      "text": "Edit blocks"
+     }
+    ]
+   },
+   "check": {
+    "shown": ".blk-python pre, .blk-python code"
+   },
+   "do": [
+    {
+     "screen": "builder"
+    },
+    {
+     "click": ".blk-tabs button",
+     "text": "Python"
+    }
+   ],
+   "hint": "On the card “Logistic growth” in the left panel.",
+   "question": "Which line lets the cells divide, and what does it read?",
+   "answer": "The one with `state.divide_cells`. It gets the probability, computed from `crowding`: the cells of each node (`state.density`) divided by its places (`state.capacity`). `state` is the lattice."
+  },
+  {
+   "title": "Blocks and code are the same",
+   "text": "Change a number on the blocks, such as `r_d`, and watch the code change.",
+   "where": {
+    "screen": "builder",
+    "at": [
+     ".blk-host"
+    ]
+   },
+   "check": {
+    "changed": "model.dynamics.operators"
+   },
+   "do": [
+    {
+     "parameter": "r_d",
+     "value": 0.06
+    }
+   ],
+   "hint": "Move the slider of r_d, or edit any block.",
+   "question": "Why does the code need no loop over the nodes?",
+   "answer": "`crowding` holds one number per node, and NumPy computes them all at once."
+  },
+  {
+   "title": "The whole model as a script",
+   "text": "Open **Save** and choose **Python script**: lattice, cells, rules, seed and a plot.",
+   "where": {
+    "at": [
+     {
+      "selector": ".popover [role=menuitem]",
+      "text": "Python script"
+     },
+     "[data-tour=\"save\"]"
+    ]
+   },
+   "check": {
+    "dialog": "python"
+   },
+   "do": [
+    {
+     "dialog": "python"
+    }
+   ],
+   "hint": "Save is at the top.",
+   "question": "How would you run the model for 500 steps with seed 7?",
+   "answer": "Change `TimeSpec(steps=…)` and call `build_spec(seed=7)`. The same seed repeats the run in Studio, cell by cell."
+  },
+  {
+   "title": "The model as a file",
+   "text": "Close the script. In **Save**, choose **Model file**: data without code, for Studio, Python and the terminal.",
+   "where": {
+    "at": [
+     {
+      "selector": ".popover [role=menuitem]",
+      "text": "^Model file"
+     },
+     "[data-tour=\"save\"]"
+    ]
+   },
+   "check": {
+    "clicked": ".popover [role=menuitem]",
+    "text": "^Model file"
+   },
+   "do": [
+    {
+     "dialog": null
+    },
+    {
+     "click": "[data-tour=\"save\"]"
+    },
+    {
+     "click": ".popover [role=menuitem]",
+     "text": "^Model file"
+    }
+   ],
+   "hint": "growth_for_python.json lands in Downloads."
+  },
+  {
+   "title": "Run the file",
+   "text": "In Python, in the folder of the file:",
+   "code": "from lgca.model import load_model_spec, run_model\n\nspec = load_model_spec(\"growth_for_python.json\")\nresult = run_model(spec)\nresult.lgca.plot_density()",
+   "question": "Can you run it without writing Python?",
+   "answer": "Yes, in a terminal: `biolgca run growth_for_python.json --output results`."
+  },
+  {
+   "title": "Compare parameter values",
+   "text": "One run is one possible outcome. Back in the model, open **Compare parameter values** below the chart and vary `r_d` from 0 to 0.2.",
+   "where": {
+    "screen": "model",
+    "at": [
+     ".sweep-form",
+     {
+      "selector": ".plots-foot button",
+      "text": "Compare"
+     }
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "clicked": ".sweep-form .btn.primary",
+      "text": "Run"
+     },
+     {
+      "shown": ".sweep-figure svg"
+     }
+    ]
+   },
+   "do": [
+    {
+     "screen": "model"
+    },
+    {
+     "click": ".plots-foot button",
+     "text": "Compare"
+    },
+    {
+     "choose": ".sweep-axis select",
+     "text": "r_d"
+    },
+    {
+     "fill": ".sweep-axis .cols-3 > :nth-child(1) input",
+     "value": "0"
+    },
+    {
+     "fill": ".sweep-axis .cols-3 > :nth-child(2) input",
+     "value": "0.2"
+    },
+    {
+     "click": ".sweep-form .btn.primary",
+     "text": "Run"
+    }
+   ],
+   "brief": "Vary r_d from 0 to 0.2",
+   "hint": "Choose the parameter in the first list and type the limits.",
+   "question": "At which death rate does the population vanish?",
+   "answer": "Between 0.1 and 0.15. Lesson 2 predicts about 0.14 for r_b = 0.2; near this limit it takes far longer than 100 steps until the last cell is gone."
+  },
+  {
+   "title": "The same in Python",
+   "text": "Large comparisons run in Python; `n_jobs` sets how many at a time. The path names the number: rule 1 (the first is rule 0), its values, `r_d`.",
+   "code": "from lgca.study import sweep\n\npath = \"dynamics.operators[1].parameters.values.r_d\"\ntable = sweep(spec, {path: [0, 0.05, 0.1, 0.15]},\n              seeds=range(10), n_jobs=4)\nprint(table.groupby(\"r_d\").population.mean())",
+   "question": "The table has 40 rows. Why?",
+   "answer": "4 values with 10 seeds each: one row per run."
+  },
+  {
+   "title": "How to go on",
+   "text": "- Change the function under `@interaction` in the script and run it again.\n- Save an example as a script and start from it.\n- **Help > Documentation of biolgca** lists what a rule can read from `state`.",
+   "where": {
+    "at": [
+     "[data-tour=\"examples\"]"
+    ]
+   }
+  }
+ ]
+}

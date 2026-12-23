@@ -1277,7 +1277,8 @@ def _normalize_model_spec_format(file_format: str | None) -> str | None:
 def _operator_graph_info(operator) -> tuple[str, set[str]]:
     """The name of ``operator`` and the fields that it reads according to its parameters."""
     if isinstance(operator, ReorientationSpec):
-        fields = (_named_fields(term.parameters, _registered_info(term.name)) for term in operator.terms)
+        fields = (_named_fields(term.parameters, _registered_info(term.name)) | _block_fields(term.name, term.parameters)
+                  for term in operator.terms)
         return "reorientation.boltzmann", set().union(*fields)
     if isinstance(operator, Mapping):
         name = str(operator.get("name", "<missing>"))
@@ -1287,7 +1288,16 @@ def _operator_graph_info(operator) -> tuple[str, set[str]]:
     if name == "pde":  # "field" is the one it writes
         named = (parameters.get("production"), parameters.get("advection"))
         return name, {field for field in named if isinstance(field, str)}
-    return name, _named_fields(parameters, _registered_info(name))
+    return name, _named_fields(parameters, _registered_info(name)) | _block_fields(name, parameters)
+
+
+def _block_fields(name, parameters) -> set[str]:
+    """The fields that a rule or cue made of blocks uses."""
+    if not str(name).startswith("blocks."):
+        return set()
+    from .blocks import fields_read
+
+    return fields_read(parameters.get("program"))
 
 
 def _registered_info(name):
@@ -1673,7 +1683,10 @@ def _try_step(compiled, spec):
     """
     from .pipeline import _copy_failure
 
-    copies = {id(compiled): None}  # the copy leaves out the running model, whose solvers may not be copied
+    # the copy leaves out the running model, whose solvers may not be copied; the list of all nodes never changes,
+    # and copying its thousands of tuples takes longer than a step
+    nodes = getattr(compiled.lgca, "coord_pairs", None)
+    copies = {id(compiled): None, id(nodes): nodes}
     try:
         lattice = deepcopy(compiled.lgca, copies)
         metadata = deepcopy(compiled.metadata)

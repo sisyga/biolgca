@@ -1,0 +1,37 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "How do cells find the source of a signal?", "level": "beginner", "order": 6},
+ "model": {
+  "description": {
+   "title": "Cells follow a signal",
+   "details": "Cells sense in which direction the signal rises and turn that way, with some chance.",
+   "tags": ["chemotaxis", "signal", "field"]
+  },
+  "space": {"geometry": "hex", "dims": [80, 80], "boundary": "reflecting"},
+  "state": {
+   "density": null,
+   "nodes": {"$pattern": "cells", "regions": [{"shape": "everywhere", "species": 0, "density": 0.5, "channels": "all"}]},
+   "restchannels": 0,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {"signal": {"$pattern": "spot", "center": [0.68, 0.6], "width": 0.22, "height": 10.0, "base": 0.0}},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [{"_id": "r0", "name": "chemotaxis", "parameters": {"beta": 1.5, "field": "signal"}}],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "cells", "color": "#3ddc84"}],
+  "view": {"mode": "cells", "field": "signal", "overlay": "field"},
+  "notes": "Try:\n- β = 0: cells ignore the signal.\n- β = -20: the signal repels them.\n- Draw a second spot in the view “Field”."
+ }
+}

@@ -1,0 +1,81 @@
+/* The lattice view (js/view). The stage has colours of its own: the dark field of the design (--st-...),
+   or white for print (data-ground="bright"); --field is the colour behind the lattice, in js/app/themes.js for WebGL. */
+.stage { --field: var(--st-field); --on: var(--st-on); --on-2: var(--st-on-2); --on-3: var(--st-on-3); --bar: var(--st-bar); --hold: rgba(160, 195, 212, .14); --edge: rgba(160, 195, 212, .16); --lit: var(--st-lit);
+  position: relative; display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--field); color: var(--on); container: stage / inline-size; }
+.stage[data-ground="bright"] { --field: #ffffff; --on: #15202a; --on-2: #46545f; --on-3: #677480; --bar: #f6f8f9; --hold: rgba(30, 55, 72, .09); --edge: rgba(30, 55, 72, .15); --lit: #12181d; }
+.stage :focus-visible { box-shadow: 0 0 0 2px var(--lit); }
+
+.stage-bar { display: flex; align-items: center; gap: 2px; flex: none; height: 38px; padding: 0 6px; background: var(--field); }
+.stage-bar button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 0; border-radius: var(--r2); background: none; color: var(--on-2); font-size: var(--text-s); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .12s, color .12s; }
+.stage-bar button:hover:not(:disabled) { background: var(--hold); color: var(--on); }
+.stage-bar button[aria-pressed="true"], .stage-bar button[aria-expanded="true"] { background: var(--hold); color: var(--on); }
+.stage-bar button[aria-pressed="true"] .icon { color: var(--lit); }
+.stage-bar button:disabled { opacity: .4; cursor: default; }
+.stage-bar .modes { display: flex; gap: 1px; }
+.stage-bar .modes button { position: relative; }
+.stage-bar .modes .fresh::after { content: ""; position: absolute; top: 4px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--lit); }
+.stage-bar .tool { padding: 0 8px; }
+.stage-bar .input.quiet { width: auto; max-width: 168px; margin-left: 6px; border-color: var(--edge); background-color: transparent; color: var(--on); font-size: var(--text-s); }
+.stage-bar .input.quiet:hover { border-color: var(--on-3); }
+.stage-bar .input.quiet option { background: var(--panel); color: var(--ink); }
+
+.stage-field { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--field); touch-action: none; cursor: grab; user-select: none; }
+.stage-field.dragging { cursor: grabbing; }
+.stage-field > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stage-field > .layer { pointer-events: none; }
+.stage-field > .lattice:focus-visible { box-shadow: inset 0 0 0 2px var(--lit); border-radius: 0; }
+.stage-field .over { cursor: default; }
+.stage-notice { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s5); color: var(--on-2); }
+.stage-notice .empty { max-width: 420px; color: var(--on-2); }
+.stage-notice .empty strong { color: var(--on); }
+.stage-notice .empty .icon { color: var(--on-3); }
+
+.cut { position: absolute; left: 50%; bottom: 14px; display: flex; align-items: center; gap: 6px; width: min(340px, calc(100% - 96px)); padding: 6px 6px 6px 14px; transform: translateX(-50%); border: 1px solid var(--edge); border-radius: var(--r3); background: var(--bar); }
+.cut .slider-field { flex: 1; }
+.cut .label, .cut .btn.ghost { color: var(--on-2); }
+.cut .input { border-color: var(--edge); background: transparent; color: var(--on); }
+.cut input[type=range] { --accent: var(--lit); --line-2: var(--hold); }
+.cut .btn.ghost:hover:not(:disabled) { background: var(--hold); color: var(--on); }
+
+.stage-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex: none; height: 30px; padding: 0 12px 2px; background: var(--field); font-size: var(--text-s); }
+.readout { display: flex; align-items: center; gap: var(--s3); min-width: 0; overflow: hidden; color: var(--on); white-space: nowrap; }
+.readout > * { flex: none; }
+.readout.idle, .readout .weak { color: var(--on-3); }
+.readout { flex: 0 3 auto; }
+.readout.idle { display: block; flex-shrink: 1000; text-overflow: ellipsis; }
+.readout .at { min-width: 78px; color: var(--on-2); }
+.readout .at b { color: var(--on-3); font-weight: 500; }
+.readout .key, .legend .key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.readout .key i, .legend .key i { width: 9px; height: 9px; border-radius: 50%; }
+.legend { display: inline-flex; align-items: center; gap: var(--s2); flex: none; color: var(--on); }
+.legends { display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); flex: 0 1 auto; min-width: 0; }
+.legends > * { min-width: 0; }
+.legend.species { gap: var(--s3); min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.legend .words { overflow: hidden; color: var(--on-2); text-overflow: ellipsis; white-space: nowrap; }
+.legend .words em { margin-left: 4px; padding: 0 5px; border-radius: 7px; background: var(--hold); font-style: normal; font-size: var(--text-xs); }
+.legend.bar { max-width: 100%; min-width: 0; flex: 0 1 auto; height: 26px; padding: 0 8px; border: 0; border-radius: var(--r2); background: none; font-size: var(--text-s); cursor: pointer; }
+.legend.bar:hover, .legend.bar[aria-expanded="true"] { background: var(--hold); }
+.legend .ramp { flex: none; width: clamp(70px, 18cqw, 150px); height: 10px; border-radius: 2px; box-shadow: 0 0 0 1px var(--edge); }
+.legends > :nth-child(1):not(:last-child) .ramp, .legends > :nth-child(2) .ramp { width: clamp(48px, 9cqw, 110px); }
+.legend .low, .legend .high { min-width: 1.6em; } .legend .low { text-align: right; }
+.legend .wheel { display: block; }
+
+.view-popover { min-width: 260px; }
+.view-popover .pad { padding: var(--s2); }
+.view-popover .menu-item[aria-checked="true"] .icon { color: var(--accent); }
+.view-popover .group { display: grid; gap: 6px; }
+.view-popover .switches { gap: var(--s2); }
+.view-popover .maps { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.view-popover .maps button { display: grid; gap: 4px; padding: 5px 6px; border: 1px solid transparent; border-radius: var(--r2); background: none; font-size: var(--text-xs); text-align: left; cursor: pointer; }
+.view-popover .maps button:hover { background: var(--panel-3); }
+.view-popover .maps button[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.view-popover .maps i { height: 12px; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
+.range-editor { display: grid; gap: var(--s3); width: 250px; padding: var(--s3); }
+
+/* a narrow stage: icons without words, except the mode in use */
+.stage-bar .modes-list { display: none; }
+@container stage (max-width: 700px) { .stage-bar .tool span { display: none; } .readout .weak { display: none; } }
+@container stage (max-width: 620px) { .stage-bar .modes { display: none; } .stage-bar .modes-list { display: block; margin-left: 0; } }
+@container stage (max-width: 500px) { .stage-bar .input.quiet { max-width: 128px; } .readout.idle { display: none; } }
+@container stage (max-width: 380px) { .legend .words { display: none; } }
+/* end of the stage */

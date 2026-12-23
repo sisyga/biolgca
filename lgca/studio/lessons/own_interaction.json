@@ -1,0 +1,559 @@
+{
+ "order": 2,
+ "title": "Build your own interaction",
+ "minutes": 10,
+ "level": "beginner",
+ "summary": "Cells divide, crowding slows them down, and some die: logistic growth.",
+ "learn": [
+  "Working with blocks",
+  "Probabilities and parameters",
+  "Carrying capacity: theory and simulation"
+ ],
+ "document": {
+  "format": "biolgca-studio",
+  "version": 1,
+  "model": {
+   "description": {
+    "title": "Logistic growth",
+    "details": "Cells that wander about; the rule for growth is built in the lesson.",
+    "tags": []
+   },
+   "space": {
+    "geometry": "hex",
+    "dims": [
+     40,
+     40
+    ],
+    "boundary": "periodic"
+   },
+   "state": {
+    "density": null,
+    "nodes": {
+     "$pattern": "cells",
+     "regions": [
+      {
+       "shape": "everywhere",
+       "species": 0,
+       "density": 0.3,
+       "channels": "all"
+      }
+     ]
+    },
+    "restchannels": 0,
+    "volume_exclusion": true,
+    "identity_based": false,
+    "n_species": 1,
+    "fields": {},
+    "traits": {}
+   },
+   "time": {
+    "steps": 200,
+    "seed": 1
+   },
+   "dynamics": {
+    "operators": [
+     {
+      "_id": "walk",
+      "name": "random_walk",
+      "parameters": {}
+     }
+    ]
+   }
+  },
+  "studio": {
+   "species": [
+    {
+     "name": "cells",
+     "color": "#3ddc84"
+    }
+   ],
+   "view": {
+    "mode": "cells"
+   },
+   "notes": "",
+   "charts": [
+    "cells"
+   ]
+  }
+ },
+ "steps": [
+  {
+   "title": "Meet the population",
+   "text": "About 480 cells wander over 1600 nodes. Press play: their number stays the same.",
+   "where": {
+    "at": [
+     "[data-tour=\"play\"]"
+    ]
+   },
+   "check": {
+    "steps": 20
+   },
+   "do": [
+    {
+     "play": true
+    }
+   ],
+   "hint": "Press play or Space."
+  },
+  {
+   "title": "Start a rule of your own",
+   "text": "Open **Add a rule** and choose **Start with an empty rule**. The block builder opens.",
+   "where": {
+    "tab": "rules",
+    "at": [
+     {
+      "selector": ".library .own button"
+     },
+     "[data-tour=\"add-rule\"]",
+     {
+      "selector": "#panel-rules button",
+      "text": "Add a rule"
+     }
+    ]
+   },
+   "brief": "Choose “Start with an empty rule”",
+   "check": {
+    "all": [
+     {
+      "rule": "blocks"
+     },
+     {
+      "screen": "builder"
+     }
+    ]
+   },
+   "hint": "In the left panel, tab Rules. If the rule is there already, press **Build it from blocks**.",
+   "do": [
+    {
+     "own_rule": "My rule"
+    },
+    {
+     "screen": "builder"
+    }
+   ]
+  },
+  {
+   "title": "Let cells divide",
+   "text": "Under Cells, find **each cell divides with probability 0.1** and drag it into the empty rule.",
+   "where": {
+    "screen": "builder",
+    "block": "divide"
+   },
+   "check": {
+    "block": "divide"
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "all",
+       "p": 0.1,
+       "into": "all"
+      }
+     ],
+     "kind": "birth_death",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "It snaps into the frame. A pale block is loose and does nothing."
+  },
+  {
+   "title": "Watch it grow",
+   "text": "The model follows your blocks at once. Run until the lattice is full.",
+   "where": {
+    "at": [
+     "[data-tour=\"play\"]"
+    ]
+   },
+   "numbers": [
+    {
+     "label": "Cells now",
+     "measure": "cells",
+     "last": 1
+    }
+   ],
+   "check": {
+    "measure": "cells",
+    "above": 9300
+   },
+   "do": [
+    {
+     "play": true
+    }
+   ],
+   "hint": "It takes about 60 steps.",
+   "question": "Growth ends at 9600 cells. Why?",
+   "answer": "1600 nodes with 6 channels are 9600 places. A daughter needs a free channel at her node."
+  },
+  {
+   "title": "Crowded cells divide less",
+   "text": "Real cells slow down earlier: **contact inhibition**. Replace 0.1 by 0.2 × (1 − crowding).\n\n- Drop **1 + 1** (under Numbers) onto 0.1. Set it to **×** and type 0.2 on the left.\n- Drop a second one on its right side and set it to 1 **−** …\n- Put **crowding here** (under What a cell senses) at the end.",
+   "where": {
+    "screen": "builder",
+    "block": [
+     {
+      "block": "arithmetic",
+      "until": {
+       "block": "divide",
+       "p": {
+        "block": "arithmetic"
+       }
+      }
+     },
+     {
+      "block": "arithmetic",
+      "until": {
+       "block": "divide",
+       "p": {
+        "has": [
+         {
+          "block": "arithmetic",
+          "b": {
+           "block": "arithmetic"
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "block": "crowding"
+     }
+    ]
+   },
+   "check": {
+    "block": "divide",
+    "p": {
+     "block": "arithmetic",
+     "op": "*",
+     "has": [
+      {
+       "block": "arithmetic",
+       "op": "-",
+       "a": 1,
+       "b": {
+        "block": "crowding"
+       }
+      }
+     ]
+    }
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "all",
+       "p": {
+        "block": "arithmetic",
+        "op": "*",
+        "a": 0.2,
+        "b": {
+         "block": "arithmetic",
+         "op": "-",
+         "a": 1,
+         "b": {
+          "block": "crowding",
+          "where": "here"
+         }
+        }
+       },
+       "into": "all"
+      }
+     ],
+     "kind": "birth_death",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Crowding is the filled share of the node: 0 empty, 1 full. Search for “crowding” above the blocks.",
+   "question": "How likely is division on an empty node, a half-full one and a full one?",
+   "answer": "Nearly 0.2, exactly 0.1, and 0. The population grows fast at first, then ever more slowly: logistic growth."
+  },
+  {
+   "title": "Give the rate a name",
+   "text": "A number with a name is a **parameter**: it gets a slider.\n\n- Press **New parameter…** (under Numbers). Call it `r_b`, the birth rate, with the value 0.2.\n- Drag its block onto the 0.2.",
+   "brief": "Name r_b, value 0.2",
+   "where": {
+    "screen": "builder",
+    "block": [
+     {
+      "block": "parameter",
+      "until": {
+       "parameter": "r_b"
+      }
+     },
+     {
+      "block": "parameter"
+     }
+    ]
+   },
+   "check": {
+    "block": "divide",
+    "p": {
+     "has": [
+      {
+       "block": "crowding"
+      },
+      {
+       "block": "parameter",
+       "name": "r_b"
+      }
+     ]
+    }
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "all",
+       "p": {
+        "block": "arithmetic",
+        "op": "*",
+        "a": {
+         "block": "parameter",
+         "name": "r_b"
+        },
+        "b": {
+         "block": "arithmetic",
+         "op": "-",
+         "a": 1,
+         "b": {
+          "block": "crowding",
+          "where": "here"
+         }
+        }
+       },
+       "into": "all"
+      }
+     ],
+     "kind": "birth_death",
+     "values": {
+      "r_b": 0.2
+     },
+     "ranges": {
+      "r_b": [
+       0,
+       1
+      ]
+     }
+    }
+   ],
+   "hint": "The name must be exactly r_b. The gear next to its slider renames it."
+  },
+  {
+   "title": "Let cells die",
+   "text": "Add **each cell dies** below the first block. Its probability is a new parameter `r_d` with the value 0.05.",
+   "brief": "Name r_d, value 0.05",
+   "where": {
+    "screen": "builder",
+    "block": [
+     {
+      "block": "die",
+      "until": {
+       "block": "die"
+      }
+     },
+     {
+      "block": "parameter"
+     }
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "block": "divide"
+     },
+     {
+      "block": "die",
+      "p": {
+       "block": "parameter",
+       "name": "r_d"
+      }
+     },
+     {
+      "block": "die",
+      "p": {
+       "number": {
+        "between": [
+         0.02,
+         0.08
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "all",
+       "p": {
+        "block": "arithmetic",
+        "op": "*",
+        "a": {
+         "block": "parameter",
+         "name": "r_b"
+        },
+        "b": {
+         "block": "arithmetic",
+         "op": "-",
+         "a": 1,
+         "b": {
+          "block": "crowding",
+          "where": "here"
+         }
+        }
+       },
+       "into": "all"
+      },
+      {
+       "block": "die",
+       "species": null,
+       "channels": "all",
+       "p": {
+        "block": "parameter",
+        "name": "r_d"
+       }
+      }
+     ],
+     "kind": "birth_death",
+     "values": {
+      "r_b": 0.2,
+      "r_d": 0.05
+     },
+     "ranges": {
+      "r_b": [
+       0,
+       1
+      ],
+      "r_d": [
+       0,
+       0.4
+      ]
+     }
+    }
+   ],
+   "hint": "Blocks act from top to bottom."
+  },
+  {
+   "title": "Predict, then measure",
+   "text": "Let ρ be the filled share of the channels. Per step, births are about r_b · ρ · (1 − ρ) and deaths r_d · ρ. They balance at ρ = 1 − r_d / r_b, the **carrying capacity**.\n\nRestart (the round arrow) and run 100 steps.",
+   "where": {
+    "at": [
+     "[data-tour=\"transport\"] .transport-main button:first-child"
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "restarted": true
+     },
+     {
+      "steps": 100
+     }
+    ]
+   },
+   "do": [
+    {
+     "restart": true
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "The round arrow is left of play.",
+   "numbers": [
+    {
+     "label": "Predicted share",
+     "formula": "1 − r_d / r_b",
+     "value": [
+      "-",
+      1,
+      [
+       "/",
+       "r_d",
+       "r_b"
+      ]
+     ],
+     "least": 0,
+     "percent": true
+    },
+    {
+     "label": "In your run",
+     "formula": "mean of the last 40 steps",
+     "measure": "cells",
+     "per": 9600,
+     "percent": true
+    }
+   ],
+   "question": "Why does the run settle near 68 % and not at 75 %?",
+   "answer": "The estimate leaves out two things. A cell counts itself: alone on a node it senses a crowding of 1/6. And newborn cells can die in the same step. With both, the balance is at 1 − (6/5) · r_d / (r_b · (1 − r_d)), which is 68 %."
+  },
+  {
+   "title": "A treatment",
+   "text": "A drug kills more cells. Raise `r_d` while the model runs, until the population dies out.",
+   "where": {
+    "screen": "builder",
+    "at": [
+     ".blk-parameters",
+     ".blk-body"
+    ]
+   },
+   "numbers": [
+    {
+     "label": "Cells now",
+     "measure": "cells",
+     "last": 1
+    }
+   ],
+   "check": {
+    "all": [
+     {
+      "block": "die",
+      "p": {
+       "number": {
+        "above": 0.1
+       }
+      }
+     },
+     {
+      "measure": "cells",
+      "below": 100
+     }
+    ]
+   },
+   "do": [
+    {
+     "parameter": "r_d",
+     "value": 0.2
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "The slider is under Parameters, below the blocks. Try 0.2.",
+   "question": "By the simple formula, cells survive while r_d is below 0.2. Test 0.15. What happens?",
+   "answer": "They die out, only slowly. With the full formula the limit is near 0.14."
+  },
+  {
+   "title": "What you have now",
+   "text": "Every rule has this form: **who** acts, **what** it does, and **how likely**.\n\n- **In words** says what the rule does.\n- **Python** shows it as code (lesson 6).\n- **Done** leads back to the model.",
+   "where": {
+    "screen": "builder",
+    "at": [
+     ".blk-tabs"
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "When do cells that copy their neighbours move as one flock?", "level": "beginner", "order": 0},
+ "model": {
+  "description": {
+   "title": "Flocking",
+   "details": "Cells turn the way their neighbours move. Above a critical strength, the whole tissue flows in one direction.",
+   "tags": ["collective motion", "alignment"]
+  },
+  "space": {"geometry": "hex", "dims": [80, 80], "boundary": "periodic"},
+  "state": {
+   "density": 2.0,
+   "nodes": null,
+   "restchannels": 0,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [{"_id": "r0", "name": "polar_alignment", "parameters": {"beta": 1.5}}],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "cells", "color": "#3ddc84"}],
+  "view": {"mode": "flux"},
+  "notes": "Small groups agree first, then larger ones.\n\nTry:\n- β = 0.2 while it runs: the order melts. The flock forms between 0.3 and 0.5.\n- Alignment: 0 is disorder, 1 a perfect flock.\n- 0.5 cells per node and β = 0.5: sparse cells need stronger alignment."
+ }
+}

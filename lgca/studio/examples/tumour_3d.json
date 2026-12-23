@@ -1,0 +1,78 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {
+  "question": "How does a ball of cells grow, and what becomes of the cells that leave it?",
+  "level": "intermediate",
+  "order": 15
+ },
+ "model": {
+  "description": {
+   "title": "A tumour in three dimensions",
+   "details": "Cells divide where there is room, rest among many others and move when alone. Cells that get away found new balls.",
+   "tags": ["tumour", "three dimensions", "blocks"]
+  },
+  "space": {"geometry": "cubic", "dims": [26, 26, 26], "boundary": "reflecting"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [{"shape": "disc", "species": 0, "density": 3, "channels": "all", "center": [0.5, 0.5, 0.5], "radius": 0.12}]
+   },
+   "restchannels": 2,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 3},
+  "dynamics": {
+   "operators": [
+    {
+     "_id": "r0",
+     "name": "blocks.birth_death",
+     "parameters": {
+      "title": "Divide and hold on",
+      "program": [
+       {
+        "block": "divide",
+        "species": null,
+        "channels": "all",
+        "p": {
+         "block": "arithmetic",
+         "op": "*",
+         "a": {"block": "parameter", "name": "division"},
+         "b": {"block": "arithmetic", "op": "-", "a": 1, "b": {"block": "crowding", "where": "here"}}
+        },
+        "into": "all"
+       },
+       {
+        "block": "rest_or_move",
+        "species": null,
+        "p": {
+         "block": "switch",
+         "x": {"block": "crowding", "where": "both"},
+         "threshold": {"block": "parameter", "name": "threshold"},
+         "steepness": 20
+        }
+       }
+      ],
+      "values": {"division": 0.05, "threshold": 0.07},
+      "ranges": {"division": [0, 0.5], "threshold": [0, 1]}
+     }
+    }
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "cells", "color": "#d07bff"}],
+  "view": {"mode": "cells"},
+  "notes": "Drag to turn, and cut the lattice open.\n\nTry:\n- threshold = 0.35: the ball falls apart into a cloud.\n- division = 0.02: how does the shape change?\n- Add the block “each cell dies with probability”."
+ }
+}
