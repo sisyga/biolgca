@@ -4,6 +4,7 @@ import csv
 
 import numpy as np
 import pytest
+
 from lgca import get_lgca, interaction
 from lgca.cli import _check_recorders
 from lgca.model import (
