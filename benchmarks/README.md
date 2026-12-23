@@ -9,28 +9,27 @@ uv run python benchmarks/profiling.py --repeats 3 --output benchmarks/results.js
 Use repeated `--scenario NAME` options to select a subset. Results include the
 seed, lattice dimensions, step count, state family, interaction, Python/NumPy/
 biolgca versions, median wall time, and peak Python-tracked memory. Observers
-are disabled so the default baseline measures simulation dynamics rather than
-trajectory retention.
+are disabled so the default baseline measures the simulation and not the
+recording of its results.
 
 These are diagnostic baselines, not pass/fail timing tests. Hardware, BLAS,
 Python, and NumPy changes can move absolute timings. Compare changes on the
-same machine and environment, and preserve scientific invariant/parity tests
-before accepting an optimization. The default pytest suite only smoke-tests
-the harness and its output schema.
+same machine and environment, and accept an optimization only if the scientific
+invariant and parity tests still pass. The default pytest suite only
+smoke-tests the harness and its output schema.
 
-The matrix covers classical volume exclusion, NoVE, identity-based VE,
-identity-based NoVE, and multispecies states. It also includes propagation
-scenarios for 1-D, square/hex, cubic, and Moore geometries where meaningful.
+The matrix covers classical and identity-based models, each with and without
+volume exclusion, and multispecies models. It also includes propagation
+scenarios for 1D, square/hex, cubic, and Moore geometries where meaningful.
 
-The ``classical_square_composed_cues`` scenario includes composed nematic and
-aggregation terms plus sparse density recording every two steps. Its
-``observer_policy`` distinguishes this retained-history benchmark from the
-unrecorded dynamics baselines.
+The `classical_square_composed_cues` scenario combines nematic and aggregation
+terms and records the density every two steps. Its `observer_policy`
+distinguishes this benchmark with recording from the baselines without.
 
 `fields.py` times the field solvers of `lgca.fields` (steady with multigrid,
 Jacobi CG and SuperLU, saturating uptake, implicit, with and without
-advection) against one go-or-grow
-step on 100², 200² and 400² lattices, each measurement in a fresh process:
+advection) against one go-or-grow step on 100², 200² and 400² lattices, each
+measurement in a fresh process:
 
 ```bash
 uv run python benchmarks/fields.py --output fields.json

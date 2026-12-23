@@ -2,8 +2,8 @@ Model specs and interaction plugins
 ===================================
 
 The :func:`lgca.get_lgca` API remains supported. New code can also describe
-a complete simulation with :class:`lgca.model.ModelSpec`, which keeps the
-model setup, the dynamics, logging and plotting apart. The design is inspired
+a complete simulation with :class:`lgca.model.ModelSpec`, which keeps the model
+setup, the dynamics, recording and plotting apart. The design is inspired
 by the model declarations of Morpheus: the dynamics are named plugins with
 metadata, validation and an explicit order of execution, and propagation
 remains the deterministic phase in which cells move on the lattice.
@@ -16,11 +16,11 @@ Every interaction is one of three kinds, defined by what it conserves:
 ``birth_death``
    changes the number of cells (birth, death, division).
 ``phenotype_switch``
-   changes what a cell is. In models without identities a phenotype is a species, and a
-   switch moves cells from one species to another, keeping the number of cells
-   at each node. Such a model with one species has nothing to switch to,
-   so a phenotype switch there is rejected. In identity-based models, a switch
-   changes a cell's own parameters.
+   changes what a cell is. In models without identities a phenotype is a
+   species, and a switch moves cells from one species to another, keeping the
+   number of cells at each node. Such a model with one species has nothing to
+   switch to, so a phenotype switch there is rejected. In identity-based
+   models, a switch changes a cell's own parameters.
 ``reorientation``
    rearranges the cells of a node over its channels and keeps the number of
    cells of each species at the node. Boltzmann sampling of combined scores
