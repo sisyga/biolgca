@@ -143,9 +143,9 @@ def record(spec: ModelSpec, every: int = 10) -> dict[str, np.ndarray]:
 
     Returns ``"steps"``; ``"density"`` and ``"alpha"``, the cells per node and their mean α at each
     x, averaged over y (steps × length; α is NaN where there are no cells); ``"front"``, the first x
-    at which the density falls below 0.1 Ψ₀ K (:func:`front_position`); and the mean, standard deviation and the mean of the
-    fastest 10 % of α over all cells (``"alpha_mean"``, ``"alpha_std"``, ``"alpha_top"``; NaN once the
-    population has died out).
+    at which the density falls below 0.1 Ψ₀ K (:func:`front_position`); and the mean, standard
+    deviation and the mean of the fastest 10 % of α over all cells (``"alpha_mean"``,
+    ``"alpha_std"``, ``"alpha_top"``; NaN once the population has died out).
     """
     from lgca.lattice_state import LatticeState
     from lgca.model import build_model

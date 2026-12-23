@@ -93,15 +93,14 @@ def _size(p_d, p_p, s_d, s_p):
 
 def _size_of(spec):
     """N* for the mutations of a spec (:func:`_mutations`), or for the thesis' parameters if it has others."""
-    for operator in spec.dynamics.operators:
-        if isinstance(operator, Mapping) and operator["name"] == "birth_death":
-            mutations = operator["parameters"].get("mutation")
-            if isinstance(mutations, (list, tuple)) and len(mutations) == 2:
-                passenger, driver = mutations
-                alpha_0 = spec.state.traits["r_b"]
-                return _size(driver["probability"], passenger["probability"],
-                             driver["traits"]["r_b"]["scale"] / alpha_0, passenger["traits"]["r_b"]["scale"] / alpha_0)
-    return critical_size()
+    rules = [operator for operator in spec.dynamics.operators
+             if isinstance(operator, Mapping) and operator["name"] == "birth_death"]
+    try:
+        passenger, driver = rules[0]["parameters"]["mutation"]
+        s_p, s_d = (mutation["traits"]["r_b"]["scale"] / spec.state.traits["r_b"] for mutation in (passenger, driver))
+        return _size(driver["probability"], passenger["probability"], s_d, s_p)
+    except (IndexError, KeyError, TypeError, ValueError, ZeroDivisionError):  # not a spec of build_spec
+        return critical_size()
 
 
 def _check_equilibrium(alpha_0, delta):

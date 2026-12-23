@@ -139,6 +139,24 @@ def test_a_tumour_without_a_critical_size_is_measured_by_that_of_the_thesis(chan
     assert meltdown.outcome(replace(spec, time=replace(spec.time, steps=0)))[0] == "undecided"
 
 
+@pytest.mark.parametrize("changes", [
+    {"r_b": np.linspace(0.4, 0.6, 45)}, {"mutation": None},
+    {"mutation": {"probability": 0.1, "traits": {"r_b": 0.01}}},
+])
+def test_an_outcome_does_not_need_the_mutations_of_the_entry(changes):
+    """``outcome`` reads N* from the spec's mutations, but runs a spec with others too."""
+    from lgca.zoo import mutational_meltdown as meltdown
+
+    spec = meltdown.build_spec(n0=0.25, steps=1)
+    if "mutation" in changes:
+        birth_death, *others = spec.dynamics.operators
+        birth_death = {**birth_death, "parameters": {**birth_death["parameters"], **changes}}
+        spec = replace(spec, dynamics=replace(spec.dynamics, operators=[birth_death, *others]))
+    else:
+        spec = replace(spec, state=replace(spec.state, traits=changes))
+    assert meltdown.outcome(spec) == ("undecided", 1)
+
+
 @pytest.mark.parametrize("excess", [0.0, 0.1])
 def test_a_start_at_equilibrium_needs_more_births_than_deaths(excess):
     """The equilibrium 1 - delta / alpha_0 is empty or negative: an empty strip, 'n < 0', a division by zero or
