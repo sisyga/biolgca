@@ -8,9 +8,17 @@ import sysconfig
 import warnings
 
 _PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _absolute(path):
+    """The absolute path, also of //lib/python3.14 (sysconfig in Pyodide), where abspath keeps both slashes."""
+    path = os.path.abspath(path)
+    return "/" + path.lstrip("/") if os.sep == "/" else path
+
+
 # lgca, the standard library and installed packages: frames there are not the user's code
 # (the folder of os: where the standard library really is, also a zip file as in Pyodide, /lib/python314.zip)
-_LIBRARY_DIRS = tuple({os.path.abspath(path) for path in (
+_LIBRARY_DIRS = tuple({_absolute(path) for path in (
     _PACKAGE_DIR, os.path.dirname(os.__file__),
     *(sysconfig.get_paths().get(key) for key in ("stdlib", "platstdlib", "purelib", "platlib")))
     if path})
@@ -42,7 +50,7 @@ def is_user_code(filename) -> bool:
     """Whether ``filename`` (of a frame) is the user's code: not lgca, the standard library or a package."""
     if filename.startswith("<"):  # <frozen importlib._bootstrap>, <string>
         return False
-    path = os.path.abspath(filename)
+    path = _absolute(filename)
     return not any(path == root or path.startswith(root + os.sep) for root in _LIBRARY_DIRS)
 
 

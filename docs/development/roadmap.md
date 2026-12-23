@@ -88,7 +88,7 @@ Decisions for the maintainer; details and numbers are in
   silence.
 - Random starts with a capacity above `K` differ between models with and without
   identities.
-- Tests for Mayavi (3D plots) and Pyodide are missing; both were not run.
+- Tests for Mayavi (3D plots) are missing; they were not run.
 
 ## Decisions that hold
 

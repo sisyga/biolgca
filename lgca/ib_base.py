@@ -204,7 +204,7 @@ class IBLGCA_base(LGCA_base, ABC):
         a boolean array that shows which channels are occupied.
         """
         self.occupied = self.nodes > 0
-        self.cell_density = self.occupied.sum(-1)
+        self.cell_density = self.occupied.sum(-1, dtype=np.int64)  # (int32 in Pyodide otherwise)
 
     @staticmethod
     def convert_bool_to_ib(conf):

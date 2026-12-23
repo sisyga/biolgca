@@ -188,6 +188,10 @@ def list_reactions() -> tuple[str, ...]:
     return tuple(sorted(_REACTIONS))
 
 
+class _Diverges(Exception):
+    """Stops BiCGSTAB where its iterates move away from the solution."""
+
+
 class FieldSolverError(RuntimeError):
     """The ``pde`` operator could not update its field, which keeps its values.
 
@@ -1399,13 +1403,20 @@ class PDEOperator(FieldOperator):
         tolerance is the operator's ``rtol`` unless given.
 
         BiCGSTAB updates its residual rather than computing it. Where advection dominates and nothing but the
-        boundary removes the field, the two part (by orders of magnitude, without a sign), or it breaks down:
-        it starts again from its last iterate until the residual itself is small."""
+        boundary removes the field, or where the field spreads very fast, the two part (by orders of magnitude,
+        without a sign), its iterates move away from the solution, or it breaks down: it starts again from its
+        best iterate until the residual itself is small."""
         rtol = self.options["rtol"] if rtol is None else rtol
-        count = [0]
+        count, best = [0], [np.inf, None]  # BiCGSTAB's smallest residual so far and its iterate
 
-        def counted(_):
+        def counted(iterate):
             count[0] += 1
+            if restarts and count[0] % 50 == 0:
+                residual = _norm(scaled - matrix @ iterate)
+                if residual < best[0]:
+                    best[:] = residual, iterate.copy()
+                elif residual > 1e3 * best[0]:
+                    raise _Diverges
 
         method, restarts = (spla.cg, 0) if self._symmetric else (spla.bicgstab, _BICGSTAB_RESTARTS)
         # SciPy's BiCGSTAB takes scalar products below eps² for a breakdown, whatever the unit of the field:
@@ -1414,13 +1425,20 @@ class PDEOperator(FieldOperator):
         unit = 2.0 ** np.clip(np.frexp(size)[1], -1000, 1000) if 0 < size < np.inf else 1.0
         scaled, values = right / unit, start / unit
         for attempt in range(restarts + 1):
-            values, info = method(matrix, scaled, x0=values, rtol=rtol, atol=0.0, M=preconditioner,
-                                  callback=counted, maxiter=maxiter or 10 * len(right))
-            if restarts == 0 or info > 0:
+            try:
+                values, info = method(matrix, scaled, x0=values, rtol=rtol, atol=0.0, M=preconditioner,
+                                      callback=counted, maxiter=maxiter or 10 * len(right))
+            except _Diverges:
+                info = -1
+            if restarts == 0:
                 break
             residual = _norm(scaled - matrix @ values)
-            rounding = 1e-13 * _norm(matrix.diagonal() * values)
-            if not np.isfinite(residual) or (info == 0 and residual <= 10 * rtol * _norm(scaled) + rounding):
+            if best[1] is not None and not residual <= best[0]:
+                residual, values = best
+            if residual <= 10 * rtol * _norm(scaled) + 1e-13 * _norm(matrix.diagonal() * values):  # or rounding
+                info = 0  # whatever its own residual says, which rounding can keep above the tolerance
+                break
+            if info > 0 or not np.isfinite(residual):
                 break
             info = info or -1
         values = values * unit

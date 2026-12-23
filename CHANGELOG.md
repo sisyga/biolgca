@@ -139,6 +139,9 @@ same seed.
   fields removed only by saturating uptake or by a loss reaction such as `k c²`
   are solved, and `reconfigure` solves steady fields for the step the model has
   reached instead of step 0.
+- The iterative solver for fields with advection (`backend="cg"` or `"amg"`)
+  starts again from its best values when rounding makes it diverge; with very
+  fast diffusion it could stop with "did not converge".
 - `biolgca sweep --vary flag=True,False` ran both rows with the flag on.
 - Numbers such as `1e-05` in YAML model files are read as numbers, not text.
 - Saving a model no longer deletes the array file of another model file with the
@@ -158,6 +161,8 @@ same seed.
   switches with volume exclusion, balanced growth, rules that need a vector
   field) and finds unseeded traits and fields.
 - Models and results of every family can be pickled.
+- In the browser (Pyodide), errors of a model file are reported in one line, as
+  elsewhere, instead of a traceback through the installed packages.
 - `sweep(n_jobs=...)` works in a process that you started yourself, and its
   workers know the rules without `name=` of the script that runs it.
 - Snapshot observers no longer delete a write-protected file that they could not
