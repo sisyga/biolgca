@@ -289,8 +289,10 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
         "field": "oxygen", "K": 0.05, "n": -2}]}``.
     crowding : bool
         False: cells divide with ``birth_rate`` regardless of crowding;
-        daughters take free channels, and ``state.capacity`` is a hard limit
-        on the cells per node. Divisions beyond either fail, chosen at random.
+        daughters take free channels, and a capacity is a hard limit on the
+        cells per node. Divisions beyond either fail, chosen at random. With
+        volume exclusion and no ``StateSpec.capacity``, only the channels limit
+        growth.
     mutation_matrix : array_like or None
         Models without identities and with several species: entry ``[a][b]`` is the
         probability that a daughter of species ``a`` belongs to species ``b``
@@ -379,7 +381,9 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
         return
     if state.volume_exclusion:
         deaths = dying.astype(np.int64)
-    if not crowding:
+    if not crowding and state.has_capacity:
+        if state.volume_exclusion and n_species > 1:  # a daughter without a free channel takes no room from others
+            births = np.minimum(births, ((state.counts == 0) & in_set).sum(axis=-1))
         births = _at_most(rng, births, np.maximum(state.capacity - density, 0))
     state.add_cells(births, channels=in_set)  # into channels that were free at the start of the step
     state.counts = state.counts - deaths

@@ -1,0 +1,73 @@
+"""Regression tests of the bug hunt of December 2026: the built-in rules and ``lgca.testing``."""
+
+import numpy as np
+import pytest
+
+from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
+from lgca.pipeline import InteractionPipelineSpec
+
+_DIMS = {"lin": (6,), "square": (4, 4), "hex": (4, 4), "cubic": (3, 3, 3), "moore": (3, 3, 3)}
+_FAMILIES = {"classical": {}, "nove": {"volume_exclusion": False}, "ib": {"identity_based": True},
+             "nove_ib": {"volume_exclusion": False, "identity_based": True}}
+
+
+def _model(rule, geometry="square", dims=None, seed=1, propagation=False, **state):
+    return build_model(ModelSpec(
+        space=SpaceSpec(geometry=geometry, dims=dims or _DIMS[geometry]), state=StateSpec(**state),
+        time=TimeSpec(steps=1, seed=seed),
+        dynamics=InteractionPipelineSpec(propagation=propagation, operators=[rule])))
+
+
+def _birth_death(**parameters):
+    return {"name": "birth_death", "parameters": parameters}
+
+
+def _species_cells(model):
+    """Cells of each species at every node."""
+    lgca = model.lgca
+    return lgca.nodes[lgca.nonborder].sum(-1).astype(int)
+
+
+# birth_death(crowding=False): the limits of growth
+
+@pytest.mark.parametrize("n_species", [2, 3])
+@pytest.mark.parametrize("geometry", list(_DIMS))
+def test_growth_without_crowding_fills_every_channel_if_the_model_sets_no_capacity(geometry, n_species):
+    """The default capacity, K for all species together, used to be a hard limit."""
+    model = _model(_birth_death(birth_rate=1.0, crowding=False), geometry, density=0, restchannels=1, n_species=n_species)
+    lgca = model.lgca
+    lgca.nodes[..., 0] = True  # a cell of every species at every node
+    for _ in range(8):
+        model.step()
+    assert np.all(_species_cells(model) == lgca.K)
+
+
+@pytest.mark.parametrize("n_species, capacity", [(1, 3), (2, 3), (2, 7), (3, 11)])
+def test_a_capacity_of_the_model_stays_a_hard_limit(n_species, capacity):
+    model = _model(_birth_death(birth_rate=1.0, crowding=False), density=0, restchannels=1, n_species=n_species,
+                   capacity=capacity)
+    model.lgca.nodes[..., 0] = True  # a cell of every species at every node
+    for _ in range(8):
+        model.step()
+    assert np.all(_species_cells(model).reshape(4, 4, -1).sum(-1) == capacity)
+
+
+def test_divisions_without_a_free_channel_take_no_room_from_the_others():
+    """The room below the capacity was raffled among all divisions, also those that then found no channel."""
+    nodes = np.zeros((300, 2, 6), dtype=bool)
+    nodes[:, 0] = True  # no channel is left for species 0
+    nodes[:, 1, 0] = True  # species 1 has free channels, and the node room for one more cell
+    model = _model(_birth_death(birth_rate=1.0, crowding=False), "lin", (300,), nodes=nodes, restchannels=4,
+                   n_species=2, capacity=8)
+    model.step()
+    assert np.all(_species_cells(model) == [6, 2])
+
+
+def test_divisions_without_a_free_channel_of_the_set_take_no_room_from_the_others():
+    nodes = np.zeros((300, 2, 4), dtype=bool)
+    nodes[:, 0, 2:] = True  # species 0 fills its rest channels
+    nodes[:, 1, 2] = True  # species 1 has one free rest channel
+    model = _model(_birth_death(birth_rate=1.0, crowding=False, channels="rest"), "lin", (300,), nodes=nodes,
+                   restchannels=2, n_species=2, capacity=4)
+    model.step()
+    assert np.all(_species_cells(model) == [2, 2])

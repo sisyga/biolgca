@@ -171,7 +171,8 @@ with volume exclusion): logistic growth. For death before division, list two
 operators, one with only ``death_rate`` and then one with only
 ``birth_rate``. ``crowding=False`` removes the crowding factors: cells divide
 with ``birth_rate`` into free channels, and the capacity becomes a hard limit
-on the cells per node.
+on the cells per node. With volume exclusion and no ``StateSpec.capacity``,
+only the channels limit growth.
 
 Both rates may respond to the cell's surroundings, in any form of a switching
 probability (below): e.g. cells that divide where oxygen is plentiful and die
