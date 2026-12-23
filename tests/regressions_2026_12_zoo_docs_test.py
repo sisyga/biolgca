@@ -106,3 +106,73 @@ def test_a_spheroid_refuses_to_double_faster_than_once_per_step():
 
     with pytest.raises(ValueError, match="doubling_time must be at least 1 hour, one step"):
         ts.lattice_parameters(ts.Parameters(doubling_time=0.5))
+
+
+# ------------------------------------------------------------------ zoo
+
+
+@pytest.mark.parametrize("changes", [{"s_p": 2e-3}, {"s_d": 0.1}, {"p_p": 0.1}, {"p_d": 14e-6}])
+def test_the_tumour_starts_at_the_critical_size_of_its_own_mutations(changes):
+    """The start, the length and the end of a run used N* of the thesis' parameters whatever was passed."""
+    from lgca.zoo import mutational_meltdown as meltdown
+
+    size = {"s_p": 2 * 178.57, "s_d": 4 * 178.57, "p_p": 2 * 178.57, "p_d": 178.57 / 2}[next(iter(changes))]
+    isolated = meltdown.isolated_nodes(1.0, nodes=2, **changes)
+    np.testing.assert_allclose(isolated.state.nodes.sum(axis=1), size, atol=1)
+    spec = meltdown.build_spec(n0=0.25, **changes)
+    assert spec.state.nodes.sum() == pytest.approx(size / 4, abs=1)
+    assert spec.space.dims == pytest.approx(16, abs=1)  # 4 N* / N0 nodes
+    result, _, history = meltdown.outcome(meltdown.build_spec(n0=0.25, gamma=0.0, seed=1, **changes), history=True)
+    assert result == "cancer" and history["cells"][-1] >= size - 1 and np.all(history["cells"][:-1] < size + 1)
+
+
+@pytest.mark.parametrize("changes", [{}, {"p_p": 0.0, "p_d": 0.0}, {"p_p": 0.0}, {"p_d": 0.0}, {"s_p": 0.0}])
+def test_a_tumour_without_a_critical_size_is_measured_by_that_of_the_thesis(changes):
+    from lgca.zoo import mutational_meltdown as meltdown
+
+    spec = meltdown.build_spec(n0=0.25, **changes)
+    assert spec.state.nodes.sum() == 45 and spec.state.capacity == 179 and spec.space.dims == 16
+    assert meltdown.isolated_nodes(1.0, nodes=2, **changes).state.nodes.sum() == 2 * 178
+    assert meltdown.outcome(replace(spec, time=replace(spec.time, steps=0)))[0] == "undecided"
+
+
+@pytest.mark.parametrize("excess", [0.0, 0.1])
+def test_a_start_at_equilibrium_needs_more_births_than_deaths(excess):
+    """The equilibrium 1 - delta / alpha_0 is empty or negative: an empty strip, 'n < 0', a division by zero or
+    a tumour of one cell."""
+    from lgca.zoo import evolving_front, mutational_meltdown
+
+    for builder, alpha_0 in ((evolving_front.build_spec, 0.2), (mutational_meltdown.build_spec, 0.5),
+                             (mutational_meltdown.isolated_nodes, 0.5)):
+        with pytest.raises(ValueError, match=r"delta must be below alpha_0.*lgca\.study\.vary"):
+            builder(alpha_0=alpha_0, delta=alpha_0 + excess)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_a_front_without_an_equilibrium_ends_at_the_first_empty_column():
+    """With delta >= alpha_0 the threshold 0.1 (1 - delta / alpha_0) K is not positive, and the front of an
+    empty strip was its far end."""
+    from lgca.study import vary
+    from lgca.zoo import evolving_front
+
+    assert evolving_front.front_position([5, 3, 0, 1, 0], -2.0) == 2
+    assert evolving_front.front_position([0, 0, 0], 0.0) == 0
+    assert evolving_front.front_position([5, 3, 1], 2.0) == 2  # as before
+    spec = evolving_front.build_spec(length=30, width=2, capacity=20, steps=100, p_mu=0.0)
+    record = evolving_front.record(vary(spec, {"death_rate": 0.4}), every=50)
+    assert record["front"][0] == 2 and record["density"][-1].sum() == 0 and record["front"][-1] == 0
+
+
+def test_a_founder_survives_as_often_as_the_meltdown_notebook_says():
+    """The notebook gave 1 - delta / alpha_0 = 1/4, the formula of continuous time."""
+    from lgca.zoo import mutational_meltdown as meltdown
+
+    founders, alpha_0, delta = 1500, 0.5, 0.375
+    spec = meltdown.isolated_nodes(nodes=founders, alpha_0=alpha_0, delta=delta, p_d=0.0, p_p=0.0, steps=40)
+    nodes = np.zeros((founders, 3), dtype=np.int64)
+    nodes[:, -1] = 1
+    lgca = run_model(replace(spec, state=replace(spec.state, nodes=nodes, capacity=10_000)), showprogress=False).lgca
+    survived = np.mean(lgca.cell_density[lgca.nonborder] > 0)
+    expected = (alpha_0 - delta) / (alpha_0 * (1 - delta))
+    assert expected == pytest.approx(0.4)
+    assert survived == pytest.approx(expected, abs=4 * np.sqrt(0.4 * 0.6 / founders))
