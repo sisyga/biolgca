@@ -95,6 +95,7 @@ def _legacy(prefix, name, *, kind, replacement, families=None, traits=(), aliase
             return function(state, **values)
 
         rule = Stack(checked, kind=kind, families=families or _FAMILIES[prefix], traits=traits, name=full)
+        rule.species_numbers = species
         info = _with_parameter_meanings(replace(rule.info, aliases=tuple(aliases), deprecated=replacement))
         register_plugin(info, rule._factory)
         entry = _Legacy(rule, capacity, species)

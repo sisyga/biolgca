@@ -373,6 +373,7 @@ class Stack(Interaction):
 
     def __init__(self, function, *, kind, families, traits=(), name=None):
         super().__init__(function, kind=kind, families=families, name=name)
+        self.species_numbers = None  # the numbers of species it works with, None for any (lgca.legacy_names)
         self.traits = _names("traits", traits, tuple(self.parameters), allow_empty=True)
 
         def factory(parameters=None):

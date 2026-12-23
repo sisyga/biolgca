@@ -7,9 +7,11 @@ import pytest
 
 from lgca import interaction, mutation_effect, reorientation_term, stack, switch_cue
 from lgca.fields import PDESpec, reaction
+from lgca.legacy_names import _NAMES
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec
 from lgca.switching import without_rounding
+from lgca.testing import InteractionCheckError, check_interaction
 
 
 def _model(*operators, seed=1, **state):
@@ -150,3 +152,41 @@ def test_only_values_beyond_0_and_1_are_rounded():
     values = [1e-12, 0.0, 0.3, 1 - 1e-12, 1.0]
     assert without_rounding(values).tolist() == values
     assert without_rounding([_BELOW, _ABOVE, -1e-6]).tolist() == [0.0, 1.0, -1e-6]
+
+
+# check_interaction: the numbers of species
+
+def _models(report):
+    """The (family, number of species) of the models checked."""
+    return {tuple(case.split(", ")[1:3]) for case, _ in report.rows}
+
+
+def test_a_species_number_leaves_out_the_identity_based_families():
+    """Rules that also support identity-based models, which have one species, failed for n_species=2."""
+    options = {"geometries": ("lin",), "n_species": (2,)}
+    report = check_interaction("birth_death", {"death_rate": [0.1, 0.3]}, expected_growth=(-0.1, -0.3), **options)
+    assert _models(report) == {("classical", "2 species"), ("nove", "2 species")}
+    assert _models(check_interaction("polar_alignment", {"beta": 1.0}, **options)) == _models(report)
+    report = check_interaction("birth_death", {"death_rate": 0.1}, geometries=("lin",), n_species=(1, 2))
+    assert _models(report) == {(family, "1 species") for family in _FAMILIES} | {
+        ("classical", "2 species"), ("nove", "2 species")}
+
+
+def test_an_identity_based_family_with_two_species_is_an_error():
+    with pytest.raises(InteractionCheckError, match="Multi-species identity-based LGCA"):
+        check_interaction("birth_death", {"death_rate": 0.1}, geometries=("lin",), families=("ib",), n_species=(2,))
+    with pytest.raises(ValueError, match="no model to check"):  # a rule for identity-based models only
+        check_interaction("trait_switch", geometries=("lin",), n_species=(2,))
+
+
+@pytest.mark.parametrize("prefix, name", [(prefix, name) for prefix, names in _NAMES.items() for name in names])
+def test_a_stack_of_a_legacy_name_is_checked_in_the_species_numbers_it_works_with(prefix, name):
+    """classical.go_or_grow failed with 2 species and multispecies.excitable_medium_ms with 1."""
+    legacy = _NAMES[prefix][name]
+    report = check_interaction(legacy.stack, geometries=("hex",), raise_on_failure=False)
+    assert not [failure for failure in report.failures if " works with " in failure]
+    if legacy.species is not None:
+        assert _models(report) == {(family, f"{count} species") for family in legacy.stack.families
+                                   for count in legacy.species}
+        assert report.passed
+        assert _models(check_interaction(legacy.stack.name, geometries=("hex",))) == _models(report)
