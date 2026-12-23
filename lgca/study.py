@@ -799,7 +799,10 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
         except BrokenProcessPool as exc:
             raise RuntimeError(f"{_WORKER_ENDED}, or the script that runs the sweep has no main guard. "
                                f"{_MAIN_GUARD}") from exc
-        except (EOFError, ConnectionError) as exc:  # the fork server ended while the pool asked it for a worker
+        except (EOFError, ConnectionError, RuntimeError) as exc:
+            # the fork server ended while the pool asked it for a worker; macOS waits for its answer (_FD_LOST)
+            if isinstance(exc, RuntimeError) and _FD_LOST not in str(exc):
+                raise
             raise RuntimeError(f"the worker processes stopped ({type(exc).__name__}). {_MAIN_GUARD}") from exc
     finally:
         progress.close()
@@ -808,6 +811,8 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
 
 _WORKER_ENDED = ("a worker process ended abruptly: it crashed or the system killed it, often because memory ran "
                  "out (use a smaller n_jobs)")
+
+_FD_LOST = "did not receive acknowledgement of fd"  # RuntimeError of multiprocessing.reduction.sendfds
 
 _MAIN_GUARD = ("Worker processes import the script that runs the sweep; in a script, put the code that "
                "calls sweep under  if __name__ == \"__main__\":  so that it runs only once. In a notebook, "
