@@ -180,7 +180,8 @@ reports per field how it was solved, e.g. the number of iterations.
 Saturating uptake and reactions make the equation nonlinear. The implicit and
 steady solvers solve them by Newton's method, until the estimated error of
 the field is at most ``rtol`` (1e-6) relative to its largest value: usually
-one to three linear solves per step, also for steep uptake with ``n > 1``.
+one to three linear solves per step. Steep uptake (``n > 1`` with ``K`` far
+below the field) can take 20 to 30 where cells enter or leave a node.
 Where a reaction enhances itself, the solver is more careful and slower (see
 `Reactions of your own`_). A steady field that only the cells remove (no
 decay, no fixed boundary value) has a steady state only if the cells can take
@@ -193,10 +194,11 @@ linear problem solved again, until an iteration changes the field by at most
 most ``rtol`` relative to its source terms.
 
 If either iteration is still above its tolerance after ``max_iterations``
-(20), but within a factor of 1000 of it, it converges slowly: the operator
-warns once and uses the last iterate. Further off, the operator stops the run
-with an error that says about how many iterations would suffice, or that more
-do not help; ``solver="explicit"`` then works. The solver raises
+(50 with Newton's method, 20 with Picard iteration), but within a factor of
+1000 of it, it converges slowly: the operator warns once and uses the last
+iterate. Further off, the operator stops the run with an error that says
+about how many iterations would suffice, or that more do not help;
+``solver="explicit"`` then works. The solver raises
 :class:`~lgca.fields.FieldSolverError` when it fails, with a ``kind`` that
 says why, and ``result.metadata["fields"]`` counts the failures by kind and
 records which iteration a run used (``"nonlinear"``).

@@ -64,9 +64,12 @@ SOLVERS = ("explicit", "implicit", "steady")
 _EXPLICIT_METHODS = ("RK23", "RK45", "DOP853", "BDF", "Radau")
 _SOLVER_OPTIONS = {
     "explicit": {"method": "RK45", "rtol": 1e-4, "atol": 1e-6, "warn_evaluations": 200},
-    "implicit": {"substeps": 1, "backend": "auto", "rtol": 1e-6, "max_iterations": 20, "nonlinear": "newton"},
-    "steady": {"backend": "auto", "rtol": 1e-6, "max_iterations": 20, "nonlinear": "newton"},
+    "implicit": {"substeps": 1, "backend": "auto", "rtol": 1e-6, "max_iterations": None, "nonlinear": "newton"},
+    "steady": {"backend": "auto", "rtol": 1e-6, "max_iterations": None, "nonlinear": "newton"},
 }
+# the default of max_iterations: Newton's method took up to 30 for steep saturating uptake (n > 1, K of 1 %
+# of the field), where it starts with shortened steps
+_MAX_ITERATIONS = {"newton": 50, "picard": 20}
 _BACKENDS = ("auto", "direct", "cg", "amg")
 _NONLINEAR = ("newton", "picard")
 # without pyamg, the steady solver factors matrices of up to this many nodes (in 3D only constant ones) and
@@ -79,10 +82,12 @@ _DIRECT_LIMIT = 20_000
 _FACTOR_LIMIT = {1: 1_000_000, 2: 100_000, 3: 6_000}
 # a nonlinear solve that stops within this factor of its tolerance is slow, not wrong: warn and use it
 _SLOW_CONVERGENCE_FACTOR = 1e3
-# Newton's method: the line search halves the step down to _MIN_STEP until the residual falls by the fraction
-# _ARMIJO of the step; a correction is solved to a relative tolerance of at most _ETA_MAX (Eisenstat-Walker),
-# the error estimate to _ESTIMATE_RTOL; a residual within _ROUNDING of the terms that make it is rounding
-_MIN_STEP = 2.0**-10
+# Newton's method: the line search halves the step down to _MIN_STEP (small, as a step of the size of the field
+# may have to end near a saturation constant orders of magnitude below) until the residual falls by the
+# fraction _ARMIJO of the step; a correction is solved to a relative tolerance of at most _ETA_MAX
+# (Eisenstat-Walker), the error estimate to _ESTIMATE_RTOL; a residual within _ROUNDING of the terms that make
+# it is rounding
+_MIN_STEP = 2.0**-60
 _ARMIJO = 1e-4
 _ETA_MAX = 0.1
 _ESTIMATE_RTOL = 0.1
@@ -266,8 +271,8 @@ class PDESpec:
         ``"cg"``, ``"amg"``), ``rtol`` (1e-6, for the iterative solver,
         relative to the change of the field in an implicit step, and for
         the iteration of saturating uptake and reactions), ``max_iterations``
-        (20), ``nonlinear`` (``"newton"``; ``"picard"`` restores the
-        iteration of earlier versions);
+        (50, with Picard iteration 20), ``nonlinear`` (``"newton"``;
+        ``"picard"`` restores the iteration of earlier versions);
         implicit also ``substeps`` (1). Explicit: ``method`` (``"RK45"``;
         also ``"RK23"``, ``"DOP853"``, ``"BDF"``, ``"Radau"``), ``rtol``
         (1e-4), ``atol`` (1e-6), ``warn_evaluations`` (200).
@@ -319,8 +324,9 @@ class PDESpec:
     terms, so the backends below apply. A steady field without decay or
     fixed boundary value whose only nonlinear terms are saturating uptake
     has a steady state only if the cells can take up more than is produced
-    in total; the solver checks this, and starts from the uniform field at
-    which uptake and production balance. With reactions it does neither,
+    in total; the solver checks this, and starts from the current values
+    shifted uniformly until uptake and production balance. With reactions
+    it does neither,
     as a reaction may balance the production at several uniform fields
     (logistic growth at 0 and at its capacity).
 
@@ -864,6 +870,8 @@ class PDEOperator(FieldOperator):
         c = np.maximum(start, 0.0)
         if self._singular and not equation.reactions:  # (every term is monotone: see _balance)
             c = self._balance(equation, c)
+            zero = np.zeros_like(c)
+            equation.degenerate = not np.any(equation.derivative(zero, equation.evaluate(zero))[0])
         current = equation.evaluate(c)
         F = current.residual
         norm = _norm(F)
@@ -874,6 +882,7 @@ class PDEOperator(FieldOperator):
         history = []  # per iteration, the estimated error relative to the tolerance: at most 1 is converged
         iteration = backtracks = floored = 0
         eta, estimate, relative_error = _ETA_MAX, None, np.inf
+        norms = [norm]  # the residual before every iteration and after the last
         converged = equation.at_rounding(c, current)
         while not converged:
             if iteration == options["max_iterations"]:
@@ -883,7 +892,8 @@ class PDEOperator(FieldOperator):
                     f"largest value of the field, rtol {rtol:.3g})",
                     "no step along Newton's direction reduces the residual" if not floored else
                     "a reaction that enhances itself, solved at Picard iteration's rate, next to an equilibrium "
-                    "that is nearly unstable")
+                    "that is nearly unstable",
+                    approaching=norms[-1] < 0.9 * norms[-5:][0])
                 break
             iteration += 1
             d, anti = equation.derivative(c, current)
@@ -920,6 +930,7 @@ class PDEOperator(FieldOperator):
             # the next correction: as accurate as the residual falls, and half the tolerance suffices
             eta = min(_ETA_MAX, max(0.9 * (norm_new / norm) ** 2 if 0 < norm < np.inf else 0.0,
                                     0.5 * rtol * largest / error if error > 0 else _ETA_MAX))
+            norms.append(norm_new)
             c, F, norm, current = c_new, F_new, norm_new, new
         stats["max_iterations_used"] = max(stats.get("max_iterations_used", 0), iteration)
         if backtracks:
@@ -935,8 +946,7 @@ class PDEOperator(FieldOperator):
         decrease; every node then has a step of its own. ``anti``, if given, marks the nodes where F falls
         as c rises: the step, Picard's there, need not reduce |F| at them, and they take it in full, as does
         a coupled problem in which there are any."""
-        trial = np.maximum(c + delta, 0.0) if full is None else full
-        evaluation = equation.evaluate(trial)
+        trial, evaluation = self._trial(equation, np.maximum(c + delta, 0.0) if full is None else full)
         if not np.isfinite(norm):  # the start overflowed: the full step, or fail
             if not (np.all(np.isfinite(trial)) and np.isfinite(_norm(evaluation.residual))):
                 raise self._non_finite()
@@ -970,14 +980,23 @@ class PDEOperator(FieldOperator):
                 return best[1], best[2], best[3], halvings  # no step decreases |F|: the best one
             step *= 0.5
             halvings += 1
-            trial = np.maximum(c + step * delta, 0.0)
-            evaluation = equation.evaluate(trial)
+            trial, evaluation = self._trial(equation, np.maximum(c + step * delta, 0.0))
+
+    def _trial(self, equation, c):
+        """An iterate that the line search tries, and its evaluation. Where Newton's matrix is singular at
+        c = 0 (see :meth:`_balance`), an iterate at which the cells take up less than half of what is
+        produced is balanced first: long steps end near 0, from where Newton's method cannot go on."""
+        evaluation = equation.evaluate(c)
+        if equation.degenerate and np.sum(evaluation.residual) < -0.5 * np.sum(equation.right):
+            c = self._balance(equation, c)
+            evaluation = equation.evaluate(c)
+        return c, evaluation
 
     def _balance(self, equation, c):
         """The start of Newton's method for a steady problem from which only the cells remove the field.
 
         There ``1ᵀ base = 0``, so the uptake must balance the production in total; c is shifted uniformly
-        until it does. (At c = 0 with n > 1 Newton's first matrix would be singular.) The total uptake rises
+        until it does. (At c = 0 with n > 1 Newton's matrix would be singular.) The total uptake rises
         with the shift, as every term is monotone, and :meth:`_steady` has checked that it can exceed the
         production.
         """
@@ -1009,13 +1028,14 @@ class PDEOperator(FieldOperator):
         shift = brentq(excess, low, high, xtol=1e-14 * max(abs(low), abs(high), _TINY), rtol=1e-12)
         return np.maximum(c + shift, 0.0)
 
-    def _not_converged(self, history, state, cause):
+    def _not_converged(self, history, state, cause, approaching=False):
         """The end of an iteration that did not converge in ``max_iterations``: warn and use the last
         iterate if it is within _SLOW_CONVERGENCE_FACTOR of the tolerance, else raise.
 
         ``history`` holds per iteration how far from the tolerance it was (at most 1 is converged),
         ``state`` describes the last iteration, ``cause`` what makes an iteration cycle or stall; the
-        advice comes from the rate at which the iteration converged.
+        advice comes from the rate at which the iteration converged. ``approaching`` says that the residual
+        still fell: while Newton's method shortens its steps, its error need not.
         """
         options = self.options
         # the rate per iteration from the last two against two three iterations earlier: an iteration that
@@ -1028,6 +1048,9 @@ class PDEOperator(FieldOperator):
         elif rate < 0.9:
             needed = options["max_iterations"] + int(np.ceil(np.log(history[-1]) / -np.log(rate)))
             advice = f"it converges slowly: set solver_options 'max_iterations' to about {needed}"
+        elif approaching:
+            advice = ("the residual still falls: set solver_options 'max_iterations' to about "
+                      f"{2 * options['max_iterations']}")
         else:
             advice = (f"the iteration cycles or stalls, which more iterations do not cure ({cause}); "
                       + ("use solver='explicit'" if self.solver == "implicit"
@@ -1411,6 +1434,7 @@ class _FieldEquation:
     def __init__(self, base, scale, right, loss, terms, symmetric):
         self.base, self.scale, self.right, self.loss, self.terms = base, scale, right, loss, terms
         self.symmetric = symmetric
+        self.degenerate = False  # Newton's matrix is singular at c = 0
         self.diagonal = base.diagonal()
         self.monotone = [getattr(term, "monotone", False) for term in terms]
         self.uptake = [term for term, monotone in zip(terms, self.monotone) if monotone]
@@ -1670,13 +1694,13 @@ def _solver_options(solver, options):
     else:
         if solver == "implicit":
             merged["substeps"] = _positive_integer(merged["substeps"], "pde.solver_options substeps")
-        merged["max_iterations"] = _positive_integer(merged["max_iterations"],
-                                                     "pde.solver_options max_iterations")
         if merged["backend"] not in _BACKENDS:
             raise ValueError(f"pde.solver_options backend must be one of {', '.join(_BACKENDS)}")
         if not isinstance(merged["nonlinear"], str) or merged["nonlinear"] not in _NONLINEAR:
             raise ValueError(f"pde.solver_options nonlinear must be one of {', '.join(_NONLINEAR)}, got "
                              f"{merged['nonlinear']!r}")
+        merged["max_iterations"] = _positive_integer(
+            options.get("max_iterations", _MAX_ITERATIONS[merged["nonlinear"]]), "pde.solver_options max_iterations")
         merged["rtol"] = _non_negative(merged["rtol"], "pde.solver_options rtol")
         if merged["rtol"] == 0:
             raise ValueError("pde.solver_options rtol must be positive")

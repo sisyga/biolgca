@@ -4,8 +4,9 @@ import importlib.util
 
 import numpy as np
 import pytest
+from scipy.optimize import brentq
 
-from lgca.fields import FieldSolverError, PDESpec, reaction
+from lgca.fields import FieldSolverError, PDESpec, laplacian, reaction
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec
 
@@ -137,3 +138,55 @@ def test_a_steady_node_that_nothing_changes_keeps_its_value(options):
     with pytest.raises(FieldSolverError, match="no unique solution") as error:  # produced, never removed
         _model(PDESpec(**pde, production=0.1), dims=8, cells=cells, u0=start)
     assert error.value.kind == "singular"
+
+
+# ----------------------------------------------------------------- saturating uptake with n > 1, Newton's method
+
+@pytest.mark.parametrize("n, K, D", [(2, 0.1, 0.1), (2, 0.01, 1.0), (4, 0.1, 0.1)])
+@pytest.mark.parametrize("boundary, options", [("periodic", {}), ("reflecting", {}), ("reflecting", {"backend": "direct"})],
+                         ids=str)
+def test_a_steady_field_that_only_steep_uptake_removes(n, K, D, boundary, options):
+    """The cells can take up three times what is produced, but Newton's method stepped to c = 0, where the
+    uptake has no derivative, and reported that nothing removes the field."""
+    dims, uptake, u = (20, 20), 1.0, 1.0
+    for seed in range(8):  # every time from the solution for other cells, as when cells move
+        cells = _some_cells(dims, 40, seed)
+        production = 0.3 * uptake * cells.sum() / cells.size
+        model = _model(PDESpec(field="u", diffusion=D, production=production, solver="steady",
+                               cells=[{"uptake": uptake, "saturation": K, "n": n}], solver_options=options),
+                       dims=dims, cells=cells, u0=u, boundary=boundary)
+        u = _u(model).copy()
+        A, _ = laplacian(model.lgca)
+        taken = uptake * cells * u**n / (K**n + u**n)
+        assert np.max(np.abs(D * (A @ u.ravel()) + production - taken.ravel())) < 1e-3 * production
+        assert np.sum(taken) == pytest.approx(production * cells.size, rel=1e-4)
+
+
+@pytest.mark.parametrize("n, K, w", [(2, 1e-4, 10.0), (4, 1e-4, 2.0), (4, 1e-5, 1.5), (2, 1e-8, 3.0)])
+@pytest.mark.parametrize("D", [0.0, 1.0])
+def test_newtons_method_reaches_a_solution_far_below_the_start(n, K, w, D):
+    """The line search gave up at 1/1024 of a step, which still jumped over K, for ever."""
+    exact = brentq(lambda c: c + w * c**n / (K**n + c**n) - 1, 0, 1, xtol=1e-300, rtol=1e-14)
+    model = _model(PDESpec(field="u", diffusion=D, cells=[{"uptake": w, "saturation": K, "n": n}]), dims=4,
+                   cells=np.ones(4, dtype=int), u0=1.0)
+    model.step()
+    np.testing.assert_allclose(_u(model), exact, rtol=0, atol=2e-6)
+
+
+def test_steep_uptake_runs_with_the_default_iterations_and_fewer_give_the_right_advice():
+    """Newton's method shortens its steps at first: its error falls only later, but it does not stall."""
+    def step(seed, **options):
+        model = build_model(ModelSpec(
+            space=SpaceSpec(geometry="square", dims=(40, 40), boundary="reflecting"),
+            state=StateSpec(density=1.5, restchannels=1, fields={"u": 1.0}), time=TimeSpec(steps=1, seed=seed),
+            dynamics=InteractionPipelineSpec(operators=[
+                PDESpec(field="u", diffusion=0.3, cells=[{"uptake": 0.5, "saturation": 0.02, "n": 4}],
+                        boundary={"value": 1.0}, solver_options=options)])))
+        model.step()
+
+    for seed in (2, 14, 16, 18):  # 23 or 24 iterations
+        step(seed)
+        for limit in (8, 12, 16):
+            with pytest.raises(FieldSolverError, match="set solver_options 'max_iterations' to about") as error:
+                step(seed, max_iterations=limit)
+            assert error.value.kind == "nonlinear"
