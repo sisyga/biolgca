@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: 2026-10-01. The open work and the decisions that hold. What was done,
+Status: 2026-12-23. The open work and the decisions that hold. What was done,
 and why, is in the archived plans and reviews ([archive/](archive/README.md));
 the history of every note is in git.
 
@@ -76,6 +76,19 @@ the 30 September review are done, apart from the items below:
 - A `TraitRecorder` for trait values or summaries per recorded step.
 - JOSS: a Zenodo DOI (the maintainer enables Zenodo and creates the
   release).
+
+### From the bug hunt (2026-12-23)
+
+Decisions for the maintainer; details and numbers are in
+[the report](archive/reviews/2026-12-23-bug-hunt.md), "Left for the maintainer".
+
+- No-flux walls slow the diffusion of a field along them on Moore and
+  hexagonal lattices (2/3 of `D` in the layer at a wall on Moore).
+- `state.count = ...` and other misspelt attributes of a state are accepted in
+  silence.
+- Random starts with a capacity above `K` differ between models with and without
+  identities.
+- Tests for Mayavi (3D plots) and Pyodide are missing; both were not run.
 
 ## Decisions that hold
 
