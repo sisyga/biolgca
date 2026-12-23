@@ -177,3 +177,33 @@ def test_a_term_with_a_trait_and_sensed_species_runs_in_identity_based_models(fa
     (density, draw), (sensed_density, sensed_draw) = run(), run(sensed_species=0)  # the only species
     np.testing.assert_array_equal(sensed_density, density)
     assert sensed_draw == draw
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_repeated_channel_indices_are_refused(family):
+    @interaction(kind="birth_death", families=tuple(FAMILIES))
+    def aim(state):
+        operations = [lambda channels: state.shuffle_cells(channels),
+                      lambda channels: state.divide_cells(0.5, channels=channels)]
+        if state.identity_based:
+            operations += [lambda channels: state.cells.move([0, 1, 2], channels), state.cells.in_channels,
+                           lambda channels: state.cells.divide([0, 1, 2], channels=channels)]
+        else:
+            operations += [lambda channels: state.add_cells(1, channels=channels)]
+        for operation in operations:
+            for channels in ([0, 0, 0, 0, 1], np.arange(30) % state.K):  # a 0/1 mask, a channel per cell
+                with pytest.raises(ValueError, match="channel indices repeat.*one set for all cells"):
+                    operation(channels)
+            operation([4, 0])
+
+    _step(aim, family)
+
+
+@pytest.mark.parametrize("channels,message", [
+    (4, r"got 4; write one channel as a list, e.g. \[4\]"), ([[1]], "a sequence of channel indices"),
+    ([0.0, 1.0], "must be integers"), ([5], "between 0 and 4"), ([], "is empty")])
+def test_a_wrong_channel_set_is_refused_with_its_own_reason(channels, message):
+    from lgca.lattice_state import channel_mask
+
+    with pytest.raises(ValueError, match=message):
+        channel_mask(channels, 5, 4)

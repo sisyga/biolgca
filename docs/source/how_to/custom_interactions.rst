@@ -132,8 +132,10 @@ Probabilities and numbers of cells can be one value, one value per node
 probabilities, per channel. Operations act on every cell separately: without
 volume exclusion, a channel with five cells loses each of them independently,
 not all five at once. ``channels`` is ``"all"``, ``"rest"``, ``"velocity"``,
-channel indices, or one of these per species, e.g. ``{0: "velocity", 1:
-"rest"}``.
+channel indices, a boolean mask of the channels, or one of these per species,
+e.g. ``{0: "velocity", 1: "rest"}``. It is one set for all cells; to send every
+cell to a channel of its own, move the cells of one channel at a time, e.g.
+``cells.move(target == i, [i])``.
 
 The kind says what a rule may do. A ``reorientation`` moves cells between the
 channels of their node (``shuffle_cells``, or ``state.counts = new`` with the

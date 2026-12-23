@@ -1058,10 +1058,19 @@ def channel_mask(channels, K, velocitychannels):
                 raise ValueError(f"a channel mask must have length K={K}")
             mask = channels
         else:
-            if channels.ndim != 1 or np.any((channels < 0) | (channels >= K)):
+            if channels.ndim != 1:
+                raise ValueError(f"channels must be 'all', 'rest', 'velocity', a sequence of channel indices or a "
+                                 f"boolean mask, got {channels}; write one channel as a list, e.g. [{K - 1}]")
+            if channels.size and not np.issubdtype(channels.dtype, np.integer):
+                raise ValueError(f"channel indices must be integers, got {channels}")
+            if np.any((channels < 0) | (channels >= K)):
                 raise ValueError(f"channel indices must lie between 0 and {K - 1}")
             mask = np.zeros(K, dtype=bool)
-            mask[channels] = True
+            mask[channels.astype(np.int64)] = True
+            if np.count_nonzero(mask) != channels.size:
+                raise ValueError("channel indices repeat, but channels is one set for all cells. Make a 0/1 mask "
+                                 "boolean, e.g. channels.astype(bool); to send every cell to a channel of its own, "
+                                 "move the cells of one channel at a time, e.g. cells.move(target == i, [i])")
     if not mask.any():
         raise ValueError(f"the channel set {channels!r} is empty in this model")
     return mask
