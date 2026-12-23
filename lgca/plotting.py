@@ -10,7 +10,13 @@ import numpy as np
 
 from .list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 from .plot_data import resolve_animation_history
-from .simulation import Observer, Schedule, _delete_later_files, _recorded_density
+from .simulation import (
+    Observer,
+    Schedule,
+    _delete_later_files,
+    _recorded_density,
+    _write_snapshot,
+)
 
 __all__ = [
     "AnimationObserver",
@@ -156,9 +162,7 @@ class PlotSnapshotObserver(Observer):
 
             if self.output_dir is not None:
                 path = self.output_dir / self.filename.format(kind=self.kind, step=step)
-                self.paths.append(path)  # before it is written: truncate also deletes half a file
-                self._path_steps.append(step)
-                _save_figure(fig, path)
+                _write_snapshot(self, path, step, lambda: _save_figure(fig, path))
 
             if self.close:
                 _close_figure(fig)

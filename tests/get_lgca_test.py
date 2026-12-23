@@ -157,7 +157,7 @@ def test_too_few_rest_channels_for_go_or_grow_warn_at_the_caller():
     with pytest.warns(UserWarning, match="die out") as record:
         get_lgca(geometry="lin", dims=8, interaction="go_or_grow", restchannels=1, seed=1)
 
-    assert record[0].filename == __file__
+    assert [warning.filename for warning in record if "die out" in str(warning.message)] == [__file__]
 
 
 @pytest.mark.parametrize("geometry", ["lin", "square", "hex", "cubic", "moore"])
@@ -183,4 +183,4 @@ def test_deprecation_warnings_point_at_the_callers_line():
     with pytest.warns(DeprecationWarning, match="state.capacity") as record:
         run_model(spec, showprogress=False)
 
-    assert record[0].filename == __file__
+    assert [warning.filename for warning in record if "state.capacity" in str(warning.message)] == [__file__]

@@ -818,9 +818,7 @@ class CSVSnapshotObserver(Observer):
         if self._output_root is not None and (_leaves_its_directory(filename)
                                               or not path.is_relative_to(self._output_root)):
             raise ValueError("Snapshot output path escapes the run directory")
-        self.paths.append(path)  # before it is written: truncate also deletes half a file
-        self._path_steps.append(step)
-        _write_array_csv(path, values)
+        _write_snapshot(self, path, step, lambda: _write_array_csv(path, values))
 
     def truncate(self, lgca, step: int) -> None:
         _delete_later_files(self, step)
@@ -861,9 +859,11 @@ class ScalarTimeSeriesRecorder(Observer):
                 raise TypeError(f"The metric {name!r} must be callable")
         self.output_path = None if output_path is None else Path(output_path)
         self.records: list[dict[str, Any]] = []
+        self._written = False  # whether this run wrote the file: one of that name may have been there
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
         self.records = []
+        self._written = False
         if self.output_path is not None:
             self.output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -880,9 +880,37 @@ class ScalarTimeSeriesRecorder(Observer):
         if not self.records or self.output_path is None:
             return
         with self.output_path.open("w", newline="", encoding="utf-8") as handle:
+            self._written = True
             writer = csv.DictWriter(handle, fieldnames=list(self.records[0]))
             writer.writeheader()
             writer.writerows(self.records)
+
+
+def _write_snapshot(observer, path: Path, step: int, write) -> None:
+    """Call ``write()``, which writes the file ``path``, and add the path to those of the observer.
+
+    A file written in part is added too, for :func:`_delete_later_files`. One that could not be opened is as it
+    was before, e.g. a write-protected result of an earlier run: it is not the observer's, and stays.
+    """
+    before = _file_state(path)
+    try:
+        write()
+    except BaseException:
+        if _file_state(path) != before:
+            observer.paths.append(path)
+            observer._path_steps.append(step)
+        raise
+    observer.paths.append(path)
+    observer._path_steps.append(step)
+
+
+def _file_state(path: Path):
+    """What changes when a file is written, or None if there is no file."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
 def _delete_later_files(observer, step: int) -> None:

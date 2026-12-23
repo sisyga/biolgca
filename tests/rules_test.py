@@ -191,7 +191,8 @@ def test_a_rule_that_breaks_its_kind_warns_once_and_runs_as_the_wider_kind():
     with pytest.warns(ContractWarning) as caught:
         result = run_model(_spec([leaky_turn()], steps=20), showprogress=False)
 
-    assert len(caught) == 1  # once per operator, not in every step
+    # once per operator, not in every step
+    assert sum(issubclass(warning.category, ContractWarning) for warning in caught) == 1
     wide = run_model(_spec([leaky_death()], steps=20), showprogress=False)
     np.testing.assert_array_equal(result.lgca.nodes, wide.lgca.nodes)
 

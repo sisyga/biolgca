@@ -483,4 +483,5 @@ def test_warnings_name_a_script_beside_the_package(script):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         exec(compile("\nwarn_user('look here')", path, "exec"), {"warn_user": warn_user})  # noqa: S102
-    assert (caught[0].filename, caught[0].lineno) == (path, 2)
+    warning, = (warning for warning in caught if str(warning.message) == "look here")
+    assert (warning.filename, warning.lineno) == (path, 2)
