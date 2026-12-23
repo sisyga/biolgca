@@ -3,14 +3,14 @@
 The maintainer asked to trim the tests to the essential end-to-end tests, with the
 public repository of [Morpheus](https://gitlab.com/morpheus.lab/morpheus) as a model.
 This file says what was cut, what was kept and why, and what the smaller suite misses.
-The full suite is in the history: `git show dce1278:tests/<file>`.
+The full suite is in the history: `git show 50fa384:tests/<file>`.
 
 | | before | after |
 |---|---|---|
-| test files | 108 | 11 |
-| test cases | 6,276 | 520 |
-| lines | 32,000 | 4,000 |
-| `pytest -q --run-slow -n 14` on the same computer | 105 s | 45 s |
+| test files | 121 | 15 |
+| test cases | 7,636 | 860 |
+| lines | 37,000 | 5,600 |
+| `pytest -q --run-slow -n 14` on the same computer | 100 s | 42 s |
 
 ## What Morpheus tests
 
@@ -39,6 +39,13 @@ geometries and model families, and compares with something independent:
 - `plots_test.py`, `docs_test.py`: every plot runs with its defaults, and the code of the
   README and the how-to pages runs. Morpheus has neither; they are cheap, and a
   broken README is what a new user meets first.
+- `blocks_test.py`: rules made of blocks do the same as their Python code, as the built-in
+  rules and as calculations by hand; every block runs in every family that it claims.
+- `studio_test.py`, `studio_server_test.py`: the examples, lessons, exported scripts and
+  sessions of biolgca Studio run the model that they show, and the server and the files of
+  strangers cannot be misused.
+- `studio_browser_test.py`: four ways through the page in a real browser. It needs
+  Playwright and is skipped without it, also on GitHub.
 
 Bugs that gave wrong results without an error got a compact case where one fitted into
 these tests.
@@ -47,14 +54,17 @@ these tests.
 
 Tests of error messages and refused input, of single helper functions, of details of plots
 and the explorer, of output files and provenance, of `check_interaction`, of the packaging
-and the CI file, and most tests that belong to a single bug.
+and the CI file, and most tests that belong to a single bug. Of Studio: the tests of its
+catalogue, network view, designs, tools for painting, texts and number formats.
 
 ## What the smaller suite misses
 
 Measured with the 136 commits of the [bug hunt](2026-12-23-bug-hunt.md) that change the
 package. 59 of them could be undone alone on the final code; the suite ran on each result.
 For the other 77 it ran on the code before and after the commit, and a fix counts as
-caught if a test fails before and passes after. In the full suite the fixes came with tests of their own.
+caught if a test fails before and passes after. In the full suite the fixes came with tests
+of their own. The measurement is older than the tests of biolgca Studio and the block rules;
+what the smaller suite misses there was not measured.
 
 **19 of the 136 fixes are caught.** The other 117, by the main effect of the bug:
 

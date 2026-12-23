@@ -15,6 +15,7 @@ it (any number of cells per channel). The changes reach the model when
 from __future__ import annotations
 
 import copy
+import difflib
 import functools
 import itertools
 from collections.abc import Sequence
@@ -45,6 +46,22 @@ class ContractWarning(UserWarning):
     ``warnings.simplefilter("error", ContractWarning)``;
     :func:`lgca.testing.check_interaction` does.
     """
+
+
+def _unknown_attribute(state, owner, name):
+    """The warning for a rule that sets the attribute ``name``, which ``owner`` (state or state.cells) does not have."""
+    lgca = state._lgca
+    model = lgca.__dict__.get("_compiled_model")
+    fields = model.context.fields if model is not None else {}
+    names = [known for known in dir(type(state if owner == "state" else state._cells)) if not known.startswith("_")]
+    if name in fields:
+        advice = f"set the field with state.set_field({name!r}, values)"
+    elif name in (getattr(lgca, "props", None) or {}):
+        advice = f"set the trait with state.cells.set_trait(which, {name!r}, values)"
+    else:
+        similar = difflib.get_close_matches(name, names, n=1)
+        advice = f"did you mean {owner}.{similar[0]}?" if similar else "keep values of your own in a local variable"
+    return f"{owner}.{name} = ... changes nothing in the model, as {owner} has no attribute {name!r}: {advice}"
 
 
 class LatticeState:
@@ -165,6 +182,12 @@ class LatticeState:
         # change only through operations, which check the kind before they change anything)
         self._initial = (None if self._identity or kind not in _KEPT
                          else _conserved(self._counts, kind, len(self._dims)).copy())
+
+    def __setattr__(self, name, value):
+        # a misspelt attribute, e.g. state.count, would change nothing in silence; fields_read is set in __init__
+        if not (name.startswith("_") or name in self.__dict__ or hasattr(type(self), name) or name == "fields_read"):
+            self._warn_once(f"attribute {name}", _unknown_attribute(self, "state", name))
+        object.__setattr__(self, name, value)
 
     def __repr__(self) -> str:
         exclusion = "with" if self._ve else "without"
@@ -897,11 +920,14 @@ class LatticeState:
         if np.any((rates < 0) | (rates > 1)):
             raise ValueError(f"rates must contain probabilities between 0 and 1, got values from "
                              f"{rates.min():.3g} to {rates.max():.3g}; clip them, np.clip(rates, 0, 1)")
-        off_diagonal = rates * (1 - np.eye(n_species))
-        leaving = off_diagonal.sum(axis=-1)
+        transition = rates.copy()
+        diagonal = np.arange(n_species)
+        transition[..., diagonal, diagonal] = 0
+        leaving = transition.sum(axis=-1)
         if np.any(leaving > 1 + 1e-12):
             raise ValueError("the switching probabilities of each species must sum to at most 1")
-        return off_diagonal + np.eye(n_species) * np.clip(1 - leaving, 0, 1)[..., None]
+        transition[..., diagonal, diagonal] = np.clip(1 - leaving, 0, 1)
+        return transition
 
     def _switch_nove(self, transition, allowed):
         counts = self._counts
@@ -915,52 +941,61 @@ class LatticeState:
         return switched
 
     def _switch_ve(self, transition, allowed):
-        counts = self._counts
-        n_species = self.n_species
-        occupied = counts == 1
-        cumulative = np.cumsum(transition, axis=-1)
-        draws = self.rng.random(counts.shape)
-        target = np.zeros(counts.shape, dtype=np.int64)
+        n_species, K = self.n_species, self.K
+        shape = (-1, n_species, K)  # the nodes in one row
+        before = self._counts.reshape(shape)
+        after = before.copy()
+        switched = np.zeros((len(before), n_species, n_species), dtype=np.int64)
+        # random numbers are drawn for all channels, but only those of the cells are looked at
+        cells = np.flatnonzero(before)
+        row, channel = np.divmod(cells, K)
+        node, own = np.divmod(row, n_species)
+        draws = self.rng.random(self._counts.shape).ravel()[cells]
+        rates = transition.reshape(-1, n_species)  # one row per species, or per node and species
+        row = own if transition.ndim == 2 else row
+        target, cumulative = np.zeros(len(cells), dtype=np.int64), np.zeros(len(rates))
         for species in range(n_species - 1):
-            target += draws >= cumulative[..., :, species, None]
-        own = np.arange(n_species)[:, None]
-        free_before = counts == 0
-        removed = np.zeros_like(counts)
-        added = np.zeros_like(counts)
-        switched = np.zeros(self._dims + (n_species, n_species), dtype=np.int64)
+            cumulative = cumulative + rates[:, species]
+            target += draws >= cumulative[row]
         for species in range(n_species):
-            candidates = occupied & (target == species) & (own != species)
-            if not candidates.any():
+            chosen = np.flatnonzero((target == species) & (own != species))  # the cells that aim at this species
+            if not len(chosen):
                 continue
-            scores = self.rng.random(counts.shape)
-            scores[~candidates] = np.inf
+            scores = self.rng.random(self._counts.shape).ravel()[cells[chosen]]
+            where = node[chosen]
+            free = before[:, species] == 0
             if allowed is None:
                 # one winner per channel among the species that want its free slot
-                winner = np.argmin(scores, axis=-2)[..., None, :] == own
-                accepted = candidates & winner & free_before[..., species, None, :]
-                added[..., species, :] = accepted.any(axis=-2)
+                slot = where * K + channel[chosen]
+                order = np.lexsort((scores, slot))
+                accepted = order[(_rank(slot[order]) == 0) & free.ravel()[slot[order]]]
+                after[where[accepted], species, channel[chosen[accepted]]] = 1
             else:
                 # the switchers aim at distinct random channels of the set (at most one per
                 # channel, the others fail) and succeed where the channel was free before
                 options = np.flatnonzero(allowed[species])
-                aiming = np.minimum(candidates.sum(axis=(-2, -1)), len(options))
-                target_channels = np.zeros(self._dims + (self.K,), dtype=bool)
-                target_channels[..., options] = random_occupancy(self.rng, aiming, len(options))
-                landed = target_channels & free_before[..., species, :]
-                accepted = candidates & self._first(scores, landed.sum(axis=-1))
-                added[..., species, :] = landed
-            removed += accepted
-            switched[..., species] = accepted.sum(axis=-1)
-        self._counts = counts - removed + added
-        return switched
+                aiming = np.minimum(np.bincount(where, minlength=len(before)), len(options))
+                nodes = np.flatnonzero(aiming)
+                landed = np.zeros((len(nodes), K), dtype=bool)
+                landed[:, options] = random_occupancy(self.rng, aiming, len(options))[nodes]
+                landed &= free[nodes]
+                number = np.zeros(len(before), dtype=np.int64)
+                number[nodes] = landed.sum(axis=-1)
+                order = np.lexsort((scores, where))
+                accepted = order[_rank(where[order]) < number[where[order]]]
+                after[nodes, species] += landed
+            accepted = chosen[accepted]
+            after[node[accepted], own[accepted], channel[accepted]] -= 1
+            pairs = np.bincount(node[accepted] * n_species + own[accepted], minlength=len(before) * n_species)
+            switched[..., species] = pairs.reshape(-1, n_species)
+        self._counts = after.reshape(self._counts.shape)
+        return switched.reshape(self._dims + (n_species, n_species))
 
-    def _first(self, scores, number):
-        """The ``number`` smallest ``scores`` of every node (over species and channels), as a mask."""
-        flat = scores.reshape(self._dims + (-1,))
-        ordered = np.sort(flat, axis=-1)
-        threshold = np.take_along_axis(ordered, np.maximum(number - 1, 0)[..., None], axis=-1)
-        chosen = (flat <= threshold) & (number[..., None] > 0)
-        return chosen.reshape(scores.shape)
+
+def _rank(groups):
+    """The position of every entry within its group; ``groups`` is sorted."""
+    first = np.flatnonzero(np.r_[True, groups[1:] != groups[:-1]])
+    return np.arange(len(groups)) - np.repeat(first, np.diff(np.r_[first, len(groups)]))
 
 
 @functools.lru_cache(maxsize=64)

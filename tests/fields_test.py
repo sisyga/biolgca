@@ -312,6 +312,32 @@ def test_an_advected_pulse_moves_at_v_and_spreads_with_D_plus_half_v(geometry, d
     assert new_variance - variance == pytest.approx((2 * D + v) * steps, rel=1e-5)
 
 
+@pytest.mark.parametrize("geometry, dims, axis", [("square", (3, 90), 1), ("hex", (3, 90), 1), ("hex", (90, 3), 0),
+                                                  ("moore", (2, 90, 3), 1)])
+def test_a_pulse_spreads_and_drifts_along_no_flux_walls_as_elsewhere(geometry, dims, axis):
+    """In a narrow channel every node lies at a wall: the variance grows by 2 D per step, the mean by v."""
+    D, v, steps = 0.5, 0.3, 40
+    lgca = get_lgca(geometry=geometry, dims=dims, bc="reflecting", density=0, interaction="only_propagation")
+    x = np.asarray([lgca.xcoords, lgca.ycoords][axis], dtype=float)
+    pulse = np.exp(-(x - x.max() / 2) ** 2 / 50)
+
+    def growth(velocity):
+        """How much the mean and the variance along the channel grow."""
+        compiled = _build([PDESpec(field="u", diffusion=D, advection=[velocity * (i == axis) for i in range(len(dims))],
+                                   solver="explicit", solver_options={"rtol": 1e-9, "atol": 1e-12})],
+                          geometry=geometry, dims=dims, fields={"u": pulse})
+        for _ in range(steps):
+            compiled.step()
+        moments = []
+        for u in (pulse, _field(compiled)):
+            mean = np.average(x, weights=u)
+            moments.append((mean, np.average((x - mean) ** 2, weights=u)))
+        return np.subtract(*moments[::-1])
+
+    assert growth(0.0) == pytest.approx([0, 2 * D * steps], rel=1e-3, abs=1e-6)
+    assert growth(v)[0] == pytest.approx(v * steps, rel=1e-3)
+
+
 @reaction(name="test_logistic")
 def _logistic_reaction(state, c, r=1.0):
     return r * c, r * c  # d c / dt = r c (1 - c)

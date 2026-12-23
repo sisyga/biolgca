@@ -259,12 +259,13 @@ def _named(name, family="classical", geometry="lin", dims=30, density=1.0, restc
                     interaction=name, **FAMILIES[family], **parameters)
 
 
-@pytest.mark.parametrize("change", ["set_interaction", "interaction_params"])
+@pytest.mark.parametrize("change", ["set_interaction", "interaction_params", "back to the default"])
 def test_a_model_with_a_new_birth_rate_grows_like_a_new_model(change):
     nodes = _named("random_walk", "ib", dims=200).nodes[1:-1]
-    new = get_lgca(geometry="lin", ib=True, nodes=nodes, interaction="birthdeath", r_d=0.6, r_b=0.9, seed=5)
+    rate = {} if change == "back to the default" else {"r_b": 0.9}
+    new = get_lgca(geometry="lin", ib=True, nodes=nodes, interaction="birthdeath", r_d=0.6, **rate, seed=5)
     used = get_lgca(geometry="lin", ib=True, nodes=nodes, interaction="birthdeath", r_b=0.1, seed=5)
-    used.set_interaction(interaction="birthdeath", r_b=0.9, **({"r_d": 0.6} if change == "set_interaction" else {}))
+    used.set_interaction(interaction="birthdeath", **rate, **({} if change == "interaction_params" else {"r_d": 0.6}))
     if change == "interaction_params":
         used.interaction_params["r_d"] = 0.6
     for lgca in (new, used):

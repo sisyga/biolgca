@@ -20,6 +20,8 @@ Core modules for the declarative simulation API:
 - :mod:`lgca.study`
 - :mod:`lgca.provenance`
 - :mod:`lgca.explorer`
+- :mod:`lgca.blocks`
+- :mod:`lgca.studio`
 - :mod:`lgca.plotting`
 - :mod:`lgca.examples`
 - :mod:`lgca.zoo`

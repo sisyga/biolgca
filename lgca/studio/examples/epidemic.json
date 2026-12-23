@@ -1,0 +1,98 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {
+  "question": "How does an infection run through a population, and why does it stop?",
+  "level": "beginner",
+  "order": 8
+ },
+ "model": {
+  "description": {
+   "title": "An epidemic",
+   "details": "Cells catch the infection from infected cells at their node and recover after a while.",
+   "tags": ["epidemic", "blocks", "three cell types"]
+  },
+  "space": {"geometry": "hex", "dims": [80, 80], "boundary": "periodic"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [
+     {"shape": "everywhere", "species": 0, "density": 3, "channels": "all"},
+     {"shape": "disc", "species": 1, "density": 3, "channels": "all", "center": [0.5, 0.5], "radius": 0.05}
+    ]
+   },
+   "restchannels": 1,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 3,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {
+     "_id": "r0",
+     "name": "blocks.phenotype_switch",
+     "parameters": {
+      "title": "Infect and recover",
+      "program": [
+       {
+        "block": "become",
+        "species": 0,
+        "channels": "all",
+        "to": 1,
+        "p": {
+         "block": "limit",
+         "a": {
+          "block": "arithmetic",
+          "op": "*",
+          "a": {"block": "parameter", "name": "infection"},
+          "b": {"block": "count", "species": 1, "channels": "all", "where": "here"}
+         },
+         "low": 0,
+         "high": 1
+        },
+        "into": "all"
+       },
+       {
+        "block": "become",
+        "species": 1,
+        "channels": "all",
+        "to": 2,
+        "p": {"block": "parameter", "name": "recovery"},
+        "into": "all"
+       },
+       {
+        "block": "become",
+        "species": 2,
+        "channels": "all",
+        "to": 0,
+        "p": {"block": "parameter", "name": "forgetting"},
+        "into": "all"
+       }
+      ],
+      "values": {"infection": 0.12, "recovery": 0.08, "forgetting": 0.0},
+      "ranges": {"infection": [0, 0.5], "recovery": [0, 0.5], "forgetting": [0, 0.05]}
+     }
+    },
+    {"_id": "r1", "name": "random_walk", "parameters": {}}
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [
+   {"name": "susceptible", "color": "#3ddc84"},
+   {"name": "infected", "color": "#ff5d73"},
+   {"name": "recovered", "color": "#5aa2ff"}
+  ],
+  "view": {"mode": "species"},
+  "notes": "A red wave leaves blue, immune cells behind. It stops when too few susceptible cells are left to pass it on.\n\nTry:\n- infection = 0.02: the outbreak fades. Where is the limit?\n- recovery = 0.15: how many cells are never infected?\n- forgetting = 0.01: immunity fades, and the infection stays."
+ }
+}
