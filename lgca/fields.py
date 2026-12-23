@@ -55,7 +55,14 @@ from scipy.sparse import linalg as spla
 
 from ._warnings import warn_user
 from .lattice_state import LatticeState, _pad_by_sides, _species_indices, channel_mask
-from .operator_base import _COPYING_TEMPLATES, FieldOperator, ParameterSpec, PluginInfo, array_defaults, read_only
+from .operator_base import (
+    _COPYING_TEMPLATES,
+    FieldOperator,
+    ParameterSpec,
+    PluginInfo,
+    array_defaults,
+    read_only,
+)
 from .plugins import _law_for_kind, register_plugin
 
 __all__ = ["FieldSolverError", "PDEOperator", "PDESpec", "laplacian", "list_reactions", "reaction"]
