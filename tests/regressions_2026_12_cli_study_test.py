@@ -24,6 +24,7 @@ from lgca.simulation import (
     FamilyPopulationRecorder,
     NodeRecorder,
     OrderParameterRecorder,
+    PopulationRecorder,
 )
 from lgca.study import sweep, vary
 
@@ -157,3 +158,94 @@ def test_checking_a_snapshot_does_not_change_the_model(kind):
     assert table is not None
     CSVSnapshotObserver(kind=kind)._check(model.lgca)
     assert model.lgca.__dict__["_store"] is table
+
+
+def _files(folder):
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file())
+
+
+def _archive(tmp_path):
+    """A run directory with recordings, snapshots and a copied initial state, and files of the user."""
+    nodes = np.zeros((30, 3), dtype=bool)
+    nodes[:10] = True
+    np.savez(tmp_path / "start.npz", nodes=nodes)
+    first = _growth([PopulationRecorder(), CSVSnapshotObserver(output_dir="snapshots")], steps=3,
+                    initializer={"name": "from_npz", "parameters": {"path": "start.npz"}})
+    output = tmp_path / "run"
+    assert main(["run", str(save_model_spec(first, tmp_path / "first.json")), "--output", str(output)]) == 0
+    assert "resources/initial_state.npz" in _files(output) and "measurements.npz" in _files(output)
+    (output / "notes.txt").write_text("keep", encoding="utf-8")
+    (output / "snapshots" / "density_mine.csv").write_text("keep", encoding="utf-8")
+    return output
+
+
+def test_run_with_overwrite_leaves_nothing_of_the_earlier_run(tmp_path):
+    output = _archive(tmp_path)
+    second = save_model_spec(_growth(steps=1), tmp_path / "second.json")
+    assert main(["run", str(second), "--output", str(output), "--overwrite"]) == 0
+    assert _files(output) == ["metadata.json", "model.resolved.json", "notes.txt", "snapshots/density_mine.csv"]
+    archive = json.loads((output / "metadata.json").read_text(encoding="utf-8"))["provenance"]["archive"]
+    assert list(archive) == ["model.resolved.json"]
+
+
+def test_run_with_overwrite_that_fails_at_a_step_leaves_no_results_of_the_earlier_model(tmp_path):
+    output = _archive(tmp_path)
+    broken = _growth(steps=7, operators=[{"name": "birth_death", "parameters": {"birth_rate": 1.5}}])
+    assert main(["run", str(save_model_spec(broken, tmp_path / "broken.json")), "--output", str(output),
+                 "--overwrite"]) == 2
+    assert _files(output) == ["model.resolved.json", "notes.txt", "snapshots/density_mine.csv"]
+
+
+def test_run_with_overwrite_of_a_model_that_cannot_be_built_keeps_the_earlier_run(tmp_path):
+    output = _archive(tmp_path)
+    before = _files(output)
+    second = save_model_spec(_growth([OrderParameterRecorder()]), tmp_path / "second.json")
+    assert main(["run", str(second), "--output", str(output), "--overwrite"]) == 2
+    assert _files(output) == before
+
+
+def test_run_with_overwrite_removes_no_files_outside_its_directory(tmp_path):
+    output = _archive(tmp_path)
+    metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
+    metadata["output_paths"] += [str(tmp_path / "first.json"), str(output / ".." / "start.npz"), 3]
+    (output / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    second = save_model_spec(_growth(steps=1), tmp_path / "second.json")
+    assert main(["run", str(second), "--output", str(output), "--overwrite"]) == 0
+    assert (tmp_path / "first.json").is_file() and (tmp_path / "start.npz").is_file()
+
+
+def test_an_archived_model_runs_again_in_its_own_directory(tmp_path):
+    output = _archive(tmp_path)
+    nodes = np.zeros((30, 3), dtype=bool)
+    nodes[::2] = True
+    inline = _growth([PopulationRecorder()], steps=2, nodes=nodes)
+    model = save_model_spec(inline, output / "model.resolved.json", max_inline_array=10)
+    assert (output / "model.resolved.arrays.npz").is_file()
+    with pytest.warns(UserWarning, match="changed after the run"):  # model.resolved.json is not the run's
+        assert main(["run", str(model), "--output", str(output), "--overwrite"]) == 0
+    for _ in range(2):  # again, from what the run archived
+        assert main(["run", str(model), "--output", str(output), "--overwrite"]) == 0
+        with np.load(output / "measurements.npz") as data:
+            assert data["n_t"][0] == 45
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_sweep_with_overwrite_leaves_no_inputs_of_the_earlier_sweep(broken, tmp_path):
+    for cells, name in enumerate(("a.npz", "b.npz"), start=1):
+        nodes = np.zeros((30, 3), dtype=bool)
+        nodes.flat[:cells] = True
+        np.savez(tmp_path / name, nodes=nodes)
+    initial = _growth(initializer={"name": "from_npz", "parameters": {"path": "a.npz"}})
+    first, output = save_model_spec(initial, tmp_path / "first.json"), tmp_path / "sweep"
+    assert main(["sweep", str(first), "--vary", "state.initializer.parameters.path=a.npz,b.npz",
+                 "--output", str(output)]) == 0
+    before = _files(output)
+    assert {"resources/initial_state_1.npz", "resources/initial_state_2.npz"} < set(before)
+    (output / "resources" / "initial_state_mine.npz").write_bytes(b"keep")
+    second = save_model_spec(_growth(steps=1), tmp_path / "second.json")
+    assert main(["sweep", str(second), "--vary", f"birth_rate={1.5 if broken else 0.2}", "--output", str(output),
+                 "--overwrite"]) == (2 if broken else 0)
+    if broken:  # a sweep that fails writes nothing, and the earlier one stays as it was
+        assert _files(output) == sorted([*before, "resources/initial_state_mine.npz"])
+    else:
+        assert _files(output) == ["resources/initial_state_mine.npz", "sweep.json", "table.csv"]

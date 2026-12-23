@@ -100,7 +100,9 @@ def _build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run a model into an explicit directory")
     run.add_argument("model", type=Path, help="the model file (.json, .yaml or .yml)")
     run.add_argument("--output", type=Path, required=True)
-    run.add_argument("--overwrite", action="store_true")
+    run.add_argument("--overwrite", action="store_true",
+                     help="write into an existing directory: the files of an earlier run in it, also those of its "
+                          "observers, are removed, other files stay")
     run.add_argument("--trusted-paths", action="store_true")
     run.add_argument("--show-progress", action="store_true")
     run.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
@@ -123,7 +125,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--n-jobs", type=int, default=1, help="number of runs at the same time")
     sweep.add_argument("--errors", choices=("raise", "record"), default="raise",
                        help="a run that fails stops the sweep (raise), or gets a row with its error (record)")
-    sweep.add_argument("--overwrite", action="store_true")
+    sweep.add_argument("--overwrite", action="store_true",
+                       help="write into an existing directory: table.csv, sweep.json and the copied inputs of an "
+                            "earlier sweep are replaced, other files stay, also the folders of --keep-files")
     sweep.add_argument("--trusted-paths", action="store_true")
     sweep.add_argument("--show-progress", action="store_true")
     sweep.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
@@ -227,6 +231,8 @@ def _run(args) -> int:
         )
         _check_recorders(compiled)
         output_dir.mkdir(parents=True, exist_ok=True)
+        # the model and its inputs are read: they may be the files of the earlier run
+        _remove_files(output_dir, [*_RUN_FILES, *_listed(output_dir / "metadata.json", "output_paths")])
         _move_resources(staging, output_dir)
     portable_spec = copied
 
@@ -345,6 +351,28 @@ def _show_given_values(table, spec, grid, portable_grid) -> None:
         table[column] = [values[archived.index(value)] if value in archived else value for value in table[column]]
 
 
+# what `biolgca run` writes into its directory itself; metadata.json lists the files of the observers
+_RUN_FILES = ("model.resolved.json", "model.resolved.arrays.npz", "metadata.json", "measurements.npz",
+              "resources/initial_state.npz")
+
+
+def _listed(archive: Path, key: str) -> list[str]:
+    """The files that an earlier run or sweep wrote, as its JSON file lists them; none if it cannot be read."""
+    try:
+        return [name for name in json.loads(archive.read_text(encoding="utf-8"))[key] if isinstance(name, str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _remove_files(output_dir: Path, names) -> None:
+    """Remove these files of an earlier run (``--overwrite``): a run that does not write them again would
+    leave them next to its own model. Files outside the directory stay."""
+    for name in names:
+        path = output_dir / name
+        if path.parent.resolve().is_relative_to(output_dir) and path.is_file():
+            path.unlink()
+
+
 def _move_resources(staging: Path, output_dir: Path) -> None:
     """Move the staged copies of the inputs (``resources/``) into the output directory."""
     staged = staging / "resources"
@@ -421,6 +449,7 @@ def _sweep(args) -> int:
                       resource_base=staging if copied else model_path.parent, trusted_paths=args.trusted_paths,
                       keep_files=args.keep_files, errors=args.errors)
         output_dir.mkdir(parents=True, exist_ok=True)
+        _remove_files(output_dir, _listed(output_dir / "sweep.json", "resources"))
         _move_resources(staging, output_dir)
     if copied:
         _show_given_values(table, spec, grid, portable_grid)
@@ -556,8 +585,7 @@ def _preflight_output_namespace(spec, output_dir, *, trusted_paths):
         for parent in parents:
             directories[parent] = owner
 
-    for name in ("model.resolved.json", "model.resolved.arrays.npz", "metadata.json", "measurements.npz",
-                 "resources/initial_state.npz"):
+    for name in _RUN_FILES:
         reserve(output_dir / name, "reserved archive " + name)
     if spec.analysis is None:
         return

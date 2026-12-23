@@ -398,7 +398,9 @@ observer paths, and its large arrays in ``model.resolved.arrays.npz``. It
 copies the NPZ input of an initializer to ``resources/initial_state.npz``
 before the run, runs from the copy, and points the archived model to it. Move
 the run directory as a whole; its model can then be validated or rerun into a
-new output directory without ``--trusted-paths``.
+new output directory without ``--trusted-paths``. With ``--overwrite`` a run
+may write into an existing directory: it first removes the files of the earlier
+run there, also those of its observers, and keeps all other files.
 
 ``metadata["provenance"]`` of every model (and ``metadata.json``) records where
 a result came from: the versions of Python and the packages, the platform, the
