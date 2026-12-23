@@ -34,14 +34,28 @@ __all__ = [
 _COPYING_TEMPLATES: ContextVar[bool] = ContextVar("lgca_copying_templates", default=False)
 
 
-def array_defaults(function) -> dict[str, np.ndarray]:
-    """The parameters of a user's function whose default is an array (see :func:`read_only`)."""
+def accepted_defaults(function) -> dict[str, Any]:
+    """The defaults of a user's function that a call of it can name.
+
+    ``inspect.signature`` gives a function wrapped with ``functools.wraps`` the parameters of the function inside,
+    which a wrapper such as ``wrapper(state)`` does not take; one with ``**kwargs`` hands them on.
+    """
     try:
-        parameters = inspect.signature(function).parameters
+        parameters = inspect.signature(function, follow_wrapped=False).parameters
     except (TypeError, ValueError):  # e.g. a compiled function without a signature
         return {}
-    return {name: parameter.default for name, parameter in parameters.items()
-            if isinstance(parameter.default, np.ndarray)}
+    defaults = {name: parameter.default for name, parameter in parameters.items()
+                if parameter.default is not parameter.empty}
+    if hasattr(function, "__wrapped__") and any(parameter.kind is parameter.VAR_KEYWORD
+                                                for parameter in parameters.values()):
+        inside = accepted_defaults(function.__wrapped__)
+        defaults.update({name: value for name, value in inside.items() if name not in parameters})
+    return defaults
+
+
+def array_defaults(function) -> dict[str, np.ndarray]:
+    """The parameters of a user's function whose default is an array (see :func:`read_only`)."""
+    return {name: value for name, value in accepted_defaults(function).items() if isinstance(value, np.ndarray)}
 
 
 def read_only(parameters: Mapping[str, Any]) -> dict[str, Any]:

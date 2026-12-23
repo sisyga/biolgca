@@ -31,7 +31,14 @@ import numpy as np
 
 from ._warnings import warn_user
 from .lattice_state import _WIDTH, ContractWarning, LatticeState
-from .operator_base import InteractionOperator, PluginInfo, _named_fields, array_defaults, read_only
+from .operator_base import (
+    InteractionOperator,
+    PluginInfo,
+    _named_fields,
+    accepted_defaults,
+    array_defaults,
+    read_only,
+)
 from .operator_registry import UnknownPluginError
 from .plugins import (
     _law_for_kind,
@@ -388,7 +395,7 @@ class Stack(Interaction):
 
     def operators(self, state, **parameters) -> list:
         """The stacked operator entries for a model's state and these parameters."""
-        entries = self.function(state, **read_only({**self.defaults(), **parameters}))
+        entries = self.function(state, **read_only({**accepted_defaults(self.function), **parameters}))
         if entries is None or isinstance(entries, (str, Mapping)):
             raise ValueError(f"the stack {self.name} must return a list of operator entries, e.g. "
                              f"[{{'name': 'random_walk'}}], got {entries!r}"
