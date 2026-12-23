@@ -21,12 +21,14 @@ from .examples import describe_example, example_names, save_example_spec
 from .model import build_model, load_model_spec, save_model_spec
 from .provenance import sha256, vcs_commit
 from .simulation import (
+    DEFAULT_RECORDING_LIMIT_BYTES,
     RECORDED,
     CSVSnapshotObserver,
     FieldRecorder,
     ScalarTimeSeriesRecorder,
     _leaves_its_directory,
     check_observers,
+    estimate_recording_bytes,
 )
 
 
@@ -89,7 +91,7 @@ def _build_parser() -> argparse.ArgumentParser:
     plugins_help = ("import these trusted modules first, e.g. the module that registers your own rules "
                     "(comma-separated or repeated)")
 
-    validate = commands.add_parser("validate", help="validate and compile a model")
+    validate = commands.add_parser("validate", help="build a model and try its first step, without writing files")
     validate.add_argument("model", type=Path, help="the model file (.json, .yaml or .yml)")
     validate.add_argument("--trusted-paths", action="store_true")
     validate.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
@@ -190,6 +192,8 @@ def _validate(args) -> int:
         trusted_paths=args.trusted_paths,
     )
     _check_recorders(compiled)
+    if compiled.spec.time.steps > 0:  # some values are checked only when the model steps, e.g. rates
+        compiled.step()
     print(f"Valid biolgca model: {model_path}")
     return 0
 
@@ -495,10 +499,17 @@ def _validate_output_declarations(spec, *, trusted_paths: bool) -> None:
 
 
 def _check_recorders(compiled) -> None:
-    """What the recorders check when the run starts, before anything is written."""
-    for observer in compiled.spec.analysis.observers if compiled.spec.analysis is not None else ():
-        if isinstance(observer, FieldRecorder):
-            observer._check(compiled.lgca)
+    """What the run checks of its recorders when it starts, before anything is written."""
+    observers = compiled.spec.analysis.observers if compiled.spec.analysis is not None else ()
+    for observer in observers:
+        check = getattr(observer, "_check", None)
+        if check is not None:
+            check(compiled.lgca)
+    estimated = estimate_recording_bytes(compiled.lgca, compiled.spec.time.steps, observers)
+    if estimated > DEFAULT_RECORDING_LIMIT_BYTES:
+        raise ValueError(f"Recording requires about {estimated:,} bytes; the limit is "
+                         f"{DEFAULT_RECORDING_LIMIT_BYTES:,}. Record less often (the schedule of the recorder), use "
+                         "a smaller dtype for densities, or write snapshots with CSVSnapshotObserver")
 
 
 def _resolve_output_paths(spec, output_dir: Path, *, trusted_paths: bool) -> None:

@@ -148,6 +148,8 @@ activated:
    biolgca validate model.json
    biolgca run model.json --output runs/random-walk-001
 
+``validate`` builds the model, checks its observers and tries one step, without
+writing a file; an error that needs a later step still shows only in the run.
 The run directory contains ``model.resolved.json``, ``metadata.json`` and the
 requested observer outputs. See :doc:`how_to/model_specs_and_plugins` for
 pipeline composition, input-path rules and model-file details.

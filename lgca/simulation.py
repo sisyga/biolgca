@@ -475,6 +475,11 @@ def _has_unbounded_counts(lgca) -> bool:
 class ChannelDensityRecorder(Observer):
     """Record channel populations in ``lgca.channel_pop_t``."""
 
+    def _check(self, lgca) -> None:
+        """Raise if the model has no channel populations (also ``biolgca validate`` and ``run``, before they
+        write a file)."""
+        self._cells_per_channel(lgca)
+
     def setup(self, lgca, runner: SimulationRunner) -> None:
         value = self._cells_per_channel(lgca)
         length = _setup_sample_indices(self, lgca, runner, "channel_pop_steps")
@@ -487,9 +492,9 @@ class ChannelDensityRecorder(Observer):
     def _cells_per_channel(lgca):
         if not _has_unbounded_counts(lgca):
             raise RuntimeError("ChannelDensityRecorder records the cells per channel of models without volume "
-                               "exclusion (StateSpec(volume_exclusion=False), get_lgca(ve=False)); with volume "
-                               "exclusion a channel holds one cell at most: record the channels with "
-                               "NodeRecorder")
+                               "exclusion (StateSpec(volume_exclusion=False), get_lgca(ve=False)), as does "
+                               "CSVSnapshotObserver(kind='channel_pop'); with volume exclusion a channel holds "
+                               "one cell at most: record the channels with NodeRecorder, or with kind='nodes'")
         return lgca._channel_populations()[lgca.nonborder]
 
 
@@ -528,11 +533,16 @@ class OrderParameterRecorder(Observer):
     polar alignment parameter and mean alignment (``lgca.ent_t``, ``normEnt_t``, ``polAlParam_t``,
     ``meanAlign_t``)."""
 
-    def setup(self, lgca, runner: SimulationRunner) -> None:
+    def _check(self, lgca) -> None:
+        """Raise if the model has no order parameters (also ``biolgca validate`` and ``run``, before they write
+        a file)."""
         if not _has_unbounded_counts(lgca):
             raise RuntimeError("OrderParameterRecorder records the entropy and the alignment of models without "
                                "volume exclusion (StateSpec(volume_exclusion=False), get_lgca(ve=False)); they "
                                "are not defined for this model, which has volume exclusion")
+
+    def setup(self, lgca, runner: SimulationRunner) -> None:
+        self._check(lgca)
         length = _setup_sample_indices(self, lgca, runner, "order_parameter_steps")
         lgca.ent_t = np.zeros(length, dtype=float)
         lgca.normEnt_t = np.zeros(length, dtype=float)
@@ -550,7 +560,8 @@ class OrderParameterRecorder(Observer):
 class FamilyPopulationRecorder(Observer):
     """Record family populations in ``lgca.fam_pop_t``."""
 
-    def setup(self, lgca, runner: SimulationRunner) -> None:
+    def _check(self, lgca) -> None:
+        """Raise if the model has no families (also ``biolgca validate`` and ``run``, before they write a file)."""
         if not hasattr(lgca, "props"):
             raise RuntimeError("FamilyPopulationRecorder needs an identity-based model that tracks families "
                                "(StateSpec(identity_based=True) and a rule that founds families)")
@@ -558,6 +569,9 @@ class FamilyPopulationRecorder(Observer):
             raise RuntimeError(
                 "Interaction does not deal with families, family population can therefore not be recorded."
             )
+
+    def setup(self, lgca, runner: SimulationRunner) -> None:
+        self._check(lgca)
         length = _setup_sample_indices(self, lgca, runner, "fam_pop_steps")
         self.is_mutating = self._is_mutating_family_interaction(lgca, runner)
         if self.is_mutating:
@@ -700,11 +714,19 @@ class CSVSnapshotObserver(Observer):
         self._output_root = None
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
+        self._check(lgca)
         self.paths = []
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
+    def _check(self, lgca) -> None:
+        """Raise if the model has no snapshots of this kind (also ``biolgca validate`` and ``run``, before they
+        write a file)."""
+        reader = _snapshot_reader(self.kind)
+        if reader is not _interior_nodes:  # every model has them, but some build lists of labels for them
+            reader(lgca)
+
     def on_step(self, lgca, step: int) -> None:
-        values = _snapshot_values(lgca, self.kind)
+        values = _snapshot_reader(self.kind)(lgca)
         filename = self.filename.format(kind=self.kind, step=step)
         path = (self.output_dir / filename).resolve()
         if self._output_root is not None and (_leaves_its_directory(filename)
@@ -770,15 +792,16 @@ class ScalarTimeSeriesRecorder(Observer):
             writer.writerows(self.records)
 
 
-def _snapshot_values(lgca, kind: str):
+def _snapshot_reader(kind: str):
+    """The function that reads a CSV snapshot of ``kind`` from a model."""
     key = kind.replace("_", "").lower()
     if key == "density":
-        return _recorded_density(lgca)
+        return _recorded_density
     if key in {"nodes", "config", "configuration"}:
-        return lgca.nodes[lgca.nonborder]
+        return _interior_nodes
     if key in {"channelpop", "channelpopulation"}:
-        return lgca.channel_pop[lgca.nonborder]
-    raise ValueError("Unknown CSV snapshot kind {!r}.".format(kind))
+        return ChannelDensityRecorder._cells_per_channel
+    raise ValueError(f"Unknown CSV snapshot kind {kind!r}. Use one of: 'density', 'nodes', 'channel_pop'.")
 
 
 def _write_array_csv(path: Path, values) -> None:
@@ -799,6 +822,10 @@ def _leaves_its_directory(path) -> bool:
 def _total_population(lgca) -> int:
     """The number of cells on the lattice (``cell_density`` also counts every species)."""
     return int(lgca.cell_density[lgca.nonborder].sum())
+
+
+def _interior_nodes(lgca):
+    return lgca.nodes[lgca.nonborder]
 
 
 def _recorded_density(lgca):
