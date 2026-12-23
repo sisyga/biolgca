@@ -2,12 +2,16 @@
 
 import shutil
 import sys
+from dataclasses import replace
+from pathlib import PureWindowsPath
 
 import numpy as np
 import pytest
 
 from lgca.cli import main
 from lgca.model import (
+    AnalysisSpec,
+    Description,
     ModelSpec,
     SpaceSpec,
     StateSpec,
@@ -16,11 +20,15 @@ from lgca.model import (
     model_spec_from_json,
     model_spec_from_yaml,
     model_spec_to_dict,
-    model_spec_to_yaml,
     run_model,
     save_model_spec,
 )
-from lgca.pipeline import InteractionPipelineSpec
+from lgca.pipeline import (
+    InteractionPipelineSpec,
+    ReorientationSpec,
+    ReorientationTermSpec,
+)
+from lgca.simulation import CSVSnapshotObserver, FieldRecorder, ScalarTimeSeriesRecorder
 
 
 def _spec(operators=({"name": "random_walk"},), dims=(6, 6), steps=1, **state):
@@ -165,3 +173,138 @@ def test_a_broken_model_file_is_reported_in_one_line_that_names_the_problem(tmp_
 def test_whole_floats_stay_valid_in_model_files():
     spec = model_spec_from_json('{"model": {"state": {"capacity": 8.0}, "time": {"steps": 2.0}}}')
     assert (spec.state.capacity, spec.time.steps) == (8, 2)
+
+
+# ----------------------------------------------------------------------- values a model accepts can be saved
+
+FORMATS = [".json", ".yaml"]
+
+
+class _Table:
+    """Stands for a DataFrame or Series: not an array, but ``np.asarray`` reads it."""
+
+    def __init__(self, values):
+        self.values = np.asarray(values)
+
+    def __array__(self, dtype=None, copy=None):
+        return self.values if dtype is None else self.values.astype(dtype)
+
+
+def _round_trip(spec, tmp_path, suffix):
+    if suffix == ".yaml":
+        pytest.importorskip("yaml")
+    return load_model_spec(save_model_spec(spec, tmp_path / f"model{suffix}"))
+
+
+def _nodes(spec):
+    return run_model(spec, showprogress=False).lgca.nodes
+
+
+@pytest.mark.parametrize("suffix", FORMATS)
+def test_0d_arrays_are_saved_as_the_numbers_they_hold(tmp_path, suffix):
+    term = ReorientationTermSpec("polar_alignment", beta=np.array(1.5))
+    spec = _spec([ReorientationSpec([term])], restchannels=np.array(1), n_species=np.array(1), capacity=np.array(5),
+                 density=np.array(0.5), fields={"signal": np.array(2.0)})
+    spec = replace(spec, time=TimeSpec(steps=np.array(2), seed=1, timing_trace=np.array(3)))
+    loaded = _round_trip(spec, tmp_path, suffix)
+    assert (loaded.time.steps, loaded.time.timing_trace, loaded.state.capacity) == (2, 3, 5)
+    assert loaded.dynamics.operators[0].terms[0].beta == 1.5 and loaded.state.fields["signal"] == 2.0
+    np.testing.assert_array_equal(_nodes(loaded), _nodes(spec))
+
+
+@pytest.mark.parametrize("suffix", FORMATS)
+def test_text_ranges_and_tables_that_a_model_accepts_are_saved(tmp_path, suffix):
+    names = np.array(["square", "periodic", "polar_alignment", "boltzmann", "signal"])
+    spec = replace(
+        _spec([ReorientationSpec([ReorientationTermSpec(names[2], beta=1.0)], sampler=names[3])],
+              fields={"signal": _Table(np.ones((6, 7)))}),
+        description=Description(title=names[4], details=names[4], tags=names[:2]),
+        space=SpaceSpec(geometry=names[0], dims=range(6, 8), boundary=names[1]),
+        analysis=AnalysisSpec(observers=[FieldRecorder([names[4]])]))
+    loaded = _round_trip(spec, tmp_path, suffix)
+    assert loaded.space == SpaceSpec(geometry="square", dims=(6, 7))
+    assert loaded.description == Description(title="signal", details="signal", tags=("square", "periodic"))
+    np.testing.assert_array_equal(loaded.state.fields["signal"], np.ones((6, 7)))
+    np.testing.assert_array_equal(_nodes(loaded), _nodes(spec))
+
+
+@pytest.mark.parametrize("suffix", FORMATS)
+def test_traits_and_label_lists_of_numpy_numbers_are_saved(tmp_path, suffix):
+    nodes = np.empty((4, 3), dtype=object)
+    for index in np.ndindex(nodes.shape):
+        nodes[index] = []
+    nodes[1, 0] = [np.int64(0), np.int64(1)]
+    spec = ModelSpec(space=SpaceSpec(geometry="lin", dims=4), time=TimeSpec(steps=1, seed=1),
+                     state=StateSpec(nodes=nodes, identity_based=True, volume_exclusion=False, restchannels=1,
+                                     traits={"kappa": _Table([1.0, 2.0])}))
+    loaded = _round_trip(spec, tmp_path, suffix)
+    assert loaded.state.nodes[1, 0] == [0, 1]
+    np.testing.assert_array_equal(loaded.state.traits["kappa"], [1.0, 2.0])
+    assert _nodes(loaded).tolist() == _nodes(spec).tolist()
+
+
+@pytest.mark.parametrize("suffix", FORMATS)
+def test_paths_are_saved_with_forward_slashes(tmp_path, suffix):
+    (tmp_path / "data").mkdir()
+    np.savez(tmp_path / "data" / "state.npz", nodes=np.ones((6, 6, 5), dtype=bool))
+    path = tmp_path / "data" / "state.npz"
+    spec = _spec(density=None, initializer={"name": "from_npz", "parameters": {"path": path}})
+    loaded = _round_trip(spec, tmp_path, suffix)
+    assert loaded.state.initializer["parameters"]["path"] == path.as_posix()
+    np.testing.assert_array_equal(_nodes(loaded), _nodes(spec))
+
+    snapshots, series = CSVSnapshotObserver("density"), ScalarTimeSeriesRecorder()
+    snapshots.output_dir = PureWindowsPath("snapshots", "density")  # as a model made on Windows holds them
+    series.output_path = PureWindowsPath("series", "population.csv")
+    initializer = {"name": "from_npz", "parameters": {"path": PureWindowsPath("data", "state.npz")}}
+    spec = replace(_spec(density=None, initializer=initializer), analysis=AnalysisSpec(observers=[snapshots, series]))
+    saved = model_spec_to_dict(spec)["model"]
+    assert saved["state"]["initializer"]["parameters"]["path"] == "data/state.npz"
+    assert [saved["analysis"]["observers"][0]["output_dir"], saved["analysis"]["observers"][1]["output_path"]] == [
+        "snapshots/density", "series/population.csv"]
+
+
+@pytest.mark.parametrize("suffix", FORMATS)
+@pytest.mark.parametrize("change, where", [
+    ({"fields": {"signal": {1, 2}}}, "model.state.fields.signal holds a set"),
+    ({"parameters": {"rate": print}}, "model.state.parameters.rate holds a builtin_function_or_method"),
+    ({"parameters": {"rates": [0.5, 1 + 2j]}}, "model.state.parameters.rates holds a complex"),
+    ({"parameters": {"rates": np.array([1 + 2j])}}, "model.state.parameters.rates holds a complex"),
+])
+def test_the_error_for_a_value_that_cannot_be_saved_names_it(tmp_path, suffix, change, where):
+    if suffix == ".yaml":
+        pytest.importorskip("yaml")
+    with pytest.raises(TypeError, match=f"ModelSpec is not portable: {where}"):
+        save_model_spec(_spec(**change), tmp_path / f"model{suffix}")
+    spec = _spec([{"name": "random_walk"}, {"name": "birth_death", "parameters": {"birth_rate": print}}])
+    with pytest.raises(TypeError, match=r"model\.dynamics\.operators\[1\]\.parameters\.birth_rate holds"):
+        save_model_spec(spec, tmp_path / f"model{suffix}")
+
+
+# ----------------------------------------------------------------------- description
+
+
+@pytest.mark.parametrize("description, message", [
+    ("Tumour growth", r"model.description must be a Description, got a str; write description=Description\(title=...\)"),
+    (None, "model.description must be a Description, got None"),
+    ({"title": "Tumour growth"}, "model.description must be a Description, got a dict"),
+    (Description(title=3), "model.description.title must be a string, got 3"),
+    (Description("growth", details=None), "model.description.details must be a string, got None"),
+    (Description("growth", tags="growth"), "model.description.tags must be a sequence of strings.*got 'growth'"),
+    (Description("growth", tags=("growth", 1)), "model.description.tags must be a sequence of strings"),
+    (Description("growth", tags=None), "model.description.tags must be a sequence of strings"),
+])
+def test_a_wrong_description_is_explained(tmp_path, description, message):
+    spec = replace(_spec(), description=description)
+    with pytest.raises(TypeError, match=message):
+        run_model(spec, showprogress=False)
+    with pytest.raises(TypeError, match=message):
+        save_model_spec(spec, tmp_path / "model.json")
+    assert not (tmp_path / "model.json").exists()
+
+
+@pytest.mark.parametrize("tags", [("a", "b"), ["a", "b"], np.array(["a", "b"]), ()])
+def test_tags_may_be_any_collection_of_strings(tmp_path, tags):
+    spec = replace(_spec(), description=Description(np.str_("title"), tags=tags))
+    run_model(spec, showprogress=False)
+    assert load_model_spec(save_model_spec(spec, tmp_path / "model.json")).description.tags == tuple(tags)

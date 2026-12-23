@@ -12,8 +12,8 @@ from ._warnings import warn_user
 from copy import deepcopy
 from dataclasses import MISSING as dataclass_missing
 from dataclasses import dataclass, field, fields as dataclass_fields, is_dataclass, replace
-from pathlib import Path
-from typing import Any, Mapping, Sequence
+from pathlib import Path, PurePath
+from typing import Any, Collection, Mapping, Sequence
 
 import numpy as np
 
@@ -313,41 +313,44 @@ class ModelSpec:
 def model_spec_to_dict(spec: ModelSpec) -> dict[str, Any]:
     """Convert a :class:`ModelSpec` to a JSON-compatible dictionary."""
 
+    _validate_sections(spec)
+    _validate_description(spec.description)
     return {
         "schema_version": MODEL_SPEC_SCHEMA_VERSION,
         "model": {
             "description": {
-                "title": spec.description.title,
-                "details": spec.description.details,
-                "tags": list(spec.description.tags),
+                "title": _to_jsonable(spec.description.title, "model.description.title"),
+                "details": _to_jsonable(spec.description.details, "model.description.details"),
+                "tags": _to_jsonable(list(spec.description.tags), "model.description.tags"),
             },
             "space": {
-                "geometry": spec.space.geometry,
-                "dims": _to_jsonable(spec.space.dims),
-                "boundary": spec.space.boundary,
+                "geometry": _to_jsonable(spec.space.geometry, "model.space.geometry"),
+                "dims": _to_jsonable(spec.space.dims, "model.space.dims"),
+                "boundary": _to_jsonable(spec.space.boundary, "model.space.boundary"),
             },
             "state": {
-                "density": _to_jsonable(spec.state.density),
-                "nodes": _to_jsonable(spec.state.nodes),
-                "restchannels": _to_jsonable(spec.state.restchannels),
-                "volume_exclusion": _to_jsonable(spec.state.volume_exclusion),
-                "identity_based": _to_jsonable(spec.state.identity_based),
-                "n_species": _to_jsonable(spec.state.n_species),
-                "capacity": _to_jsonable(spec.state.capacity),
-                "initializer": _to_jsonable(spec.state.initializer),
-                "parameters": _to_jsonable(dict(spec.state.parameters)),
-                "fields": _to_jsonable(dict(spec.state.fields)),
-                "traits": _to_jsonable(dict(spec.state.traits)),
+                "density": _to_jsonable(spec.state.density, "model.state.density"),
+                "nodes": _to_jsonable(spec.state.nodes, "model.state.nodes"),
+                "restchannels": _to_jsonable(spec.state.restchannels, "model.state.restchannels"),
+                "volume_exclusion": _to_jsonable(spec.state.volume_exclusion, "model.state.volume_exclusion"),
+                "identity_based": _to_jsonable(spec.state.identity_based, "model.state.identity_based"),
+                "n_species": _to_jsonable(spec.state.n_species, "model.state.n_species"),
+                "capacity": _to_jsonable(spec.state.capacity, "model.state.capacity"),
+                "initializer": _to_jsonable(spec.state.initializer, "model.state.initializer"),
+                "parameters": _to_jsonable(dict(spec.state.parameters), "model.state.parameters"),
+                "fields": _to_jsonable(dict(spec.state.fields), "model.state.fields"),
+                "traits": _to_jsonable(dict(spec.state.traits), "model.state.traits"),
             },
             "time": {
-                "steps": _to_jsonable(spec.time.steps),
-                "seed": _to_jsonable(spec.time.seed),
-                "timing_trace": _to_jsonable(spec.time.timing_trace),
+                "steps": _to_jsonable(spec.time.steps, "model.time.steps"),
+                "seed": _to_jsonable(spec.time.seed, "model.time.seed"),
+                "timing_trace": _to_jsonable(spec.time.timing_trace, "model.time.timing_trace"),
             },
             "dynamics": {
-                "operators": [_operator_to_dict(operator) for operator in spec.dynamics.operators],
-                "propagation": _to_jsonable(spec.dynamics.propagation),
-                "field_updates": _to_jsonable(spec.dynamics.field_updates),
+                "operators": [_operator_to_dict(operator, f"model.dynamics.operators[{index}]")
+                              for index, operator in enumerate(spec.dynamics.operators)],
+                "propagation": _to_jsonable(spec.dynamics.propagation, "model.dynamics.propagation"),
+                "field_updates": _to_jsonable(spec.dynamics.field_updates, "model.dynamics.field_updates"),
             },
             "analysis": None if spec.analysis is None else {
                 "observers": [_observer_to_dict(observer) for observer in spec.analysis.observers],
@@ -828,7 +831,12 @@ _ARRAY_SINK: contextvars.ContextVar = contextvars.ContextVar("lgca_array_sink", 
 _ARRAY_SOURCE: contextvars.ContextVar = contextvars.ContextVar("lgca_array_source", default=None)
 
 
-def _to_jsonable(value):
+def _to_jsonable(value, path):
+    """``value`` as JSON and YAML can hold it; ``path`` names it in the error for one that they cannot."""
+    if isinstance(value, np.generic) or (
+            isinstance(value, np.ndarray) and value.ndim == 0 and value.dtype != object):
+        # a 0-dimensional array, e.g. from np.squeeze or an NPZ file, is the number it holds
+        value = float(value) if value.dtype.kind == "f" else value.item()
     if isinstance(value, np.ndarray):
         sink = _ARRAY_SINK.get()
         if sink is not None and value.dtype != object and sink[1] is not None and value.size > sink[1]:
@@ -842,17 +850,28 @@ def _to_jsonable(value):
             return {"__ndarray_file__": filename, "name": name, "dtype": str(value.dtype),
                     "shape": list(value.shape), "sha256": array_hash(value)}
         return {
-            "__ndarray__": value.tolist(),
+            "__ndarray__": value.tolist() if value.dtype.kind in "biufU" else _to_jsonable(value.tolist(), path),
             "dtype": str(value.dtype),
             "shape": list(value.shape),
         }
-    if isinstance(value, np.generic):
-        return value.item()
-    if isinstance(value, (tuple, list)):  # tuples become lists
-        return [_to_jsonable(item) for item in value]
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return str.__str__(value)  # the text itself also of a subclass, which YAML refuses
+    for number in (int, float):
+        if isinstance(value, number):
+            return number(value)
+    if isinstance(value, (tuple, list, range)):  # tuples become lists
+        return [_to_jsonable(item, path) for item in value]
     if isinstance(value, Mapping):
-        return {str(key): _to_jsonable(item) for key, item in value.items()}
-    return value
+        return {str(key): _to_jsonable(item, f"{path}.{key}") for key, item in value.items()}
+    if isinstance(value, PurePath):
+        return value.as_posix()  # forward slashes name the same folder on every system
+    if hasattr(value, "__array__") and not isinstance(value, np.generic):  # e.g. a pandas object
+        return _to_jsonable(np.asarray(value), path)
+    raise TypeError(f"ModelSpec is not portable: {path} holds {_article(type(value).__name__)} "
+                    f"{type(value).__name__}, got {_compact_repr(value)}; a model file holds numbers, text, "
+                    "lists, mappings and arrays")
 
 
 def _from_jsonable(value):
@@ -867,7 +886,7 @@ def _from_jsonable(value):
 
                 def restore(items, index=()):
                     if len(index) == array.ndim:
-                        array[index] = items
+                        array[index] = _from_jsonable(items)
                     else:
                         if len(items) != array.shape[len(index)]:
                             raise ValueError("inline array data does not match its shape")
@@ -945,15 +964,16 @@ def _array_from_file(reference):
     return array
 
 
-def _operator_to_dict(operator) -> dict[str, Any]:
+def _operator_to_dict(operator, path: str) -> dict[str, Any]:
     if isinstance(operator, (BirthDeathSpec, PhenotypeSwitchSpec)):
-        return _registered_operator_to_dict(operator.name, operator.parameters)
+        return _registered_operator_to_dict(operator.name, operator.parameters, path)
     if isinstance(operator, ReorientationSpec):
         return {
             "type": "reorientation",
-            "sampler": operator.sampler,
-            "parameters": _to_jsonable(dict(operator.parameters)),
-            "terms": [_reorientation_term_to_dict(term) for term in operator.terms],
+            "sampler": _to_jsonable(operator.sampler, f"{path}.sampler"),
+            "parameters": _to_jsonable(dict(operator.parameters), f"{path}.parameters"),
+            "terms": [_reorientation_term_to_dict(term, f"{path}.terms[{index}]")
+                      for index, term in enumerate(operator.terms)],
         }
     if isinstance(operator, Mapping):
         if "name" not in operator:
@@ -966,7 +986,7 @@ def _operator_to_dict(operator) -> dict[str, Any]:
                 "ModelSpec is not portable: registered operator mappings support only "
                 f"'name' and 'parameters', got {sorted(unexpected)}."
             )
-        return _registered_operator_to_dict(operator["name"], operator.get("parameters", {}))
+        return _registered_operator_to_dict(operator["name"], operator.get("parameters", {}), path)
     if isinstance(operator, ReorientationTermSpec):  # saved by name, it would lose beta, species and trait
         raise TypeError(
             f"ModelSpec is not portable: the reorientation term {operator.name!r} is given as an operator; "
@@ -975,13 +995,13 @@ def _operator_to_dict(operator) -> dict[str, Any]:
     name = getattr(operator, "name", None)
     parameters = getattr(operator, "parameters", {})
     if name is not None:
-        return _registered_operator_to_dict(name, parameters)
+        return _registered_operator_to_dict(name, parameters, path)
     raise TypeError(
         "ModelSpec is not portable: operators must reference a registered plugin by name."
     )
 
 
-def _registered_operator_to_dict(name, parameters) -> dict[str, Any]:
+def _registered_operator_to_dict(name, parameters, path: str) -> dict[str, Any]:
     from .plugins import describe_plugin
 
     try:
@@ -993,7 +1013,7 @@ def _registered_operator_to_dict(name, parameters) -> dict[str, Any]:
         ) from exc
     return {
         "name": info.name,
-        "parameters": _to_jsonable(dict(parameters or {})),
+        "parameters": _to_jsonable(dict(parameters or {}), f"{path}.parameters"),
     }
 
 
@@ -1011,13 +1031,13 @@ def _operator_from_dict(data: Mapping[str, Any]):
     }
 
 
-def _reorientation_term_to_dict(term: ReorientationTermSpec) -> dict[str, Any]:
+def _reorientation_term_to_dict(term: ReorientationTermSpec, path: str) -> dict[str, Any]:
     return {
-        "name": term.name,
-        "beta": _to_jsonable(term.beta),
-        "parameters": _to_jsonable(dict(term.parameters)),
-        "species": _to_jsonable(term.species),
-        "trait": _to_jsonable(term.trait),
+        "name": _to_jsonable(term.name, f"{path}.name"),
+        "beta": _to_jsonable(term.beta, f"{path}.beta"),
+        "parameters": _to_jsonable(dict(term.parameters), f"{path}.parameters"),
+        "species": _to_jsonable(term.species, f"{path}.species"),
+        "trait": _to_jsonable(term.trait, f"{path}.trait"),
         "sensed_species": np.asarray(term.sensed_species).tolist(),
     }
 
@@ -1055,9 +1075,9 @@ def _observer_to_dict(observer) -> dict[str, Any]:
     elif observer.__class__.__name__ == "CSVSnapshotObserver":
         data.update(
             {
-                "kind": observer.kind,
-                "output_dir": str(observer.output_dir),
-                "filename": observer.filename,
+                "kind": _to_jsonable(observer.kind, "CSVSnapshotObserver.kind"),
+                "output_dir": observer.output_dir.as_posix(),  # the same folder on every system
+                "filename": _to_jsonable(observer.filename, "CSVSnapshotObserver.filename"),
             }
         )
     elif observer.__class__.__name__ == "ScalarTimeSeriesRecorder":
@@ -1067,9 +1087,9 @@ def _observer_to_dict(observer) -> dict[str, Any]:
             raise TypeError("ScalarTimeSeriesRecorder serialization only supports the default population metric; "
                             "attach recorders of your own metrics in Python, after loading the model")
         if observer.output_path is not None:
-            data["output_path"] = str(observer.output_path)
+            data["output_path"] = observer.output_path.as_posix()
     elif observer_type == "FieldRecorder":
-        data["fields"] = list(observer.fields)
+        data["fields"] = _to_jsonable(list(observer.fields), "FieldRecorder.fields")
     return data
 
 
@@ -1621,7 +1641,19 @@ def run_model(
     return compiled.run(showprogress=showprogress)
 
 
+def _validate_description(description: Description) -> None:
+    for name in ("title", "details"):
+        value = getattr(description, name)
+        if not isinstance(value, str):
+            raise TypeError(f"model.description.{name} must be a string, got {value!r}")
+    tags = description.tags
+    if (isinstance(tags, (str, bytes)) or not isinstance(tags, Collection)
+            or not all(isinstance(tag, str) for tag in tags)):
+        raise TypeError(f"model.description.tags must be a sequence of strings, such as ('growth',), got {tags!r}")
+
+
 def _validate_spec(spec: ModelSpec) -> None:
+    _validate_description(spec.description)
     _validate_non_negative_integer("model.time.steps", spec.time.steps)
     _validate_seed(spec.time.seed)
     _validate_non_negative_integer("model.time.timing_trace", spec.time.timing_trace)
@@ -1691,7 +1723,8 @@ _RESERVED_STATE_PARAMETERS = {
 
 def _validate_sections(spec: ModelSpec) -> None:
     """Every section of a model specification is an object of its class; say how to write the ones that are not."""
-    sections = {"space": (SpaceSpec, "SpaceSpec(geometry=..., dims=...)"),
+    sections = {"description": (Description, "Description(title=...)"),
+                "space": (SpaceSpec, "SpaceSpec(geometry=..., dims=...)"),
                 "state": (StateSpec, "StateSpec(density=...)"),
                 "time": (TimeSpec, "TimeSpec(steps=...)"),
                 "dynamics": (InteractionPipelineSpec, "InteractionPipelineSpec(operators=[...])"),
