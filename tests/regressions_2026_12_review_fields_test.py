@@ -8,6 +8,7 @@ import pytest
 from lgca.fields import PDESpec
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec
+from lgca.rules import interaction
 
 HAVE_PYAMG = importlib.util.find_spec("pyamg") is not None
 AMG = pytest.param("amg", marks=pytest.mark.skipif(not HAVE_PYAMG, reason="pyamg has no wheels for Python 3.14 yet"))
@@ -64,3 +65,64 @@ def test_fast_diffusion_of_a_rough_field_agrees_with_the_direct_solver(options):
         model.step()
         values.append(_u(model).copy())
     assert np.max(np.abs(values[0] - values[1])) <= 1e-5 * values[1].max()
+
+
+@pytest.mark.parametrize("backend", ["cg", AMG])
+@pytest.mark.parametrize("D", [1e6, 1e8])
+@pytest.mark.parametrize("advection", [None, [0.5, 0.0]])
+def test_a_very_fast_field_converges(backend, D, advection):
+    """The tolerance is not tighter than rounding allows."""
+    u0 = np.zeros((20, 20))
+    u0[3, 4] = 1.0
+    model = _model(PDESpec(field="u", diffusion=D, cells=[{"uptake": 1e-12}], advection=advection,
+                           solver_options={"backend": backend}), dims=(20, 20), cells=np.ones((20, 20), int), u0=u0)
+    model.step()
+    np.testing.assert_allclose(_u(model), 1 / 400, rtol=1e-3)
+
+
+# --------------------------------------------------------- several pde operators of one field
+
+def _slope(u, beyond):
+    """The centred gradient of the values u of a 1D field, with the values ``beyond`` its two ends."""
+    padded = np.concatenate([[beyond[0]], u, [beyond[1]]])
+    return (padded[2:] - padded[:-2]) / 2
+
+
+@pytest.mark.parametrize("write", [False, True], ids=["read", "write"])
+def test_a_rule_between_two_operators_of_a_field_sees_the_boundary_of_the_one_before(write):
+    """The gradient, and what set_field wrote beyond the walls, followed the last operator of the list."""
+    seen = {}
+
+    def probe(tag):
+        def rule(state):
+            if write:
+                state.set_field("u", 2 * state.field("u"))
+            seen[tag] = state.field("u").copy(), state.gradient("u")[..., 0].copy()
+
+        return interaction(rule, kind="field", families="nove", name=f"review_fields.{tag}_{write}")()
+
+    model = _model(probe("before"), PDESpec(field="u", diffusion=0.5, boundary={"value": 1.0}), probe("between"),
+                   PDESpec(field="u", cells=[{"uptake": 0.1}]), probe("after"), dims=6, cells=np.ones(6, int), u0=0.2)
+    for _ in range(2):
+        model.step()
+        for tag, fixed in (("before", False), ("between", True), ("after", False)):
+            u, gradient = seen[tag]
+            np.testing.assert_allclose(gradient, _slope(u, (1.0, 1.0) if fixed else (u[0], u[-1])), atol=1e-14)
+
+
+def test_a_step_that_fails_between_two_operators_of_a_field_leaves_its_boundary():
+    fail = [False]
+
+    def rule(state):
+        if fail[0]:
+            raise RuntimeError("stop")
+
+    failing = interaction(rule, kind="field", families="nove", name="review_fields.failing")()
+    model = _model(PDESpec(field="u", diffusion=0.5, boundary={"value": 1.0}), failing, PDESpec(field="u", decay=0.1),
+                   dims=6, u0=0.2)
+    model.step()
+    before, fail[0] = (model.lgca.u.copy(), model.lgca._field_sides), True
+    with pytest.raises(RuntimeError, match="stop"):
+        model.step()
+    np.testing.assert_array_equal(model.lgca.u, before[0])
+    assert model.lgca._field_sides == before[1]

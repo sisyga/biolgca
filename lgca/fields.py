@@ -650,6 +650,11 @@ class PDEOperator(FieldOperator):
 
     def _store(self, lgca, values):
         getattr(lgca, self.field)[...] = self._pad(values)
+        # of several operators of one field, the one that stored it last gives the condition by which rules pad it
+        # and take its gradient; a new dict, as the step may be rolled back
+        owned = getattr(lgca, "_field_sides", {})
+        if owned.get(self.field) != self._sides:
+            lgca._field_sides = {**owned, self.field: self._sides}
 
     # matrices that setup computes again for every model: a copy as a template for a new model leaves them out
     _SETUP_MATRICES: ClassVar[tuple[str, ...]] = (
