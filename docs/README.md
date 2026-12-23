@@ -31,7 +31,7 @@ uv run python docs/execute_notebooks.py [<notebook>]
 Run only the tests of the documentation with:
 
 ```bash
-uv run pytest -q tests/docs_build_test.py tests/docs_snippets_test.py tests/readme_test.py tests/examples_gallery_test.py
+uv run pytest -q tests/docs_test.py
 ```
 
 Historical notebooks live in [`../notebooks/`](../notebooks/); the

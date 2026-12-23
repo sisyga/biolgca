@@ -197,7 +197,7 @@ Differences from the legacy code
 --------------------------------
 
 The stacks reproduce the legacy interactions in distribution
-(``tests/research_models_test.py``). Where they differ, the difference is
+(``tests/legacy_names_test.py``). Where they differ, the difference is
 small or the legacy code had a flaw:
 
 - traits that the legacy code stored per family (``family_props["r_b"]``,

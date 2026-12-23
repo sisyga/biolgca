@@ -36,7 +36,7 @@ _REGISTRIES = (default_registry._plugins, default_registry._aliases, _REORIENTAT
 
 def pytest_addoption(parser):
     parser.addoption("--run-slow", action="store_true",
-                     help="also run the tests marked slow: the zoo's paper reproductions and the 3D explorer views")
+                     help="also run the tests marked slow: the zoo's paper reproductions")
 
 
 def pytest_collection_modifyitems(config, items):

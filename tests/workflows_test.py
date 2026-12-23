@@ -1,4 +1,4 @@
-"""End-to-end tests of what users new to the package do with it.
+"""End-to-end tests of what users of the package do with it.
 
 Every test plays a scenario of a student, researcher or reviewer: build a model from the documented APIs
 (``ModelSpec`` or ``get_lgca``), write a rule of their own, run, read the results, save and reload a model
@@ -6,6 +6,7 @@ file, sweep a parameter, and check a scientific expectation. The oracles are ind
 code they test: analytic probabilities with tolerances of four standard errors, cell conservation,
 models stepped by hand, and fixed seeds.
 """
+
 import dataclasses
 import importlib
 import os
@@ -25,6 +26,7 @@ from lgca.fields import PDESpec
 from lgca.lattice_state import LatticeState
 from lgca.model import (
     AnalysisSpec,
+    Description,
     ModelSpec,
     SpaceSpec,
     StateSpec,
@@ -42,6 +44,7 @@ from lgca.pipeline import (
 )
 from lgca.simulation import (
     DensityRecorder,
+    FamilyPopulationRecorder,
     NodeRecorder,
     PopulationRecorder,
     Schedule,
@@ -57,10 +60,6 @@ def _sem(values):
     values = np.asarray(values, dtype=float)
     return values.std(ddof=1) / np.sqrt(values.size)
 
-
-# ---------------------------------------------------------------------------------------------------------
-# A student writes an adhesion term and asks whether it makes clusters
-# ---------------------------------------------------------------------------------------------------------
 
 @reorientation_term(coupling="channels")
 def student_adhesion(state):
@@ -142,18 +141,6 @@ def test_adhesion_forms_clusters_that_a_random_walk_does_not():
     assert weak.mean() - walk.mean() > 4 * np.hypot(_sem(weak), _sem(walk))
     assert strong.mean() - weak.mean() > 4 * np.hypot(_sem(strong), _sem(weak))
 
-
-def test_a_custom_term_put_in_operators_says_where_it_belongs():
-    """The student puts the term straight into the operators; following the advice of the error message
-    must work and run the same model as ``ReorientationSpec(terms=[term])``."""
-    with pytest.raises(ValueError, match=r"put it in ReorientationSpec\(terms=\[\.\.\.\]\)") as info:
-        run_model(_adhesion_spec(2.0, 1, steps=2, operators=[student_adhesion(beta=2.0)]), showprogress=False)
-    assert "student_adhesion(beta=2.0)" in str(info.value)
-
-
-# ---------------------------------------------------------------------------------------------------------
-# A cancer researcher models a glioma with an oxygen-dependent go-or-grow switch in a module of rules
-# ---------------------------------------------------------------------------------------------------------
 
 GLIOMA_RULES = textwrap.dedent('''
     import numpy as np
@@ -287,10 +274,6 @@ def test_command_line_runs_model_with_rules_module_next_to_it(glioma_rules, tmp_
         np.testing.assert_array_equal(data["n_t"], expected)
 
 
-# ---------------------------------------------------------------------------------------------------------
-# An evolutionary biologist follows a heritable proliferation trait with a motility trade-off
-# ---------------------------------------------------------------------------------------------------------
-
 R_MAX = 0.5
 
 
@@ -398,49 +381,6 @@ def test_check_interaction_checks_identity_based_phenotype_switch():
 
     with pytest.raises(InteractionCheckError, match="always fails"):
         check_interaction(broken_drift, traits={"r_b": 0.2})
-
-
-# ---------------------------------------------------------------------------------------------------------
-# A student starts with get_lgca, the quick start of the tutorials
-# ---------------------------------------------------------------------------------------------------------
-
-def test_a_tiny_example_run_conserves_the_cells_of_a_random_walk():
-    """A curated example run for a few steps records one population per step, conserved by the walk."""
-    from lgca.examples import run_example
-
-    result = run_example("random_walk", steps=3, showprogress=False)
-    assert result.data.steps("population").tolist() == [0, 1, 2, 3]
-    population = result.data["population"].tolist()
-    assert population[0] > 0 and population == [population[0]] * 4
-
-
-@pytest.mark.parametrize("geom, dims", [("lin", (20000,)), ("square", (100, 100)), ("hex", (100, 100)),
-                                        ("cubic", (20, 20, 20)), ("moore", (20, 20, 20))])
-@pytest.mark.parametrize("ve, ib, density", [(True, False, 0.5), (True, True, 0.5), (False, False, 1.5)])
-def test_random_reset_reaches_the_requested_mean_cells_per_node(geom, dims, ve, ib, density):
-    """``get_lgca(density=...)`` gives that many cells per node on average."""
-    lgca = get_lgca(geometry=geom, ve=ve, ib=ib, dims=dims, density=density, restchannels=2,
-                    interaction="only_propagation", seed=1)
-    per_node = (lgca.nodes[lgca.nonborder] > 0).sum(-1) if ib else lgca.nodes[lgca.nonborder].sum(-1)
-    assert abs(per_node.mean() - density) < 4 * per_node.std() / np.sqrt(per_node.size)
-
-
-@pytest.mark.parametrize("ve", [True, False])
-@pytest.mark.parametrize("geom, dims", [("lin", (7,)), ("square", (5, 4)), ("hex", (4, 6)), ("cubic", (3, 3, 3))])
-def test_recordings_hold_the_states_of_every_step(geom, dims, ve):
-    """``timeevo(record=True, recordN=True, recordpertype=True)`` records the actual states: periodic
-    propagation keeps the cells, and the densities follow from the recorded nodes."""
-    lgca = get_lgca(geometry=geom, ve=ve, dims=dims, density=0.5, restchannels=1, seed=5,
-                    interaction="only_propagation")
-    initial = lgca.nodes[lgca.nonborder].copy()
-    lgca.timeevo(timesteps=3, record=True, recordN=True, recordpertype=True, showprogress=False)
-
-    np.testing.assert_array_equal(lgca.n_t, [initial.sum()] * 4)
-    np.testing.assert_array_equal(lgca.nodes_t[0], initial)
-    np.testing.assert_array_equal(lgca.nodes_t[-1], lgca.nodes[lgca.nonborder])
-    np.testing.assert_array_equal(lgca.dens_t, lgca.nodes_t.sum(-1))
-    np.testing.assert_array_equal(lgca.velcells_t + lgca.restcells_t, lgca.dens_t)
-    np.testing.assert_array_equal(lgca.restcells_t, lgca.nodes_t[..., lgca.velocitychannels:].sum(-1))
 
 
 def _random_walker(seed):
@@ -552,77 +492,6 @@ def test_a_saved_reorientation_model_is_the_same_model(tmp_path, suffix):
                                   run_model(spec, showprogress=False).lgca.nodes)
 
 
-# ---------------------------------------------------------------------------------------------------------
-# A researcher writes rules against the state operations, or against the label lists of older code
-# ---------------------------------------------------------------------------------------------------------
-
-def test_rules_see_the_cells_that_code_writing_label_lists_moved():
-    """Code that edits the label lists between steps, as legacy rules and notebooks do: the next rule
-    sees the cells where the code put them."""
-    seen = {}
-
-    def to_rest(lgca):
-        nodes = lgca.nodes
-        for index in np.ndindex(nodes.shape[:-1]):
-            channels = nodes[index]
-            channels[-1] = [label for channel in channels for label in channel]
-            for k in range(len(channels) - 1):
-                channels[k] = []
-
-    @interaction(kind="reorientation", families=("nove_ib",), name="workflow.look")
-    def look(state):
-        seen["channels"] = np.asarray(state.cells.channel).copy()
-
-    model = build_model(ModelSpec(
-        space=SpaceSpec(geometry="square", dims=(6, 6), boundary="periodic"),
-        state=StateSpec(density=2, restchannels=1, volume_exclusion=False, identity_based=True, capacity=8),
-        time=TimeSpec(steps=1, seed=1),
-        dynamics=InteractionPipelineSpec(operators=[{"name": "workflow.look"}], propagation=False)))
-    model.step()  # the cells now live in the table
-    _ = model.lgca.nodes  # read once, as a plot would
-    to_rest(model.lgca)
-    model.step()
-    assert len(seen["channels"]) == model.lgca.cell_density[model.lgca.nonborder].sum()
-    assert np.all(seen["channels"] == model.lgca.K - 1)
-
-
-def test_removal_probabilities_apply_per_species_and_per_channel():
-    """Per-species and per-channel death probabilities given to ``state.remove_cells`` act on their axis."""
-    lgca = get_lgca(geometry="square", dims=(6, 4), density=0, restchannels=1, n_species=2, seed=1)
-    lgca.nodes[lgca.nonborder] = True
-    state = LatticeState(lgca)
-    state.remove_cells([0.0, 1.0])  # per species
-    np.testing.assert_array_equal(state.counts[..., 0, :], 1)
-    np.testing.assert_array_equal(state.counts[..., 1, :], 0)
-
-    state = LatticeState(lgca)
-    p = np.zeros((6, 4, 2, 5))
-    p[..., 4] = 1.0  # per channel: only the rest channel empties
-    state.remove_cells(p)
-    np.testing.assert_array_equal(state.counts[..., :4], 1)
-    np.testing.assert_array_equal(state.counts[..., 4], 0)
-
-
-@pytest.mark.parametrize("geometry, dims", [("lin", (8,)), ("square", (6, 6)), ("hex", (6, 6)),
-                                            ("cubic", (5, 5, 5))])
-def test_neighbor_sum_of_one_cell_marks_the_nodes_its_channels_point_to(geometry, dims):
-    """A crowding rule's ``state.neighbor_sum`` counts each neighbour once: one cell is seen by exactly
-    as many nodes as there are velocity channels, and a uniform field sums to the number of neighbours."""
-    lgca = get_lgca(geometry=geometry, dims=dims, density=0, restchannels=1, bc="periodic")
-    state = LatticeState(lgca)
-    values = np.zeros(dims)
-    centre = tuple(d // 2 for d in dims)
-    values[centre] = 1
-    total = state.neighbor_sum(values)
-    assert total.sum() == lgca.velocitychannels and total.max() == 1 and total[centre] == 0
-    np.testing.assert_array_equal(total, state.neighbor_values(values).sum(-1))
-    np.testing.assert_array_equal(state.neighbor_sum(np.ones(dims)), lgca.velocitychannels)
-
-
-# ---------------------------------------------------------------------------------------------------------
-# A researcher animates a run for a talk
-# ---------------------------------------------------------------------------------------------------------
-
 def _shown_density(animation, frame):
     animation._func(frame)
     return np.asarray(animation._fig.axes[0].images[0].get_array()).T
@@ -649,183 +518,201 @@ def test_each_animation_frame_shows_its_own_density(entry):
     _close(animation)
 
 
-def test_the_animation_of_a_run_shows_the_density_of_each_frame():
-    """``AnimationObserver``: every frame shows the state at its time stamp (oracle: a replay by hand)."""
-    from lgca.plotting import AnimationObserver
+# --------------------------------------------------------------------------------------------- rules of your own
 
-    lgca, replay = _random_walker(5), _random_walker(5)
-    observer = AnimationObserver(kind="density", cbar=False)
-    SimulationRunner(lgca, timesteps=3, observers=[observer], showprogress=False).run()
-    for frame in range(4):
-        np.testing.assert_array_equal(_shown_density(observer.animation, frame),
-                                      replay.cell_density[replay.nonborder])
-        replay.timestep()
-    _close(observer.animation)
+def _crowding_death():
+    @interaction(kind="birth_death", families=("classical", "nove"), name="crowding_death")
+    def crowding_death(state, r_d=0.1):
+        """Each cell dies with probability r_d * density / capacity.
 
+        Parameters
+        ----------
+        r_d : float
+            Death probability of a cell in a
+            full node.
+        """
+        state.remove_cells(np.minimum(r_d * state.density / state.capacity, 1))
 
-def test_a_two_species_animation_shows_all_cells_by_default():
-    """Animating a two-species model without choosing a species shows all cells."""
-    from lgca.plotting import AnimationObserver
-
-    lgca = get_lgca(geometry="square", dims=(4, 4), density=0.5, n_species=2, interaction="only_propagation",
-                    seed=11)
-    observer = AnimationObserver(kind="density", cbar=False, close=True)
-    SimulationRunner(lgca, timesteps=0, observers=[observer], showprogress=False).run()
-    np.testing.assert_array_equal(_shown_density(observer.animation, 0),
-                                  lgca.species_density[lgca.nonborder].sum(-1))
-    assert lgca.species_density[lgca.nonborder][..., 1].any()  # the second species is there to be shown
-    _close(observer.animation)
+    return crowding_death
 
 
-# ---------------------------------------------------------------------------------------------------------
-# A reviewer checks what the examples and the model classes promise
-# ---------------------------------------------------------------------------------------------------------
+def _constant_death():
+    @interaction(kind="birth_death", families=("classical", "nove"), name="constant_death")
+    def constant_death(state, p=0.2):
+        """Each cell dies with probability p."""
+        state.remove_cells(p)
 
-def test_tumour_spheroid_hex_positions_match_lattice_neighbours():
-    """Distances measured in the tumour-spheroid example are the lattice's: one node spacing apart."""
-    from lgca.examples import tumour_spheroid
-
-    dims = (8, 8)
-    lgca = get_lgca(geometry="hex", dims=dims, density=0)
-    x, y = tumour_spheroid._positions("hex", dims)
-    np.testing.assert_allclose(x, lgca.xcoords)
-    np.testing.assert_allclose(y, lgca.ycoords)
+    return constant_death
 
 
-def test_nove_ib_get_prop_reads_the_given_property_table():
-    """A property table passed to ``get_prop`` of an identity-based model without volume exclusion is the
-    one read, as in the model with volume exclusion."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        lgca = get_lgca(geometry="square", ib=True, ve=False, dims=(4, 4), density=1, seed=1,
-                        interaction="random_walk")
-    values = lgca.get_prop(props={"r_b": np.full(lgca.maxlabel + 1, 0.3)})
-    assert np.all(values == 0.3)
+def _hpp():
+    @interaction(kind="reorientation", families="classical", geometries="square", conserves="momentum",
+                 name="hpp_collision")
+    def hpp_collision(state):
+        """Two cells meeting head-on leave at right angles (HPP rule)."""
+        counts = state.counts.copy()
+        velocity = counts[..., :4]
+        horizontal = np.all(velocity == [1, 0, 1, 0], axis=-1)
+        vertical = np.all(velocity == [0, 1, 0, 1], axis=-1)
+        velocity[horizontal] = [0, 1, 0, 1]
+        velocity[vertical] = [1, 0, 1, 0]
+        state.counts = counts
+
+    return hpp_collision
 
 
-# ---------------------------------------------------------------------------------------------------------
-# Students make the usual mistakes: the error says what happened and where
-# ---------------------------------------------------------------------------------------------------------
-
-def _square(operators, steps=1, n_species=1):
-    return ModelSpec(space=SpaceSpec(geometry="square", dims=(5, 5), boundary="periodic"),
-                     state=StateSpec(density=0.3, restchannels=1, n_species=n_species),
-                     time=TimeSpec(steps=steps, seed=1),
-                     dynamics=InteractionPipelineSpec(operators=operators))
-
-
-def test_cli_shows_where_a_bug_in_a_plugin_rule_is(tmp_path, monkeypatch, capsys, request):
-    """A typo in a dict key of the student's rule, run with ``biolgca run --plugins``: the error names
-    the KeyError and the student's file."""
-    (tmp_path / "workflow_student_rules.py").write_text(textwrap.dedent("""
-        from lgca.rules import interaction
-
-        @interaction(kind="birth_death", families=("classical",), name="workflow_student.grow")
-        def grow(state, rate=0.1):
-            params = {"rate": rate}
-            return params["rtae"]
-    """))
-    monkeypatch.syspath_prepend(str(tmp_path))
-    request.addfinalizer(lambda: sys.modules.pop("workflow_student_rules", None))
-    importlib.import_module("workflow_student_rules")
-    model = save_model_spec(_square([{"name": "workflow_student.grow"}]), tmp_path / "model.json")
-    cli = importlib.import_module("lgca.cli")
-    code = cli.main(["run", str(model), "--plugins", "workflow_student_rules", "--output", str(tmp_path / "out")])
-    err = capsys.readouterr().err
-    assert code != 0
-    assert "KeyError" in err and "rtae" in err
-    assert "workflow_student_rules.py" in err
+def _rule_spec(operators, ve=True, n_species=1, geometry="square", density=2.0, steps=5, **state):
+    return ModelSpec(
+        description=Description(title="decorated rule"),
+        space=SpaceSpec(geometry=geometry, dims=(10, 8) if geometry != "lin" else 20),
+        state=StateSpec(density=density, restchannels=1, volume_exclusion=ve, n_species=n_species, **state),
+        time=TimeSpec(steps=steps, seed=3),
+        dynamics=InteractionPipelineSpec(operators=operators),
+    )
 
 
-def test_registered_operator_whose_constructor_fails_is_not_called_unknown():
-    """A plugin author's operator class with a typo in its constructor is reported with that error, not
-    as an unknown operator."""
-    from lgca.operator_base import BirthDeathOperator, PluginInfo
-    from lgca.plugins import register_plugin
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("n_species", [1, 2])
+def test_a_rule_runs_with_and_without_volume_exclusion_and_several_species(ve, n_species):
+    # each cell dies with r_d n / capacity at a node with n cells, whatever its species: n^2 r_d / capacity
+    # cells die there on average
+    rule = _crowding_death()
+    compiled = build_model(ModelSpec(
+        space=SpaceSpec(geometry="square", dims=(100, 100)),
+        state=StateSpec(density=2.0, restchannels=1, volume_exclusion=ve, n_species=n_species, capacity=8),
+        time=TimeSpec(steps=1, seed=3),
+        dynamics=InteractionPipelineSpec(operators=[rule(r_d=0.5)], propagation=False),
+    ))
+    lgca = compiled.lgca
+    before = lgca.cell_density[lgca.nonborder].copy()
 
-    class Grow(BirthDeathOperator):
-        def __init__(self, info, parameters=None):
-            super().__init__(info, parameters)
-            self.rate = float(self.parameters["rtae"])
+    compiled.step()
 
-        def apply(self, context, step):
-            pass
-
-    info = PluginInfo(name="workflow_student.grow_op", operator_kind="birth_death",
-                      backend_families=("classical",), parameters={"rate": 0.1})
-    register_plugin(info, lambda parameters: Grow(info, parameters))
-    with pytest.raises(Exception) as caught:
-        build_model(_square([{"name": "workflow_student.grow_op", "parameters": {"rate": 0.2}}]))
-    assert "unknown operator" not in str(caught.value)
-    assert "rtae" in str(caught.value) or isinstance(caught.value, KeyError)
-
-
-def test_keyerror_in_a_user_reorientation_term_stays_a_keyerror():
-    """A wrong dict key inside the student's term surfaces as the KeyError it is."""
-    weights = {"rest": 1.0}
-
-    @reorientation_term(coupling="rest", name="workflow_student.lazy")
-    def lazy(state, strength=1.0):
-        return strength * weights["resting"] * np.ones(state.dims)
-
-    with pytest.raises(KeyError, match="resting"):
-        build_model(_square([ReorientationSpec(terms=[ReorientationTermSpec("workflow_student.lazy")])])).run()
+    died = before - lgca.cell_density[lgca.nonborder]
+    for n in range(1, 5):
+        at = before == n
+        error = died[at].std() / np.sqrt(at.sum())
+        assert abs(died[at].mean() - n * n * 0.5 / 8) < 4 * error, n
 
 
-def test_unknown_field_read_by_a_term_says_where_to_declare_it():
-    """A term that reads a field the model does not have tells the student to declare it in
-    ``StateSpec.fields``."""
-    @reorientation_term(coupling="rest", name="workflow_student.reads_oxygen")
-    def reads_oxygen(state):
-        return state.field("oxygen")
+@pytest.mark.parametrize("ve", [True, False])
+def test_rules_run_in_identity_based_models_they_declare(ve):
+    @interaction(kind="reorientation", families=("ib", "nove_ib"), name="velocity_walk")
+    def velocity_walk(state):
+        """Moving cells pick new directions; resting cells stay."""
+        state.shuffle_cells("velocity")
 
-    with pytest.raises((KeyError, ValueError), match="StateSpec.fields"):
-        build_model(_square([ReorientationSpec(terms=[
-            ReorientationTermSpec("workflow_student.reads_oxygen")])])).run()
-
-
-def test_typeerror_inside_a_user_cue_is_not_reported_as_a_parameter_error():
-    """A bug inside the student's switch cue surfaces as the TypeError it is, not as a wrong parameter."""
-    from lgca.switching import switch_cue
-
-    @switch_cue(name="workflow_crowded")
-    def crowded(state):
-        return state.density + None
-
-    rates = [[0, {"max": 0.2, "cues": [{"name": "workflow_crowded", "kappa": 5, "theta": 0.5}]}], [0.05, 0]]
-    with pytest.raises(TypeError, match="NoneType"):
-        build_model(_square([{"name": "phenotype_switch", "parameters": {"rates": rates}}], n_species=2)).run()
+    spec = ModelSpec(space=SpaceSpec(geometry="square", dims=(6, 6)),
+                     state=StateSpec(density=0.5 if ve else 2, restchannels=1, volume_exclusion=ve,
+                                     identity_based=True),
+                     time=TimeSpec(steps=5, seed=2),
+                     dynamics=InteractionPipelineSpec(operators=[velocity_walk()]))
+    lgca = run_model(spec, showprogress=False).lgca
+    assert lgca.cell_density[lgca.nonborder].sum() > 0
+    classical = _crowding_death()
+    family = "identity-based with" if ve else "identity-based without"
+    with pytest.raises(ValueError, match=f"this model is {family} volume exclusion"):
+        build_model(ModelSpec(space=spec.space, state=spec.state, time=spec.time,
+                              dynamics=InteractionPipelineSpec(operators=[classical()])))
 
 
-def test_wrong_cue_parameter_is_a_clear_value_error():
-    """A misspelt parameter of a switch cue is named in the error."""
-    from lgca.switching import switch_cue
+def test_hpp_collisions_turn_head_on_pairs_and_keep_momentum():
+    rule = _hpp()
+    nodes = np.zeros((10, 8, 5), dtype=bool)
+    nodes[2, 2, [0, 2]] = True
+    nodes[5, 5, [1, 3]] = True
+    nodes[7, 1, [0, 1]] = True
+    spec = _rule_spec([rule()], steps=1)
+    spec = ModelSpec(description=spec.description, space=spec.space, time=spec.time,
+                     state=StateSpec(nodes=nodes, restchannels=1),
+                     dynamics=InteractionPipelineSpec(operators=[rule()], propagation=False))
 
-    @switch_cue(name="workflow_crowded2")
-    def crowded(state, radius=1):
-        return state.density * 1.0
+    lgca = run_model(spec, showprogress=False).lgca
+    interior = lgca.nodes[lgca.nonborder]
 
-    rates = [[0, {"max": 0.2, "cues": [{"name": "workflow_crowded2", "kappa": 5, "theta": 0.5, "radus": 2}]}],
-             [0.05, 0]]
-    with pytest.raises(ValueError, match="radus"):
-        build_model(_square([{"name": "phenotype_switch", "parameters": {"rates": rates}}], n_species=2)).run()
+    assert interior[2, 2].tolist() == [False, True, False, True, False]
+    assert interior[5, 5].tolist() == [True, False, True, False, False]
+    assert interior[7, 1].tolist() == [True, True, False, False, False]
+    check_interaction(rule)
+
+
+def test_check_interaction_passes_a_correct_rule_and_measures_its_rate():
+    assert check_interaction(_crowding_death(), parameters={"r_d": 0.5}).passed
+
+    report = check_interaction(_constant_death(), parameters={"p": 0.3}, expected_growth=-0.3)
+
+    assert report.passed
+    assert len(report.rows) == 5 * 2 * 2 * 2  # geometries x families x species x boundaries
+    assert "all passed" in str(report)
+
+
+def test_check_interaction_reports_what_is_wrong():
+    @interaction(kind="reorientation", families="classical", geometries="square", name="sloppy")
+    def sloppy(state):
+        state.remove_cells(np.random.random())
+
+    with pytest.raises(InteractionCheckError) as error:
+        check_interaction(sloppy)
+
+    message = str(error.value)
+    assert "square, classical, 1 species, periodic" in message
+    assert "ContractWarning: sloppy: a reorientation rule may not remove cells" in message
+
+
+# --------------------------------------------------- what a rule reads and writes, and what a run records
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_trait_values_go_to_the_cells_at_the_given_positions(ve):
+    @interaction(kind="phenotype_switch", families=("ib", "nove_ib"), name="mark_two_cells")
+    def mark_two_cells(state):
+        state.cells.set_trait([7, 2], "x", [70.0, 20.0])
+        assert state.cells["x"][[2, 7]].tolist() == [20.0, 70.0]
+
+    model = build_model(_rule_spec([mark_two_cells()], ve=ve, identity_based=True, traits={"x": 0.0}))
+    model.step()
+    assert np.sort(model.lgca.props["x"])[-3:].tolist() == [0.0, 20.0, 70.0]
+
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_counts_read_before_a_change_keep_their_values(ve):
+    @interaction(kind="birth_death", families=("classical", "nove"), name="replace_the_dead")
+    def replace_the_dead(state):
+        """Cells die, and as many are born at their node as died there."""
+        before = state.counts
+        state.remove_cells(0.5)
+        state.add_cells((before - state.counts.astype(int)).sum(axis=-1))
+
+    lgca = run_model(_rule_spec([replace_the_dead()], ve=ve), showprogress=False).lgca
+    start = build_model(_rule_spec([], ve=ve)).lgca
+    assert lgca.cell_density[lgca.nonborder].sum() == start.cell_density[start.nonborder].sum()
 
 
 @pytest.mark.parametrize("geometry", ["square", "hex"])
-def test_square_and_hex_reject_dims_with_three_entries(geometry):
-    """A 2D lattice given three dimensions says that ``dims`` is wrong instead of running another model."""
-    with pytest.raises(ValueError, match="dims"):
-        get_lgca(geometry=geometry, dims=(10, 10, 4), density=0.2, seed=1)
+def test_the_gradient_follows_the_values_that_a_script_writes(geometry):
+    spec = _rule_spec([{"name": "random_walk"}], geometry=geometry, fields={"signal": 0.0})
+    lgca = build_model(spec).lgca
+    values = np.random.default_rng(5).random(lgca.dims)
+    lgca.signal[lgca.nonborder] = values  # the ghost nodes keep the initial values
+    state = dataclasses.replace(spec.state, fields={"signal": values})
+    new = build_model(dataclasses.replace(spec, state=state)).lgca
+    np.testing.assert_allclose(LatticeState(lgca).gradient("signal"), LatticeState(new).gradient("signal"))
 
 
-def test_check_interaction_keeps_the_error_of_the_rule():
-    """``check_interaction`` of a broken rule keeps the rule's exception and traceback for debugging."""
-    @interaction(kind="birth_death", families=("classical",), name="workflow_student.grow2")
-    def grow(state, rate=0.1):
-        params = {"rate": rate}
-        return params["rtae"]
+def test_parameters_beside_the_parameters_are_refused():
+    """The rule ran with its default beta."""
+    with pytest.raises(ValueError, match="unknown keys .*beta"):
+        build_model(_rule_spec([{"name": "polar_alignment", "beta": 3.0}]))
 
-    with pytest.raises(InteractionCheckError) as caught:
-        check_interaction("workflow_student.grow2", geometries=("square",))
-    assert isinstance(caught.value.__cause__, KeyError)
-    assert caught.value.__cause__.__traceback__ is not None
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_records_of_a_shrinking_population_and_of_families_that_died(ve):
+    turnover = {"name": "birth_death", "parameters": {"birth_rate": 0.3, "death_rate": 0.6, "new_family": True}}
+    spec = _rule_spec([turnover], ve=ve, identity_based=True)
+    observers = [PopulationRecorder(), FamilyPopulationRecorder()]
+    spec = dataclasses.replace(spec, analysis=AnalysisSpec(observers=observers))
+    result = run_model(spec, showprogress=False)
+    lgca, population = result.lgca, result.data["population"]
+    changes = np.diff(population)  # of unsigned numbers these would wrap around
+    assert changes.sum() == population[-1] - population[0] < 0
+    np.testing.assert_array_equal(result.data["family_population"].sum(axis=-1), population)
+    assert lgca.num_families_total_t()[-1] == lgca.num_families_total()

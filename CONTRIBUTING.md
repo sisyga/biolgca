@@ -33,7 +33,7 @@ Run from the repository root:
 
 ```bash
 uv run pytest -q tests/<file>_test.py      # the tests of your change, while you work
-uv run pytest -q                           # the full suite (a few minutes)
+uv run pytest -q                           # the full suite (about two minutes)
 uv run pytest -q --run-slow                # also the slow paper reproductions of the zoo
 uv run ruff check <changed files>          # lint
 uv run python docs/build.py --no-notebooks # strict docs build without running notebooks
@@ -51,12 +51,13 @@ After changing dependencies in `pyproject.toml`, run `uv lock` and commit
 
 ## Writing tests
 
-- Every change comes with tests. A bug fix comes with a test that fails
-  without the fix.
+- The suite is small on purpose: every test builds and runs a model as a user
+  would. A new feature comes with one or two such tests, in the file of its
+  topic; a fix for wrong results of a model with a case that fails without it.
 - Test what a user relies on, not how a function is written: conservation of
-  cell numbers, symmetries, agreement with an analytic expectation, or with
-  the frozen implementations of the code before 2.0 in `tests/legacy/`
-  (do not change them).
+  cell numbers, symmetries, agreement with an analytic expectation, with a
+  published result, or with the frozen implementations of the code before 2.0
+  in `tests/legacy/` (do not change them).
 - Tests use fixed seeds. Statistical tests compare with a tolerance derived
   from the standard error of the estimate, so that they pass for the right
   model and fail for a wrong one.
@@ -93,7 +94,7 @@ biolgca. To propose it as a built-in:
 - NumPy-style docstrings for public functions and classes.
 - Code in the README and in the how-to pages `custom_interactions`,
   `research_models`, `fields` and `exploring` is executed by
-  `tests/readme_test.py` and `tests/docs_snippets_test.py`: keep it runnable
+  `tests/docs_test.py`: keep it runnable
   (a new code block changes the block count in the test).
 - Tutorials are committed without outputs; zoo and example notebooks keep
   their outputs, regenerated with `uv run python docs/execute_notebooks.py`.
