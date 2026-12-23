@@ -37,6 +37,7 @@ import tornado.websocket
 from . import catalogue, course, documents, export, gallery
 from .frames import finite
 from .messages import collect_warnings, explain
+from .network import network
 from .session import Session, StudioError, _nobody
 
 STATIC = Path(__file__).parent / "static"
@@ -465,6 +466,12 @@ class Describe(Api):
         await self.answer(catalogue.describe_operators, body.get("document", body))
 
 
+class Network(Api):
+    async def post(self):
+        body = self.json()
+        await self.answer(network, body.get("document", body))
+
+
 class Data(Api):
     """The data of a running model as files."""
 
@@ -645,6 +652,7 @@ def make_app(studio: Studio) -> tornado.web.Application:
         (r"/api/export/(model|python|project)", Export),
         (r"/api/blocks/check", CheckBlocks),
         (r"/api/operators/describe", Describe),
+        (r"/api/network", Network),
         (r"/api/session/([A-Za-z0-9_-]+)/(timeseries\.csv|state\.npz|recording\.npz)", Data),
         (r"/api/sweep", Sweeps),
         (r"/api/sweep/([0-9a-f]+)(\.csv)?", SweepState),

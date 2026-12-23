@@ -148,6 +148,7 @@ user's own rules, cues and reactions; for those of a notebook it says where to c
 | `POST /api/export/model`, `/python`, `/project` (a document) | the file, as attachment |
 | `POST /api/blocks/check` `{"kind": "rule" or "cue", "program", "values", "document"}` | see "Blocks" |
 | `POST /api/operators/describe` `{"document"}` | `[{id, summary}]`, one line per rule |
+| `POST /api/network` `{"document"}` | `{nodes, links}`: cell types and fields, and what the rules make them do to each other (`network.py`) |
 | `GET /api/session/<id>/timeseries.csv`, `/state.npz`, `/recording.npz` | data of the running model |
 | `GET /api/start` | the document to open first: the file given to `biolgca studio`, or the first example |
 | `POST /api/sweep`, `GET` and `DELETE /api/sweep/<id>`, `GET /api/sweep/<id>.csv` | see "Sweeps" |
@@ -579,6 +580,14 @@ and puts the brush in the hand; while it is drawn, `keeper` (`tools/state.js`) m
 (`capture`, then `edit`): so it is saved, exported and undone like every other change, and the model is built anew from
 it. The next stroke waits for that. The first step of a run ends the drawing. Without it, the brush changes the run
 and leaves the document alone; "Start from what the view shows now" (`setup/stage-start.js`) keeps that, too.
+
+**The network** (`network.js`, `ui.network`) lies over the lattice, which goes on below; every choice of a view, a tool or
+"Draw it yourself" closes it. `lgca/studio/network.py` reads it from the rules, and never fails: a rule that it cannot read
+appears by its title at the cells and fields that it names. A new rule or block gets a reader there; until then its title
+stands in. A link is a `change` (cells become another type, a field is released or used up) or an `influence`, with a
+`sign`; an influence on the change into another type has `into` and points at the link of that change. What a node does
+without another one is in its `does`. `netlayout.js` places nodes, links and labels, without a page: it pushes labels
+apart until none covers a node or another label. Nodes that are moved by hand stay there while the model has these nodes.
 
 A kept state can be compared with the present one (`tools/compare.js`): the same part of the lattice, drawn by
 `stage.begin` with the frame that `tools/past.js` kept with the bookmark.

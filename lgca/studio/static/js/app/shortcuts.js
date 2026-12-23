@@ -22,6 +22,7 @@ export const newInteraction = () => import('../rules/actions.js').then((module) 
 
 /** Choose what the view shows; a mode that this model has nothing for is passed over. */
 function showMode(mode) {
+  setUi({ network: false });
   const fields = [...fieldNames.value.scalar, ...fieldNames.value.vector], traits = traitNames.value, now = view.value;
   if (mode === 'species' && doc.value.model.state.n_species < 2) return;
   if (mode === 'field') { if (fields.length) setView({ mode, field: fields.includes(now.field) ? now.field : fields[0] }); return; }
@@ -40,6 +41,7 @@ export const SHORTCUTS = [
     { keys: ['−', '+'], label: 'Slower, faster', when: (e) => ['-', '+'].includes(e.key), run: (e) => changeSpeed(e.key === '+' ? 1 : -1), repeat: true }] },
   { group: 'View', items: [
     ...MODES.map(([mode, label], index) => ({ keys: [String(index + 1)], label, when: (e) => e.key === String(index + 1), run: () => showMode(mode) })),
+    { keys: ['N'], label: 'Network of cell types and fields', when: (e) => e.key === 'n', run: () => runs() && setUi({ network: !ui.value.network }) },
     { keys: ['T'], label: 'Light or dark design', when: (e) => e.key === 't', run: toggleTheme }] },
   { group: 'Model', items: [
     { keys: ['B'], label: 'Block builder, and back', when: (e) => e.key === 'b', run: toggleBuilder },

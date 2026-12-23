@@ -1,6 +1,6 @@
 // The bar above the lattice: what is shown, how it is coloured, what lies over it.
 import { html } from '../lib.js';
-import { view, setView, info } from '../store.js';
+import { view, setView, setUi, ui, info } from '../store.js';
 import { Button, Popover, Segmented, Select, Switch, Slider } from '../ui.js';
 import { Icon } from '../icons.js';
 import { stage, fitted } from './stage.js';
@@ -10,7 +10,8 @@ import { COLORMAPS, SEQUENTIAL, stops, cssGradient, parseColour } from './colorm
 
 function Modes({ now, model }) {
   return html`<div class="modes" role="group" aria-label="What is shown">${MODES.filter((m) => m.when(model)).map((m) => html`
-    <button type="button" key=${m.value} aria-pressed=${now.mode === m.value} class=${fresh.value.includes(m.value) ? 'fresh' : ''} aria-label=${fresh.value.includes(m.value) ? `${m.label}, new in this model` : m.label} data-tip=${fresh.value.includes(m.value) ? `New in this model. ${m.tip}` : m.tip} onClick=${() => setView({ mode: m.value })}><${Icon} name=${m.icon} size=${15} /><span>${m.label}</span></button>`)}</div>`;
+    <button type="button" key=${m.value} aria-pressed=${!ui.value.network && now.mode === m.value} class=${fresh.value.includes(m.value) ? 'fresh' : ''} aria-label=${fresh.value.includes(m.value) ? `${m.label}, new in this model` : m.label} data-tip=${fresh.value.includes(m.value) ? `New in this model. ${m.tip}` : m.tip} onClick=${() => { setUi({ network: false }); setView({ mode: m.value }); }}><${Icon} name=${m.icon} size=${15} /><span>${m.label}</span></button>`)}
+    <button type="button" class="to-network" aria-pressed=${!!ui.value.network} aria-label="Network" data-tip="How cell types and fields act on each other (N)" onClick=${() => setUi({ network: !ui.value.network, drawing: null })}><${Icon} name="waypoints" size=${15} /><span>Network</span></button></div>`;
 }
 
 /** The choice that belongs to the mode: colour of the cells, which cell type, which field or trait. */
@@ -90,9 +91,10 @@ export function CutSlider() {
 
 export function OptionsBar() {
   const now = fitting.value, model = info.value; if (!now) return html`<div class="stage-bar"></div>`;
-  return html`<div class=${`stage-bar ${MODES.filter((m) => m.when(model)).length > 4 ? 'many' : ''}`}><${Modes} now=${now} model=${model} /><${Choice} now=${now} model=${model} /><span class="grow"></span>
+  const lattice = !ui.value.network;   // the choices on the right are about the picture of the lattice
+  return html`<div class=${`stage-bar ${MODES.filter((m) => m.when(model)).length > 4 ? 'many' : ''}`}><${Modes} now=${now} model=${model} />${lattice && html`<${Choice} now=${now} model=${model} />`}<span class="grow"></span>${lattice && html`
     <${Overlay} now=${now} model=${model} />
     ${now.d === 3 && html`<button type="button" class="tool" aria-pressed=${!!now.cut} data-tip="Cut the box open and look inside" onClick=${() => setView({ cut: now.cut ? null : { axis: 'y', at: Math.floor(model.dims[1] / 2) } })}><${Icon} name="box" size=${15} /><span>Cut</span></button>`}
     <${Settings} now=${now} model=${model} />
-    <button type="button" class="tool" aria-label="Fit" disabled=${fitted.value} data-tip="Show the whole lattice (double click)" onClick=${() => stage.fit()}><${Icon} name="maximize" size=${15} /></button></div>`;
+    <button type="button" class="tool" aria-label="Fit" disabled=${fitted.value} data-tip="Show the whole lattice (double click)" onClick=${() => stage.fit()}><${Icon} name="maximize" size=${15} /></button>`}</div>`;
 }

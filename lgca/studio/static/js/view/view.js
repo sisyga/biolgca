@@ -7,6 +7,7 @@ import { mountStage, trouble } from './stage.js';
 import { OptionsBar, CutSlider } from './options.js';
 import { Legend } from './legend.js';
 import { Readout } from './readout.js';
+import { NetworkView } from './network.js';
 import { paper, fitting } from './look.js';
 
 /** The tools of js/view/tools, once they are loaded; the lattice does not wait for them. */
@@ -42,6 +43,7 @@ export function StageView() {
       <${CutSlider} />
     </div>
     <div class="stage-foot"><${Readout} /><${Legend} /></div>
+    ${ui.value.network && info.value && html`<${NetworkView} />`}
   </section>`;
 }
 

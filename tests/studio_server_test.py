@@ -205,7 +205,7 @@ def test_static_files_are_answered_with_their_version(studio):
 
 
 @pytest.mark.parametrize("path", ["/api/export/python", "/api/export/project", "/api/export/model", "/api/blocks/check",
-                                  "/api/operators/describe", "/api/sweep", "/api/open?name=a.json"])
+                                  "/api/operators/describe", "/api/network", "/api/sweep", "/api/open?name=a.json"])
 @pytest.mark.parametrize("body", [b"[" * 100_000, b'{"a":' * 100_000 + b"1" + b"}" * 100_000, b"null", b"[1]", b'{"model": 3}',
                                   b'{"model": {"space": null}}', b'{"document": "x"}',
                                   b'{"model": {"dynamics": {"operators": [1]}}, "document": {"model": {"dynamics": {"operators": 7}}}}'],
@@ -261,6 +261,8 @@ def test_files_of_the_user_are_opened(studio, tmp_path):
     rules = document["model"]["dynamics"]["operators"]
     described = ask(studio, "/api/operators/describe", {"document": document})[2]
     assert [one["id"] for one in described] == [rule["_id"] for rule in rules] and all(one["summary"] for one in described)
+    found = ask(studio, "/api/network", {"document": document})[2]
+    assert [node["id"] for node in found["nodes"]] == ["cells:0"] and found["nodes"][0]["does"]
     again = ask(studio, "/api/open?name=mine.biolgca.json", document)  # a project
     assert again[0] == 200 and again[2]["model"]["dynamics"] == document["model"]["dynamics"]
 

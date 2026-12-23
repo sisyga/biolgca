@@ -39,7 +39,7 @@ export async function startDrawing({ field = null, empty = false } = {}) {
     keeper.value = theKeeper;
     if (field) setBrush({ field });
     active.value = field ? 'field' : 'cells';
-    setUi({ screen: 'model', drawer: null, drawing: { since: past.peek().length } });
+    setUi({ screen: 'model', drawer: null, network: false, drawing: { since: past.peek().length } });
   });
   if (empty) await fillAll('empty');
 }

@@ -70,6 +70,47 @@ fields (signals, oxygen, fibres) and the traits of individual cells. A change
 of the rules keeps the cells on the lattice; a change of the setup starts the
 model again.
 
+See how cells and fields act on each other
+------------------------------------------
+
+*Network*, above the lattice (or the key N), shows the model as a network. Its
+nodes are the cell types and the fields, with the number of cells and the mean
+of the field at this step. Its links are read from the rules.
+
+.. figure:: /_static/studio/network.png
+   :alt: Network of the model "Cells that count each other" with two cell types and a signal
+
+   *Cells that count each other*: both cell types release the signal; the signal
+   triggers the change into glowing cells and holds back the way back.
+
+A solid line is a change: cells become another type, or release or use up a
+field. A dotted line is an influence on what cells do; it ends in an arrow if
+it promotes something and in a bar if it lowers it. What cells do by
+themselves, such as dividing, stands at their node. A crossed-out word belongs
+to a parameter that is 0. Click a link to find its rule, click a node to see it
+on the lattice, and drag the nodes to where you want them.
+
+Draw the start
+--------------
+
+*Setup*, *Starting cells*, *Draw it yourself* empties the lattice and gives you
+a brush; *Draw on this start* keeps the cells that are there. Choose the cell
+type, the number of cells per node and the size of the brush, and draw. A field
+can be drawn in the same way: *Setup*, *Fields*, *Draw this field*. The drawing
+is the start of your model from then on: *Start again* returns to it, and it is
+saved and exported with the model.
+
+Without this, the brush changes only the present run.
+
+Choose a design
+---------------
+
+The palette at the top right holds the designs: Studio in dark and light, some
+that you may know from editors (Darcula, VS Code, Solarized and others), and
+two painted ones, *Atelier* on warm paper and *Nocturne* on a night sky. The key
+T changes between the dark and the light one of a pair. Pictures for print can
+always be drawn on white: *View settings*, *White, for print*.
+
 Build your own interaction
 --------------------------
 

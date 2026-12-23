@@ -21,7 +21,7 @@ export const speed = signal({ steps_per_frame: 1, fps: 12 });
 
 /** What the window shows. `screen` is 'model' or 'builder'; the builder edits the rule `builder.id`. */
 export const ui = signal({
-  screen: 'model', tab: 'rules', builder: null, dialog: null, right: true, drawing: null,
+  screen: 'model', tab: 'rules', builder: null, dialog: null, right: true, drawing: null, network: false,
   theme: localStorage.getItem('studio.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
 });
 export const setUi = (changes) => { ui.value = { ...ui.value, ...changes }; };

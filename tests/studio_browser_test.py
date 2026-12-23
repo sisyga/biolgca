@@ -210,6 +210,49 @@ def test_a_field_can_be_drawn(page):
     until(page, "!s.ui.value.drawing")
 
 
+def test_the_network_shows_what_cell_types_do_to_each_other(page):
+    page.evaluate("async () => { const a = await import('/static/js/app/actions.js'); await a.openExample('start:epidemic'); }")
+    until(page, "s.info.value.n_species === 3")
+    page.get_by_role("button", name="Network", exact=True).click()
+    page.get_by_role("button", name="infected trigger the change from susceptible into infected: show the rule").wait_for()
+    assert page.locator(".net-node").count() == 3 and page.locator(".net-link").count() == 4
+    forgetting = page.get_by_role("button", name="recovered become susceptible: show the rule")
+    assert "off" in forgetting.get_attribute("class")  # its probability is 0
+    boxes = [one.bounding_box() for one in page.locator(".net-disc, .net-label").all()]
+    for i, a in enumerate(boxes):  # nothing lies on anything else
+        for b in boxes[i + 1:]:
+            assert (a["x"] + a["width"] <= b["x"] or b["x"] + b["width"] <= a["x"]
+                    or a["y"] + a["height"] <= b["y"] or b["y"] + b["height"] <= a["y"])
+    page.locator("#panel-rules .slider-field", has_text="forgetting").locator("input:not([type=range])").click()
+    page.keyboard.type("0.01", delay=30)  # the field is selected
+    page.keyboard.press("Enter")
+    until(page, "s.doc.value.model.dynamics.operators[0].parameters.values.forgetting === 0.01")
+    page.wait_for_function("() => !document.querySelector('.net-link.off')")
+    infected = page.locator(".net-node", has=page.locator("strong", has_text="infected")).locator(".num")
+    before = infected.inner_text()
+    page.get_by_label("infected: show it on the lattice").focus()
+    page.locator('[data-tour="play"]').click()  # the model runs on, and the numbers with it
+    page.wait_for_function("(old) => [...document.querySelectorAll('.net-disc .num')].at(1).innerText !== old", arg=before)
+    page.locator('[data-tour="play"]').click()
+    box = page.locator(".net-disc").nth(1).bounding_box()
+    x, y = box["x"] + 34, box["y"] + 34
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 60, y + 20, steps=4)
+    page.mouse.up()
+    assert abs(page.locator(".net-disc").nth(1).bounding_box()["x"] + 34 - (x - 60)) < 2
+    page.get_by_role("button", name="Arrange again").click()
+    forgetting.click()  # shows the rule
+    page.locator(".rule.flash").wait_for()
+    page.get_by_label("recovered: show it on the lattice").click()
+    until(page, "!s.ui.value.network && s.view.value.mode === 'density' && s.view.value.species === 2")
+    assert page.locator(".network").count() == 0
+    page.keyboard.press("n")
+    page.locator(".network").wait_for()
+    page.get_by_role("button", name="Cells", exact=True).first.click()
+    until(page, "!s.ui.value.network && s.view.value.mode === 'cells'")
+
+
 def test_a_design_reaches_every_part_of_the_page_and_stays(page):
     ground = "getComputedStyle(document.querySelector('.topbar')).backgroundColor"
     before = state(page, ground)
