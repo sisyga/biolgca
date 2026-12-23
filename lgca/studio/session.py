@@ -375,7 +375,8 @@ class Session:
                 changed = paint(self.model, message.get("tool"), message.get("nodes", ()), species=message.get("species"),
                                 channels=message.get("channels") or "all", amount=message.get("amount"),
                                 field=message.get("field"), value=message.get("value"), values=message.get("values"),
-                                fresh=bool(message.get("fresh")))
+                                fresh=bool(message.get("fresh")), over=message.get("over"),
+                                direction=message.get("direction"), trait=message.get("trait"))
             except BaseException:
                 transaction.rollback()
                 raise
@@ -396,7 +397,18 @@ class Session:
                 counts = look.counts if state.n_species > 1 else look.counts[..., 0, :]
                 nodes = self.assets.put(counts.astype(bool) if state.volume_exclusion else smallest(counts))
             fields = {str(name): self.assets.put(look.field(name)) for name in message.get("fields") or ()}
-            return {"nodes": nodes, "fields": fields, "count": count, "step": self.step_number}
+            traits = self._traits_of_the_start(look) if nodes is not None and state.identity_based else {}
+            return {"nodes": nodes, "fields": fields, "traits": traits, "count": count, "step": self.step_number}
+
+    def _traits_of_the_start(self, look) -> dict:
+        """The traits that the document declares: one number if all cells agree, else a value for every cell."""
+        order = np.lexsort((look.cells.channel, look.cells.index))  # as a new model labels its first cells
+        traits = {}
+        for name in self.model.spec.state.traits:
+            values = np.asarray(look.trait(name))[order]
+            if len(values):
+                traits[str(name)] = values[0].item() if np.all(values == values[0]) else self.assets.put(values)
+        return traits
 
     def do_inspect(self, message):
         with self._touch():
