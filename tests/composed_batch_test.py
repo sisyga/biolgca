@@ -113,12 +113,14 @@ def test_a_small_memory_budget_splits_the_nodes_into_batches_with_the_same_resul
     np.testing.assert_array_equal(model.lgca.nodes, unbatched.lgca.nodes)
 
 
-def test_candidate_budget_rejects_before_allocation(monkeypatch):
+def test_tables_beyond_the_candidate_budget_are_not_enumerated(monkeypatch):
     from lgca import pipeline
 
-    model = build_model(ModelSpec(space=SpaceSpec(geometry="square", dims=(2, 2)),
-        state=StateSpec(density=0), dynamics=InteractionPipelineSpec(operators=[])))
-    candidates = model.lgca.get_permutations(2)
+    model = build_model(ModelSpec(space=SpaceSpec(geometry="square", dims=(6, 6)),
+        state=StateSpec(density=2), dynamics=InteractionPipelineSpec(operators=[
+            ReorientationSpec(terms=[ReorientationTermSpec("resting_bias")])], propagation=False)))
+    cells = model.lgca.nodes[model.lgca.nonborder].sum(-1)
     monkeypatch.setattr(pipeline, "_MAX_CANDIDATE_BATCH_BYTES", 1)
-    with pytest.raises(ValueError, match="Candidate states require.*reduce channels"):
-        pipeline._candidate_matrix(candidates)
+    monkeypatch.setattr(pipeline, "occupations", lambda *args: pytest.fail("enumerated the states"))
+    model.step()
+    np.testing.assert_array_equal(model.lgca.nodes[model.lgca.nonborder].sum(-1), cells)

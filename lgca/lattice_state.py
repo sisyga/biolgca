@@ -893,7 +893,7 @@ def occupations(channels, cells):
     """All states of ``channels`` channels with ``cells`` of them occupied, one per row (read-only).
 
     Cached, and shared by the uniform placement of cells (:func:`random_occupancy`) and the
-    Boltzmann sampler of channel subsets.
+    Boltzmann sampler of the reorientation.
     """
     rows = list(itertools.combinations(range(channels), cells))
     states = np.zeros((len(rows), channels), dtype=bool)

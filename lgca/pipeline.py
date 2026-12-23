@@ -729,9 +729,6 @@ def _candidate_batches(mask, candidates):
     """Bound score/softmax/cumulative temporaries conservatively to 32 MiB."""
     bytes_per_site = int(candidates) * np.dtype(float).itemsize * 6
     batch_size = max(1, _MAX_CANDIDATE_BATCH_BYTES // bytes_per_site)
-    if bytes_per_site > _MAX_CANDIDATE_BATCH_BYTES:
-        raise ValueError(f"One candidate calculation requires about {bytes_per_site:,} bytes; "
-                         "reduce channels or use a non-enumerating interaction")
     sites = np.flatnonzero(mask)
     for start in range(0, len(sites), batch_size):
         yield np.unravel_index(sites[start:start + batch_size], mask.shape)
@@ -931,18 +928,52 @@ def list_reorientation_terms() -> tuple[str, ...]:
     return tuple(sorted(set(_REORIENTATION_TERMS) | set(_TERM_ALIASES)))
 
 
-def _check_candidate_size(channels, candidates):
-    """Refuse oversized candidate tables before enumerating their states."""
-    matrix_bytes = channels * candidates * np.dtype(float).itemsize
-    if matrix_bytes > _MAX_CANDIDATE_BATCH_BYTES:
-        raise ValueError(f"Candidate states require {matrix_bytes:,} bytes; "
-                         "reduce channels or use a model without volume exclusion")
+def _enumerates(channels, cells):
+    """Whether the table of all states of ``cells`` cells in ``channels`` channels fits the budget."""
+    return comb(channels, cells) * channels * np.dtype(float).itemsize <= _MAX_CANDIDATE_BATCH_BYTES
 
 
 def _candidate_matrix(candidates):
     """Candidate channel states as floats, for one matrix product with the channel weights."""
-    _check_candidate_size(candidates.shape[1], len(candidates))
     return candidates.astype(float)
+
+
+_CHANNELS_PER_DRAW = 32
+
+
+def _draw_occupations(weights, cells, draws, rng):
+    """A state of ``cells`` occupied channels per row of ``weights``, ``P(s) ∝ exp(Σ_i s_i w_i)``.
+
+    Exact, without enumerating the states. ``log_sums[i, m]`` is the log of the
+    summed Boltzmann weights of all ways to put ``m`` cells into the channels
+    from ``i`` on (an elementary symmetric polynomial of ``exp(w)``). Channel
+    by channel, channel ``i`` then takes one of the ``left`` cells with
+    probability ``exp(w_i + log_sums[i + 1, left - 1] - log_sums[i, left])``.
+
+    ``draws`` holds a uniform random number per row, rescaled after every
+    decision. Occupied comes before empty, so it chooses the state it would
+    choose from the table of :func:`~lgca.lattice_state.occupations`, up to
+    rounding. A double has 53 random bits: after 32 channels a row
+    gets a new number.
+    """
+    rows, channels = weights.shape
+    log_sums = np.full((channels + 1, cells + 1, rows), -np.inf)
+    log_sums[:, 0] = 0
+    for i in reversed(range(channels)):
+        log_sums[i, 1:] = np.logaddexp(log_sums[i + 1, 1:], weights[:, i] + log_sums[i + 1, :-1])
+    new_draws = rng.random((rows, (channels - 1) // _CHANNELS_PER_DRAW))
+    states = np.zeros((rows, channels), dtype=bool)
+    left, row = np.full(rows, cells), np.arange(rows)
+    for i in range(channels):
+        if i and i % _CHANNELS_PER_DRAW == 0:
+            draws = new_draws[:, i // _CHANNELS_PER_DRAW - 1]
+        p = np.exp(np.where(left > 0, weights[:, i] + log_sums[i + 1, left - 1, row] - log_sums[i, left, row],
+                            -np.inf))
+        states[:, i] = occupied = draws < p  # p is exactly 1 if the cells left need all channels left
+        left -= occupied
+        draws = (draws - np.where(occupied, 0, p)) / np.where(occupied, p, 1 - p)
+        draws = np.minimum(draws, 1 - 2.0 ** -53)  # rounding can give 1
+    return states
 
 
 class BoltzmannReorientationOperator(ReorientationOperator):
@@ -1147,13 +1178,21 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         draws[counts > 0] = lgca.rng.random(np.count_nonzero(counts))
         ndim = len(lgca.dims)
         multispecies = counts.ndim > ndim
-        for count in np.unique(counts[counts > 0]):
-            _check_candidate_size(nodes.shape[-1], comb(nodes.shape[-1], int(count)))
-            candidates = occupations(nodes.shape[-1], int(count)) if subset else lgca.get_permutations(int(count))
-            matrix = _candidate_matrix(candidates)
-            for indices in _candidate_batches(counts == count, len(candidates)):
+        channels = nodes.shape[-1]
+        for count in np.unique(counts[counts > 0]).tolist():
+            enumerates = _enumerates(channels, count)
+            if enumerates:
+                candidates = occupations(channels, count)
+                matrix, table_size = _candidate_matrix(candidates), len(candidates)
+            else:  # the table of _draw_occupations
+                table_size = (channels + 1) * (count + 1)
+            for indices in _candidate_batches(counts == count, table_size):
                 species = indices[-1] if multispecies else np.zeros(len(indices[0]), dtype=int)
-                scores = weights[indices[:ndim] + (species,)] @ matrix.T
+                site_weights = weights[indices[:ndim] + (species,)]
+                if not enumerates:
+                    sampled[indices] = _draw_occupations(site_weights, count, draws[indices], lgca.rng)
+                    continue
+                scores = site_weights @ matrix.T
                 probabilities = _softmax_last_axis(scores)
                 cumulative = np.cumsum(probabilities, axis=-1)
                 cumulative /= cumulative[:, -1:]
