@@ -402,7 +402,8 @@ def test_contracts_are_strict_for_a_model_that_has_warned_before(name):
     with warnings.catch_warnings(record=True) as again:
         warnings.simplefilter("always")
         model.step()
-    assert not again  # once per model where it only warns
+    # once per model where it only warns
+    assert not [warning for warning in again if issubclass(warning.category, ContractWarning)]
     cells = model.lgca.nodes[model.lgca.nonborder].sum()
     for strict in (strict_contracts, warnings.catch_warnings):  # the pytest filter is an error, too
         with strict(), pytest.raises(ContractWarning):

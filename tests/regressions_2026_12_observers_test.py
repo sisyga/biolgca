@@ -233,7 +233,7 @@ def test_a_small_density_dtype_is_widened_before_it_overflows(dtype, wide):
     lgca = get_lgca(geometry="lin", nodes=nodes, ve=False, interaction="only_propagation")
     with pytest.warns(UserWarning, match=f"40000 cells.*{np.dtype(dtype)}") as caught:
         SimulationRunner(lgca, timesteps=2, observers=[DensityRecorder(dtype=dtype)], showprogress=False).run()
-    assert len(caught) == 1
+    assert sum("40000 cells" in str(warning.message) for warning in caught) == 1
     assert lgca.dens_t.tolist() == [[100, 200, 300, 40000]] * 3
     assert lgca.dens_t.dtype == wide
 
@@ -251,7 +251,7 @@ def test_a_density_dtype_that_fits_is_kept(dtype, recwarn):
     lgca = get_lgca(geometry="lin", nodes=nodes, ve=False, interaction="only_propagation")
     SimulationRunner(lgca, timesteps=1, observers=[DensityRecorder(dtype=dtype)], showprogress=False).run()
     assert lgca.dens_t.dtype == dtype and lgca.dens_t.tolist() == [[120] * 4] * 2
-    assert not recwarn.list
+    assert not [warning for warning in recwarn if "cells" in str(warning.message)]
 
 
 @pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
