@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import lgca
+from lgca._warnings import is_user_code
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
 from lgca.pipeline import (
     InteractionPipelineSpec,
@@ -212,15 +213,24 @@ def test_a_plugin_that_sweeps_at_import_does_not_start_workers_without_end(tmp_p
     assert len((tmp_path / "imports.txt").read_text().split()) <= 3
 
 
-@pytest.mark.parametrize("error", [EOFError, ConnectionResetError, BrokenPipeError])
+@pytest.mark.parametrize("error", [EOFError(), ConnectionResetError(), BrokenPipeError(),
+                                   RuntimeError("did not receive acknowledgement of fd")])  # on macOS
 def test_a_fork_server_that_ends_early_gives_the_advice_too(monkeypatch, error):
     """Where a script has no main guard, the pool can lose the fork server before it has a worker."""
     def submit(*args, **kwargs):
         raise error
 
     monkeypatch.setattr("lgca.study.ProcessPoolExecutor.submit", submit)
-    with pytest.raises(RuntimeError, match=f"{error.__name__}.*put the code that calls sweep under"):
+    with pytest.raises(RuntimeError, match=f"{type(error).__name__}.*put the code that calls sweep under"):
         sweep(_model(), seeds=[1, 2], n_jobs=2, showprogress=False)
+
+
+@pytest.mark.parametrize("folder, is_user", [("home/me/.local/lib/python3.13/site-packages/yaml", False),
+                                             ("usr/lib/python3/dist-packages/yaml", False),
+                                             ("home/me/project", True)])
+def test_packages_outside_the_main_environment_are_not_user_code(folder, is_user):
+    """``pip install --user``, Debian packages, ``uv run --with``: their errors are reported in one line."""
+    assert is_user_code(str(Path(Path.cwd().anchor, folder, "scanner.py"))) is is_user
 
 
 def test_worker_processes_know_the_rules_of_the_script_by_their_names(tmp_path):
