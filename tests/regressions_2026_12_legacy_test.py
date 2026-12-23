@@ -68,16 +68,22 @@ def test_a_model_with_a_new_birth_rate_grows_like_a_new_model():
 
 
 @pytest.mark.parametrize("family", ["ib", "nove_ib"])
-def test_set_interaction_without_the_trait_keeps_the_evolved_cells(family):
+def test_set_interaction_without_the_trait_sets_its_default(family):
+    """As in version 1.0; an interaction kept from before goes on with the traits that the cells have."""
     lgca = _model("birthdeath", family, r_b=0.5, std=0.1)
     lgca.timeevo(5, showprogress=False)
     lgca.props["own"] = list(range(lgca.maxlabel + 1))
     evolved = _trait(lgca, "r_b")
     assert len(np.unique(evolved)) > 1
-    lgca.set_interaction(interaction="birthdeath", r_d=0.3)
+    kept = lgca.interaction
+    lgca.set_interaction(interaction="random_walk")
+    np.testing.assert_array_equal(_trait(lgca, "r_b"), evolved)  # not one of its traits
+    lgca.set_interaction(interaction=kept, r_d=0.3)
     np.testing.assert_array_equal(_trait(lgca, "r_b"), evolved)
-    lgca.set_interaction(interaction="birthdeath", r_d=0.3, r_b=0.2)
-    assert np.all(_trait(lgca, "r_b") == 0.2)
+    lgca.set_interaction(interaction="birthdeath", r_d=0.3, r_b=0.6)
+    assert np.all(_trait(lgca, "r_b") == 0.6)
+    lgca.set_interaction(interaction="birthdeath", r_d=0.3)
+    assert np.all(_trait(lgca, "r_b") == 0.2) and lgca.interaction_params["r_b"] == 0.2
     np.testing.assert_array_equal(_trait(lgca, "own"), _labels(lgca))  # a trait of the user's
 
 
@@ -466,7 +472,7 @@ def test_the_excitable_medium_stacks_describe_the_species_and_parameters_of_the_
         assert description and stack.parameter_specs[parameter].description == description
 
 
-def test_the_default_capacity_and_kept_traits_are_logged(caplog):
+def test_the_default_capacity_and_the_traits_are_logged(caplog):
     with caplog.at_level("INFO", logger="lgca"):
         lgca = _model("evo_steric", "nove_ib")
         assert "evo_steric: capacity set to 512 (default)" in caplog.messages
@@ -474,6 +480,10 @@ def test_the_default_capacity_and_kept_traits_are_logged(caplog):
         caplog.clear()
         lgca.set_interaction(interaction="birthdeath", capacity=20)
         assert not [message for message in caplog.messages if "capacity" in message]
+        assert "birthdeath: r_b set to 0.2 (default)" in caplog.messages
+        kept = lgca.interaction
+        caplog.clear()
+        lgca.set_interaction(interaction=kept)
         assert [message for message in caplog.messages if "keep their trait r_b" in message]
         caplog.clear()
         _model("random_walk", "nove_ib")  # the capacity is that of the model

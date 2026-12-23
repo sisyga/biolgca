@@ -104,6 +104,42 @@ def test_laplacian_is_symmetric_and_conserves(geometry, boundary):
     assert not source.any()
 
 
+def _channel(geometry, dims):
+    return get_lgca(geometry=geometry, dims=dims, bc="reflecting", density=0, interaction="only_propagation")
+
+
+@pytest.mark.parametrize("geometry, dims, axis", [
+    ("moore", (3, 4, 30), 2), ("moore", (30, 1, 5), 0), ("hex", (4, 30), 1), ("hex", (5, 31), 1), ("hex", (30, 5), 0),
+    ("hex", (30, 1), 0), ("square", (3, 30), 1), ("cubic", (30, 3, 4), 0)])
+def test_a_field_spreads_along_no_flux_walls_as_fast_as_elsewhere(geometry, dims, axis):
+    """The slowest mode cos(π x / L) along a narrow channel decays at D k², with the eigenvalue of the 1D lattice."""
+    lgca = _channel(geometry, dims)
+    A, _ = laplacian(lgca)
+    n, spacing = dims[axis], np.sqrt(3) / 2 if geometry == "hex" and axis == 1 else 1.0
+    slowest = np.sort(np.linalg.eigvalsh(-A.toarray()))[1]  # after the constant
+    # (at the ends of a hexagonal channel along x, every second row is half a node further)
+    np.testing.assert_allclose(slowest, (2 - 2 * np.cos(np.pi / n)) / spacing**2,
+                               rtol=0.02 if geometry == "hex" else 1e-9)
+
+
+@pytest.mark.parametrize("geometry, dims, axis", [("moore", (3, 3, 40), 2), ("hex", (4, 41), 1), ("hex", (40, 4), 0),
+                                                  ("square", (3, 40), 1)])
+def test_a_flow_carries_a_field_along_no_flux_walls_at_its_velocity(geometry, dims, axis):
+    lgca = _channel(geometry, dims)
+    x = np.asarray([lgca.xcoords, lgca.ycoords, getattr(lgca, "zcoords", None)][axis], dtype=float)
+    u0 = np.exp(-((x - x.max() / 3) / 3)**2)
+    velocity = [0.0] * len(dims)
+    velocity[axis] = 0.1
+    model = build_model(ModelSpec(
+        space=SpaceSpec(geometry=geometry, dims=dims, boundary="reflecting"),
+        state=StateSpec(density=0, fields={"u": u0}),
+        dynamics=InteractionPipelineSpec(operators=[PDESpec(field="u", advection=velocity)]), time=TimeSpec(steps=40)))
+    model.run(showprogress=False)
+    u = np.asarray(model.lgca.u)[model.lgca.nonborder]
+    np.testing.assert_allclose(u.sum(), u0.sum())
+    np.testing.assert_allclose((u * x).sum() / u.sum() - (u0 * x).sum() / u0.sum(), 40 * 0.1, rtol=0.01)
+
+
 def test_fixed_values_enter_as_a_source():
     lgca = get_lgca(geometry="square", dims=(3, 3), bc="reflecting", density=0, interaction="only_propagation")
     A, source = laplacian(lgca, {"x-": {"value": 2.0}, "y+": {"value": 1.0}})

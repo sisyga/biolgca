@@ -268,18 +268,31 @@ def check_interaction(
 
     report = InteractionReport(info.name)
     errors = []  # the exceptions the rule raised: the first becomes the cause of InteractionCheckError
-    for geometry in geometries:
-        for family, species in models:
-            for boundary in _BOUNDARIES:
-                case = f"{geometry}, {family}, {species} species, {boundary}"
-                setup = _Setup(geometry, family, species, boundary, density, seed, traits=traits, fields=fields)
-                report.rows.append((case, _check_case(entry, setup, kind, momentum, prepare, errors)))
-    if expected_growth is not None and report.passed:
-        report.growth = _check_growth(entry, geometries[0], growing, density, seed, expected_growth,
-                                      prepare, traits, fields, errors)
+    with _every_warning_once():
+        for geometry in geometries:
+            for family, species in models:
+                for boundary in _BOUNDARIES:
+                    case = f"{geometry}, {family}, {species} species, {boundary}"
+                    setup = _Setup(geometry, family, species, boundary, density, seed, traits=traits, fields=fields)
+                    report.rows.append((case, _check_case(entry, setup, kind, momentum, prepare, errors)))
+        if expected_growth is not None and report.passed:
+            report.growth = _check_growth(entry, geometries[0], growing, density, seed, expected_growth,
+                                          prepare, traits, fields, errors)
     if raise_on_failure and not report.passed:
         raise InteractionCheckError(str(report)) from (errors[0] if errors else None)
     return report
+
+
+@contextlib.contextmanager
+def _every_warning_once():
+    """Show a warning that several of the checked models give, e.g. of a misspelt state.count, only once."""
+    shown = []
+    try:
+        with warnings.catch_warnings(record=True) as shown:
+            yield
+    finally:
+        for warning in {(str(w.message), w.filename, w.lineno): w for w in shown}.values():
+            warnings.warn_explicit(warning.message, warning.category, warning.filename, warning.lineno)
 
 
 def _is_registered(rule) -> bool:

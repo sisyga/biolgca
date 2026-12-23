@@ -15,6 +15,7 @@ it (any number of cells per channel). The changes reach the model when
 from __future__ import annotations
 
 import copy
+import difflib
 import functools
 import itertools
 from collections.abc import Sequence
@@ -45,6 +46,22 @@ class ContractWarning(UserWarning):
     ``warnings.simplefilter("error", ContractWarning)``;
     :func:`lgca.testing.check_interaction` does.
     """
+
+
+def _unknown_attribute(state, owner, name):
+    """The warning for a rule that sets the attribute ``name``, which ``owner`` (state or state.cells) does not have."""
+    lgca = state._lgca
+    model = lgca.__dict__.get("_compiled_model")
+    fields = model.context.fields if model is not None else {}
+    names = [known for known in dir(type(state if owner == "state" else state._cells)) if not known.startswith("_")]
+    if name in fields:
+        advice = f"set the field with state.set_field({name!r}, values)"
+    elif name in (getattr(lgca, "props", None) or {}):
+        advice = f"set the trait with state.cells.set_trait(which, {name!r}, values)"
+    else:
+        similar = difflib.get_close_matches(name, names, n=1)
+        advice = f"did you mean {owner}.{similar[0]}?" if similar else "keep values of your own in a local variable"
+    return f"{owner}.{name} = ... changes nothing in the model, as {owner} has no attribute {name!r}: {advice}"
 
 
 class LatticeState:
@@ -165,6 +182,12 @@ class LatticeState:
         # change only through operations, which check the kind before they change anything)
         self._initial = (None if self._identity or kind not in _KEPT
                          else _conserved(self._counts, kind, len(self._dims)).copy())
+
+    def __setattr__(self, name, value):
+        # a misspelt attribute, e.g. state.count, would change nothing in silence; fields_read is set in __init__
+        if not (name.startswith("_") or name in self.__dict__ or hasattr(type(self), name) or name == "fields_read"):
+            self._warn_once(f"attribute {name}", _unknown_attribute(self, "state", name))
+        object.__setattr__(self, name, value)
 
     def __repr__(self) -> str:
         exclusion = "with" if self._ve else "without"

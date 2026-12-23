@@ -1,5 +1,9 @@
 """Regression tests for the lattice state, the cell table, mutations and rules (December 2026)."""
 
+import copy
+import pickle
+import warnings
+
 import numpy as np
 import pytest
 
@@ -470,3 +474,54 @@ def test_check_interaction_says_how_to_pass_the_parameters_of_an_entry():
     with pytest.raises(InteractionCheckError, match="returned an array of cell numbers"):
         check_interaction(interaction(lambda state: state.counts + 1, kind="birth_death", families="nove",
                                       name="lost"), geometries=("lin",))
+
+
+# ------------------------------------------------------------- misspelt attributes
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_an_attribute_that_the_state_does_not_have_warns_once_and_names_the_right_one(family):
+    @interaction(kind="birth_death", families=tuple(FAMILIES), name="slips_of_the_pen")
+    def slips(state):
+        state.count = 0 * state.counts
+        state.signal = np.zeros(state.dims)
+        state.helper = 1  # may be meant
+        assert state.helper == 1
+        if state.identity_based:
+            state.cells.r_b = 0.9
+
+    traits = {"traits": {"r_b": 0.2}} if family in IDENTITY else {}
+    model = build_model(_spec([slips()], family, steps=3, fields={"signal": 1.0}, **traits))
+    before = model.lgca.cell_density[model.lgca.nonborder].sum()
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("always")
+        model.run(showprogress=False)
+    messages = [str(warning.message) for warning in shown if "changes nothing in the model" in str(warning.message)]
+    expected = ["did you mean state.counts?", "state.set_field('signal', values)", "a local variable"]
+    expected += ["state.cells.set_trait(which, 'r_b', values)"] if family in IDENTITY else []
+    assert len(messages) == len(expected)
+    assert all(advice in message for advice, message in zip(expected, messages))
+    assert all(warning.filename == __file__ for warning in shown)
+    assert model.lgca.cell_density[model.lgca.nonborder].sum() == before
+
+
+def test_the_attributes_of_a_state_can_be_set_and_copied_without_a_warning():
+    model = build_model(_spec([], "nove"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        state = LatticeState(model.lgca)
+        state.counts = state.counts
+        copy.copy(state).fields_read = {"signal"}
+        pickle.loads(pickle.dumps(state))
+    with pytest.raises(AttributeError):
+        state.density = 1  # follows from the counts
+
+
+def test_check_interaction_shows_a_misspelt_attribute_once():
+    @interaction(kind="birth_death", families=("classical", "nove"), register=False)
+    def slip(state):
+        state.count = 0 * state.counts
+
+    with pytest.warns(UserWarning, match="did you mean state.counts") as shown:
+        assert check_interaction(slip).passed
+    assert len(shown) == 1
