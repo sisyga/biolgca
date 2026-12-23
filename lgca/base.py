@@ -869,6 +869,15 @@ class LGCA_base(ABC):
         for name, values in fields.items():
             setattr(self, name, _pad_field(self, name, values))
 
+    def _with_ghosts(self, values):
+        """Interior ``values`` with ghost nodes: wrapped where the lattice is periodic, 0 beyond walls."""
+        from .fields import _wrapped_axes
+        from .lattice_state import _pad_by_sides
+
+        wrapped = _wrapped_axes(self)
+        sides = [("periodic", "periodic") if axis in wrapped else (0, 0) for axis in range(len(self.dims))]
+        return _pad_by_sides(values, sides, self.r_int)
+
     def _fields_for_boundary(self, bc):
         """The fields to pad again if the boundary changes to ``bc``; raises if a field cannot follow."""
         if not {bc, self.bc} & {"periodic", "inflow"}:

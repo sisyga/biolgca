@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from lgca import get_lgca
+from lgca.lattice_state import LatticeState
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
 
@@ -298,3 +299,32 @@ def test_births_in_nodes_without_rest_channels_stop_at_their_channel_number():
     lgca.timestep()
     divided = lgca.total_population() / 4000 - 1  # probability 1 - 1 / K = 0.5, was 2/3
     assert abs(divided - 0.5) < 4 * 0.5 / np.sqrt(4000)
+
+
+# ------------------------------------------------------------------------------- order parameters
+
+
+@pytest.mark.parametrize("family", ["nove", "ms_nove", "nove_ib"])
+@all_geometries
+def test_complete_alignment_is_one_in_every_direction(geometry, dims, family):
+    """On the Moore lattice the diagonal channels gave a polar alignment up to 1.73 and a mean alignment up to 3."""
+    tail = (2,) if family == "ms_nove" else ()
+    for channel in range(VELOCITY_CHANNELS[geometry]):
+        nodes = np.zeros(dims + tail + (VELOCITY_CHANNELS[geometry] + 1,), dtype=int)
+        nodes[..., channel] = 1
+        lgca = _lgca(geometry, dims, family, nodes=nodes)
+        assert lgca.calc_polar_alignment_parameter() == pytest.approx(1)
+        assert lgca.calc_mean_alignment() == pytest.approx(1)
+
+
+@pytest.mark.parametrize("bc", ["periodic", "reflecting", "absorbing", "inflow"])
+@pytest.mark.parametrize("geometry, dims", [("square", (5, 4)), ("hex", (5, 4))])
+def test_mean_alignment_wraps_along_the_periodic_axes(geometry, dims, bc):
+    """The y axis of the inflow boundary, which is periodic, was treated as a wall."""
+    lgca = _lgca(geometry, dims, "nove", bc=bc, density=3)
+    counts = _counts(lgca)
+    flux = lgca.calc_flux(counts)
+    director = flux / np.maximum(counts.sum(-1), 1)[..., None]
+    neighbours = LatticeState(lgca).neighbor_sum(director)
+    expected = (neighbours * flux).sum() / (lgca.velocitychannels * counts.sum())
+    assert lgca.calc_mean_alignment() == pytest.approx(expected, abs=1e-12)
