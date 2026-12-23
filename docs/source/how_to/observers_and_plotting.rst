@@ -235,8 +235,9 @@ Figures, panels and animations
 
 Each 1D and 2D plot opens a new figure, so consecutive plot calls in a script
 do not draw over each other. An empty current figure is used instead, so
-``plt.figure(figsize=...)`` followed by a plot call still works. To combine
-plots in one figure, pass the target axes with ``ax=``:
+``plt.figure(figsize=...)`` followed by a plot call still works; the figure
+keeps its size unless the plot is given ``figsize=``. To combine plots in one
+figure, pass the target axes with ``ax=``:
 
 .. code-block:: python
 

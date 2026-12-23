@@ -345,7 +345,8 @@ class LGCA_1D(LGCA_base):
         weights[1:, ..., 1] = qty[:-1, ...]
         return weights
 
-    def setup_figure(self, tmax, figindex=None, figsize=(8, 8), tight_layout=True, ax=None):
+    def setup_figure(self, tmax, figindex=None, figsize=None, tight_layout=True, ax=None,
+                     default_figsize=(8, 8)):
         """
         Create a :py:mod:`matplotlib` figure and manage basic layout.
 
@@ -356,8 +357,9 @@ class LGCA_1D(LGCA_base):
         figindex : int or str, optional
             An identifier for the figure (passed to :py:func:`matplotlib.pyplot.figure`). If it is a string, the
             figure label and the window title is set to this value.
-        figsize : tuple of int or tuple of float with 2 elements, default=(8,8)
-            Desired figure size in inches ``(x, y)``.
+        figsize : tuple of int or tuple of float with 2 elements, optional
+            Desired figure size in inches ``(x, y)``. By default, a new figure has the size `default_figsize` and
+            an existing one keeps its size.
         tight_layout : bool, default=True
             If :py:meth:`matplotlib.figure.Figure.tight_layout` is called for padding between and around subplots.
         tmax : int or float
@@ -365,6 +367,8 @@ class LGCA_1D(LGCA_base):
         ax : :py:class:`matplotlib.axes.Axes`, optional
             Axes to draw into, e.g. one panel of :py:func:`matplotlib.pyplot.subplots`. By default, the plot
             opens a new figure (or uses the current figure if it is still empty).
+        default_figsize : tuple of float, default=(8, 8)
+            Size of a new figure if `figsize` is not given.
 
         Returns
         -------
@@ -379,7 +383,8 @@ class LGCA_1D(LGCA_base):
         plot_flux : Plot flux over time.
 
         """
-        fig, ax = lattice_axes(figindex=figindex, figsize=figsize, tight_layout=tight_layout, ax=ax)
+        fig, ax = lattice_axes(figindex=figindex, figsize=figsize, default_figsize=default_figsize,
+                               tight_layout=tight_layout, ax=ax)
         xmax = self.xcoords.max() + 0.5
         xmin = self.xcoords.min() - 0.5
         ymax = tmax - 0.5
@@ -819,11 +824,11 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
                 sample_steps = history_steps(self, len(density_t), "dens_steps", sample_steps,
                                              implicit=True)[offset_t:]
                 density_t = density_t[offset_t:, :]
-        if figsize is None:
-            figsize = estimate_figsize(density_t.T, cbar=True)
+        default_figsize = estimate_figsize(density_t.T, cbar=True)
 
         # set up figure
-        fig, ax = self.setup_figure(density_t.shape[0], figindex=figindex, figsize=figsize, ax=ax, **kwargs)
+        fig, ax = self.setup_figure(density_t.shape[0], figindex=figindex, figsize=figsize,
+                                    default_figsize=default_figsize, ax=ax, **kwargs)
         # set up color scaling
         if absolute_max is not None:
             vmax = absolute_max

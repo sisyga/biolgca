@@ -1,5 +1,8 @@
 """Regressions of the 2D and 1D plots, their animations and the explorer (bug hunt of December 2026)."""
 
+import inspect
+import re
+
 import numpy as np
 import pytest
 
@@ -441,6 +444,109 @@ def test_numpy_integers_cut_a_1d_history_like_python_ones(recorded_1d, offsets):
     assert image.get_extent() == expected.get_extent()
     with pytest.raises(TypeError):
         lgca.plot_density(offset_x=1.5)
+
+
+# ------------------------------------------------------------------ figures, panels and colour bars
+
+
+DRAW = {
+    "1d": ["plot_density", "plot_flux"],
+    "square": ["plot_density", "plot_flux", "plot_flow", "plot_config", "animate_density"],
+    "hex": ["plot_density", "plot_flux", "plot_flow", "plot_config", "animate_density"],
+}
+
+
+def _recorded(geometry, ve=True):
+    lgca = get_lgca(geometry=geometry, dims=8 if geometry == "1d" else (8, 4), density=0.5, seed=1, ve=ve,
+                    interaction="random_walk")
+    lgca.timeevo(2, record=True, showprogress=False)
+    return lgca
+
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("geometry, method", [(geometry, method) for geometry in DRAW for method in DRAW[geometry]])
+def test_an_empty_figure_keeps_its_size_unless_the_plot_gives_one(geometry, method, ve):
+    lgca = _recorded(geometry, ve)
+
+    def size(**kwargs):
+        artist = getattr(lgca, method)(**kwargs)
+        if method.startswith("animate"):
+            artist._draw_was_started = True
+        width, height = plt.gcf().get_size_inches()
+        plt.close("all")
+        return width, height
+
+    default = size()
+    assert default[0] == 8  # the plot chooses the size of a figure that it makes
+    plt.figure(figsize=(3, 2.5))
+    assert size() == (3, 2.5)
+    plt.figure(figsize=(3, 2.5))
+    assert size(figsize=(5, 4)) == (5, 4)
+    if method not in ("animate_density",):
+        assert size(figindex=7) == default
+        plt.figure(num=7, figsize=(3, 2.5))
+        plt.figure()
+        assert size(figindex=7) == (3, 2.5)
+
+
+@pytest.mark.parametrize("geometry", ["1d", "square", "hex"])
+def test_scalar_fields_keep_the_size_of_an_empty_figure(geometry):
+    lgca = _recorded(geometry)
+    field = np.arange(float(np.prod(lgca.dims))).reshape(lgca.dims)
+    for data in (field, field[None]) if geometry == "1d" else (field,):
+        plt.figure(figsize=(3, 2.5))
+        lgca.plot_scalarfield(data)
+        assert tuple(plt.gcf().get_size_inches()) == (3, 2.5)
+        plt.close("all")
+
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("geometry, method", [(geometry, method) for geometry in DRAW for method in DRAW[geometry]])
+def test_plots_with_colour_bars_fit_into_subfigures(geometry, method, ve):
+    lgca = _recorded(geometry, ve)
+    figure = plt.figure(figsize=(8, 4), layout="constrained")
+    axes = figure.subfigures(1, 2)[1].subplots()
+
+    result = getattr(lgca, method)(ax=axes)
+    figure.canvas.draw()
+
+    if method.startswith("animate"):
+        assert result._fig is figure
+        assert figure.get_layout_engine() is None or type(figure.get_layout_engine()).__name__ == "PlaceHolderLayoutEngine"
+        assert result.to_jshtml(fps=5)
+
+
+def test_a_colour_bar_in_a_constrained_figure_keeps_its_width():
+    from lgca.plots import colorbar_axes
+
+    figure, axes = plt.subplots(1, 2, figsize=(9, 4), layout="constrained")
+    figure.canvas.draw()
+
+    cax = colorbar_axes(axes[0], size=0.3, pad=0.1)
+
+    left, right = axes[0].get_window_extent(), cax.get_window_extent()
+    np.testing.assert_allclose([right.width / figure.dpi, (right.x0 - left.x1) / figure.dpi], [0.3, 0.1])
+
+
+def test_colorbar_index_without_axes_takes_space_from_the_current_ones():
+    from lgca.plots import colorbar_index
+
+    figure, axes = plt.subplots()
+
+    colorbar = colorbar_index(4, "viridis")
+
+    assert figure.axes == [axes, colorbar.ax]
+    np.testing.assert_array_equal(colorbar.get_ticks(), [0, 1, 2, 3])
+
+
+@pytest.mark.parametrize("geometry, ve", [("1d", False), ("square", True), ("hex", True)])
+def test_the_docstring_of_plot_density_describes_its_arguments(geometry, ve):
+    method = get_lgca(geometry=geometry, dims=4, ve=ve, density=0, interaction="only_propagation").plot_density
+    text = inspect.getdoc(method).split("Returns\n---")[0].split("Parameters\n----------\n")[1]
+
+    documented = {name for line in re.findall(r"^(\w[\w, ]*) : ", text, re.MULTILINE) for name in line.split(", ")}
+
+    assert documented == set(inspect.signature(method).parameters) - {"kwargs"}
 
 
 # ------------------------------------------------------------------ explorer

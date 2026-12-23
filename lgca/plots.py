@@ -515,7 +515,7 @@ def colorbar_index(ncolors: int, cmap, use_gridspec: bool=False, cax=None):
     use_gridspec : bool, optional
         Passed on to :py:func:`matplotlib.pyplot.colorbar`.
     cax : :py:class:`matplotlib.axes.Axes` object, optional
-        Axis into which the colorbar will be drawn.
+        Axis into which the colorbar will be drawn. By default, it takes space from the current axes.
 
     Returns
     -------
@@ -534,7 +534,7 @@ def colorbar_index(ncolors: int, cmap, use_gridspec: bool=False, cax=None):
     # create colorbar with discrete boundaries
     boundaries = np.arange(-0.5, ncolors, 1)
     colorbar = plt.colorbar(
-        mappable, use_gridspec=use_gridspec, cax=cax, boundaries=boundaries
+        mappable, use_gridspec=use_gridspec, cax=cax, ax=plt.gca() if cax is None else None, boundaries=boundaries
     )
 
     # integer ticks at the centres of the colour bins; set through the colorbar,
@@ -618,11 +618,12 @@ class LatticeAnimation(FuncAnimation):
 
 
 def freeze_layout(fig):
-    """Keep the layout of the first draw of `fig` for all following draws.
+    """Keep the layout of the first draw of `fig` for all following draws; return the figure, also of a subfigure.
 
     Animations redraw the figure for every frame; recomputing the layout each
     time is slow and lets the axes shift as the time label changes.
     """
+    fig = fig.figure  # the figure that holds a subfigure, its layout and its canvas; a figure is its own
     if isinstance(fig.get_layout_engine(), ConstrainedLayoutEngine):
         def keep_first_layout(event):
             fig.set_layout_engine("none")
@@ -652,8 +653,7 @@ def make_animation(fig, update, frames, interval=100, save_path=None, save_kwarg
     **kwargs
         Passed on to :py:class:`matplotlib.animation.FuncAnimation`.
     """
-    freeze_layout(fig)
-    anim = LatticeAnimation(fig, update, frames=frames, interval=interval, **kwargs)
+    anim = LatticeAnimation(freeze_layout(fig), update, frames=frames, interval=interval, **kwargs)
     if save_path is not None:
         anim.save(save_path, **dict(save_kwargs or {}))
     return anim
@@ -678,9 +678,9 @@ def colorbar_axes(ax, size="5%", pad=0.1):
     clear of neighbouring panels. Otherwise it is appended with
     :py:func:`mpl_toolkits.axes_grid1.make_axes_locatable`.
     """
-    fig = ax.figure
+    fig = ax.figure  # or a subfigure
     if isinstance(fig.get_layout_engine(), ConstrainedLayoutEngine):
-        width = ax.get_position().width * fig.get_figwidth()
+        width = ax.get_window_extent().width / fig.dpi
         fraction = float(size.rstrip("%")) / 100 if isinstance(size, str) else size / width
         return ax.inset_axes([1 + pad / width, 0, fraction, 1])
     return make_axes_locatable(ax).append_axes("right", size=size, pad=pad)
@@ -695,7 +695,7 @@ def _nice_steps():
         scale *= 10
 
 
-def lattice_axes(figindex=None, figsize=None, tight_layout=True, ax=None):
+def lattice_axes(figindex=None, figsize=None, tight_layout=True, ax=None, default_figsize=None):
     """Return the figure and axes a lattice plot draws into.
 
     Parameters
@@ -704,11 +704,14 @@ def lattice_axes(figindex=None, figsize=None, tight_layout=True, ax=None):
         Identifier of a figure to draw into, passed to
         :py:func:`matplotlib.pyplot.figure`.
     figsize : tuple of float, optional
-        Figure size in inches. Ignored when `ax` is given.
+        Figure size in inches. Ignored when `ax` is given. By default, a figure
+        that exists already keeps its size.
     tight_layout : bool, default=True
         Use Matplotlib's tight layout engine. Ignored when `ax` is given.
     ax : :py:class:`matplotlib.axes.Axes`, optional
         Axes to draw into, e.g. one panel of :py:func:`matplotlib.pyplot.subplots`.
+    default_figsize : tuple of float, optional
+        Size of a new figure if `figsize` is not given.
 
     Returns
     -------
@@ -718,12 +721,15 @@ def lattice_axes(figindex=None, figsize=None, tight_layout=True, ax=None):
         The returned axes are made the current axes.
     """
     if ax is None:
+        existing = plt.get_fignums()
         if figindex is not None:
             fig = plt.figure(num=figindex)
-        elif plt.get_fignums() and not plt.gcf().axes:
+        elif existing and not plt.gcf().axes:
             fig = plt.gcf()
         else:
             fig = plt.figure()
+        if figsize is None and fig.number not in existing:
+            figsize = default_figsize
         if figsize is not None:
             fig.set_size_inches(figsize)
         # Constrained layout keeps colour bars (inset axes, see colorbar_axes) and labels inside the figure.

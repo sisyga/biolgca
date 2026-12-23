@@ -46,7 +46,8 @@ __all__ = ["SquarePlotMixin"]
 
 class SquarePlotMixin:
     """Plotting helpers for square lattice LGCAs."""
-    def setup_figure(self, figindex=None, figsize=(8, 8), tight_layout=True, ax=None):
+    def setup_figure(self, figindex=None, figsize=None, tight_layout=True, ax=None,
+                     default_figsize=(8, 8)):
         """
         Create a :py:mod:`matplotlib` figure and manage basic layout.
 
@@ -57,13 +58,16 @@ class SquarePlotMixin:
         figindex : int or str, optional
             An identifier for the figure (passed to :py:func:`matplotlib.pyplot.figure`). If it is a string, the
             figure label and the window title is set to this value.
-        figsize : tuple of int or tuple of float with 2 elements, default=(8,8)
-            Desired figure size in inches ``(x, y)``.
+        figsize : tuple of int or tuple of float with 2 elements, optional
+            Desired figure size in inches ``(x, y)``. By default, a new figure has the size `default_figsize` and
+            an existing one keeps its size.
         tight_layout : bool, default=True
             If :py:meth:`matplotlib.figure.Figure.tight_layout` is called for padding between and around subplots.
         ax : :py:class:`matplotlib.axes.Axes`, optional
             Axes to draw into, e.g. one panel of :py:func:`matplotlib.pyplot.subplots`. By default, the plot
             opens a new figure (or uses the current figure if it is still empty).
+        default_figsize : tuple of float, default=(8, 8)
+            Size of a new figure if `figsize` is not given.
 
         Returns
         -------
@@ -81,7 +85,8 @@ class SquarePlotMixin:
         # calculate y axis scaling for polygons (squares or hexagons)
         dy = self.r_poly * np.cos(self.orientation)
 
-        fig, ax = lattice_axes(figindex=figindex, figsize=figsize, tight_layout=tight_layout, ax=ax)
+        fig, ax = lattice_axes(figindex=figindex, figsize=figsize, default_figsize=default_figsize,
+                               tight_layout=tight_layout, ax=ax)
         xmax = self.xcoords.max() + 0.5
         xmin = self.xcoords.min() - 0.5
         ymax = self.ycoords.max() + dy
@@ -114,10 +119,9 @@ class SquarePlotMixin:
             nodes = self.nodes[self.nonborder]
         nodes = self._channel_counts(nodes)
 
-        if figsize is None:
-            figsize = estimate_figsize(nodes[..., -1], cbar=False, dy=self.dy)
+        default_figsize = estimate_figsize(nodes[..., -1], cbar=False, dy=self.dy)
 
-        fig, ax = self.setup_figure(figsize=figsize, **kwargs)
+        fig, ax = self.setup_figure(figsize=figsize, default_figsize=default_figsize, **kwargs)
 
         xx, yy = self.xcoords, self.ycoords
         x1, y1 = ax.transData.transform((0, 1.5 * r_circle))
@@ -295,10 +299,9 @@ class SquarePlotMixin:
         jx, jy = np.moveaxis(self.calc_flux(nodes), -1, 0)
         # jx = np.ma.masked_where(density==0, jx)  # using masked arrays would also have been possible
 
-        if figsize is None:
-            figsize = estimate_figsize(density, cbar=True)
+        default_figsize = estimate_figsize(density, cbar=True)
 
-        fig, ax = self.setup_figure(figsize=figsize, **kwargs)
+        fig, ax = self.setup_figure(figsize=figsize, default_figsize=default_figsize, **kwargs)
         ax.set_aspect('equal')
         plot = plt.quiver(xx, yy, jx, jy, density.ravel(), pivot='mid', angles='xy', scale_units='xy',
                           scale=1./self.r_poly, minlength=0.)
@@ -465,46 +468,50 @@ class SquarePlotMixin:
     def plot_density(self, density=None, channels=slice(None), species=None, figindex=None, figsize=None, tight_layout=True,
                      cmap='viridis', vmax=None, edgecolor='None', cbar=True, cbarlabel='Particle number $n$', ax=None):
         """
-        Plot particle density in the lattice. A color bar on the right side shows the color coding of density values.
-        Empty nodes are white.
+        Plot the particle density of one state of the lattice, by default the current one. A color bar on the right
+        side shows the color coding of density values. Empty nodes are white.
 
         Parameters
         ----------
-        cbar : bool, default=True
-            Whether to draw a colorbar for the plot on an extra axis to the right.
-        cbarlabel : str, default='Particle number $n$'
-            Label of the colorbar.
+        density : :py:class:`numpy.ndarray`, optional
+            Particle density values to plot, of shape ``self.dims``, or with a species axis at the end for several
+            species, e.g. ``lgca.dens_t[-1]``. Default: the density of the current state.
         channels : slice
             Indices of the velocity/resting channels that should be considered for the density calculation if `density`
             is None.
-        cmap : str or :py:class:`matplotlib.colors.Colormap`, default='viridis'
-            Color map for the density values. Used to construct a discretized version of the colormap.
-        colorbarwidth : float
-            Width of the additional axis for the color bar, passed to
-            :py:meth:`mpl_toolkits.axes_grid1.axes_divider.AxesDivider.append_axes`.
-        density : :py:class:`numpy.ndarray`, optional
-            Particle density values for a lattice to plot. If set to None and a simulation has been performed
-            before, the result of the simulation is plotted. Dimensions: ``self.dims``.
-        edgecolor : {:py:mod:`matplotlib` color, 'None', 'auto'}, default 'None'
-            Color of the polygon edges for the lattice nodes.
+        species : int, optional
+            For multi-species LGCA, plot only this species. By default all species are summed.
         figindex : int or str, optional
             An identifier for the figure (passed to :py:func:`matplotlib.pyplot.figure`). If it is a string, the
             figure label and the window title is set to this value.
-        figsize : tuple of int or tuple of float with 2 elements, default=(8,8)
-            Desired figure size in inches ``(x, y)``.
+        figsize : tuple of int or tuple of float with 2 elements, optional
+            Desired figure size in inches ``(x, y)``. By default, the size of a new figure is estimated from the
+            lattice, and an existing figure keeps its size.
         tight_layout : bool, default=True
             If :py:meth:`matplotlib.figure.Figure.tight_layout` is called for padding between and around subplots.
+        cmap : str or :py:class:`matplotlib.colors.Colormap`, default='viridis'
+            Color map for the density values. Used to construct a discretized version of the colormap.
         vmax : int, optional
             Maximum density value for the color scaling. The minimum value is zero. All density values higher than
             `vmax` are drawn in the color at the end of the color bar, which then ends in an arrow. If None, `vmax` is
             the number of channels ``self.K``, times the number of species when all species are summed.
+        edgecolor : {:py:mod:`matplotlib` color, 'None', 'auto'}, default 'None'
+            Color of the polygon edges for the lattice nodes (hexagonal lattices).
+        cbar : bool, default=True
+            Whether to draw a colorbar for the plot on an extra axis to the right.
+        cbarlabel : str, default='Particle number $n$'
+            Label of the colorbar.
         ax : :py:class:`matplotlib.axes.Axes`, optional
             Axes to draw into, e.g. one panel of :py:func:`matplotlib.pyplot.subplots`.
 
         Returns
         -------
-        :py:class:`matplotlib.image.AxesImage`
-            Density plot over time.
+        fig : :py:class:`matplotlib.figure.Figure`
+            The figure.
+        artist : :py:class:`matplotlib.image.AxesImage` or :py:class:`matplotlib.collections.PatchCollection`
+            The image of a square lattice, or the polygons of a hexagonal one.
+        mappable : :py:class:`matplotlib.image.AxesImage` or :py:class:`matplotlib.cm.ScalarMappable`
+            Translates densities to colors; the image itself on a square lattice.
 
         See Also
         --------
@@ -514,8 +521,7 @@ class SquarePlotMixin:
         density = select_density(self, density=density, channels=channels, species=species)
 
         # specify image size
-        if figsize is None:
-            figsize = estimate_figsize(density, cbar=True, dy=self.dy)
+        default_figsize = estimate_figsize(density, cbar=True, dy=self.dy)
 
         # set limit for coloring: a node holds up to K cells of every species
         if vmax is None:
@@ -526,7 +532,8 @@ class SquarePlotMixin:
         extend = 'both' if density.max() > K else 'min'
 
         # set up figure
-        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, tight_layout=tight_layout, ax=ax)
+        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, default_figsize=default_figsize,
+                                    tight_layout=tight_layout, ax=ax)
         # set up density translation to color
         color_map = plt.get_cmap(cmap).with_extremes(under=(0, 0, 0, 0))
         norm = count_norm(K, color_map.N)
@@ -565,10 +572,10 @@ class SquarePlotMixin:
     def plot_vectorfield(self, x, y, vfx, vfy, figindex=None, figsize=None, tight_layout=True, cmap='viridis', ax=None):
         l = np.sqrt(vfx ** 2 + vfy ** 2)
 
-        if figsize is None:
-            figsize = estimate_figsize(x, cbar=True)
+        default_figsize = estimate_figsize(x, cbar=True)
 
-        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, tight_layout=tight_layout, ax=ax)
+        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, default_figsize=default_figsize,
+                                    tight_layout=tight_layout, ax=ax)
         ax.set_aspect('equal')
         plot = plt.quiver(x, y, vfx, vfy, l, cmap=cmap, pivot='mid', angles='xy', scale_units='xy',
                           scale=1./self.r_poly, norm=colors.Normalize(vmin=0, vmax=1), minlength=0.)
@@ -582,10 +589,10 @@ class SquarePlotMixin:
         nodes = self._channel_counts(nodes)
         density = nodes.sum(-1).astype(float) / self.K
 
-        if figsize is None:
-            figsize = estimate_figsize(density, cbar=True)
+        default_figsize = estimate_figsize(density, cbar=True)
 
-        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, tight_layout=tight_layout, ax=ax)
+        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, default_figsize=default_figsize,
+                                    tight_layout=tight_layout, ax=ax)
         cmap = plt.get_cmap('gist_rainbow')
         cmap = plt.cm.ScalarMappable(cmap=cmap, norm=colors.Normalize(vmin=0, vmax=360))
 

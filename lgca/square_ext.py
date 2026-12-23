@@ -125,10 +125,10 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
 
         density = select_density(self, density=density, channels=channels, species=species)
 
-        if figsize is None:
-            figsize = estimate_figsize(density, cbar=cbar, dy=self.dy)
+        default_figsize = estimate_figsize(density, cbar=cbar, dy=self.dy)
 
-        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, tight_layout=tight_layout, ax=ax)
+        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, default_figsize=default_figsize,
+                                    tight_layout=tight_layout, ax=ax)
 
 
         cmap = get_cmap(density, ax=ax, vmax=vmax, cmap=cmap, cbarlabel=cbarlabel, cbar=cbar)
@@ -188,10 +188,9 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
         nodes = self._channel_counts(nodes)
 
         density = nodes.sum(-1)
-        if figsize is None:
-            figsize = estimate_figsize(density, cbar=False, dy=self.dy)
+        default_figsize = estimate_figsize(density, cbar=False, dy=self.dy)
 
-        fig, ax = self.setup_figure(figsize=figsize, **kwargs)
+        fig, ax = self.setup_figure(figsize=figsize, default_figsize=default_figsize, **kwargs)
 
         xx, yy = self.xcoords, self.ycoords
         x1, y1 = ax.transData.transform((0, 1.5 * r_circle))
