@@ -859,9 +859,11 @@ class ScalarTimeSeriesRecorder(Observer):
                 raise TypeError(f"The metric {name!r} must be callable")
         self.output_path = None if output_path is None else Path(output_path)
         self.records: list[dict[str, Any]] = []
+        self._written = False  # whether this run wrote the file: one of that name may have been there
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
         self.records = []
+        self._written = False
         if self.output_path is not None:
             self.output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -878,6 +880,7 @@ class ScalarTimeSeriesRecorder(Observer):
         if not self.records or self.output_path is None:
             return
         with self.output_path.open("w", newline="", encoding="utf-8") as handle:
+            self._written = True
             writer = csv.DictWriter(handle, fieldnames=list(self.records[0]))
             writer.writeheader()
             writer.writerows(self.records)

@@ -10,7 +10,13 @@ import numpy as np
 
 from .list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 from .plot_data import resolve_animation_history
-from .simulation import Observer, Schedule, _delete_later_files, _recorded_density, _write_snapshot
+from .simulation import (
+    Observer,
+    Schedule,
+    _delete_later_files,
+    _recorded_density,
+    _write_snapshot,
+)
 
 __all__ = [
     "AnimationObserver",

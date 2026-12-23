@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -27,6 +28,7 @@ from .simulation import (
     CSVSnapshotObserver,
     FieldRecorder,
     ScalarTimeSeriesRecorder,
+    _file_state,
     _leaves_its_directory,
     check_observers,
     estimate_recording_bytes,
@@ -83,8 +85,9 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("model", type=Path, help="the model file (.json, .yaml or .yml)")
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--overwrite", action="store_true",
-                     help="write into an existing directory: the files of an earlier run in it, also those of its "
-                          "observers, are removed, other files stay")
+                     help="write into an existing directory: files with the names that the run writes are replaced; "
+                          "the other files of an earlier run in it, also those of its observers, are removed if its "
+                          "metadata.json lists them and they have not changed since; everything else stays")
     run.add_argument("--trusted-paths", action="store_true")
     run.add_argument("--show-progress", action="store_true")
     run.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
@@ -108,8 +111,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--errors", choices=("raise", "record"), default="raise",
                        help="a run that fails stops the sweep (raise), or gets a row with its error (record)")
     sweep.add_argument("--overwrite", action="store_true",
-                       help="write into an existing directory: table.csv, sweep.json and the copied inputs of an "
-                            "earlier sweep are replaced, other files stay, also the folders of --keep-files")
+                       help="write into an existing directory: table.csv, sweep.json and the copied inputs are "
+                            "replaced, and the inputs that only an earlier sweep read are removed if its sweep.json "
+                            "lists them and they have not changed since; other files stay, also the folders of "
+                            "--keep-files")
     sweep.add_argument("--trusted-paths", action="store_true")
     sweep.add_argument("--show-progress", action="store_true")
     sweep.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
@@ -210,16 +215,40 @@ def _run(args) -> int:
             trusted_paths=args.trusted_paths,
         )
         _check_recorders(compiled)
+        # Record the seed actually used, including one drawn for an unseeded model.
+        portable_spec = replace(copied, time=replace(copied.time, seed=compiled.spec.time.seed))
+        save_model_spec(portable_spec, staging / "model.resolved.json")
+        _check_resources(staging, output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         # the model and its inputs are read: they may be the files of the earlier run
-        _remove_files(output_dir, [*_RUN_FILES, *_listed(output_dir / "metadata.json", "output_paths")])
-        _move_resources(staging, output_dir)
-    portable_spec = copied
+        if _remove_earlier_files(output_dir, "metadata.json", other="sweep.json"):
+            (output_dir / "metadata.json").unlink()  # it describes files that are gone
+        archived = _move_files(staging, output_dir)
+    source = {"path": str(model_path), "sha256": model_hash}
+    recordings = output_dir / "measurements.npz"
+    before = _file_state(recordings)
+    try:
+        result = compiled.run(showprogress=args.show_progress)
+        measured = _save_measurements(result, recordings)
+    except BaseException as exc:  # also Ctrl+C: the next --overwrite finds the files of this run in metadata.json
+        metadata = {**deepcopy(compiled.metadata), "failed": repr(exc)}
+        written = _observer_files(compiled) + ([recordings] if _file_state(recordings) != before else [])
+        try:
+            _save_metadata(metadata, output_dir, source, archived, written)
+        except OSError as error:  # e.g. a full disk, which may have stopped the run
+            exc.add_note(f"metadata.json could not be written ({error})")
+        raise
+    written = _observer_files(compiled)
+    if measured:
+        result.metadata["measurements_file"] = recordings.name
+        written.append(recordings)
+    _save_metadata(result.metadata, output_dir, source, archived, written)
+    print(output_dir)
+    return 0
 
-    # Record the seed actually used, including one drawn for an unseeded model.
-    portable_spec = replace(portable_spec, time=replace(portable_spec.time, seed=compiled.spec.time.seed))
-    save_model_spec(portable_spec, output_dir / "model.resolved.json")
-    result = compiled.run(showprogress=args.show_progress)
+
+def _save_measurements(result, path: Path) -> bool:
+    """Write the recordings of a run into an NPZ file; returns False, without a file, if there are none."""
     measurements = {}
     for name, (data_name, steps_name, _, _) in RECORDED.items():  # stored under the model's attribute names
         if name in result.data:
@@ -230,21 +259,34 @@ def _run(args) -> int:
             measurements[f"field_{name}"] = result.data[name]
             measurements[f"field_{name}_steps"] = result.data.steps(name)
     if measurements:
-        np.savez_compressed(output_dir / "measurements.npz", **measurements)
-        result.metadata["measurements_file"] = "measurements.npz"
-    provenance = result.metadata.setdefault("provenance", {})
-    provenance["model_file"] = {"path": str(model_path), "sha256": model_hash}
+        np.savez_compressed(_without_link(path), **measurements)
+    return bool(measurements)
+
+
+def _save_metadata(metadata, output_dir: Path, source, archived, written) -> None:
+    """Write ``metadata.json`` of a run, also of one that failed.
+
+    ``source`` describes the model file, ``archived`` are the files of the archive and ``written`` the results.
+    """
+    provenance = metadata.setdefault("provenance", {})
+    provenance["model_file"] = source
     provenance["vcs"] = vcs_commit()
     # the files of the archive, which `biolgca run` and `validate` compare when the archived model is run again
-    archived = ["model.resolved.json", "model.resolved.arrays.npz", "resources/initial_state.npz"]
-    provenance["archive"] = {name: sha256((output_dir / name).read_bytes()) for name in archived
-                             if (output_dir / name).is_file()}
-    metadata_path = output_dir / "metadata.json"
-    metadata_path.write_text(
-        json.dumps(_json_safe(result.metadata), indent=2), encoding="utf-8"
-    )
-    print(output_dir)
-    return 0
+    provenance["archive"] = _hashes(archived, output_dir)
+    metadata["written_files"] = {**provenance["archive"], **_hashes(written, output_dir)}
+    path = _without_link(output_dir / "metadata.json")
+    path.write_text(json.dumps(_json_safe(metadata), indent=2), encoding="utf-8")
+
+
+def _observer_files(compiled) -> list[Path]:
+    """The files that the observers of a run wrote; an output file that was there before is not one of them."""
+    files = []
+    for observer in (compiled.spec.analysis.observers if compiled.spec.analysis is not None else ()):
+        if isinstance(observer, CSVSnapshotObserver):
+            files += observer.paths
+        elif isinstance(observer, ScalarTimeSeriesRecorder) and observer._written:
+            files.append(observer.output_path)
+    return files
 
 
 def _npz_source(parameters, model_path: Path, trusted_paths: bool) -> Path:
@@ -335,36 +377,72 @@ def _show_given_values(table, spec, grid, portable_grid) -> None:
         table[column] = [values[archived.index(value)] if value in archived else value for value in table[column]]
 
 
-# what `biolgca run` writes into its directory itself; metadata.json lists the files of the observers
+# what `biolgca run` writes into its directory itself, besides the files of the observers
 _RUN_FILES = ("model.resolved.json", "model.resolved.arrays.npz", "metadata.json", "measurements.npz",
               "resources/initial_state.npz")
 
 
-def _listed(archive: Path, key: str) -> list[str]:
-    """The files that an earlier run or sweep wrote, as its JSON file lists them; none if it cannot be read."""
+def _hashes(files, output_dir: Path) -> dict[str, str]:
+    """Name in the output directory -> hash, of those files that lie in it (not those of --trusted-paths)."""
+    hashes = {}
+    for path in files:
+        if path.is_relative_to(output_dir) and path.is_file():
+            with path.open("rb") as handle:
+                hashes[path.relative_to(output_dir).as_posix()] = hashlib.file_digest(handle, "sha256").hexdigest()
+    return hashes
+
+
+def _written_files(record: Path) -> dict[str, str]:
+    """The files that an earlier run or sweep of this directory wrote, and their hashes, as its ``metadata.json``
+    or ``sweep.json`` lists them; none if there is no such file, or if another program wrote it."""
     try:
-        return [name for name in json.loads(archive.read_text(encoding="utf-8"))[key] if isinstance(name, str)]
+        files = json.loads(record.read_text(encoding="utf-8"))["written_files"]
     except (OSError, ValueError, KeyError, TypeError):
-        return []
+        return {}
+    return files if isinstance(files, dict) else {}
 
 
-def _remove_files(output_dir: Path, names) -> None:
-    """Remove these files of an earlier run (``--overwrite``): a run that does not write them again would
-    leave them next to its own model. Files outside the directory stay."""
-    for name in names:
+def _remove_earlier_files(output_dir: Path, record: str, *, other: str) -> bool:
+    """Remove the files of an earlier run or sweep (``--overwrite``): one that does not write them again would
+    leave them next to its own model. Returns whether there was one.
+
+    Only files that ``record`` lists and that did not change since are known to be its files. All others stay,
+    also links, files outside the directory, and inputs that the ``other`` command archived here too.
+    """
+    shared = _written_files(output_dir / other)
+    files = _written_files(output_dir / record)
+    for name, recorded in files.items():
         path = output_dir / name
-        if path.parent.resolve().is_relative_to(output_dir) and path.is_file():
+        if (path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(output_dir)
+                and shared.get(name) != recorded and recorded in _hashes([path], output_dir).values()):
             path.unlink()
+    return bool(files)
 
 
-def _move_resources(staging: Path, output_dir: Path) -> None:
-    """Move the staged copies of the inputs (``resources/``) into the output directory."""
-    staged = staging / "resources"
-    if staged.is_dir():
-        target = output_dir / "resources"
-        target.mkdir(parents=True, exist_ok=True)
-        for path in staged.iterdir():
-            shutil.copyfile(path, target / path.name)
+def _check_resources(staging: Path, output_dir: Path) -> None:
+    """Raise if the copies of the inputs would replace files outside the output directory, through a link."""
+    folder = output_dir / "resources"
+    if (staging / "resources").is_dir() and not folder.resolve().is_relative_to(output_dir):
+        raise ValueError(f"{folder} is a link to {folder.resolve()}, where the copies of the inputs would replace "
+                         "files; remove the link or choose another --output")
+
+
+def _move_files(staging: Path, output_dir: Path) -> list[Path]:
+    """Copy the staged files into the output directory; returns their paths there."""
+    moved = []
+    for path in sorted(path for path in staging.rglob("*") if path.is_file()):
+        target = output_dir / path.relative_to(staging)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, _without_link(target))
+        moved.append(target)
+    return moved
+
+
+def _without_link(path: Path) -> Path:
+    """The path of a file to write; a link there is removed, or its target, a file of the user, were replaced."""
+    if path.is_symlink():
+        path.unlink()
+    return path
 
 
 def _load(model_path: Path):
@@ -456,16 +534,17 @@ def _sweep(args) -> int:
             _resolve_output_paths(running, output_dir, trusted_paths=args.trusted_paths)
             _preflight_output_namespace(_longest_run(running, grid), output_dir, trusted_paths=args.trusted_paths,
                                         reserved=())
+        _check_resources(staging, output_dir)
         with _writable_directory(output_dir):
             table = sweep(running, grid=(portable_grid if copied else grid) or None, seeds=seeds, measure=measure,
                           n_jobs=args.n_jobs, long=args.long, plugins=plugins, showprogress=args.show_progress,
                           resource_base=staging if copied else model_path.parent, trusted_paths=args.trusted_paths,
                           keep_files=args.keep_files, errors=args.errors)
-        _remove_files(output_dir, _listed(output_dir / "sweep.json", "resources"))
-        _move_resources(staging, output_dir)
+        _remove_earlier_files(output_dir, "sweep.json", other="metadata.json")
+        archived = _move_files(staging, output_dir)
     if copied:
         _show_given_values(table, spec, grid, portable_grid)
-    table.map(_csv_cell).to_csv(output_dir / "table.csv", index=False)
+    table.map(_csv_cell).to_csv(_without_link(output_dir / "table.csv"), index=False)
     provenance = dict(table.attrs.get("provenance", {}))
     provenance["model_file"] = {"path": str(model_path), "sha256": model_hash}
     provenance["vcs"] = vcs_commit()
@@ -474,9 +553,10 @@ def _sweep(args) -> int:
         "seeds": _json_safe(sorted(set(table["seed"].tolist()))), "measure": list(measure), "long": args.long,
         "errors": args.errors,
         "resources": resources, "plugins": plugins, "biolgca_version": _package_version(),
-        "provenance": provenance,
+        "provenance": provenance, "written_files": _hashes(archived, output_dir),
     }
-    (output_dir / "sweep.json").write_text(json.dumps(_json_safe(description), indent=2), encoding="utf-8")
+    path = _without_link(output_dir / "sweep.json")
+    path.write_text(json.dumps(_json_safe(description), indent=2), encoding="utf-8")
     print(output_dir)
     return 0
 

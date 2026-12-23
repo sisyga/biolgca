@@ -200,7 +200,8 @@ def test_run_with_overwrite_that_fails_at_a_step_leaves_no_results_of_the_earlie
     broken = _growth(steps=7, operators=[{"name": "birth_death", "parameters": {"birth_rate": 1.5}}])
     assert main(["run", str(save_model_spec(broken, tmp_path / "broken.json")), "--output", str(output),
                  "--overwrite"]) == 2
-    assert _files(output) == ["model.resolved.json", "notes.txt", "snapshots/density_mine.csv"]
+    assert _files(output) == ["metadata.json", "model.resolved.json", "notes.txt", "snapshots/density_mine.csv"]
+    assert "birth_rate" in json.loads((output / "metadata.json").read_text(encoding="utf-8"))["failed"]
 
 
 def test_run_with_overwrite_of_a_model_that_cannot_be_built_keeps_the_earlier_run(tmp_path):
