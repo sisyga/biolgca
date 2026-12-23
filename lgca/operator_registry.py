@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Callable, Mapping, Any
 
 from .operator_base import InteractionOperator, PluginInfo
@@ -31,7 +32,8 @@ class PluginRegistry:
         Registering a name again from the module that registered it first
         replaces the entry, so re-running a notebook cell works. Replacing a
         plugin from another module, such as a built-in, requires
-        ``replace=True``. A rejected registration changes nothing.
+        ``replace=True``, and so does a name that is an alias of another
+        plugin, which loses the alias. A rejected registration changes nothing.
         """
         previous = self._plugins.get(info.name)
         if previous is not None and not replace:
@@ -43,8 +45,10 @@ class PluginRegistry:
                 )
         own_aliases = {alias for alias, name in self._aliases.items() if name == info.name}
         occupied = (set(self._plugins) - {info.name}) | (set(self._aliases) - own_aliases)
-        if info.name in occupied:
-            raise ValueError(f"Plugin name {info.name!r} is already registered as an alias.")
+        owner = self._aliases.get(info.name)
+        if owner is not None and not replace:
+            raise ValueError(f"Plugin name {info.name!r} is already registered as an alias of {owner!r}. "
+                             "Choose another name or pass replace=True.")
         aliases = tuple(info.aliases)
         if len(set(aliases)) != len(aliases):
             raise ValueError(f"Plugin {info.name!r} declares duplicate aliases.")
@@ -55,6 +59,11 @@ class PluginRegistry:
                 )
         for alias in own_aliases:
             del self._aliases[alias]
+        if owner is not None:
+            del self._aliases[info.name]
+            owner_info, owner_factory = self._plugins[owner]
+            kept = tuple(alias for alias in owner_info.aliases if alias != info.name)
+            self._plugins[owner] = (dataclasses.replace(owner_info, aliases=kept), owner_factory)
         self._plugins[info.name] = (info, factory)
         for alias in aliases:
             self._aliases[alias] = info.name

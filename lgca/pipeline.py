@@ -911,18 +911,43 @@ def register_reorientation_term(definition, replace: bool = False) -> None:
     """Register a term definition under its name and aliases.
 
     Registering a name again from the module that registered it replaces the
-    entry (re-running a notebook cell); other modules need ``replace=True``.
+    entry and its aliases (re-running a notebook cell); other modules need
+    ``replace=True``. A name or alias that is an alias of another term also
+    needs ``replace=True``, which takes it from that term. An alias cannot be
+    the name of another term. A rejected registration changes nothing.
     """
-    names = (definition.name,) + tuple(definition.aliases)
-    for name in names:
-        canonical = _TERM_ALIASES.get(name, name)
-        previous = _REORIENTATION_TERMS.get(canonical)
-        if previous is not None and not replace and previous.module != definition.module:
-            raise ValueError(f"Reorientation term {name!r} is already registered by module "
-                             f"{previous.module!r}. Choose another name or pass replace=True.")
-    _REORIENTATION_TERMS[definition.name] = definition
-    for alias in definition.aliases:
-        _TERM_ALIASES[alias] = definition.name
+    name, aliases = definition.name, tuple(definition.aliases)
+    previous = _REORIENTATION_TERMS.get(name)
+    if previous is not None and not replace and previous.module != definition.module:
+        raise ValueError(f"Reorientation term {name!r} is already registered by module "
+                         f"{previous.module!r}. Choose another name or pass replace=True.")
+    for taken in (name, *aliases):
+        owner = _TERM_ALIASES.get(taken, name)
+        if owner != name and not replace:
+            raise ValueError(f"Reorientation term {taken!r} is already registered by module "
+                             f"{_REORIENTATION_TERMS[owner].module!r}, as an alias of {owner!r}. "
+                             "Choose another name or pass replace=True.")
+        if taken != name and taken in _REORIENTATION_TERMS:
+            raise ValueError(f"The alias {taken!r} of the reorientation term {name!r} is already registered "
+                             "as the name of another term. Choose another alias.")
+    for alias in [alias for alias, owner in _TERM_ALIASES.items() if owner == name]:
+        del _TERM_ALIASES[alias]
+    _TERM_ALIASES.pop(name, None)  # lookups try aliases first: they would find the term it was an alias of
+    _REORIENTATION_TERMS[name] = definition
+    for alias in aliases:
+        _TERM_ALIASES[alias] = name
+    definition.registered = True
+
+
+def _term_definition(name):
+    """The definition registered under a term's name or alias, or None.
+
+    A term of an example or zoo entry is registered on demand.
+    """
+    definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(name, name))
+    if definition is None and register_shipped(name):
+        definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(name, name))
+    return definition
 
 
 def list_reorientation_terms() -> tuple[str, ...]:
@@ -1085,12 +1110,10 @@ class BoltzmannReorientationOperator(ReorientationOperator):
     def _compile_terms(term_specs: Sequence[ReorientationTermSpec]) -> list[_ReorientationTerm]:
         terms = []
         for index, term_spec in enumerate(term_specs):
-            if term_spec.name == "alignment":
+            if term_spec.name == "alignment" and _TERM_ALIASES.get("alignment") == "nematic_alignment":
                 warn_user("The composed 'alignment' alias means nematic_alignment; "
                           "use 'nematic_alignment' or 'polar_alignment' explicitly", DeprecationWarning)
-            definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(term_spec.name, term_spec.name))
-            if definition is None and register_shipped(term_spec.name):  # a term of an example or zoo entry
-                definition = _REORIENTATION_TERMS.get(term_spec.name)
+            definition = _term_definition(term_spec.name)
             if definition is None:
                 matches = difflib.get_close_matches(term_spec.name, list_reorientation_terms(), n=1)
                 hint = _zoo_hint(term_spec.name) or (f" (did you mean {matches[0]!r}?)" if matches else "")

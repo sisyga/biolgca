@@ -33,7 +33,13 @@ from ._warnings import warn_user
 from .lattice_state import _WIDTH, ContractWarning, LatticeState
 from .operator_base import InteractionOperator, PluginInfo
 from .operator_registry import UnknownPluginError
-from .plugins import _law_for_kind, register_plugin, validate_plugin_parameters
+from .plugins import (
+    _law_for_kind,
+    default_registry,
+    describe_plugin,
+    register_plugin,
+    validate_plugin_parameters,
+)
 
 __all__ = ["CellWeights", "Interaction", "ReorientationCue", "Stack", "interaction", "register_single_cue",
            "reorientation_term", "stack"]
@@ -99,7 +105,8 @@ def interaction(
         replaces the earlier rule.
     replace : bool, default=False
         Replace a rule of the same name registered by another module, e.g. a
-        built-in one; without it, that name is refused.
+        built-in one, or take a name that is an alias of another rule, e.g.
+        ``birth``; without it, that name is refused.
 
     Returns
     -------
@@ -122,6 +129,7 @@ def interaction(
                            conserves=conserves, n_species=n_species, name=name, aliases=aliases)
         if register:
             register_plugin(rule.info, rule._factory, replace=replace)
+            rule.registered = True
         return rule
 
     return decorate if function is None else decorate(function)
@@ -151,6 +159,7 @@ class Interaction:
         module = getattr(function, "__module__", None)
         self.name = name or (function.__name__ if module in (None, "__main__")
                              else f"{module}.{function.__name__}")
+        self.registered = False  # set by the decorators
         self.parameters = _parameters(function)
         law = _law_for_kind(kind)
         if "momentum" in self.conserves:
@@ -178,6 +187,11 @@ class Interaction:
                 return self.function(*args, **parameters)
             raise TypeError(f"{self.name}() takes parameters by keyword, e.g. "
                             f"{self.name}({', '.join(f'{key}=...' for key in self.parameters)})")
+        # the entry holds the name only: a model would run the registered rule of that name
+        if not self.registered and _registered_factory(self.name) not in (None, self._factory):
+            raise ValueError(f"the rule {self.name!r} is not registered (register=False), and another rule has "
+                             "this name, which a model would run in its place; give it a name of its own, or "
+                             "register it with replace=True")
         validate_plugin_parameters(self.info, parameters)
         return {"name": self.name, "parameters": dict(parameters)}
 
@@ -311,6 +325,7 @@ def stack(
         rule = Stack(function, kind=kind, families=families, traits=traits, name=name)
         if register:
             register_plugin(rule.info, rule._factory, replace=replace)
+            rule.registered = True
         return rule
 
     return decorate if function is None else decorate(function)
@@ -492,9 +507,13 @@ def reorientation_term(
         Further names.
     register : bool, default=True
         Make the term available by name in :class:`~lgca.pipeline.ReorientationTermSpec`.
+        Models find a term by its name, so a term that is not registered
+        cannot run, and calling it raises if its name is that of another term.
     replace : bool, default=False
         Replace a term of the same name registered by another module, e.g. a
-        built-in one; without it, that name is refused.
+        built-in one, or take a name that is an alias of another term, e.g.
+        ``nematic``; without it, that name is refused. The aliases of a
+        replaced term are dropped.
 
     Returns
     -------
@@ -543,6 +562,7 @@ class ReorientationCue:
         self.name = name or function.__name__
         self.aliases = (aliases,) if isinstance(aliases, str) else tuple(aliases)
         self.module = getattr(function, "__module__", None)
+        self.registered = False  # set by register_reorientation_term
         parameters = _parameters(function)
         reserved = {"beta", "species", "trait", "sensed_species"} & set(parameters)
         if reserved:
@@ -557,8 +577,13 @@ class ReorientationCue:
 
     def __call__(self, beta: float = 1.0, species: int | None = None, trait: str | None = None,
                  sensed_species: int | Iterable[int] | None = None, **parameters):
-        from .pipeline import ReorientationTermSpec
+        from .pipeline import ReorientationTermSpec, _term_definition
 
+        # the spec holds the name only: a model would run the registered term of that name
+        if not self.registered and _term_definition(self.name) is not None:
+            raise ValueError(f"the reorientation term {self.name!r} is not registered (register=False), and "
+                             "another term has this name, which a model would run in its place; give it a name "
+                             "of its own, or register it with replace=True")
         validate_plugin_parameters(self.info, parameters)
         return ReorientationTermSpec(name=self.name, beta=beta, parameters=dict(parameters), species=species,
                                      trait=trait, sensed_species=sensed_species)
@@ -636,6 +661,15 @@ def register_single_cue(cue: ReorientationCue, aliases: str | Iterable[str] = ()
 
     factory.__module__ = cue.module
     register_plugin(info, factory)
+
+
+def _registered_factory(name):
+    """The factory of the interaction registered under ``name``, or None."""
+    try:
+        describe_plugin(name)  # registers the rule of an example or zoo entry
+    except UnknownPluginError:
+        return None
+    return default_registry.resolve(name)
 
 
 def _factory_for(rule, module):
