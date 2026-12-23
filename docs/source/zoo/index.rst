@@ -9,7 +9,7 @@ states what differs from the paper. ``build_spec(full=True)`` gives the
 paper's lattice and run length. The button "Try it in your browser" at the top
 of a notebook runs it there without installing anything (:doc:`../tutorials/index`
 says how). The browser uses one core, so a notebook with a sweep takes a few
-minutes there.
+minutes there, ``allee_effect`` and ``mutational_meltdown`` about 15.
 
 .. code-block:: python
 
