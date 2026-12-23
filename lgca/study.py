@@ -32,6 +32,7 @@ import hashlib
 import itertools
 import logging
 import multiprocessing
+import os
 import pickle
 import re
 import sys
@@ -50,6 +51,7 @@ import numpy as np
 from ._warnings import is_error, raised_in_user_code, warn_user
 from .lattice_state import ContractWarning
 from .model import _draw_seed
+from .provenance import session_hashes
 
 __all__ = ["final_population", "resolve_path", "sweep", "vary"]
 
@@ -160,6 +162,8 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         Number of runs at the same time. With more than one, runs go to worker processes (or
         threads, see ``backend``); the results do not depend on ``n_jobs``. Python in the
         browser (Pyodide) starts neither: there the runs go one after another, with a warning.
+        Worker processes import the rules themselves: if the file of a rule changed after Python
+        had imported it, they can run another version than this session, which gives a warning.
     backend : {"processes", "threads"}, default="processes"
         Worker processes run in parallel; they need functions that can be sent to them (defined
         with ``def`` in a module, not lambdas) and rules they can import (``plugins``). Threads
@@ -186,12 +190,13 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         e.g. ``snapshots/kappa=2_seed=1/density_00010.png``.
     errors : {"raise", "record"}, default="raise"
         What a run that fails does. ``"raise"`` stops the sweep with the run's error, naming its
-        values and seed; runs that have not started are cancelled. ``"record"`` goes on: the
-        failed run gets a row with its values, its seed and the error (type and message) in a
-        column ``error``, without measures (NaN), and a warning counts the failed runs; the other
-        rows have ``None`` there (``table[table.error.isna()]`` selects them). If a worker process
-        ends abruptly, e.g. because memory ran out, the runs that had not finished count as failed.
-        Interrupting the sweep (Ctrl-C) always stops it.
+        values and seed; runs that have not started are cancelled, and those under way finish
+        first. ``"record"`` goes on: the failed run gets a row with its values, its seed and the
+        error (type and message) in a column ``error``, without measures (NaN), and a warning
+        counts the failed runs; the other rows have ``None`` there (``table[table.error.isna()]``
+        selects them). If a worker process ends abruptly, e.g. because memory ran out, the runs
+        that had not finished count as failed.
+        Interrupting the sweep (Ctrl-C) always stops it, in the same way.
 
     Returns
     -------
@@ -734,38 +739,53 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
             return results
         processes = backend == "processes"
         if processes:
-            if multiprocessing.current_process().name != "MainProcess":
-                # a worker imports the script that called sweep, and the script calls sweep again
+            process = multiprocessing.current_process()
+            if getattr(process, "_inheriting", False):
+                # a worker that starts imports the script that called sweep, and the script calls sweep again
                 raise RuntimeError(_MAIN_GUARD)
+            if process.daemon:
+                raise RuntimeError(f"this process ({process.name}) is daemonic, e.g. a worker of "
+                                   "multiprocessing.Pool, and may not start worker processes; use n_jobs=1 or "
+                                   "backend='threads' here, or start it with "
+                                   "concurrent.futures.ProcessPoolExecutor")
             _check_picklable(spec, measures)
-            pool = ProcessPoolExecutor(n_jobs, mp_context=_start_method())
+            session = session_hashes([spec.dynamics, *{id(job[0]): job[0] for job in jobs}.values()])
+            context = _start_method()
+            stopped = context.RawValue("b", 0)  # shared with the workers: whether the sweep ended early
+            pool = ProcessPoolExecutor(n_jobs, mp_context=context, initializer=_start_worker, initargs=(stopped,))
         else:
+            session = None  # threads run the rules of this session
             pool = ThreadPoolExecutor(n_jobs)
         run = _guarded_strictly if processes and is_error(ContractWarning) else _guarded
         try:
-            with pool:
+            try:
                 futures = {pool.submit(run, spec, job, measures, plugins if processes else (), columns,
                                        backend, resources, errors, preloaded[index] if preloaded else None,
                                        long): index
                            for index, job in enumerate(jobs)}
                 broken = None
-                try:
-                    for future in as_completed(futures):
-                        try:
-                            results[futures[future]] = future.result()
-                        except BrokenProcessPool as exc:  # the error of every run that has not finished
-                            if errors == "raise":
-                                raise
-                            broken = exc
-                        progress.update()
-                    if broken is not None:
-                        if all(result is None for result in results):
-                            raise broken  # perhaps the script has no main guard
-                        results = [_RunError(f"the run did not finish: {_WORKER_ENDED}.") if result is None
-                                   else result for result in results]
-                except BaseException:
-                    pool.shutdown(wait=False, cancel_futures=True)  # the runs that have not started do not
-                    raise
+                for future in as_completed(futures):
+                    try:
+                        results[futures[future]] = future.result()
+                    except BrokenProcessPool as exc:  # the error of every run that has not finished
+                        if errors == "raise":
+                            raise
+                        broken = exc
+                    progress.update()
+                    if session and _warn_of_other_code(session, results[futures[future]]):
+                        session = None  # one warning per sweep
+                if broken is not None:
+                    if all(result is None for result in results):
+                        raise broken  # perhaps the script has no main guard
+                    results = [_RunError(f"the run did not finish: {_WORKER_ENDED}.") if result is None
+                               else result for result in results]
+            finally:
+                # after an error or Ctrl-C the runs that have not started do not: the pool cancels those it still
+                # holds, and the flag stops those it has handed to the workers already. One call: a second
+                # shutdown, as at the end of "with pool", would take the cancelling back
+                if processes:
+                    stopped.value = 1
+                pool.shutdown(wait=True, cancel_futures=True)
         except BrokenProcessPool as exc:
             raise RuntimeError(f"{_WORKER_ENDED}, or the script that runs the sweep has no main guard. "
                                f"{_MAIN_GUARD}") from exc
@@ -784,10 +804,40 @@ _MAIN_GUARD = ("Worker processes import the script that runs the sweep; in a scr
                "define measures and rules in a module, or use backend=\"threads\".")
 
 
+def _warn_of_other_code(session, outcome) -> bool:
+    """Warn if a run in a worker process ran other code than this session has (``session_hashes``)."""
+    if outcome is None or isinstance(outcome, _RunError):
+        return False
+    # a hash is None for code without a source file: nothing to compare
+    other = [name for name, source in outcome[1]["rules"].items()
+             if source["sha256"] is not None and None not in session.get(name, {None})
+             and source["sha256"] not in session[name]]
+    if other:
+        warn_user(f"the worker processes run another version of {', '.join(map(repr, sorted(other)))} than this "
+                  "session, so the results can differ from those with n_jobs=1: a file changed after Python had "
+                  "imported it, or a rule was defined again here. Save the rules in their module, restart Python "
+                  "(in a notebook, the kernel) and repeat the sweep")
+    return bool(other)
+
+
+_stopped = None  # in a worker process: the flag of its sweep (see _start_worker)
+
+
+def _start_worker(stopped):
+    """Keep the flag that the sweep ended early, for the runs that a worker process takes up after that."""
+    global _stopped
+    _stopped = stopped
+
+
+_IMPORTED_BY = os.getpid()
+
+
 def _start_method():
     """Fresh workers that import what they need, the same on every system (no fork of a threaded process)."""
     methods = multiprocessing.get_all_start_methods()
-    return multiprocessing.get_context("forkserver" if "forkserver" in methods else "spawn")
+    # a process made by fork holds the fork server of its parent, but only the parent can use it
+    forked = os.getpid() != _IMPORTED_BY
+    return multiprocessing.get_context("forkserver" if "forkserver" in methods and not forked else "spawn")
 
 
 def _check_picklable(spec, measures):
@@ -814,6 +864,8 @@ class _RunError:
 def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="raise", preloaded=None,
              long=False):
     """One run, with the run named in errors; with ``errors="record"`` a failure gives a :class:`_RunError`."""
+    if backend == "processes" and _stopped.value:
+        return None  # nobody waits for the run
     combination, seed, folder = job
     try:
         for module in plugins:

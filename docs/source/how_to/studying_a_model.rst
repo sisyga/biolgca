@@ -128,6 +128,18 @@ run the sweep under a main guard, or every worker would start the sweep again:
        table = sweep(spec, grid={"kappa": [-4, 0, 4]}, seeds=range(10), n_jobs=4)
        table.to_csv("runs.csv")
 
+If you edit the module of a rule while Python runs, the workers can run another
+version of the rule than your session: in a notebook the workers read the new
+file, while the session keeps the old rule until you reload the module; in a
+script the workers can keep the version from the first sweep, even after a
+reload. The sweep compares the source of the rules, terms, reactions, switch
+cues and mutation effects (not of the measures) and warns if it differs. Then
+restart Python and repeat the sweep.
+
+A sweep in a process that you started yourself starts its own workers. A
+daemonic process, such as a worker of :class:`multiprocessing.pool.Pool`, may
+not start any: use ``n_jobs=1`` or ``backend="threads"`` there.
+
 A sweep keeps no files by default: observers that only draw or write files
 (plot snapshots, movies, CSV snapshots) do not run, and the files of time
 series are discarded; measure what you need instead. With
@@ -142,10 +154,11 @@ platform and the hashes of the rules' source code, and ``biolgca sweep``
 writes the same into ``sweep.json``.
 
 A run that fails stops the sweep with its error, which names the run's values
-and seed; runs that have not started are cancelled. With ``errors="record"``
-the sweep goes on instead: a failed run gets a row with its values, its seed
-and the error in a column ``error``, and a warning says how many runs failed,
-e.g. to find the parameter values for which a model breaks down;
+and seed; runs that have not started are cancelled, and the sweep ends when
+those under way have finished. Interrupting a sweep (Ctrl-C) does the same. With
+``errors="record"`` the sweep goes on instead: a failed run gets a row with its
+values, its seed and the error in a column ``error``, and a warning says how
+many runs failed, e.g. to find the parameter values for which a model breaks down;
 ``table[table.error.isna()]`` selects the runs that worked. If the operating
 system kills a worker process, mostly because memory ran out, the runs that had
 not finished count as failed: repeat them with a smaller ``n_jobs``.

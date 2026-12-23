@@ -9,7 +9,8 @@ and the hashes of the files the model read. ``lgca.study.sweep`` and the
 ``biolgca`` command add theirs to the table and to the files they write. A
 person who compares two runs compares these blocks; the library itself
 compares only hashes it wrote (array files of model files, the archive of a
-command-line run) and warns when they differ.
+command-line run) and the rules of a sweep's worker processes with those of
+the session, and warns when they differ.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ import subprocess
 import sys
 import tokenize
 import weakref
+from collections.abc import Iterator, Mapping
+from dataclasses import fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -82,16 +85,67 @@ def pipeline_record(pipeline) -> dict[str, Any]:
     return {"operators": operators, "rules": sources}
 
 
-def _operator_record(operator, sources) -> dict[str, Any]:
+def session_hashes(values) -> dict[str, set[str | None]]:
+    """The source hashes of the code that this session has under the names of :func:`pipeline_record`.
+
+    That is the code of the operator objects and functions in ``values`` (specs, parameters) and of all
+    that is registered. A name can stand for several things, e.g. a rule and a reaction, and has the hash of
+    each. An operator class that a factory of its own registered is left out: only a model that is built
+    tells which class it is.
+    """
+    from .fields import _REACTIONS
+    from .mutations import _EFFECTS
+    from .pipeline import _REORIENTATION_TERMS
+    from .plugins import default_registry
+    from .switching import _CUES
+
+    held: dict[str, set[str | None]] = {}
+    for name, code in _held_code(values):
+        held.setdefault(name, set()).add(source_hash(code))
+    rules = {info.name: getattr(default_registry.resolve(info.name), "rule", None) for info in default_registry.list()}
+    registered: dict[str, set[str | None]] = {}
+    for name, code in (*((name, rule.function) for name, rule in rules.items() if rule is not None),
+                       *((name, term.function) for name, term in _REORIENTATION_TERMS.items()),
+                       *_REACTIONS.items(),
+                       *((f"switch_cue.{name}", cue) for name, cue in _CUES.items()),
+                       *((f"mutation_effect.{name}", effect) for name, effect in _EFFECTS.items())):
+        registered.setdefault(name, set()).add(source_hash(code))
+    return {**registered, **held}  # an operator object keeps its rule if the name is registered again
+
+
+def _held_code(value) -> Iterator[tuple[str, Any]]:
+    """The names and the code of the operator objects and functions in a spec or a parameter value."""
+    from .operator_base import InteractionOperator
+
+    if isinstance(value, InteractionOperator):
+        yield _operator_code(value)
+        yield from _held_code(value.parameters)
+    elif inspect.isfunction(value):
+        yield describe(value), value
+    elif is_dataclass(value) and not isinstance(value, type):
+        for field in fields(value):
+            yield from _held_code(getattr(value, field.name))
+    elif isinstance(value, Mapping):
+        yield from _held_code(list(value.values()))
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _held_code(item)
+
+
+def _operator_code(operator) -> tuple[str, Any]:
+    """The name under which an operator's code is recorded, and the function or class."""
     from .pipeline import BoltzmannReorientationOperator
 
+    # an operator of one cue has the name of the cue, whose function is recorded with the terms
+    name = "reorientation.boltzmann" if isinstance(operator, BoltzmannReorientationOperator) else operator.name
+    return name, getattr(getattr(operator, "rule", None), "function", None) or type(operator)
+
+
+def _operator_record(operator, sources) -> dict[str, Any]:
     parameters = _with_defaults(operator.info, getattr(operator, "parameters", None))
     record = {"name": operator.name, "kind": operator.operator_kind,
               "parameters": {str(name): describe(value) for name, value in parameters.items()}}
-    rule = getattr(operator, "rule", None)
-    # an operator of one cue has the name of the cue, whose function is recorded with the terms below
-    name = "reorientation.boltzmann" if isinstance(operator, BoltzmannReorientationOperator) else operator.name
-    _add_source(sources, name, getattr(rule, "function", None) or type(operator))
+    _add_source(sources, *_operator_code(operator))
     _add_parameter_sources(sources, parameters)
     stacked = getattr(operator, "operators", None)
     if stacked:
@@ -147,7 +201,13 @@ def _entries(value) -> list[dict]:
 def _add_source(sources, name, code) -> None:
     if code is None or name in sources:
         return
-    sources[name] = {"module": getattr(code, "__module__", None), "sha256": source_hash(code)}
+    sources[name] = {"module": _module(code), "sha256": source_hash(code)}
+
+
+def _module(code) -> str | None:
+    """The module of a function or class; worker processes import the main script as ``__mp_main__``."""
+    module = getattr(code, "__module__", None)
+    return "__main__" if module == "__mp_main__" else module
 
 
 _SOURCE_HASHES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # function or class -> hash
@@ -190,5 +250,5 @@ def describe(value) -> Any:
     if isinstance(value, (list, tuple)):
         return [describe(item) for item in value]
     if callable(value):
-        return f"{getattr(value, '__module__', '?')}.{getattr(value, '__qualname__', type(value).__name__)}"
+        return f"{_module(value) or '?'}.{getattr(value, '__qualname__', type(value).__name__)}"
     return f"<{type(value).__module__}.{type(value).__qualname__}>"
