@@ -69,8 +69,8 @@ def test_vary_reads_python_and_json_spellings(text, value):
 def test_a_sweep_row_labelled_false_ran_with_the_flag_off(flag, tmp_path):
     model = save_model_spec(_alignment(), tmp_path / "model.json")
     tables = {}
-    for spelling in ("True,False", "true,false"):
-        output = tmp_path / spelling
+    for number, spelling in enumerate(("True,False", "true,false")):
+        output = tmp_path / f"sweep_{number}"  # not the spelling: Windows and macOS ignore the case of names
         assert main(["sweep", str(model), "--vary", f"{flag}={spelling}", "--measure", "nodes",
                      "--output", str(output)]) == 0
         tables[spelling] = pd.read_csv(output / "table.csv")
