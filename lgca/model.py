@@ -7,6 +7,7 @@ import importlib.metadata
 import importlib.resources
 import difflib
 import json
+import re
 from ._warnings import warn_user
 from copy import deepcopy
 from dataclasses import MISSING as dataclass_missing
@@ -428,10 +429,10 @@ def model_spec_from_json(source: str | Path) -> ModelSpec:
 
 
 def model_spec_to_yaml(spec: ModelSpec, path: str | Path | None = None) -> str:
-    """Serialize a :class:`ModelSpec` to YAML-compatible text.
+    """Serialize a :class:`ModelSpec` to YAML text.
 
-    The emitted text is indented JSON, which is valid YAML and avoids adding a
-    required YAML dependency.
+    Without PyYAML, an optional dependency, the text is indented JSON, which
+    :func:`model_spec_from_yaml` reads with and without PyYAML.
     """
 
     data = model_spec_to_dict(spec)
@@ -440,7 +441,11 @@ def model_spec_to_yaml(spec: ModelSpec, path: str | Path | None = None) -> str:
     except ImportError:
         text = json.dumps(data, indent=2)
     else:
-        text = yaml.safe_dump(data, sort_keys=False)
+        class Dumper(yaml.SafeDumper):
+            """Quotes the text "1e5", which :func:`_parse_yaml` would read as a number."""
+
+        Dumper.add_implicit_resolver("tag:yaml.org,2002:float", _YAML_EXPONENT, _YAML_EXPONENT_STARTS)
+        text = yaml.dump(data, Dumper=Dumper, sort_keys=False)
     if path is not None:
         Path(path).write_text(text, encoding="utf-8")
     return text
@@ -454,20 +459,32 @@ def model_spec_from_yaml(source: str | Path) -> ModelSpec:
         return model_spec_from_dict(data)
 
 
+# Numbers with an exponent as JSON and YAML 1.2 write them, e.g. 1e-05. PyYAML follows YAML 1.1, where a number
+# needs a decimal point and a signed exponent, and takes the others for text.
+_YAML_EXPONENT = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][-+]?[0-9]+$")
+_YAML_EXPONENT_STARTS = list("-+.0123456789")
+
+
 def _parse_yaml(text: str):
     """The data of YAML text, or of JSON text (also without PyYAML); ``ValueError`` if it is neither."""
     try:
+        return json.loads(text)  # as written without PyYAML; YAML would take its NaN and Infinity for text
+    except json.JSONDecodeError as exc:
+        broken = exc
+    try:
         import yaml
     except ImportError:
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                "Reading YAML model specs requires PyYAML. Install biolgca[yaml] "
-                "or use a .json model spec."
-            ) from exc
+        raise RuntimeError(
+            "Reading YAML model specs requires PyYAML. Install biolgca[yaml] "
+            "or use a .json model spec."
+        ) from broken
+
+    class Loader(yaml.SafeLoader):  # a class of its own: the resolvers of SafeLoader hold for the whole process
+        """The safe loader, with the numbers of YAML 1.2."""
+
+    Loader.add_implicit_resolver("tag:yaml.org,2002:float", _YAML_EXPONENT, _YAML_EXPONENT_STARTS)
     try:
-        return yaml.safe_load(text)
+        return yaml.load(text, Loader=Loader)  # a SafeLoader
     except yaml.YAMLError as exc:  # not a ValueError, and a text of several lines
         mark = getattr(exc, "problem_mark", None)
         where = "" if mark is None else f", line {mark.line + 1} column {mark.column + 1}"
@@ -661,12 +678,12 @@ def _validate_serialized_model(data: Mapping[str, Any]) -> None:
             raise TypeError("model.state.initializer.parameters must be a mapping")
     for key in ("restchannels", "n_species", "capacity"):
         value = state.get(key)
-        if value is not None and (isinstance(value, bool) or int(value) != value):
-            raise TypeError(f"model.state.{key} must be an integer")
+        if value is not None and not _is_whole_number(value):
+            raise TypeError(f"model.state.{key} must be an integer, got {value!r}")
     for key in ("steps", "timing_trace"):
         value = time_spec.get(key)
-        if value is not None and (isinstance(value, bool) or int(value) != value):
-            raise TypeError(f"model.time.{key} must be an integer")
+        if value is not None and not _is_whole_number(value):
+            raise TypeError(f"model.time.{key} must be an integer, got {value!r}")
     _validate_seed(time_spec.get("seed"))
     operators = dynamics.get("operators", ())
     if isinstance(operators, (str, bytes)) or not isinstance(operators, Sequence):
@@ -757,7 +774,7 @@ def _mapping_at(value, path: str) -> Mapping[str, Any]:
 
 
 def _reject_unknown_keys(mapping, allowed, path: str) -> None:
-    for key in sorted(set(mapping) - set(allowed)):
+    for key in sorted(set(mapping) - set(allowed), key=str):
         full_path = f"{path}.{key}" if path else str(key)
         matches = difflib.get_close_matches(str(key), sorted(allowed), n=1)
         suggestion = f"; did you mean {matches[0]!r}?" if matches else ""
