@@ -127,3 +127,21 @@ def test_mutations_need_identities(family, rule, parameters):
     """go_or_grow.growth ignored mutation=, and new_family=True ended in an AttributeError about lgca.props."""
     with pytest.raises(ValueError, match="only identity-based models have"):
         _model({"name": rule, "parameters": parameters}, density=2, restchannels=1, **_FAMILIES[family]).step()
+
+
+# the density of random initial states with several species
+
+@pytest.mark.parametrize("n_species", [2, 3])
+@pytest.mark.parametrize("geometry", list(_DIMS))
+def test_a_density_up_to_all_channels_of_all_species_is_accepted(geometry, n_species):
+    """The constructor refused densities above K, although a node holds n_species * K cells."""
+    velocities = {"lin": 2, "square": 4, "hex": 6, "cubic": 6, "moore": 26}[geometry]
+    places = n_species * (velocities + 1)
+    rule = {"name": "random_walk"}
+    assert np.all(_species_cells(_model(rule, geometry, density=places, restchannels=1, n_species=n_species))
+                  == velocities + 1)
+    lgca = _model(rule, geometry, density=0.8 * places, restchannels=1, n_species=n_species).lgca
+    channels = lgca.nodes[lgca.nonborder]
+    assert abs(channels.mean() - 0.8) < 4 * np.sqrt(0.8 * 0.2 / channels.size)
+    with pytest.raises(ValueError, match="must not exceed the available channel count"):
+        _model(rule, geometry, density=places + 1, restchannels=1, n_species=n_species)
