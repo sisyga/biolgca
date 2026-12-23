@@ -349,7 +349,10 @@ def test_families_without_a_tree_replace_an_earlier_tree():
                     interaction="go_and_grow_mutations", r_m=0.5)
     lgca.timeevo(5, showprogress=False)
     assert lgca.num_families_total() > 1
-    lgca.set_interaction(interaction="birthdeath", track_inheritance=True)
+    families, before = lgca.maxfamily, lgca.num_families_total()
+    lgca.set_interaction(interaction="birthdeath", track_inheritance=True)  # keeps the families and their tree
+    assert (lgca.maxfamily, lgca.num_families_total()) == (families, before)
+    lgca.init_families("heterogeneous", mutation=False)
     assert lgca.maxfamily == _labels(lgca).size
     for analysis in (lgca.num_families_total, lgca.calc_init_families_pop, lgca.calc_generation_pop):
         with pytest.raises(RuntimeError, match="no family tree"):
