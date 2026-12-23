@@ -63,8 +63,9 @@ def explore(spec, controls: Mapping[str, Any] | None = None, *, view: str = "den
         - a list of values: a dropdown, e.g. ``{"geometry": ["square", "hex"]}``;
         - an ipywidgets widget with a ``value``, e.g. ``ipywidgets.FloatLogSlider(min=-3, max=0)``.
 
-        Each control starts at the model's value (the parameter's default if the model leaves it out).
-        Parameters of the dynamics change the running model; other values build it again.
+        Each control starts at the model's value (the parameter's default if the model leaves it out). One that
+        cannot show it starts at another value and warns. Parameters of the dynamics change the running model;
+        other values build it again.
     view : str, default="density"
         What the lattice panel shows first: ``"density"``, ``"density: species i"`` (several
         species), ``"flux"``, the name of a scalar field, or, in identity-based models, ``"mean <trait>"``,
@@ -135,6 +136,11 @@ class _Control:
 class Explorer:
     """A model running live in a notebook; made by :func:`explore`.
 
+    A model without a seed (``TimeSpec(seed=None)``, the default) starts from a
+    new random state every time it is built: when the explorer is made, at
+    :meth:`reset`, and when a control builds it again. The seed drawn for the
+    run shown is in ``explorer.model.spec.time.seed``.
+
     Attributes
     ----------
     spec : ModelSpec
@@ -143,7 +149,8 @@ class Explorer:
         reach. Its operator objects are templates; the operators that run are
         ``explorer.model.pipeline.operators``.
     model : CompiledModel
-        The running model; ``explorer.model.lgca`` is its LGCA object.
+        The running model; ``explorer.model.lgca`` is its LGCA object and
+        ``explorer.model.spec`` its spec, with the seed of the run shown.
     step : int
         Steps since the model was last built.
     widget : ipywidgets.VBox
@@ -183,7 +190,7 @@ class Explorer:
 
         from .study import _column_names, _overlap
 
-        self._controls = [_control(spec, name, value) for name, value in (controls or {}).items()]
+        self._controls = [_control(spec, name, value, self._resources) for name, value in (controls or {}).items()]
         paths = [control.path for control in self._controls]
         overlap = _overlap(spec, paths)
         if overlap is not None:
@@ -194,11 +201,6 @@ class Explorer:
         for control in self._controls:
             control.widget.description = labels[control.path]  # e.g. "chemotaxis.beta"
         values = {control.path: control.widget.value for control in self._controls}
-        for control in self._controls:
-            start = _value_at(spec, control.path)
-            if isinstance(start, Real) and not isinstance(start, bool) and start != control.widget.value:
-                warn_user(f"{control.name} = {start!r} lies outside its control; the explorer starts at "
-                          f"{control.widget.value!r}")
         from .model import _owned_spec
         from .study import vary
 
@@ -267,15 +269,26 @@ class Explorer:
                     self.model.step()  # a step that fails is rolled back: the model stays at self.step
                     self.step += 1
                     self._measure()
-        finally:  # also after a failed step: show the steps of the frame that were applied
-            with self._lock:
-                self._update()
-            self._draw()
+        except BaseException as exc:  # show the steps of the frame that were applied
+            try:
+                self._update_and_draw()
+            except Exception as drawing:  # noqa: BLE001 - the error of the step is the one to see
+                exc.add_note(f"Drawing the frame failed as well: {type(drawing).__name__}: {drawing}")
+            raise
+        self._update_and_draw()
+
+    def _update_and_draw(self):
+        with self._lock:
+            self._update()
+        self._draw()
 
     def set(self, **values) -> None:
         """Set controls by their names or labels, as if their sliders moved, e.g. ``explorer.set(beta=4.0)``.
 
         Names that are not Python identifiers go in a mapping: ``explorer.set(**{"chemotaxis.beta": 4.0})``.
+        A value that a control cannot take, e.g. one outside the range of its slider, raises an error before
+        any control moves. The values are then applied one after the other; one that the model rejects raises
+        its error and leaves the values before it applied.
         """
         by_name = {control.name: control for control in self._controls}
         by_name.update({control.widget.description: control for control in self._controls})
@@ -283,13 +296,25 @@ class Explorer:
         if unknown:
             raise KeyError(f"no control named {unknown}; the controls are {list(by_name)}")
         for name, value in values.items():
+            if not self._takes(by_name[name].widget, value):
+                raise ValueError(f"{name} = {value!r} lies outside its control")
+        for name, value in values.items():
             self._error = None
             by_name[name].widget.value = value
             if self._error is not None:
                 error, self._error = self._error, None
                 raise error
-            if by_name[name].widget.value != value:
-                raise ValueError(f"{name} = {value!r} lies outside its control")
+
+    def _takes(self, widget, value) -> bool:
+        """Whether ``widget`` can show ``value``: tried without the model, as sliders clamp and round values."""
+        with self._lock:
+            before, self._quiet = widget.value, True
+            try:
+                widget.value = value
+                return _equal(widget.value, value)
+            finally:
+                widget.value = before
+                self._quiet = False
 
     def play(self) -> None:
         """Run frames until :meth:`pause`; other explorers pause."""
@@ -300,10 +325,16 @@ class Explorer:
         self._play.value = False
 
     def reset(self) -> None:
-        """Build the model again from its initial state, with the current values."""
-        with self._lock:
-            self._build()
-        self._draw()
+        """Build the model again from its initial state, with the current values.
+
+        A model without a seed draws a new one, so it starts from another random state; build
+        ``explorer.model.spec`` to repeat the run shown.
+        """
+        try:
+            with self._lock:
+                self._build()
+        finally:  # also when a measure fails on the new model
+            self._draw()
 
     def frame(self) -> bytes:
         """The current frame as PNG."""
@@ -327,7 +358,7 @@ class Explorer:
 
     # ---------------------------------------------------------------- model
 
-    def _build(self, model=None):
+    def _build(self, model=None, measured=None):
         self.model = model if model is not None else _build_model(self.spec, self._resources)
         self.step = 0
         self._series = {label: [] for label in self._measures}
@@ -341,9 +372,11 @@ class Explorer:
         current = self._view.value if self._view.value in options else options[0]
         self._quiet, self._view.options, self._view.value, self._quiet = True, options, current, False
         self._fit_slice_controls()
-        self._measure()
-        if hasattr(self, "_figure"):  # not while the explorer is made: the view is set afterwards
-            self._set_view(current)
+        try:
+            self._measure(measured)
+        finally:  # a measure that fails leaves an explorer that shows the new model
+            if hasattr(self, "_figure"):  # not while the explorer is made: the view is set afterwards
+                self._set_view(current)
 
     def _apply(self, control, value):
         from .model import _normalize_and_validate_spec, _try_step
@@ -354,8 +387,11 @@ class Explorer:
             if not control.live:
                 model = _build_model(spec, self._resources)
                 _try_step(model, model.spec)
+                measured, error = self._evaluate(model.lgca)
+                if error is not None:
+                    raise error
                 self.spec = spec
-                self._build(model)
+                self._build(model, measured)
                 self._draw_locked()
                 return
             # tried on a copy first: a rejected change leaves the running model as it was
@@ -365,14 +401,28 @@ class Explorer:
             self._update()
             self._draw_locked()
 
-    def _measure(self):
-        lgca = self.model.lgca
-        self._steps.append(self.step)
+    def _evaluate(self, lgca):
+        """The values of the measures, NaN for one that raises, and the first error."""
+        values, error = {}, None
         for label, function in self._measures.items():
-            self._series[label].append(float(function(lgca)))
+            try:
+                values[label] = float(function(lgca))
+            except Exception as exc:  # noqa: BLE001 - raised once all lists have the entry of this step
+                values[label], error = float("nan"), error or exc
+        return values, error
+
+    def _measure(self, measured=None):
+        """Append the measures of the current state (``measured`` if known already) and its 1D views."""
+        lgca = self.model.lgca
+        values, error = self._evaluate(lgca) if measured is None else (measured, None)
+        self._steps.append(self.step)
+        for label, value in values.items():
+            self._series[label].append(value)
         for view, history in self._histories.items():  # 1D: every view, so that switching keeps them
             history[:] = np.roll(history, -1, axis=0)
             history[-1] = _values(lgca, view)
+        if error is not None:
+            raise error
 
     # ---------------------------------------------------------------- widgets
 
@@ -793,29 +843,32 @@ class _Kymograph:
 
 # -------------------------------------------------------------------- helpers
 
-def _control(spec, name, control):
+def _control(spec, name, control, resources):
     import ipywidgets as widgets
     from traitlets import TraitError
 
     from .study import resolve_path
 
     path = resolve_path(spec, name)
-    value = _value_at(spec, path)
+    starts = _start_values(spec, path, resources)
     live = path.startswith("dynamics.")
     if isinstance(control, widgets.ValueWidget):
         widget = control
-        if value is not None:
+        for value in starts:
+            if value is None:
+                continue
             try:
                 widget.value = value
-            except (TraitError, TypeError, ValueError):
-                warn_user(f"the widget of {name!r} cannot show the model's value {value!r}; the explorer starts "
-                          f"at the widget's value {widget.value!r}")
+            except (TraitError, TypeError, ValueError):  # e.g. not an option of a dropdown
+                continue
+            if _equal(widget.value, value):
+                break
     elif isinstance(control, list):
         if not control:
             raise ValueError(f"the control of {name!r} lists no values")
         # (label, value) pairs: a tuple such as dims would otherwise be read as one
         widget = widgets.Dropdown(options=[(str(option), option) for option in control],
-                                  value=value if value in control else control[0])
+                                  value=next((option for option in control if _is_one_of(option, starts)), control[0]))
     elif isinstance(control, tuple) and len(control) in (2, 3) and all(
             isinstance(bound, Real) and not isinstance(bound, bool) for bound in control):
         low, high, *step = control
@@ -826,16 +879,49 @@ def _control(spec, name, control):
         else:
             widget = widgets.FloatSlider(min=low, max=high, step=step[0] if step else (high - low) / 100,
                                          readout_format=".3g")
-        if isinstance(value, Real) and not isinstance(value, bool):
-            widget.value = value
+        for value in starts:
+            if isinstance(value, Real) and not isinstance(value, bool):
+                widget.value = value
     else:
         raise TypeError(f"the control of {name!r} must be (min, max), (min, max, step), a list of values or an "
                         f"ipywidgets widget, got {control!r}")
+    # a model without a seed draws one for every run: any seed shows one of its runs
+    if not _is_one_of(widget.value, starts) and not (path == "time.seed" and starts == [None]):
+        warn_user(f"{name} = {starts[0]!r} lies outside its control; the explorer starts at {widget.value!r}")
     if widget.has_trait("continuous_update"):
         widget.continuous_update = live  # dragging a slider would build the model at every position
     if widget.has_trait("style") and hasattr(widget.style, "description_width"):
         widget.style.description_width = "initial"
     return _Control(name=name, path=path, widget=widget, live=live)
+
+
+def _start_values(spec, path, resources) -> list:
+    """The model's value at ``path``, followed by the other ways to write it: the aliases of a geometry or
+    boundary, and ``dims`` as a tuple or, if all are equal, as a number."""
+    from .base import normalize_dims
+    from .model import _BOUNDARY_ALIASES, _GEOMETRY_ALIASES, build_model
+
+    value = _value_at(spec, path)
+    aliases = {"space.geometry": _GEOMETRY_ALIASES, "space.boundary": _BOUNDARY_ALIASES}.get(path)
+    if aliases is not None and isinstance(value, str):
+        return [value, *(name for name, meaning in aliases.items() if meaning == aliases.get(value.lower()))]
+    if path == "space.dims" and value is not None:
+        dimension = {"lin": 1, "square": 2, "hex": 2}.get(_GEOMETRY_ALIASES.get(str(spec.space.geometry).lower()), 3)
+        sizes = tuple(normalize_dims(value, dimension))
+        return [value, sizes] + ([sizes[0]] if len(set(sizes)) == 1 else [])
+    if path == "state.capacity" and value is None and not spec.state.volume_exclusion:
+        return [build_model(spec, **resources).lgca.capacity]  # its default, one cell per channel
+    return [value]
+
+
+def _equal(first, second) -> bool:
+    if any(isinstance(value, (list, tuple, np.ndarray)) for value in (first, second)):
+        return np.array_equal(first, second)
+    return bool(first == second)
+
+
+def _is_one_of(value, values) -> bool:
+    return any(_equal(value, other) for other in values)
 
 
 def _build_model(spec, resources):

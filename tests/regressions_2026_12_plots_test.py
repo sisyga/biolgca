@@ -609,3 +609,184 @@ def test_a_view_that_fails_leaves_no_figure_in_pyplot(monkeypatch):
     assert explorer._figure is figure and explorer._panel is panel
     explorer.frame()
     explorer.close()
+
+
+GROWTH = [{"name": "birth_death", "parameters": {"birth_rate": 0.2}}, {"name": "random_walk"}]
+
+
+@pytest.fixture
+def explore():
+    """``lgca.explore``; the explorers are closed after the test, and warnings are errors unless expected."""
+    pytest.importorskip("ipywidgets")
+    import lgca
+
+    explorers = []
+
+    def make(*args, **kwargs):
+        explorers.append(lgca.explore(*args, **kwargs))
+        return explorers[-1]
+
+    yield make
+    for explorer in explorers:
+        explorer.close()
+
+
+def _alias_spec(geometry="square", dims=(6, 6), boundary="periodic", seed=1, **state):
+    from dataclasses import replace
+
+    spec = _spec(geometry, dims, GROWTH, seed=seed, density=0.5, **state)
+    return replace(spec, space=replace(spec.space, boundary=boundary))
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("model, name, control, start", [
+    ({"volume_exclusion": False}, "capacity", (1, 20), 5),
+    ({"volume_exclusion": False}, "capacity", [2, 5, 9], 5),
+    ({"volume_exclusion": False, "capacity": 7}, "capacity", (1, 20), 7),
+    ({"geometry": "hexagonal"}, "geometry", ["square", "hex"], "hex"),
+    ({"geometry": "hex"}, "geometry", ["square", "hexagonal"], "hexagonal"),
+    ({"boundary": "rbc"}, "boundary", ["periodic", "reflecting"], "reflecting"),
+    ({"dims": [6, 6]}, "dims", [(4, 4), (6, 6)], (6, 6)),
+    ({"dims": 6}, "dims", [(4, 4), (6, 6)], (6, 6)),
+    ({"dims": (6, 6)}, "dims", [4, 6], 6),
+    ({"dims": (6, 6)}, "dims", (4, 10), 6),
+    ({"seed": None}, "seed", (3, 10), 3),  # any seed is one of the runs of a model without one
+])
+@pytest.mark.parametrize("own_widget", [False, True])
+def test_a_control_starts_at_the_value_of_the_model(explore, model, name, control, start, own_widget):
+    """Other spellings of the model's value, and its default capacity, silently started another model."""
+    import ipywidgets as widgets
+
+    if own_widget:
+        control = (widgets.Dropdown(options=[(str(option), option) for option in control]) if isinstance(control, list)
+                   else widgets.IntSlider(min=control[0], max=control[1]))
+
+    explorer = explore(_alias_spec(**model), {name: control})
+
+    assert explorer._controls[0].widget.value == start
+
+
+@pytest.mark.parametrize("model, name, control, start", [
+    ({}, "capacity", (1, 20), 1),  # with volume exclusion no capacity means no crowding, which no number does
+    ({"volume_exclusion": False}, "capacity", [2, 4], 2),
+    ({"boundary": "reflecting"}, "boundary", ["periodic", "absorbing"], "periodic"),
+    ({"dims": (6, 8)}, "dims", [(4, 4), (6, 6)], (4, 4)),
+    ({"dims": (6, 8)}, "dims", (4, 10), 4),
+])
+@pytest.mark.parametrize("own_widget", [False, True])
+def test_a_control_that_cannot_show_the_value_of_the_model_warns_once(explore, model, name, control, start, own_widget):
+    import ipywidgets as widgets
+
+    if own_widget:
+        control = (widgets.Dropdown(options=[(str(option), option) for option in control]) if isinstance(control, list)
+                   else widgets.IntSlider(min=control[0], max=control[1]))
+
+    with pytest.warns(UserWarning, match="lies outside its control") as caught:
+        explorer = explore(_alias_spec(**model), {name: control})
+
+    assert len(caught) == 1
+    assert explorer._controls[0].widget.value == start
+
+
+def _fail_at(steps, error="no cells"):
+    """A measure that raises at its calls number ``steps``."""
+    calls = []
+
+    def measure(lgca):
+        calls.append(None)
+        if len(calls) - 1 in steps:
+            raise RuntimeError(error)
+        return len(calls) - 1
+    return measure
+
+
+@pytest.mark.parametrize("geometry, dims", [("1d", (6,)), ("square", (6, 6))])
+def test_a_measure_that_fails_once_shows_its_error_and_leaves_a_gap(explore, geometry, dims):
+    """It left the time series with lists of different lengths, so every later frame failed."""
+    explorer = explore(_spec(geometry, dims, GROWTH, density=0.5), measure={"a": _fail_at([2]), "b": _fail_at([])})
+    explorer.advance(1)
+
+    with pytest.raises(RuntimeError, match="no cells"):
+        explorer.advance(3)
+
+    assert explorer.step == 2 and explorer._label.value == "step 2"
+    explorer.advance(1)
+    np.testing.assert_array_equal(explorer._steps, [0, 1, 2, 3])
+    np.testing.assert_array_equal(explorer._series["a"], [0, 1, np.nan, 3])
+    np.testing.assert_array_equal(explorer._series["b"], [0, 1, 2, 3])
+    if geometry == "1d":
+        np.testing.assert_array_equal(np.isfinite(explorer._histories["density"]).all(1).sum(), 4)
+
+
+def test_a_measure_that_fails_on_a_new_lattice_rejects_the_change(explore):
+    explorer = explore(_spec(dims=(6, 6), operators=GROWTH, density=0.5), {"dims": [(6, 6), (8, 8)]},
+                       measure={"a": _fail_at([2])})
+    explorer.advance(1)
+    model = explorer.model
+
+    with pytest.raises(RuntimeError, match="no cells"):
+        explorer.set(dims=(8, 8))
+
+    assert explorer.model is model and explorer.spec.space.dims == (6, 6) and explorer.step == 1
+    assert explorer._controls[0].widget.value == (6, 6)
+    explorer.set(dims=(8, 8))
+    assert explorer.lgca.dims == (8, 8) and explorer._series["a"] == [3]
+
+
+def test_a_measure_that_fails_after_a_reset_leaves_a_working_explorer(explore):
+    explorer = explore(_spec("1d", (6,), GROWTH, density=0.5), measure={"a": _fail_at([2])})
+    explorer.advance(1)
+
+    with pytest.raises(RuntimeError, match="no cells"):
+        explorer.reset()
+    explorer.advance(1)
+
+    assert explorer.step == 1 and explorer._panel.history is explorer._histories["density"]
+
+
+def test_an_error_of_the_drawing_does_not_replace_the_one_of_the_step(explore, monkeypatch):
+    explorer = explore(_spec(operators=GROWTH, density=0.5), measure={"a": _fail_at([1])})
+
+    def fail():
+        raise ValueError("cannot draw")
+
+    monkeypatch.setattr(explorer, "_draw", fail)
+    with pytest.raises(RuntimeError, match="no cells") as caught:
+        explorer.advance(1)
+    assert any("cannot draw" in note for note in caught.value.__notes__)
+    with pytest.raises(ValueError, match="cannot draw"):
+        explorer.advance(1)
+
+
+@pytest.mark.parametrize("values", [
+    {"birth_rate": 5.0},
+    {"density": 3.0},
+    {"restchannels": 2.7},
+    {"birth_rate": 0.4, "density": 3.0},
+])
+def test_a_value_outside_its_control_changes_nothing(explore, values):
+    """The clamped value was applied, and the model perhaps built again, before the error was raised."""
+    explorer = explore(_spec(operators=GROWTH, density=0.5),
+                       {"birth_rate": (0.0, 0.5), "density": (0.1, 1.0), "restchannels": (0, 5)})
+    explorer.advance(2)
+    model, nodes = explorer.model, explorer.lgca.nodes.copy()
+
+    with pytest.raises(ValueError, match="lies outside its control"):
+        explorer.set(**values)
+
+    assert explorer.model is model and explorer.step == 2 and explorer._changes == []
+    np.testing.assert_array_equal(explorer.lgca.nodes, nodes)
+    assert [control.widget.value for control in explorer._controls] == [0.2, 0.5, 1]
+    explorer.set(birth_rate=0.4, restchannels=2)
+    assert explorer.spec.dynamics.operators[0]["parameters"]["birth_rate"] == 0.4
+    assert explorer.lgca.restchannels == 2
+
+
+def test_the_running_model_holds_the_seed_of_a_model_without_one(explore):
+    from lgca.model import build_model
+
+    explorer = explore(_spec(operators=GROWTH, density=0.5, seed=None))
+    initial = explorer.lgca.nodes.copy()
+
+    assert explorer.spec.time.seed is None
+    np.testing.assert_array_equal(build_model(explorer.model.spec).lgca.nodes, initial)

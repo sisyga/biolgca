@@ -55,7 +55,8 @@ shortest name that tells the controls apart, e.g. ``chemotaxis.beta``.
      - that widget, e.g. for rates over several orders of magnitude
 
 Every control starts at the model's value, or at the parameter's default if
-the model leaves it out. What happens when a control changes depends on
+the model leaves it out. A control that cannot show it, e.g. a slider whose
+range does not contain it, starts at another value and warns. What happens when a control changes depends on
 where the value lives:
 
 - **Parameters of the dynamics** (operators, reorientation terms, fields'
@@ -144,5 +145,14 @@ which is how a notebook can show a state reached after a change:
 
    result = run_model(explorer.spec, showprogress=False)  # the same model, from its initial state
 
-Names that are not Python identifiers go in a mapping:
-``explorer.set(**{"chemotaxis.beta": 3.0})``.
+``explorer.set`` checks all values first: if one lies outside its control, it
+raises an error and changes nothing. Names that are not Python identifiers go
+in a mapping: ``explorer.set(**{"chemotaxis.beta": 3.0})``.
+
+A model without a seed (``TimeSpec(seed=None)``, the default) starts from a
+new random state every time it is built: when the explorer is made, at
+*Reset*, and when a control builds it again. ``explorer.spec`` has no seed
+then, so running it gives another run of the same model.
+``explorer.model.spec`` holds the seed of the run shown, in ``time.seed``, and
+repeats it. Give the model a seed, as in the example above, if *Reset* should
+start the same run again.
