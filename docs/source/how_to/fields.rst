@@ -174,7 +174,10 @@ says so. The linear systems are solved by SciPy; the steady solver uses an
 algebraic multigrid preconditioner (pyamg) and costs about as much as one
 go-or-grow step on lattices of 100² to 400² nodes (``benchmarks/fields.py``).
 ``solver_options`` sets tolerances and the method; see
-:class:`~lgca.fields.PDESpec`. After a run, ``result.metadata["fields"]``
+:class:`~lgca.fields.PDESpec`. The explicit solver's ``atol`` is an absolute
+error, in the units of the field: if you set it, make it small against the
+field's values (about 1e-6 of them). By default it is 1e-6 and smaller for a
+field of small values, so the unit of concentration does not matter. After a run, ``result.metadata["fields"]``
 reports per field how it was solved, e.g. the number of iterations.
 
 Saturating uptake and reactions make the equation nonlinear. The implicit and

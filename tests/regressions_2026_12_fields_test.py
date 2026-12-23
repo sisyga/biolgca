@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
+import lgca.fields
 from lgca.fields import FieldSolverError, PDESpec, laplacian, reaction
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec
@@ -190,3 +191,70 @@ def test_steep_uptake_runs_with_the_default_iterations_and_fewer_give_the_right_
             with pytest.raises(FieldSolverError, match="set solver_options 'max_iterations' to about") as error:
                 step(seed, max_iterations=limit)
             assert error.value.kind == "nonlinear"
+
+
+# ------------------------------------------------------------------------------------------- explicit solver
+
+def _point(dims, value=1.0):
+    u = np.zeros(dims)
+    u[tuple(size // 2 for size in dims)] = value
+    return u
+
+
+@pytest.mark.parametrize("method", ["RK45", "RK23", "DOP853", "BDF", "Radau"])
+@pytest.mark.parametrize("case", ["point", "secreted"])
+def test_the_explicit_solver_evaluates_reactions_at_non_negative_values(method, case):
+    """The stages of the integrators are slightly negative near 0: production r c and loss rates c or sqrt(c)
+    were then negative or not a number, and the run stopped with an error that blamed the reaction."""
+    lowest = []
+
+    @reaction
+    def growth_and_crowding(state, c, r=0.5):
+        lowest.append(np.min(c))
+        return r * c, r * c + 0.1 * np.sqrt(c)
+
+    dims = (15, 15)
+    cells, start = (_some_cells(dims, 5), 0.0) if case == "secreted" else (None, _point(dims))
+    fields = []
+    for solver, options in (("explicit", {"method": method, "rtol": 1e-6}), ("implicit", {"substeps": 400})):
+        model = _model(PDESpec(field="u", diffusion=0.5, cells=[{"production": 0.2}], solver=solver,
+                               reactions=[{"name": "growth_and_crowding"}], solver_options=options),
+                       dims=dims, cells=cells, u0=start)
+        for _ in range(2):
+            model.step()
+        fields.append(_u(model))
+    assert min(lowest) >= 0
+    np.testing.assert_allclose(fields[0], fields[1], rtol=0, atol=2e-3 * fields[1].max())
+
+
+@pytest.mark.parametrize("method", ["RK45", "RK23", "DOP853", "BDF"])
+@pytest.mark.parametrize("unit", [1e-3, 1e-6, 1e-9])
+def test_the_explicit_solver_does_not_depend_on_the_unit_of_the_field(method, unit):
+    """atol was 1e-6 whatever the values: a field of order 1e-6 became noise, and its total grew."""
+    dims = (31, 31)
+    pde = {"field": "u", "solver": "explicit", "solver_options": {"method": method}}
+    released = _model(PDESpec(**pde, diffusion=2.0), dims=dims, u0=_point(dims, unit), boundary="periodic")
+    for _ in range(40):
+        released.step()
+    assert np.sum(_u(released)) / unit == pytest.approx(1.0, rel=1e-5)
+    values = []
+    for size in (1.0, unit):  # a field that starts at 0 and gets its size from the cells
+        model = _model(PDESpec(**pde, diffusion=1.0, decay=0.05, cells=[
+            {"production": 0.3 * size}, {"uptake": 0.4 * size, "saturation": 0.3 * size}]),
+            dims=dims, cells=_some_cells(dims, 100))
+        for _ in range(10):
+            model.step()
+        values.append(_u(model) / size)
+    np.testing.assert_allclose(values[1], values[0], rtol=0, atol=2e-3 * values[0].max())
+
+
+def test_the_absolute_tolerance_of_a_field_of_order_1_or_given_by_the_user_is_kept(monkeypatch):
+    used = []
+    solve_ivp = lgca.fields.solve_ivp
+    monkeypatch.setattr(lgca.fields, "solve_ivp",
+                        lambda *args, **options: used.append(options["atol"]) or solve_ivp(*args, **options))
+    for u0, options in ((1.0, {}), (1e-3, {"atol": 1e-7}), (1e-3, {})):
+        model = _model(PDESpec(field="u", decay=2.0, solver="explicit", solver_options=options), dims=5, u0=u0)
+        for _ in range(4):  # (the field falls by e^-8; the tolerance follows its largest value)
+            model.step()
+    assert used == pytest.approx([1e-6] * 4 + [1e-7] * 4 + [1e-8] * 4, rel=1e-12)

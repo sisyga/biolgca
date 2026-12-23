@@ -63,13 +63,18 @@ __all__ = ["FieldSolverError", "PDEOperator", "PDESpec", "laplacian", "list_reac
 SOLVERS = ("explicit", "implicit", "steady")
 _EXPLICIT_METHODS = ("RK23", "RK45", "DOP853", "BDF", "Radau")
 _SOLVER_OPTIONS = {
-    "explicit": {"method": "RK45", "rtol": 1e-4, "atol": 1e-6, "warn_evaluations": 200},
+    "explicit": {"method": "RK45", "rtol": 1e-4, "atol": None, "warn_evaluations": 200},
     "implicit": {"substeps": 1, "backend": "auto", "rtol": 1e-6, "max_iterations": None, "nonlinear": "newton"},
     "steady": {"backend": "auto", "rtol": 1e-6, "max_iterations": None, "nonlinear": "newton"},
 }
 # the default of max_iterations: Newton's method took up to 30 for steep saturating uptake (n > 1, K of 1 %
 # of the field), where it starts with shortened steps
 _MAX_ITERATIONS = {"newton": 50, "picard": 20}
+# the default of the explicit solver's atol: at most _ATOL, and at most _RELATIVE_ATOL of the largest value that
+# the field has had. The explicit methods leave noise of the size of atol, and setting its negative half to 0
+# creates field: up to 3 % in 100 steps of diffusion with atol 1e-4 of the largest value, below 1e-6 with 1e-5
+_ATOL = 1e-6
+_RELATIVE_ATOL = 1e-5
 _BACKENDS = ("auto", "direct", "cg", "amg")
 _NONLINEAR = ("newton", "picard")
 # without pyamg, the steady solver factors matrices of up to this many nodes (in 3D only constant ones) and
@@ -275,7 +280,10 @@ class PDESpec:
         ``"picard"`` restores the iteration of earlier versions);
         implicit also ``substeps`` (1). Explicit: ``method`` (``"RK45"``;
         also ``"RK23"``, ``"DOP853"``, ``"BDF"``, ``"Radau"``), ``rtol``
-        (1e-4), ``atol`` (1e-6), ``warn_evaluations`` (200).
+        (1e-4), ``atol``, ``warn_evaluations`` (200). ``atol`` is an error
+        in the units of the field, which must be small against its values;
+        by default 1e-6, or 1e-5 of the largest value that the field has
+        had in the run where that is smaller.
         The terms that depend on the field, saturating uptake and reactions,
         are solved by Newton's method (see Notes) until the estimated error
         of the field is at most ``rtol`` relative to its largest value.
@@ -493,6 +501,7 @@ class PDEOperator(FieldOperator):
         # a fresh record for this model, also on a copy of an operator that ran in another model
         self.statistics = {"solver": self.solver, "calls": 0}
         self._warned = False
+        self._largest = 0.0  # the largest value of the field so far, for the explicit solver's tolerance
         if self.solver != "explicit":
             self.statistics["backend"] = self._backend
             if self.reactions or any(term.saturation is not None for term in self.cell_terms):
@@ -692,11 +701,16 @@ class PDEOperator(FieldOperator):
     def _explicit(self, c, production, loss, nonlinear):
         options = self.options
         A = self._A
+        atol = options["atol"]
+        if atol is None:
+            atol = self._default_atol(c, production, loss, nonlinear)
 
+        # the stages of the integrators go slightly below 0 where the field is near 0; reactions are functions of
+        # c >= 0 (saturating uptake sees to it itself)
         def rhs(_t, values):
             change = A @ values + production - loss * values
             for term in nonlinear:
-                made, lost = term(values)
+                made, lost = term(np.maximum(values, 0.0))
                 change += made - lost * values
             return change
 
@@ -706,14 +720,15 @@ class PDEOperator(FieldOperator):
             def jacobian(_t, values):
                 """d(rhs)/dc: saturating uptake by its derivative, reactions by their current loss rate."""
                 rate = loss.copy()
+                positive = np.maximum(values, 0.0)
                 for term in nonlinear:
-                    rate += term.derivative(values) if isinstance(term, _HillUptake) else term(values)[1]
+                    rate += term.derivative(positive) if isinstance(term, _HillUptake) else term(positive)[1]
                 return (A - sp.diags(rate)).tocsc()
 
             implicit = {"jac": jacobian if nonlinear else jacobian(0.0, c)}
         # t_eval keeps only the final state: solve_ivp stores every step otherwise
         solution = solve_ivp(rhs, (0.0, 1.0), c, method=method, t_eval=[1.0], rtol=options["rtol"],
-                             atol=options["atol"], **implicit)
+                             atol=atol, **implicit)
         if not solution.success:
             raise FieldSolverError(f"pde {self.field!r}: the explicit solver failed ({solution.message}); "
                                    "try solver='implicit'", "explicit")
@@ -728,11 +743,22 @@ class PDEOperator(FieldOperator):
                       "step, a sign of a field that changes fast compared with the cells; "
                       "solver='implicit' is faster")
         c = solution.y[:, -1]
-        if c.min() < -options["atol"]:
+        if c.min() < -atol:
             raise FieldSolverError(f"pde {self.field!r}: the explicit solver produced negative values (down to "
                                    f"{c.min():.3g}); use solver='implicit', which keeps the field non-negative",
                                    "explicit")
         return np.maximum(c, 0.0)
+
+    def _default_atol(self, c, production, loss, nonlinear):
+        """The absolute tolerance of the explicit solver where none is given: it follows the field to small
+        values (a concentration in mol/l), but not one that dies out."""
+        made, lost = _evaluate(nonlinear, c, loss)
+        # a field that starts at 0 has the size that its sources give it, here by a Jacobi step
+        first = (c + production + made) / (1 - self._A.diagonal() + lost)
+        self._largest = max(self._largest, np.max(c, initial=0.0), np.max(first, initial=0.0))
+        if not 0 < self._largest < np.inf:
+            return _ATOL
+        return min(_ATOL, max(_RELATIVE_ATOL * self._largest, 1e-300))
 
     def _implicit(self, c, production, loss, nonlinear):
         dt = 1.0 / self.options["substeps"]
@@ -1685,7 +1711,7 @@ def _solver_options(solver, options):
                              "solver='implicit'")
         if merged["method"] not in _EXPLICIT_METHODS:
             raise ValueError(f"pde.solver_options method must be one of {', '.join(_EXPLICIT_METHODS)}")
-        for name in ("rtol", "atol"):
+        for name in ("rtol", "atol") if "atol" in options else ("rtol",):
             merged[name] = _non_negative(merged[name], f"pde.solver_options {name}")
             if merged[name] == 0:
                 raise ValueError(f"pde.solver_options {name} must be positive")
