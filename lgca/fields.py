@@ -293,7 +293,8 @@ class PDESpec:
     solver_options : mapping, default={}
         Implicit and steady: ``backend`` (``"auto"``, ``"direct"``,
         ``"cg"``, ``"amg"``), ``rtol`` (1e-6, for the iterative solver,
-        relative to the change of the field in an implicit step, and for
+        relative to the change of the field in an implicit step and at most
+        to the field itself, and for
         the iteration of saturating uptake and reactions), ``max_iterations``
         (50, with Picard iteration 20), ``nonlinear`` (``"newton"``;
         ``"picard"`` restores the iteration of earlier versions);
@@ -1190,7 +1191,10 @@ class PDEOperator(FieldOperator):
         An implicit step solves for the change from ``start``, and rtol is relative to that change. Relative
         to ``right``, which the old field dominates, a change of less than rtol times the norm of the field
         over the lattice (slow uptake, few cells, many substeps) would be within the tolerance at every step
-        and never happen.
+        and never happen. The change is judged by the residual at ``start``, which for a rough field and fast
+        diffusion (a release at one node) is about dt D Δc, much larger than the field; the slow modes, among
+        them the total, would take up a residual of that size undamped. So the tolerance is never looser than
+        rtol relative to ``right``.
 
         Where every node has an equation of its own, the solution is exact: a tolerance relative to the largest
         values would leave small ones wrong, down to 0, from where a reaction may not bring them back."""
@@ -1200,8 +1204,11 @@ class PDEOperator(FieldOperator):
             residual = right - matrix @ start
             size = _norm(residual)
             if np.isfinite(size):  # (else the solution is not finite either, which the callers report)
-                if size <= 1e-14 * _norm(right):  # rounding
+                bound = _norm(right)
+                if size <= 1e-14 * bound:  # rounding
                     return start
+                if size > bound:  # (not below rounding: Newton's right side may cancel, also to 0)
+                    rtol = max(rtol * bound / size, min(rtol, 1e-14))
                 return start + self._iterate_from(matrix, residual, np.zeros_like(start), rtol)
         return self._iterate_from(matrix, right, start, rtol)
 
