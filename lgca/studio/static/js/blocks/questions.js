@@ -67,7 +67,7 @@ function NewField({ ask }) {
 
 function NewTrait({ ask }) {
   const taken = Object.keys(doc.value.model.state.traits);
-  const [name, setName] = useState(() => free('r_b', taken)), [value, setValue] = useState(0.1);
+  const [name, setName] = useState(() => free('rate', taken)), [value, setValue] = useState(0.1);
   return html`<${NameDialog} title="New trait" ask=${ask} name=${name} setName=${setName} taken=${taken} onMake=${(own) => ensure.trait(own, value)}>
     <p class="hint">A number that every cell carries and passes on to its daughters.</p>
     <${Field} label="Value of every cell at the start"><${NumberField} aria-label="Value at the start" value=${value} onChange=${setValue} /><//>

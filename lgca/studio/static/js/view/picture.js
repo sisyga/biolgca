@@ -1,10 +1,7 @@
-// A picture of the view for papers and slides: title, lattice and axes, and the legend below.
-import { toHex, directionColour } from './colormaps.js';
+// The legend of a picture: colour bars, the direction wheel, the types of cells (press.js puts the picture together).
+import { toHex, directionColour, onPaper, parseColour } from './colormaps.js';
 import { speciesList, scaleLabel } from './look.js';
-import { onPaper, parseColour } from './colormaps.js';
 import { formatNumber } from '../ui.js';
-
-const FONT = '"Instrument Sans", system-ui, sans-serif';
 
 /** The direction wheel: hue is the direction, brightness the strength. */
 export function drawWheel(ctx, x, y, radius, paper) {
@@ -18,39 +15,41 @@ export function drawWheel(ctx, x, y, radius, paper) {
   ctx.drawImage(canvas, x - radius, y - radius, 2 * radius, 2 * radius);
 }
 
-/** Lattice (WebGL canvas) and `layer` (axes), cropped to `region` (CSS pixels), on a new canvas. */
-export function composePicture({ lattice, layer, factor, region, legend, title, paper, stageColour }) {
-  const pad = 14, head = title ? 34 : 0, rows = legend.map((part) => (part.type === 'bar' || part.type === 'wheel' ? 44 : 26)), foot = rows.reduce((a, b) => a + b, 0), width = Math.max(region.width, legend.length ? 300 : 0) + 2 * pad, height = region.height + head + foot + 2 * pad;
-  const canvas = document.createElement('canvas'); canvas.width = Math.round(width * factor); canvas.height = Math.round(height * factor);
-  const ctx = canvas.getContext('2d'); ctx.scale(factor, factor);
-  ctx.fillStyle = toHex(stageColour); ctx.fillRect(0, 0, width + 1, height + 1);
-  const strong = paper ? '#15202a' : '#e6edf1', weak = paper ? '#46545f' : '#a5b6c1', x = (width - region.width) / 2, y = pad + head;
-  for (const source of [lattice, layer]) ctx.drawImage(source, region.x * factor, region.y * factor, region.width * factor, region.height * factor, x, y, region.width, region.height);
-  ctx.textBaseline = 'middle';
-  if (title) { ctx.fillStyle = strong; ctx.font = `600 16px ${FONT}`; ctx.fillText(title, pad + 4, pad + 12, width - 2 * pad); }
-  for (const [index, part] of legend.entries()) drawLegend(ctx, part, { x: Math.max(pad + 6, x + 6), y: y + region.height + 12 + rows.slice(0, index).reduce((a, b) => a + b, 0), width: Math.min(width - 2 * pad - 12, 280), paper, strong, weak });
-  return canvas;
+/** 'oxygen: a line every 0.1, from 0 to 1' */
+export const linesLabel = ({ type, axis, key, range, every }) => (type === 'arrows' ? `${axis ? 'lines' : 'arrows'}: direction of ${scaleLabel(key)}` : `${scaleLabel(key)}: a line every ${formatNumber(every, 3)}, from ${formatNumber(range[0], 3)} to ${formatNumber(range[1], 3)}`);
+
+const keysOf = (legend) => speciesList.value.filter((_, i) => legend.only === undefined || legend.only === null || legend.only === i);
+/** How the parts of a legend share the width: `[{part, height, items}]`, the types of cells in as many lines as they need. */
+export function legendRows(ctx, parts, width, font) {
+  const rows = []; ctx.font = `500 12px ${font}`;
+  parts.forEach((part, index) => {
+    if (part.type === 'bar' || part.type === 'wheel') { rows.push({ part: index, height: 40 }); return; }
+    if (part.type === 'lines' || part.type === 'arrows') { rows.push({ part: index, height: 20 }); return; }
+    let items = [], used = 0;
+    for (const item of keysOf(part)) {
+      const size = 32 + ctx.measureText(item.name).width;
+      if (items.length && used + size > width) { rows.push({ part: index, height: 20, items }); items = []; used = 0; }
+      items.push({ ...item, at: used }); used += size;
+    }
+    if (items.length) rows.push({ part: index, height: 20, items });
+  });
+  return rows;
 }
 
-/** 'oxygen: a line every 0.1, from 0 to 1' */
-export const linesLabel = ({ key, range, every }) => `${scaleLabel(key)}: a line every ${formatNumber(every, 3)}, from ${formatNumber(range[0], 3)} to ${formatNumber(range[1], 3)}`;
-
-function drawLegend(ctx, legend, { x, y, width, paper, strong, weak }) {
-  ctx.font = `500 12px ${FONT}`; ctx.fillStyle = weak; ctx.textBaseline = 'middle';
+export function drawLegend(ctx, legend, row, { x, y, width, paper, strong, weak, font }) {
+  ctx.font = `500 12px ${font}`; ctx.fillStyle = weak; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   if (legend.type === 'bar') {
     const gradient = ctx.createLinearGradient(x, 0, x + width, 0); legend.colours.forEach((c, i) => gradient.addColorStop(i / (legend.colours.length - 1), toHex(c)));
     ctx.fillStyle = gradient; ctx.fillRect(x, y, width, 10); ctx.strokeStyle = paper ? 'rgba(40,60,75,.5)' : 'rgba(170,200,215,.35)'; ctx.lineWidth = 0.75; ctx.strokeRect(x, y, width, 10);
-    ctx.fillStyle = strong; ctx.textAlign = 'left'; ctx.fillText(formatNumber(legend.range[0], 3), x, y + 21); ctx.textAlign = 'right'; ctx.fillText(formatNumber(legend.range[1], 3), x + width, y + 21);
-    ctx.fillStyle = weak; ctx.textAlign = 'center'; ctx.fillText(scaleLabel(legend.key), x + width / 2, y + 21); ctx.textAlign = 'left';
-  } else if (legend.type === 'lines') ctx.fillText(linesLabel(legend), x, y + 8);
+    const [low, high] = legend.range.map((v) => formatNumber(v, 3)), free = width - ctx.measureText(low).width - ctx.measureText(high).width - 16;
+    ctx.fillStyle = strong; ctx.fillText(low, x, y + 21); ctx.textAlign = 'right'; ctx.fillText(high, x + width, y + 21);
+    ctx.fillStyle = weak; ctx.textAlign = 'center'; ctx.fillText(scaleLabel(legend.key), x + width / 2, y + 21, Math.max(40, free)); ctx.textAlign = 'left';
+  } else if (legend.type === 'lines' || legend.type === 'arrows') ctx.fillText(linesLabel(legend), x, y + 7);
   else if (legend.type === 'wheel') {
-    drawWheel(ctx, x + 15, y + 12, 15, paper); ctx.fillStyle = weak; ctx.fillText('colour: direction of movement', x + 40, y + 5);
+    drawWheel(ctx, x + 15, y + 13, 15, paper); ctx.fillStyle = weak; ctx.fillText('colour: direction of movement', x + 40, legend.range ? y + 5 : y + 13);
     if (legend.range) ctx.fillText(`${paper ? 'saturation' : 'brightness'}: strength, up to ${formatNumber(legend.range[1], 3)}`, x + 40, y + 21);
-  } else {
-    let at = x;
-    for (const { name, color } of speciesList.value) {
-      const c = parseColour(color); ctx.fillStyle = toHex(paper ? onPaper(c) : c); ctx.beginPath(); ctx.arc(at + 5, y + 7, 5, 0, 2 * Math.PI); ctx.fill();
-      ctx.fillStyle = strong; ctx.fillText(name, at + 16, y + 8); at += 34 + ctx.measureText(name).width;
-    }
+  } else for (const { name, color, at } of row.items) {
+    const c = parseColour(color); ctx.fillStyle = toHex(paper ? onPaper(c) : c); ctx.beginPath(); ctx.arc(x + at + 5, y + 7, 5, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = strong; ctx.fillText(name, x + at + 16, y + 8);
   }
 }

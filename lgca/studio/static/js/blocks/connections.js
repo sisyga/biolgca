@@ -36,7 +36,32 @@ export function contextsAt(connection) {
   }
 }
 
+/**
+ * Lets a value also snap to the value under the pointer. Blockly compares only the left ends of the two,
+ * and those can be far apart when a long block is dropped on the middle of another.
+ */
+function snapUnderPointer(Blockly) {
+  const strategy = Blockly.dragging.BlockDragStrategy.prototype, closest = strategy.getClosestCandidate;
+  let pointer = null;
+  window.addEventListener('pointermove', (event) => { pointer = event; }, { capture: true, passive: true });
+  strategy.getClosestCandidate = function candidate(dragged, delta) {
+    const found = closest.call(this, dragged, delta), local = dragged.outputConnection;
+    if (found || !local || !pointer) return found;
+    const inside = (block) => {
+      const { left, right, top, bottom } = block.getSvgRoot().querySelector(':scope > .blocklyPath').getBoundingClientRect();
+      return pointer.clientX >= left && pointer.clientX <= right && pointer.clientY >= top && pointer.clientY <= bottom;
+    };
+    const places = dragged.workspace.getAllBlocks(false).filter((block) => block.outputConnection?.targetConnection && !block.isInsertionMarker() && block.getRootBlock() !== dragged && inside(block))
+      .map((block) => block.outputConnection.targetConnection).filter((place) => dragged.workspace.connectionChecker.canConnect(local, place, false));
+    const depth = (block) => { let count = 0; for (let up = block; up; up = up.getSurroundParent()) count += 1; return count; };
+    const [place] = places.sort((a, b) => depth(b.getSourceBlock()) - depth(a.getSourceBlock()));
+    return place ? { local, neighbour: place, distance: this.getSearchRadius() } : null;
+  };
+}
+
 export function registerConnections(Blockly) {
+  Object.assign(Blockly.config, { snapRadius: 44, connectingSnapRadius: 52 });   // a forgiving drop; Blockly has 28
+  snapUnderPointer(Blockly);
   class StudioChecker extends Blockly.ConnectionChecker {
     doTypeChecks(a, b) {
       if (this.lenient) return true;         // a program is loaded as it is; the check of the server explains it

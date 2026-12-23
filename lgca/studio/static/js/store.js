@@ -10,7 +10,7 @@ export const catalogue = signal(null);
 export const doc = signal(null);
 /** What the server says about the running model (`info`), or null. */
 export const info = signal(null);
-/** `{connected, playing, step, steps_per_second, recording, busy}` of the running model. */
+/** `{connected, refused (the server has another token now), playing, step, steps_per_second, recording, busy}` of the running model. */
 export const status = signal({ connected: false, playing: false, step: 0, steps_per_second: 0, recording: false, busy: false });
 /** What is wrong with the document: `{level, message, operator: id or null, path}`. */
 export const problems = signal([]);

@@ -9,11 +9,12 @@ import { active, anatomy, brush, inspected, pick, setBrush } from './state.js';
 import { brushTool } from './brush.js';
 import { BrushPanel, BIGGEST } from './brushpanel.js';
 import { Inspector, inspectTool } from './inspector.js';
-import { Anatomy, openAnatomy, closeAnatomy } from './anatomy.js';
-import { FilmingChip, MediaDialogs, openPictureDialog, openVideoDialog } from './media.js';
+import { Anatomy, onFilmKey, openAnatomy, closeAnatomy } from './anatomy.js';
+import { FilmingChip, MakingChip, MediaDialogs, openPictureDialog, openVideoDialog } from './media.js';
 import { RecordButton } from './recording.js';
-import { FieldArrows } from './sight.js';
+import './sight.js';
 import { onCursorKey, takeUp } from './cursor.js';
+import { Compare } from './compare.js';
 
 const TOOLS = [
   { name: 'pointer', key: 'V', icon: 'mouse-pointer-2', tip: 'Move and zoom: drag the lattice, turn the wheel' },
@@ -33,9 +34,12 @@ const choose = (name) => { if (name !== 'field' || !noField()) pick(name); };
 const toggleAnatomy = () => (anatomy.value ? closeAnatomy() : openAnatomy());
 
 effect(() => { stage.tool.value = active.value === 'pointer' ? null : active.value === 'inspect' ? inspectTool : brushTool; });
+// side by side they would hide a small lattice
+effect(() => { if (['cells', 'erase', 'field'].includes(active.value) && stage.canvas?.clientWidth < 760) inspected.value = null; });
 effect(() => { if (active.value === 'field' && info.value && noField()) active.value = 'pointer'; });
 
 const TYPING = 'input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable=""], [contenteditable=true], .injectionDiv *, .blocklyWidgetDiv *, .popover *, .dialog *';
+const onEarlyKey = (event) => { if (!event.target.matches?.(TYPING) && !document.querySelector('.backdrop')) onFilmKey(event); if (!event.defaultPrevented) onCursorKey(event); };
 function onKey(event) {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !info.value || event.target.matches?.(TYPING) || document.querySelector('.backdrop')) return;
   const tool = TOOLS.find((item) => item && item.key === event.key.toUpperCase() && !event.shiftKey);
@@ -58,8 +62,8 @@ function walk(event) {
 export function ToolBar() {
   const root = useRef(null), now = active.value, ready = !!info.value;
   useEffect(() => {
-    document.addEventListener('keydown', onKey); document.addEventListener('keydown', onCursorKey, true);
-    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onCursorKey, true); };
+    document.addEventListener('keydown', onKey); document.addEventListener('keydown', onEarlyKey, true);
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onEarlyKey, true); };
   }, []);
   return html`<div class=${`tool-bar over ${now === 'pointer' ? '' : 'holding'}`} role="toolbar" aria-orientation="vertical" aria-label="Tools on the lattice" ref=${root} onKeyDown=${walk} data-tour="tools">
     ${TOOLS.map((tool) => (tool === null ? html`<hr />` : html`<${Button} key=${tool.name} kind="ghost" icon=${tool.icon} iconSize=${17} active=${now === tool.name} disabled=${!ready || (tool.name === 'field' && noField())}
@@ -74,7 +78,7 @@ export function ToolBar() {
 }
 
 export function ToolPanels() {
-  return html`<${FieldArrows} /><div class="tool-panels"><${BrushPanel} /><${InspectHint} /><${Inspector} /><${Anatomy} /><${FilmingChip} /></div><${MediaDialogs} />`;
+  return html`<div class="tool-panels"><${BrushPanel} /><${InspectHint} /><${Inspector} /><${Compare} /><${Anatomy} /><div class="chips"><${FilmingChip} /><${MakingChip} /></div></div><${MediaDialogs} />`;
 }
 
 /** What to do with the tool in hand, until a node is chosen. */

@@ -50,10 +50,12 @@ const quiet = (promise) => promise.catch((error) => { if (error.status !== 0) to
 export function connect() {
   socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?session=${sessionId}`);
   socket.binaryType = 'arraybuffer';
-  socket.onopen = () => { retry = 500; status.value = { ...status.value, connected: true }; subscribed = ''; pushDocument({}); quiet(send('speed', speed.value)); subscribe(); };
+  socket.onopen = () => { retry = 500; status.value = { ...status.value, connected: true, refused: false }; subscribed = ''; pushDocument({}); quiet(send('speed', speed.value)); subscribe(); };
   socket.onclose = ({ code }) => {
     if (code === TAKEN_OVER) sessionId = newSession();
     status.value = { ...status.value, connected: false, playing: false };
+    // another server at the same address has another token: this window can only be told where to go on
+    fetch('/static/icon.svg', { cache: 'no-store' }).then((answer) => { status.value = { ...status.value, refused: answer.status === 403 }; }, () => {});
     for (const { reject } of waiting.values()) reject(new StudioError({ message: 'the connection was lost' }, 0));
     waiting.clear();
     setTimeout(connect, retry); retry = Math.min(retry * 1.6, 8000);
@@ -110,8 +112,15 @@ function addSeries({ run, series: added }) {
   for (const [name, values] of Object.entries(added.values)) {
     (series.values[name] ||= new Array(start).fill(null)).push(...values);
   }
+  if (series.steps.length > MOST_STEPS) for (const column of [series.steps, ...Object.values(series.values)]) {
+    let kept = 0;
+    for (let index = 0; index < column.length; index += 2) column[kept++] = column[index];
+    column.length = kept;
+  }
   series.version.value += 1;
 }
+/** Measurements kept here; of a longer run every second one goes, as in the History of the server, whose file has more. */
+const MOST_STEPS = 400000;
 
 // ------------------------------------------------- the running model follows the document
 

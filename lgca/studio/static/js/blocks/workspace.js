@@ -1,13 +1,16 @@
 // One Blockly workspace that holds one rule: fills the toolbox, loads and reads the program, and shows
 // which block a problem belongs to. Knows nothing about the document except through js/blocks/choices.js.
-import { BODY, HATS, NUMBER, PREFIX, blockTable, blockAt, blockToState, readWorkspace, statementsToState, encode, walk, isParameter } from './program.js';
+import { BODY, HATS, NUMBER, PREFIX, blockTable, blockAt, blockToState, readWorkspace, statementsToState, encode, walk, isParameter, stateToBlock } from './program.js';
 import { MEDIA } from './load.js';
 import { defineBlocks } from './definitions.js';
 import { makeTheme } from './theme.js';
-import { FIRST, choices, rule, create, ensure, lacks, remembered } from './choices.js';
+import { FIRST, choices, rule, create, ensure, lacks, remembered, isIdentityBased, speciesCount } from './choices.js';
 import { contextsAt, contextsOf } from './connections.js';
+import { toast } from '../ui.js';
 
 const SETTINGS = 'studio_settings';
+/** The copied block, for all rules: `{state, uses: {parameter: [value, range]}}`. */
+let clipboard = null;
 /** Room for the empty frame beside the open toolbox. */
 const FRAME = 206;
 
@@ -23,6 +26,7 @@ export class RuleWorkspace {
     this.paths = []; this.last = '';
     defineBlocks(Blockly, this.table);
     this.usable = blocks.blocks.filter((block) => kind === 'rule' || ['any', 'cue', undefined].includes(block.context));
+    this.phrases = phrasesFor(blocks, kind);
     this.categories = blocks.categories.filter((category) => this.usable.some((block) => block.category === category.name));
     this.workspace = Blockly.inject(element, {
       renderer: 'studio', theme: makeTheme(Blockly, blocks.categories), media: MEDIA, sounds: false, trashcan: false, collapse: false, comments: false, disable: false,
@@ -31,12 +35,16 @@ export class RuleWorkspace {
       zoom: { controls: false, wheel: false, pinch: true, startScale: 1, minScale: 0.4, maxScale: 1.6, scaleSpeed: 1.15 },
       move: { scrollbars: true, drag: true, wheel: true },
     });
+    this.workspace.registerToolboxCategoryCallback('studio:phrases', () => this.readyMade());
     for (const category of this.categories) this.workspace.registerToolboxCategoryCallback(`studio:${category.name}`, () => this.contents(category));
     for (const [name, work] of Object.entries({ parameter: () => create('parameter', {}), trait: () => create('trait', {}), species: () => ensure.species(2), rest: () => ensure.rest() })) this.workspace.registerButtonCallback(`studio:${name}`, work);
     this.listener = (event) => this.onEvent(event);
     this.workspace.addChangeListener(this.listener);
     this.workspace.flyoutLimit = () => { const room = this.workspace.getMetricsManager().getViewMetrics().width; return this.empty ? Math.max(360, room - FRAME) : room - 24; };
     this.workspace.rowRoom = () => Math.max(400, this.workspace.getMetricsManager().getViewMetrics().width - 64);
+    // a name typed into a number makes a parameter (js/blocks/fields.js)
+    this.workspace.hasParameter = (name) => name in (rule.value?.values ?? {});
+    this.workspace.nameNumber = (field, name) => this.nameNumber(field, name);
     this.defineSettingsEvent();
     this.watchFlyout();
     this.size = `${element.clientWidth}x${element.clientHeight}`;
@@ -44,6 +52,7 @@ export class RuleWorkspace {
 
   dispose() {
     this.disposed = true;
+    window.removeEventListener('pointerdown', this.forget, true); window.removeEventListener('keydown', this.forget, true);
     this.Blockly.hideChaff();
     this.workspace.dispose();
   }
@@ -51,12 +60,20 @@ export class RuleWorkspace {
   // ---------------------------------------------------------------- toolbox
 
   toolbox() {
-    return { kind: 'categoryToolbox', contents: this.categories.map((category) => ({ kind: 'category', name: category.title, custom: `studio:${category.name}`, toolboxitemid: `studio-${category.name}`, icon: category.icon, studioColour: category.color, studioHelp: category.help })) };
+    return { kind: 'categoryToolbox', contents: [...(this.phrases.length ? [{ kind: 'category', name: 'Ready-made', custom: 'studio:phrases', toolboxitemid: 'studio-phrases', icon: 'wand-sparkles', studioColour: 'var(--accent)', studioHelp: 'Whole steps for common wishes, such as following a signal. Take one and change it.' }] : []), ...this.categories.map((category) => ({ kind: 'category', name: category.title, custom: `studio:${category.name}`, toolboxitemid: `studio-${category.name}`, icon: category.icon, studioColour: category.color, studioHelp: category.help }))] };
+  }
+  /** Whole steps to take and change; those that the model cannot run are named by what they lack. */
+  readyMade() {
+    const fits = this.phrases.filter((phrase) => !lacksOf(phrase.program, this.table)), missing = new Set(this.phrases.map((phrase) => lacksOf(phrase.program, this.table)).filter(Boolean));
+    return [{ kind: 'label', text: 'Whole steps for common wishes. Take one and change it.', 'web-class': 'studio-flyout-head', gap: 12 }, ...fits.flatMap((phrase) => this.phrase(phrase)), ...hints(missing)];
+  }
+  phrase({ title, program }) {
+    return [{ kind: 'label', text: title, 'web-class': 'studio-flyout-title', gap: 3 }, { ...this.fresh(this.table[program.block], program), gap: 18 }];
   }
   contents(category) {
     const blocks = this.usable.filter((block) => block.category === category.name), missing = new Set(blocks.map(lacks).filter(Boolean));
     return [...lines(firstSentence(category.help) || category.title, Math.min(80, this.workspace.flyoutLimit() / 6.2)).map((text, index, all) => ({ kind: 'label', text, 'web-class': 'studio-flyout-head', gap: index < all.length - 1 ? 1 : 12 })), ...blocks.filter((block) => !lacks(block)).flatMap((block) => this.entry(block)),
-      ...[...missing].flatMap((what) => { const [text, button] = MISSING[what]; return [{ kind: 'label', text, 'web-class': 'studio-flyout-help' }, ...(button ? [{ kind: 'button', text: button, callbackkey: `studio:${what === 'identity' ? 'trait' : what}`, gap: 18 }] : [])]; })];
+      ...hints(missing)];
   }
   /** A block of the toolbox with the line that says what it does; own parameters appear one by one. */
   entry(definition) {
@@ -73,7 +90,7 @@ export class RuleWorkspace {
   }
   /** A new block with its default values; choices without a default take the first thing there is. */
   fresh(definition, given = {}) {
-    const program = { block: definition.type };
+    const program = { ...given, block: definition.type };
     for (const argument of definition.arguments ?? []) {
       let value = structuredClone(given[argument.name] ?? argument.default);
       if ((value === undefined || value === null) && !['number', 'boolean', 'vector', 'statements', 'constant', 'text'].includes(argument.type)) {
@@ -95,12 +112,40 @@ export class RuleWorkspace {
     if (!words.length) { flyout.hide(); return; }
     const titles = Object.fromEntries(this.categories.map((category) => [category.name, category.title]));
     const rank = (block) => {
-      const names = `${block.message.replace(/%\w+/g, ' ')} ${block.type}`.toLowerCase(), all = `${names} ${titles[block.category]} ${block.help} ${block.example ?? ''} ${JSON.stringify(block.arguments ?? [])}`.toLowerCase();
-      return words.every((word) => names.includes(word)) ? 2 : words.every((word) => all.includes(word)) ? 1 : 0;
+      const names = `${block.message.replace(/%\w+/g, ' ')} ${block.type}`.toLowerCase(), keys = `${names} ${block.keywords ?? ''}`;
+      const all = `${keys} ${titles[block.category]} ${block.help} ${block.example ?? ''} ${JSON.stringify(block.arguments ?? [])}`.toLowerCase();
+      return words.every((word) => names.includes(word)) ? 3 : words.every((word) => says(keys, word)) ? 2 : words.every((word) => says(all, word)) ? 1 : 0;
     };
-    const found = this.usable.filter((block) => !lacks(block)).map((block) => [rank(block), block]).filter(([score]) => score).sort((a, b) => b[0] - a[0]).slice(0, 14).map(([, block]) => block);
-    const head = found.length ? `${found.length === 1 ? 'One block' : `${found.length} blocks`} for “${text.trim()}”` : `No block for “${text.trim()}”. Try “divide”, “neighbours” or “field”.`;
-    flyout.show([{ kind: 'label', text: head, 'web-class': 'studio-flyout-head' }, ...found.flatMap((block) => this.entry(block))]);
+    const ranked = this.usable.map((block) => [rank(block), block]).filter(([score]) => score).sort((a, b) => b[0] - a[0]);
+    const steps = this.phrases.filter((phrase) => words.every((word) => says(`${phrase.title} ${phrase.keywords}`.toLowerCase(), word)));
+    const fits = ranked.filter(([, block]) => !lacks(block)).slice(0, 12).map(([, block]) => block), phrases = steps.filter((phrase) => !lacksOf(phrase.program, this.table)).slice(0, 4);
+    // what the words mean but this model cannot do: say what it takes instead of "nothing found"
+    const missing = new Set([...ranked.filter(([score]) => score > 1).map(([, block]) => lacks(block)), ...steps.map((phrase) => lacksOf(phrase.program, this.table))].filter(Boolean));
+    const wanted = `“${text.trim()}”`, some = fits.length + phrases.length > 0;
+    flyout.show([{ kind: 'label', text: some ? `Blocks for ${wanted}` : missing.size ? `For ${wanted} the model needs something more.` : `No block for ${wanted}. Try “division”, “neighbours” or “signal”.`, 'web-class': 'studio-flyout-head' },
+      ...phrases.flatMap((phrase) => this.phrase(phrase)), ...(phrases.length && fits.length ? [{ kind: 'label', text: 'Single blocks', 'web-class': 'studio-flyout-title', gap: 6 }] : []), ...fits.flatMap((block) => this.entry(block)), ...hints(missing)]);
+  }
+  /** Without a mouse: Enter in the search takes the first block that was found, the arrow down goes to the list. */
+  takeFirst() {
+    const [block] = this.workspace.getFlyout().getWorkspace().getTopBlocks(true);
+    if (!block || !this.workspace.getFlyout().isVisible()) return false;
+    this.take(block);
+    return true;
+  }
+  /** Add a copy of a block of the toolbox to the rule, as a click on it does. */
+  take(block) {
+    this.group(() => {
+      const { id: _, x: __, y: ___, ...state } = this.Blockly.serialization.blocks.save(block);
+      const made = this.Blockly.serialization.blocks.append(state, this.workspace, { recordUndo: true });
+      this.append({ blockId: made.id, group: this.Blockly.Events.getGroup() });
+      if (!made.disposed) this.Blockly.getFocusManager().focusNode(made);
+    });
+  }
+  enterFlyout() {
+    const [block] = this.workspace.getFlyout().getWorkspace().getTopBlocks(true);
+    if (!block || !this.workspace.getFlyout().isVisible()) return false;
+    this.Blockly.getFocusManager().focusNode(block);
+    return true;
   }
   /** The view to begin with: the rule in full, or for an empty one the toolbox open beside the frame. */
   open() {
@@ -198,13 +243,26 @@ export class RuleWorkspace {
     let from = null;
     const svg = this.element.querySelector('.blocklyFlyout');
     svg.addEventListener('pointerdown', (event) => { from = event; }, true);
-    svg.addEventListener('pointerup', (event) => { if (from && Math.hypot(event.clientX - from.clientX, event.clientY - from.clientY) < 5) this.clicked = performance.now(); from = null; }, true);
+    svg.addEventListener('pointerup', (event) => { if (from && Math.hypot(event.clientX - from.clientX, event.clientY - from.clientY) < 5) this.clicked = true; from = null; }, true);
+    // Enter on a block of the toolbox adds it too; Blockly alone would leave it loose and ask for a place
+    this.element.addEventListener('keydown', (event) => {
+      const block = event.key === 'Enter' && this.Blockly.getFocusManager().getFocusedNode();
+      if (!block || block.workspace !== this.workspace.getFlyout()?.getWorkspace() || !block.studioDefinition) return;
+      event.preventDefault(); event.stopPropagation();
+      this.take(block.getRootBlock());
+    }, true);
+    // the event that a block was made may come late on a slow machine: the click counts until the next one
+    this.forget = () => { this.clicked = false; };
+    window.addEventListener('pointerdown', this.forget, true); window.addEventListener('keydown', this.forget, true);
   }
   append(event) {
-    this.clicked = 0;
+    this.clicked = false;
     const block = this.workspace.getBlockById(event.blockId), { Events } = this.Blockly;
     if (!block || block.getParent()) return;
     Events.setGroup(event.group);
+    this.closeToolbox(); this.onAdded?.();
+    const together = this.joinDecision(block);
+    if (together) { Events.setGroup(false); this.reveal(together); this.point(this.pathOf(together)); toast('Added to the choice of direction that is there: the cues are weighed in one decision.'); this.fromToolbox = together.id; this.askMissing(together.id); return; }
     if (block.previousConnection) this.placeFor(block)?.connect(block.previousConnection);
     else this.emptySocket(block.outputConnection.getCheck())?.connect(block.outputConnection);
     if (!block.getParent()) {                 // nowhere to put it: below the rule, in sight
@@ -215,6 +273,66 @@ export class RuleWorkspace {
     this.reveal(block);
     this.fromToolbox = block.id; this.askMissing(block.id);
   }
+  /** Copy or cut the chosen block with all that is inside; false if none is chosen. */
+  copy(cut = false) {
+    const block = this.Blockly.getSelected();
+    if (!block?.studioDefinition || block.isShadow() || block.workspace !== this.workspace) return false;
+    const state = this.Blockly.serialization.blocks.save(block, { addNextBlocks: false }), uses = {};
+    walk([stateToBlock(state, this.table)], (item) => { if (isParameter(this.table[item.block]) && item.name in (rule.value?.values ?? {})) uses[item.name] = [rule.value.values[item.name], rule.value.ranges[item.name]]; });
+    clipboard = { state, uses };
+    if (cut) block.dispose(true);
+    return true;
+  }
+  /** Put the copied block at the end of the rule, also in another rule; it brings its own parameters along. */
+  paste() {
+    if (!clipboard) return false;
+    const { state, uses } = clipboard, missing = Object.entries(uses).filter(([name]) => !(name in (rule.value?.values ?? {})));
+    this.group(() => {
+      if (missing.length) {
+        const { values, ranges } = rule.value;
+        this.onParameters?.({ values: { ...values, ...Object.fromEntries(missing.map(([name, [value]]) => [name, value])) }, ranges: { ...ranges, ...Object.fromEntries(missing.filter(([, [, range]]) => range).map(([name, [, range]]) => [name, range])) } });
+      }
+      const block = this.Blockly.serialization.blocks.append(structuredClone(state), this.workspace, { recordUndo: true });
+      if (block.previousConnection) this.placeFor(block)?.connect(block.previousConnection); else this.emptySocket(block.outputConnection.getCheck())?.connect(block.outputConnection);
+      if (!block.getParent()) { const box = this.hat().getBoundingRectangle(), at = block.getRelativeToSurfaceXY(); block.moveBy(box.left + 20 - at.x, box.bottom + 28 - at.y); }
+      this.reveal(block);
+      this.Blockly.common.setSelected(block);
+    });
+    if (missing.length) this.refreshChoices();
+    return true;
+  }
+  /**
+   * A second "choose direction" would undo the first one. Its cues join the first instead, if both are about
+   * the same cells; answers the first of these cues, or null.
+   */
+  joinDecision(block) {
+    const cues = block.getInput('cues')?.connection, own = this.hat().getInput(BODY).connection;
+    if (block.type !== `${PREFIX}choose_direction` || !cues?.targetBlock()) return null;
+    const about = (item) => ['species', 'channels'].map((name) => item.getFieldValue(name)).join();
+    for (let item = own.targetBlock(); item; item = item.getNextBlock()) {
+      if (item.type !== block.type || about(item) !== about(block)) continue;
+      const first = cues.targetBlock();
+      first.previousConnection.disconnect();
+      let last = item.getInput('cues').connection;
+      while (last.targetBlock()) last = last.targetBlock().nextConnection;
+      last.connect(first.previousConnection);
+      block.dispose(false);
+      return first;
+    }
+    return null;
+  }
+  /** A second "choose direction" that was dragged in stays where it is; what it does to the first is said. */
+  warnOfTwo(id) {
+    const block = this.workspace.getBlockById(id);
+    if (block?.type !== `${PREFIX}choose_direction` || !block.getParent()) return;
+    const about = (item) => ['species', 'channels'].map((name) => item.getFieldValue(name)).join();
+    for (let item = this.hat().getInput(BODY).connection.targetBlock(); item; item = item.getNextBlock()) {
+      if (item === block || item.type !== block.type || about(item) !== about(block)) continue;
+      toast('The same cells choose their direction twice: the lower block decides, the upper one is lost. Put all cues into one block.', { level: 'warning' });
+      return;
+    }
+  }
+  pathOf(block) { this.read(true); return this.paths.find(([, id]) => id === block.id)?.[0] ?? ['program']; }
   /** A new block that needs a field or trait in a model without one asks for it at once. */
   askMissing(id) {
     const block = this.workspace.getBlockById(id), asks = this.fromToolbox === id;
@@ -249,8 +367,14 @@ export class RuleWorkspace {
 
   onEvent(event) {
     const { Events } = this.Blockly;
-    if (event.type === Events.BLOCK_CREATE && this.clicked && performance.now() - this.clicked < 600) this.append(event);
-    if (event.type === Events.BLOCK_DRAG) { this.dragging = event.isStart; if (!event.isStart) { this.schedule(); this.askMissing(event.blockId); } return; }
+    if (event.type === Events.BLOCK_CREATE && this.clicked) this.append(event);
+    if (event.type === Events.BLOCK_DRAG) {
+      this.dragging = event.isStart;
+      // dragged out of the toolbox: the search is over, so that the open toolbox does not cover the rule
+      if (event.blockId === this.fromToolbox) { this.onAdded?.(); this.closeToolbox(); }
+      if (!event.isStart) { this.schedule(); this.warnOfTwo(event.blockId); this.askMissing(event.blockId); }
+      return;
+    }
     if (event.type === Events.BLOCK_CREATE) this.fromToolbox = event.blockId;
     if (event.isUiEvent) return;
     this.schedule();
@@ -297,6 +421,22 @@ export class RuleWorkspace {
     }
     return fields;
   }
+  /** Put the parameter `name` in the place of a number; a new one starts with this number. */
+  nameNumber(field, name) {
+    const number = field.getSourceBlock(), socket = number.outputConnection?.targetConnection, { values, ranges } = rule.value;
+    const definition = Object.values(this.table).find(isParameter);
+    if (!socket || !definition) return;
+    const value = field.number(), { low, high } = field.range(), made = !(name in values);
+    this.group(() => {
+      if (made) this.onParameters?.({ values: { ...values, [name]: value }, ranges: { ...ranges, [name]: [low, high] } });
+      const { kind: _, ...state } = this.fresh(definition, { [definition.arguments.find((argument) => argument.type === 'name').name]: name });
+      const block = this.Blockly.serialization.blocks.append(state, this.workspace, { recordUndo: true });
+      if (!number.isShadow()) number.dispose(false);
+      socket.connect(block.outputConnection);
+      this.Blockly.common.setSelected(block);
+    });
+    if (made) this.refreshChoices();
+  }
   renameParameter(from, to) { for (const field of this.parameterFields(from)) field.setValue(encode(to)); }
   /** Put the number in the place of every block that reads the parameter. */
   inlineParameter(name, value) {
@@ -329,6 +469,8 @@ export class RuleWorkspace {
     }
     Events.setRecordUndo(record);
   }
+  /** Show which block a sentence is about, without choosing it or moving the view. */
+  mark(path, on) { this.blockFor(path)?.getSvgRoot().classList.toggle('studio-marked', on); }
   /** Bring a block into view and point at it. */
   point(path, bubble = false) {
     const block = this.blockFor(path);
@@ -388,6 +530,33 @@ const MISSING = {
   counted: ['Adding cells and changing their type work in models without traits.'],
   dimensions: ['There are more blocks for flat (2D) lattices.'],
 };
+
+/** Lines and buttons at the end of a list for what the model lacks. */
+const hints = (missing) => [...missing].flatMap((what) => { const [text, button] = MISSING[what]; return [{ kind: 'label', text, 'web-class': 'studio-flyout-help' }, ...(button ? [{ kind: 'button', text: button, callbackkey: `studio:${what === 'identity' ? 'trait' : what}`, gap: 18 }] : [])]; });
+
+/** Whether a text has the word, also in another form: "secretes" finds "secretion", "dying" does not. */
+function says(text, word) {
+  if (text.includes(word)) return true;
+  const stem = word.replace(/(?:ations?|ions?|ing|ed|es|s|e)$/, '');
+  return stem.length >= 4 && text.includes(stem);
+}
+
+/** What the model lacks for a program, looking at all of its blocks; null if nothing. */
+function lacksOf(program, table) {
+  let found = null;
+  walk(program, (block) => {
+    const definition = table[block.block];
+    found ??= definition ? lacks(definition) : 'unknown';
+    for (const argument of definition?.arguments ?? []) if (argument.type === 'species' && block[argument.name] >= speciesCount()) found ??= isIdentityBased() ? 'counted' : 'species';
+  });
+  return found;
+}
+/** The ready-made steps for a rule; for a cue what they put inside "choose direction". */
+function phrasesFor(blocks, kind) {
+  const all = blocks.phrases ?? [];
+  if (kind === 'rule') return all.map((phrase) => ({ ...phrase, program: phrase.block }));
+  return all.filter((phrase) => phrase.block.cues?.length === 1).map((phrase) => ({ ...phrase, program: phrase.block.cues[0] }));
+}
 
 export function firstSentence(text = '') {
   return /^.*?(?<!\b(?:e\.g|i\.e))[.!?](?=\s|$)/s.exec(text)?.[0] ?? text;

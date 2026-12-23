@@ -16,6 +16,10 @@ const TEXTS = {
   field: 'Drag over the lattice to change the field there.',
 };
 
+/** Model and field that the value of the brush was made for: a new field starts with its own largest value. */
+let suited = null;
+const roundly = (value) => Number(value.toPrecision(2));
+
 /** Buttons for the types of cells, with their colours. */
 function Species({ value, onChange, all, names }) {
   const options = [...(all ? [{ value: null, name: 'All' }] : []), ...names.map((item, i) => ({ value: i, ...item }))];
@@ -38,6 +42,8 @@ function CellSettings({ lattice, names }) {
 function FieldSettings({ lattice }) {
   const { field, value, mode, soft, angle, strength } = brush.value, chosen = lattice.fields.find((item) => item.name === field), now = frame.value?.fields?.[field];
   useEffect(() => { if (!chosen && lattice.fields.length) setBrush({ field: lattice.fields[0].name }); }, [chosen, lattice]);
+  const wanted = chosen && now && !isVector(field) ? `${doc.value?.model.description?.title}|${field}` : null;
+  useEffect(() => { if (wanted && suited !== wanted) { suited = wanted; if (now.max > 0) setBrush({ value: roundly(now.max) }); } }, [wanted]);
   if (!chosen) return null;
   const range = now ? `The field “${field}” lies between ${formatNumber(now.min, 3)} and ${formatNumber(now.max, 3)} now` : 'The value that the brush paints';
   return html`${lattice.fields.length > 1 ? html`<${Select} class="field-pick" value=${field} options=${lattice.fields.map((item) => item.name)} onChange=${(name) => setBrush({ field: name })} aria-label="Field to paint" />` : html`<b>${field}</b>`}

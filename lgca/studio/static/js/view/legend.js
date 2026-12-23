@@ -33,7 +33,7 @@ export function Legend() {
 
 function Key({ shown }) {
   const now = fitting.value;
-  if (shown.type === 'lines') return html`<div class="legend"><span class="words">${linesLabel(shown)}</span></div>`;
+  if (shown.type === 'lines' || shown.type === 'arrows') return html`<div class="legend"><span class="words">${linesLabel(shown)}</span></div>`;
   if (shown.type === 'species') {
     return html`<div class="legend species">${speciesList.value.map((s, i) => (now.species === null || now.species === i) && html`<span class="key" key=${i}><i style=${{ background: paper.value ? toHex(onPaper(parseColour(s.color))) : s.color }}></i>${s.name}</span>`)}</div>`;
   }

@@ -8,14 +8,14 @@ import { layoutOf, sameLayout, frameFits, nodeAtWorld, nodePosition, nodeIndex }
 import { PlaneCamera, OrbitCamera } from './renderer/camera.js';
 import { drawOverlay } from './overlay.js';
 import { look, fitting, paper } from './look.js';
-import { composePicture } from './picture.js';
+import { begin, printSize, withResolution } from './press.js';
 import { parseColour } from './colormaps.js';
 
 /** Why there is no picture: null, 'webgl' (no WebGL2) or 'lost' (the graphics card took it away). */
 export const trouble = signal(null);
 /** What the colours on view mean: `{type: 'bar' | 'wheel' | 'species', key, colours, range, whole}`. */
 export const scale = signal(null);
-/** The same for what lies below: `{type: 'bar' | 'lines', key, colours, range, every}`, or null. */
+/** The same for what lies below: `{type: 'bar' | 'lines' | 'arrows', key, colours, range, every}`, or null. */
 export const scaleBelow = signal(null);
 /** The colour behind the lattice on the dark field; css/view.css has the same (--field). */
 const DARK = parseColour('#070d12');
@@ -29,7 +29,8 @@ let plane = new PlaneCamera(), orbit = new OrbitCamera();
 const camera = () => (layout?.d === 3 ? orbit : plane);
 let request = 0, lastTick = 0, overlayStale = true, scaleText = '';
 let glide = null, interval = 100, lastArrival = 0;
-const time = { row0: 0, following: true, height: 8 };       // the kymograph: first row on view, pixels per row
+const time = { row0: 0, following: true, height: 8, count: 0 };       // the kymograph: first row on view, pixels per row, rows up to the frame on view
+const TOOLS = 50;                                            // px at the left edge that the tool bar covers
 const marks = new Map(), taps = new Set(), still = matchMedia('(prefers-reduced-motion: reduce)');
 let shownFrame = null;
 let late = 0, sluggish = false;                              // a computer without a fast graphics card: no gliding
@@ -70,16 +71,21 @@ export const stage = {
     if (nodes?.length) marks.set(key, { nodes: Array.from(nodes), colour, width }); else marks.delete(key);
     overlayStale = true; refresh();
   },
-  /** A picture of the view: `{scale: 2, type: 'image/png', legend: true, title: ''}` -> Promise<Blob>. */
-  async toBlob({ scale: factor = 2, type = 'image/png', legend = true, title = '', quality = 0.95 } = {}) {
+  /** A picture of the view: `{scale: 2, legend: true, title: '', background, type}`, or for print `{width: 85, dpi: 300}`
+   *  with the width in millimetres -> Promise<Blob>. */
+  async toBlob({ scale: factor = 2, width = null, dpi = 300, type = 'image/png', quality = 0.95, ...options } = {}) {
     if (!renderer || !shownFrame) throw new Error('there is nothing to draw yet');
-    const { width, height, dpr } = renderer, wanted = Math.min(factor, 8192 / Math.max(width, height));
-    renderer.resize(width, height, wanted); renderer.render(camera(), renderOptions(0));
-    const layer = document.createElement('canvas'); layer.width = Math.round(width * wanted); layer.height = Math.round(height * wanted);
-    const ctx = layer.getContext('2d'); ctx.scale(wanted, wanted); drawOverlay(ctx, overlayOptions([]));
-    const picture = composePicture({ lattice: renderer.canvas, layer, factor: wanted, width, height, region: region(), legend: legend ? [renderer.scale(), renderer.scaleBelow()].filter(Boolean) : [], title, paper: paper.value, stageColour: renderer.stageColour });
-    renderer.resize(width, height, dpr); draw(0);
-    return new Promise((resolve, reject) => { picture.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('the picture is too large for this browser'))), type, quality); });
+    const size = width ? printSize({ width, dpi }) : { width: Math.round((region().width + 28) * factor), factor }, job = this.begin({ ...options, ...size, sharp: true });
+    try {
+      const canvas = job.draw(shownFrame), blob = await new Promise((resolve, reject) => { canvas.toBlob((made) => (made ? resolve(made) : reject(new Error('the picture is too large for this browser'))), type, quality); });
+      return width && type === 'image/png' ? await withResolution(blob, dpi) : blob;
+    } finally { job.end(); }
+  },
+  /** Many pictures of one size (press.js): `{width, height, factor, legend, title, background}` -> job with `draw`, `measure`, `end`. */
+  begin(options = {}) {
+    if (!renderer || !shownFrame) throw new Error('there is nothing to draw yet');
+    time.count ||= renderer.history?.count ?? 0;
+    return begin({ renderer, layout, plane: Object.assign(new PlaneCamera(), plane), orbit: Object.assign(new OrbitCamera(), orbit), time: { ...time }, look: renderer.look, axes: view.value.axes !== false, rowsUpTo }, options);
   },
   /** The view as a video stream, with its axes and scale bar. */
   stream(fps = 30) {
@@ -93,12 +99,30 @@ export const stage = {
   /** Show the whole lattice. */
   fit() { if (!layout) return; if (layout.d === 3) orbit.fit(); else plane.fit(); time.following = true; fitted.value = true; refresh(); },
   zoom(factor) { zoomAt(factor, plane.width / 2, plane.height / 2); },
+  /** Bring a node to the middle, with about `across` nodes on view; `bottom`: height at the lower edge that a panel covers. */
+  focus(node, { across = 9, bottom = 0 } = {}) {
+    if (!layout) return; if (layout.d === 3) { covered = bottom && bottom + 34; makeRoom(); refresh(); return; }
+    const [x, y] = nodePosition(layout, node), [low, high] = plane.limits(), wide = plane.width - TOOLS;
+    const scale = Math.max(low, Math.min(high, layout.d === 1 ? wide / (2 * across) : Math.min(wide, plane.height - bottom) / across));
+    plane.goal = { scale, x: x - TOOLS / 2 / scale, y: layout.d === 1 ? plane.y : y - bottom / 2 / scale, anchor: null }; plane.fitted = false; overlayStale = true; refresh();
+  },
+  /** Where the view is, to return to it later with `place`. */
+  whereabouts() { return { layout, fitted: camera().fitted, x: plane.goal?.x ?? plane.x, y: plane.goal?.y ?? plane.y, scale: plane.goal?.scale ?? plane.scale, turned: [orbit.yaw, orbit.pitch, orbit.zoomed, ...orbit.shift] }; },
+  place(at) {
+    covered = 0; makeRoom(); if (!at || at.layout !== layout || layout.d === 3) { refresh(); return; }
+    if (at.fitted) this.fit(); else { plane.goal = { x: at.x, y: at.y, scale: at.scale, anchor: null }; plane.fitted = false; refresh(); }
+  },
+  /** null, or a function that is told the node of a click (without a tool in hand). */
+  clicked: signal(null),
   /** Draw soon (at most once per screen refresh). */
   refresh() { overlayStale = true; refresh(); },
 };
 
 // ------------------------------------------------------------ frames and models
 
+/** Height at the lower edge of a 3D view that a panel covers. */
+let covered = 0;
+const makeRoom = () => { orbit.goalInset = Math.min(orbit.height * 0.6, Math.max(look.peek()?.cut ? 60 : 0, covered)); };
 const follows = (before, after) => !!before && before.run === after.run && after.step === before.step + 1;
 
 function display(frame, live, steps) {
@@ -106,7 +130,7 @@ function display(frame, live, steps) {
   const now = performance.now();
   if (steps && !sluggish && !still.matches && view.value.glide !== false && fitting.value?.mode === 'cells') {
     const wait = live ? interval : 1000;
-    glide = wait < 30 ? null : { start: now, length: wait > 500 ? 420 : wait, eased: Math.max(0, Math.min(1, (wait - 120) / 240)) };
+    glide = wait < 30 ? null : { start: now, length: typeof frame.glide === 'number' ? frame.glide : wait > 500 ? 420 : wait, eased: Math.max(0, Math.min(1, (wait - 120) / 240)) };
   } else glide = null;
   shownFrame = frame; stage.shown.value = frame;
   if (layout.d !== 2 || plane.scale > 62) overlayStale = true;
@@ -139,7 +163,7 @@ function adopt(model) {
 }
 function measurePadding() {
   const axes = view.value.axes !== false, tools = 52;       // the tool bar, 46 px wide, at the left edge
-  plane.pad = layout?.d === 1 ? { left: tools + 42, right: 18, top: 0, bottom: 0 } : { left: tools + (axes ? 28 : 4), right: 18, top: 14, bottom: 30 };
+  plane.pad = layout?.d === 1 ? { left: tools + 52, right: 18, top: 0, bottom: 0 } : { left: tools + (axes ? 28 : 4), right: 18, top: 14, bottom: 30 };
 }
 
 // ------------------------------------------------------------ drawing
@@ -162,9 +186,9 @@ function tick(now) {
   draw(left);
   if (moving) refresh();
 }
-const renderOptions = (left) => ({ glide: left, kymograph: layout.d === 1 ? { row0: time.row0, rowHeight: time.height } : null });
-const overlayOptions = (list = [...marks.values()]) => ({ layout, camera: camera(), width: renderer.width, height: renderer.height, paper: paper.value, axes: view.value.axes !== false, marks: list,
-  kymograph: layout.d === 1 ? { history: renderer.history, row0: time.row0, rowHeight: time.height } : null,
+const renderOptions = (left) => ({ glide: left, kymograph: layout.d === 1 ? { row0: time.row0, rowHeight: time.height, count: time.count } : null });
+const overlayOptions = (list = [...marks.values()]) => ({ layout, camera: camera(), width: renderer.width, height: renderer.height, paper: paper.value, axes: view.value.axes !== false, marks: list, gutter: TOOLS,
+  kymograph: layout.d === 1 ? { history: renderer.history, row0: time.row0, rowHeight: time.height, count: time.count } : null,
   crowds: numbered() ? renderer.crowds(plane.view()) : [] });
 /** Whether the cells are large enough to carry the number of cells of a channel. */
 const numbered = () => layout.d === 2 && plane.scale > 62 && !glide && fitting.value?.mode === 'cells';
@@ -184,10 +208,14 @@ function draw(left) {
   for (const tap of taps) tap();
 }
 
+/** Rows of a kymograph up to a past frame, or all. */
+export const rowsUpTo = (history, frame) => { const row = frame ? history.rowOf(frame.step) : -1; return row < 0 ? history.count : row + 1; };
+
 /** Keeps the newest row of a kymograph at the bottom, gliding; true while it moves. */
 function scroll(dt) {
   time.height = Math.max(1, Math.min(plane.scale, 24));
-  const { history } = renderer, rows = (renderer.height - STRIP) / time.height, end = Math.max(history.first, history.count - rows);
+  const { history } = renderer, rows = (renderer.height - STRIP) / time.height; time.count = rowsUpTo(history, override);
+  const end = Math.max(history.first, time.count - rows);
   if (!time.following) { time.row0 = Math.max(history.first, Math.min(end, time.row0)); if (time.row0 >= end - 0.01) time.following = true; return false; }
   const way = end - time.row0; if (Math.abs(way) < 0.02 || Math.abs(way) > rows) { time.row0 = end; return false; }
   time.row0 += way * (1 - Math.exp(-dt / 70)); return true;
@@ -202,7 +230,7 @@ function region() {
     return clip(Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m, width, height);
   }
   const { x0, x1, y0, y1 } = layout.bounds, [left, top] = plane.toScreen(x0, y1), [right, bottom] = plane.toScreen(x1, y0), axes = view.value.axes !== false;
-  if (layout.d === 1) { const rows = STRIP + (renderer.history.count - time.row0) * time.height + 8; return clip(left - 54, 0, right + 14, Math.max(STRIP + 40, rows), width, height); }
+  if (layout.d === 1) { const rows = STRIP + (time.count - time.row0) * time.height + 8; return clip(left - 54, 0, right + 14, Math.max(STRIP + 40, rows), width, height); }
   return clip(left - (axes ? 34 : 10), top - 10, right + 12, bottom + (axes ? 32 : 10), width, height);
 }
 const clip = (x0, y0, x1, y1, width, height) => { const x = Math.max(0, x0), y = Math.max(0, y0); return { x, y, width: Math.min(width, x1) - x, height: Math.min(height, y1) - y }; };
@@ -267,6 +295,7 @@ function listen(element) {
     pointerup(event) {
       if (!pointers.delete(event.pointerId)) return;
       if (drag?.tool) drag.tool.up?.(event); else if (drag?.turn && event.timeStamp - drag.t < 40 && Math.hypot(...drag.v) > 0.25) { orbit.fling(...drag.v); refresh(); }
+      if (drag && !drag.tool && drag.moved < 4 && event.type === 'pointerup' && event.button === 0) { const node = stage.nodeAt(event.clientX, event.clientY); if (node !== null) stage.clicked.value?.(node); }
       pinch = null; drag = null; element.classList.remove('dragging'); hover(event);
     },
     pointerleave() { if (!drag) hover(null); },
@@ -304,6 +333,10 @@ export function mountStage(element, canvas, layer) {
     if (layout && request) { cancelAnimationFrame(request); request = 0; } if (layout) { if (layout.d === 1) scroll(1e4); draw(0); } else renderer.clear();
   };
   const observer = new ResizeObserver(size); observer.observe(element); size();
+  // a window that moves to a sharper screen keeps its size, so the observer stays silent
+  let sharpness = null;
+  const onScreen = () => { sharpness?.removeEventListener('change', onScreen); sharpness = matchMedia(`(resolution: ${devicePixelRatio || 1}dppx)`); sharpness.addEventListener('change', onScreen); size(); };
+  onScreen();
   const lost = (event) => { event.preventDefault(); trouble.value = 'lost'; cancelAnimationFrame(request); request = 0; };
   const restored = () => { renderer.setup(); trouble.value = null; overlayStale = true; refresh(); };
   canvas.addEventListener('webglcontextlost', lost); canvas.addEventListener('webglcontextrestored', restored);
@@ -316,7 +349,7 @@ export function mountStage(element, canvas, layer) {
       const next = look.value; void view.value; if (!next) return;
       untracked(() => {
         renderer.setLook({ ...next, stage: DARK });
-        measurePadding(); orbit.inset = next.cut ? 60 : 0; if (plane.fitted) plane.fit(false); overlayStale = true; refresh();
+        measurePadding(); makeRoom(); if (plane.fitted) plane.fit(false); overlayStale = true; refresh();
       });
     }),
     effect(() => {                                  // fields and traits that only the view knows it needs
@@ -329,7 +362,7 @@ export function mountStage(element, canvas, layer) {
   ];
   const wake = () => { if (!document.hidden) { overlayStale = true; refresh(); } };
   document.addEventListener('visibilitychange', wake);
-  return () => { for (const end of ends) end(); observer.disconnect(); cancelAnimationFrame(request); request = 0; document.removeEventListener('visibilitychange', wake); canvas.removeEventListener('webglcontextlost', lost); canvas.removeEventListener('webglcontextrestored', restored); Object.assign(stage, { element: null, canvas: null }); renderer = null; };
+  return () => { for (const end of ends) end(); observer.disconnect(); sharpness?.removeEventListener('change', onScreen); cancelAnimationFrame(request); request = 0; document.removeEventListener('visibilitychange', wake); canvas.removeEventListener('webglcontextlost', lost); canvas.removeEventListener('webglcontextrestored', restored); Object.assign(stage, { element: null, canvas: null }); renderer = null; };
 }
 let asked = '';
 

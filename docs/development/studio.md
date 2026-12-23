@@ -29,11 +29,12 @@ Decisions:
 
 | Path | Content |
 | --- | --- |
-| `lgca/blocks/` | block language: `catalogue.py`, `templates.py`, `check.py`, `compiler.py` (to Python), `words.py` (description), `operations.py` (what programs use besides `LatticeState`), `operators.py` |
+| `lgca/blocks/` | block language: `catalogue.py`, `templates.py` (whole rules to start from), `phrases.py` (ready-made steps, search words), `check.py`, `compiler.py` (to Python), `words.py` (description), `operations.py` (what programs use besides `LatticeState`), `operators.py` |
 | `lgca/studio/__init__.py` | `launch(spec=None, ...)` |
 | `lgca/studio/server.py` | tornado application, token, HTTP and WebSocket handlers |
 | `lgca/studio/session.py` | `Session`: one running model in a thread; play, pause, sync, paint, inspect |
 | `lgca/studio/brush.py`, `anatomy.py` | painting cells and fields; one step taken apart |
+| `lgca/studio/values.py` | the present value of every value block at one node |
 | `lgca/studio/messages.py` | exceptions and warnings of the library as messages for the user, with the rule they come from |
 | `lgca/studio/sweeps.py` | "Compare parameter values": many runs in worker processes |
 | `lgca/studio/frames.py` | binary frames, measurements per step |
@@ -42,6 +43,7 @@ Decisions:
 | `lgca/studio/patterns.py` | patterns of cells and fields as lines of NumPy, run by `documents.py` and shown by `export.py` |
 | `lgca/studio/describe.py` | every rule in one sentence; checks of blocks |
 | `lgca/studio/gallery.py`, `lgca/studio/examples/*.json` | examples of the gallery; a file is a document with `gallery: {question, level, order}` |
+| `lgca/studio/course.py`, `lgca/studio/lessons/*.json` | the guided lessons (below) |
 | `lgca/studio/export.py` | model file, Python script, project file, data |
 | `lgca/studio/static/index.html`, `css/`, `js/` | the interface |
 
@@ -116,11 +118,29 @@ or `Authorization: token ...`. The `Host` header must be localhost, 127.0.0.1 or
 where `operator` is the `_id` of the rule in question or null. A part of the interface that is not installed
 answers with the status 501.
 
+The browser that the server opens itself gets `/?once=...` instead, which works a single time: the address of a
+program that is started can be read by other users of the computer. When the page finds that another server answers
+at its address (403), it sets `status.refused` and asks the user to open the new address.
+
+**Files of the page.** `index.html` is written with plain addresses (`/static/js/store.js`). When it is sent, the
+server adds the hash of every file (`?v=...`) to the links and, through the import map, to every module, and preloads
+the modules of the first view (`_FIRST_MODULES` in `server.py`: add a panel that is shown at once). Such answers are
+kept by the browser until the file changes, so a slow tunnel carries them once; an edited file is still seen with the
+next reload. Modules go on importing each other by relative paths, and scripts of tests by `/static/js/...`.
+
+**What strangers may send.** A model or project file is data and must never run code, and no text in it may become
+code: not in the exported script, not in the function of a block rule, not in the page. New places where a text of
+the document goes into Python belong in `test_names_and_texts_cannot_write_code_into_the_script`; in JavaScript,
+texts go through htm or `textContent`, never `innerHTML`. Files with more than 200 levels, with aliases that stand
+for more than the file holds, or with more than 1 GB of arrays are refused, and so is a lattice with more than
+60 million channels (nodes x cell types x channels), before any array is made.
+
 | Request | Answer |
 | --- | --- |
 | `GET /api/catalogue` | see "Catalogue" |
 | `GET /api/gallery` | `[{id, title, group, summary, question, tags, geometry, level}]` |
 | `GET /api/gallery/<id>` | a document |
+| `GET /api/lessons`, `GET /api/lessons/<id>` | the guided lessons, one of them with its steps (see Lessons) |
 | `POST /api/open` (raw file body, `?name=`) | a document, from a project, model (JSON/YAML) or `.npz`-backed file |
 | `POST /api/export/model`, `/python`, `/project` (a document) | the file, as attachment |
 | `POST /api/blocks/check` `{"kind": "rule" or "cue", "program", "values", "document"}` | see "Blocks" |
@@ -141,13 +161,14 @@ connection for ten minutes; a client that reconnects with the same session id go
 | `play`, `pause` | | |
 | `step` | `n` | `n` steps, then a frame |
 | `reset` | `seed` (`"same"`, `"new"` or a number) | build again; `"new"` draws a seed, returned as `info.seed` |
-| `speed` | `steps_per_frame`, `fps` (0: as fast as possible) | |
+| `speed` | `steps_per_frame`, `fps` (0: as fast as possible, with up to 30 frames a second and as many steps between them as the model manages) | |
 | `subscribe` | `fields: [names]`, `traits: [names]`, `trait_values: name or null` | what frames carry besides the cells |
 | `ack` | `frame` | flow control: at most two frames are under way |
-| `paint` | `tool` (`add`, `erase`, `field`), `nodes` (flat indices, C order of `dims`), `species`, `channels`, `amount`, `field`, `value` | change the running state |
+| `paint` | `tool` (`add`, `erase`, `field`), `nodes` (flat indices, C order of `dims`), `species`, `channels`, `amount`, `field`, `value` or `values` (one per node) | change the running state |
 | `inspect` | `node` (flat index) | channels, cells, traits and fields of one node |
-| `snapshot`, `restore` | `snapshot` | keep the state / go back to it |
+| `snapshot`, `restore` | `snapshot`, `keep`, `take`, `forget` | keep the state / go back to it |
 | `record` | `on`, `every`, `limit_mb` | keep the channel counts of the run for `/recording.npz` |
+| `values` | `program`, `values`, `node` | the present value of every value block of a rule |
 | `anatomy` | | one step taken apart, on a copy of the model: `stages: [{operator: id or null, name, title, changed: [flat indices], counts: base64, dtype, shape}]` - the state before, after every rule, and after propagation. The running model does not change. |
 
 The server sends, unasked: `{"type": "status", "playing", "step", "steps_per_second", "recording"}`;
@@ -180,11 +201,19 @@ frame. `run` grows by one whenever the model is built again: clear histories whe
   model stays for ten.
 - `inspect` answers `{step, node, position, channels: [[cells in channel k] per species], total, neighbours, fields:
   {name: value}, cells: [{label, species, channel, traits}]}` (`cells` only for identity-based models).
-- `paint` answers `{changed, step}`: how many cells or nodes it changed.
-- `snapshot` answers `{snapshot, step, snapshots: [{snapshot, step}]}`. The newest 20 are kept; `forget: [names]`
-  drops others first. `restore` answers `{info, step}` and begins a new `run`, whose series starts with the
+- `paint` answers `{changed, step}`: how many cells or nodes it changed. `values` gives a field another value at every
+  node: a stroke with a soft edge is one command.
+- `values` (`program`, `values`, `node` or null for the busiest one) reads every value block of a rule at one node of
+  the running model, before the rule acts: `{step, node, position, values: [{path, value, why}]}`. A vector is given as
+  `[length]`; `value` is null if there is one per cell (`why: "cells"`), if it is drawn at random (`"random"`), or if it
+  cannot be calculated (`"error"`). Nothing of the model changes, also not its random numbers.
+- `snapshot` answers `{snapshot, step, snapshots: [{snapshot, step}]}`. The newest 20 stay; those with `keep: true`
+  (the user asked for them, at most 20 more) stay until `forget: [names]` drops them. `take: false` only forgets.
+  `restore` answers `{info, step}` and begins a new `run`, whose series starts with the
   measurements up to that step. The rules stay those of the document.
-- A stage of `anatomy` also has `fields`: the names of the fields that it changed.
+- A stage of `anatomy` also has `fields`: the names of the fields that it changed; for identity-based models `events`
+  (`{born, died, turned, traits}`: numbers of cells) and, up to 30 000 cells, `cells`: base64 int32, three
+  rows of one length (label, node, channel), sorted by label, so that one cell can be followed through the step.
 - Measurements (`measures: [{name, label, help, range}]`): `cells`, `cells:<species>`, `occupied` (share of the nodes
   with a cell), `moving` (share of the cells in velocity channels), `alignment` (length of the mean direction of the
   moving cells, 0 to 1), `field:<name>` (mean over the nodes), `trait:<name>` and `trait_sd:<name>` (over the cells),
@@ -221,6 +250,9 @@ most eight processes and half of the processors that the server may use (`taskse
 followed by the next free one. The token is drawn anew every time unless it is given (or in `BIOLGCA_STUDIO_TOKEN`,
 which other users of the machine cannot read from the list of processes). In Python, `lgca.studio.launch(spec or
 path)` does the same; in a notebook it returns at once a handle with `.url` and `.stop()`.
+
+The server ends with Ctrl+C, SIGTERM, and when the terminal or the SSH connection is closed (SIGHUP; not under
+`nohup`). Workers of a comparison end with it, however it ended.
 
 To work on the interface: `uv run python -m lgca.studio.server 8765 dev`, then open `/?token=dev`.
 
@@ -263,6 +295,53 @@ Beyond this minimum (`lgca/studio/catalogue.py`):
   the key that tells it apart, the `parameters` of the whole, the `cue_parameters` of every cue and a `start`.
 - `mutations` (distributions, operations, a `start`), `reactions`, `boundaries`, `region_shapes` (shapes of
   the pattern `cells`) and `patterns` (for fields, with `kind` `scalar` or `vector`) describe their forms.
+
+## Lessons
+
+A guided lesson is a file `lgca/studio/lessons/<id>.json`. `GET /api/lessons` lists them (`id`, `title`, `minutes`,
+`level`, `summary`, `learn`, `steps`: their number), `GET /api/lessons/<id>` gives one:
+
+```json
+{"order": 1, "title": "...", "minutes": 6, "level": "beginner", "summary": "...", "learn": ["..."],
+ "document": {...},
+ "steps": [{"title": "...", "text": "...", "where": {...}, "check": {...}, "hint": "...", "do": [...],
+            "brief": "...", "code": "...", "numbers": [...], "question": "...", "answer": "..."}]}
+```
+
+Only `title` and `text` are required; texts are written like notes (`**bold**`, `` `code` ``, `- ` lists). A step with a
+`check` also has `where`, `hint` and `do` (`tests/studio_lessons_test.py`). `brief` is the task in one line, shown while a
+dialog hides the panel. The page (`js/lessons/`) marks the document with `studio.lesson: "<id>"`, so that the lesson pauses
+while another model is open. The place in the lesson and the finished lessons are in `localStorage` (`studio.lesson`,
+`studio.lessons`).
+
+**`check`**, a condition; it is looked at a few times per second and stays fulfilled once it was. Values are compared with
+`is`, `not`, `above`, `below`, `between: [a, b]`. Rules that are switched off do not count.
+
+| Condition | Holds when |
+| --- | --- |
+| `{"all": [...]}`, `{"any": [...]}`, `{"no": {...}}` | all, one, or not |
+| `{"rule": "random_walk"}` | the model has the rule; `"blocks"`: a rule of one's own; `"a\|b"`: either |
+| `{"block": "die", "p": {"number": {"below": 0.1}}}` | a rule of one's own has such a block. Arguments: values, patterns of blocks, `{"has": [...]}` (contains these anywhere inside), `{"any": [...]}`, `{"number": {...}}` (typed in, or the value of a parameter) |
+| `{"parameter": "beta", "rule": "polar_alignment", "below": 0.3}` | a rule has the parameter with such a value |
+| `{"document": "model.state.restchannels", "is": 4}`, `{"changed": "model.space"}` | a part of the document; it differs from the beginning of the step |
+| `{"view": "mode", "is": "trait"}`, `{"screen": "builder"}`, `{"tab": "setup"}`, `{"dialog": "python"}` | what the window shows |
+| `{"playing": true}`, `{"steps": 50}`, `{"restarted": true}` | the run; steps count from the beginning of the lesson step or the last change of the model |
+| `{"measure": "cells", "above": 100}`, also `falls_by`, `rises_by` (fractions of the largest, smallest value since) | a measurement |
+| `{"clicked": "selector", "text": "regular expression"}`, `{"shown": "selector"}` | a control was used; something is on the screen |
+
+**`do`** ("Do it for me"), a list of actions. On the document (one step of undo): `{"add_rule", "parameters"}`,
+`{"remove_rule"}`, `{"own_rule": title}`, `{"program", "kind", "values", "ranges"}` (of the last rule of one's own; numbers
+that the student has set stay), `{"parameter", "rule", "value"}`, `{"set": path, "value"}`. They also bring the model to
+the state of a later step (going on with a lesson, "Start this step afresh"). On the window and the run: `view`, `screen`,
+`tab`, `dialog`, `play`, `pause`, `steps`, `restart`, `speed`, `wait` (ms), `{"click": selector, "text"}`,
+`{"choose": selector of a list, "text"}`, `{"fill": selector, "value"}`.
+
+**`where`** ("Show me where"): `screen` or `tab` is opened, and a light goes to the first entry of `at` (a selector or
+`{"selector", "text"}`) that is on the screen; in a dialog, only what is in it counts. `block` opens the toolbox at a block
+instead: a type, or a list of `{"block", "until": condition}` for a step with several blocks.
+
+**`numbers`**: rows of a small table, `{"label", "formula", "value": ["-", 1, ["/", "r_d", "r_b"]]}` with the parameters
+of the model, or `{"label", "measure", "last": 40, "per": 9600}`, a mean over the last steps.
 
 ## Blocks
 
@@ -317,16 +396,24 @@ Further keys that the catalogue uses:
   value). `context` of a `statements` argument says which statements fit in it: `"cue"`, `"daughter"`, or
   null for the same as around the block (`if`).
 - The default null of a `boolean` or `vector` is an empty socket; that of a `field`, `vector_field` or
-  `trait` means "the first one of the model". An argument left out of a program has its default.
+  `trait` is an empty choice, which the check reports ("Choose a trait."). The builder fills in the first one of the
+  model when a block is taken from the toolbox. An argument left out of a program has its default.
 - Blocks: `context` also takes `daughter` (changes of a daughter's traits, inside `divide_mutate`);
   `families` lists the model families in which it works; `min_species`, `needs_rest` (rest channels) and
   `dimensions` (of the lattice) are further conditions. Offer only the blocks that fit the model, and
   hide `species` fields when the model has one species.
+- Every block has `keywords`: other words that people search it by ("apoptosis" for `die`), separated by spaces.
 - Categories: `color` is a colour of `css/tokens.css`, e.g. `var(--growth)`, and `icon` a name of
   `js/icons.js`. A block in the category `traits`, `logic` or `numbers` may be a statement or a value.
 - Templates: `needs` is `{"n_species", "fields": [names], "vector_fields": [names], "traits": {name: initial
   value}, "restchannels", "families", "dimensions"}`; `kind` is `rule` or `cue`. The programs name fields and
-  traits as `needs` does; rename them to those of the model when a template is inserted.
+  traits as `needs` does; rename them to those of the model when a template is inserted. `needs.species`
+  (`[{"name", "color", "start": [regions]}]`) gives names, colours and a start to types that the model does not have
+  yet; `filling` in a region is the share of a full node, so that it suits every lattice. `needs.starts`
+  (`{field: pattern}`) is how a new field begins. `keywords` are further words for the search. `js/blocks/needs.js` applies
+  all this for the library and the builder; what the user has named or changed is kept.
+- `phrases` (`[{"id", "title", "keywords", "block"}]`) are ready-made steps, e.g. "Die where a field is too low": one
+  statement with everything inside. Write one for every wish that takes more than two blocks.
 
 A cell-wise statement about a probability limits it to 0..1. Values have one entry for the whole model, per
 node, or per cell; a value per node may stand where one per cell is expected, not the other way round (a
@@ -347,7 +434,28 @@ How programs run (`lgca/blocks/compiler.py`):
 - The cells of a node choose their directions together, as in a `ReorientationSpec` with the same cues (the
   runs are identical). `choose_direction` and `shuffle` therefore fit in an `if` about nodes, not about cells.
 - `x / 0` is 0, so that "per cell" works at empty nodes. A probability or strength that is not a number stops
-  the run with a message that names the rule and the block.
+  the run with a message that names the rule and the block; the condition of an `if` around the block keeps such numbers
+  out (`if oxygen > 0` protects the logarithm of the oxygen). Powers of cell numbers are calculated with decimal
+  numbers where NumPy's integers would overflow.
+
+What blocks mean, where one could think otherwise (tests: `tests/blocks_semantics_test.py`):
+
+- Statements act **one after the other**. In `divide`, then `die`, daughters can die in the step of their birth; in two
+  `divide` blocks they divide again; a cell that was infected can recover in the next statement (put the recovery first
+  to prevent it). `divide_or_die` decides both from the cells as they are, like the rule `birth_death` of the library.
+- Within a statement all cells act at once. With volume exclusion they compete for the channels that were free before
+  it; chance decides who gets one, the others stay as they are (no division, no move).
+- A division fails only if no channel is free. In the library's `birth_death` with volume exclusion the daughter aims at
+  a random channel and fails if it is taken: write `p × (1 − crowding here)` for the same.
+- `move` to a rest channel is about moving cells, to a velocity channel about resting cells, also for `all`: cells that
+  are there already keep their channel and take none from the others. Moving cells that `move` to a velocity channel turn.
+- `crowding` is all cells of the node divided by the capacity, which is the number of channels unless the model sets one:
+  a full node with two species under volume exclusion has the crowding 2. Over neighbours it is the mean of those that
+  exist; a wall is no empty neighbour. The number of cells beyond a wall is 0 in `count`, `gradient`,
+  `density_gradient` and `cue_neighbours`, as in the library's rules, so there gradients of cells point away from walls.
+- `alignment` counts every step with length 1, also the diagonal ones of the Moore lattice, and resting cells as 0.
+- A random number "for every node" is shared by the cells of the node: they die together if the probability is 0 or 1.
+- `daughter_event` draws once for all changes inside; changes next to each other are drawn one by one.
 - Names are checked against a pattern, strings are written with `repr`, and titles occur in the docstring only,
   without quotes and backslashes: a model file cannot bring code. The function sees NumPy and the operations,
   no builtins except `bool`, `float`, `int` and `len`.
@@ -358,7 +466,7 @@ leads to the block in question (`["values", "r_b"]` for a parameter). `python` i
 `families` lists the model families in which the program works.
 
 In Python (`lgca.blocks`): `catalogue()`, `check(program, kind="rule", values=None, context=None, title="",
-ranges=None)` (the answer above; `context` is `model_context(document["model"], studio=document["studio"])`, or
+ranges=None)` (the answer above, with `sentences`: the part of `text` about each statement; `context` is `model_context(document["model"], studio=document["studio"])`, or
 null to check the program alone), `to_python(program, values=..., title=..., kind=...)`, `describe(program,
 values=..., context=..., kind=...)`, `kind_of(program)`, `operator_name(program)`, `fields_read(program)` (the fields it
 reads or changes), `place_in_words(program, path)` ("block 2.1, 'each cell dies with …'"). None of them raises for a malformed program
@@ -400,25 +508,64 @@ export const stage = {
   nodeAt(clientX, clientY),      // flat index of the node (C order of dims) or null
   nodeCenter(index),             // {x, y, size}: CSS pixels within the element, size of a node
   show(frame),                   // show this frame instead of the live one (history, anatomy); null: live again;
-                                 // with `frame.glide` the cells glide in from the nodes they came from
+                                 // with `frame.glide` (ms) the cells glide in from the nodes they came from
   shown,                         // signal: the frame on view
   highlight(nodes, colour, { key, width }),  // outline nodes; null: none; outlines with different keys stay side by side
+  focus(node, { across, bottom }),  // bring a node to the middle; bottom: height that a panel covers at the lower edge
+  whereabouts(), place(at),      // remember where the view is; go back there
+  clicked,                       // signal: null, or a function told the node of a click while no tool is in hand
   fit(), zoom(factor), refresh(),  // show the whole lattice; zoom around the middle; draw soon
-  toBlob({ scale, type, legend, title }),  // a picture of the view with its colour bar -> Promise<Blob>
+  toBlob({ scale, type, legend, title, background, width, dpi }),  // a picture of the view with its colour bar -> Promise<Blob>
+  begin({ width, height, factor, legend, title, background }),     // many pictures of one size -> job, see below
   stream(fps),                   // MediaStream of the canvas, for video
   tool,                          // signal: null (pan and zoom) or {name, cursor, down(node, event), move(node, event), up(event), hover(node)}
 };
 ```
 
+**The builder** (`js/blocks/`). `editor.js` holds the open rule and asks for its check, `workspace.js` wraps Blockly and knows
+nothing about the document; `live.js` writes the present values on the blocks ("Values"). What differs from plain Blockly:
+
+- A click, or Enter, on a block of the toolbox puts it at the end of the rule or into the first empty socket. Enter in
+  the search takes the first block found. A value also snaps to the value under the pointer (`connections.js`).
+- A name typed into a number makes a parameter with this value, or uses the one that has the name (`fields.js`).
+- A second "choose direction" for the same cells would undo the first. When it is added from the toolbox, its cues
+  join the first one.
+- Copied blocks can be pasted into another rule; they bring their parameters along.
+- The open builder is remembered in `sessionStorage` (`studio.builder.open`) and opens again after a reload.
+
+**The library of rules** (`js/rules/library.js`, `search.js`) searches titles, summaries and `keywords` with a list of
+synonyms. A substance in the search ("follow oxygen") becomes the name of the new field. A card says what to do when a
+rule has no visible effect yet (`js/rules/card.js`, `Next`).
+
+**Pictures and videos** (`js/view/press.js`) are drawn on a canvas of their own by a second renderer: the stage does
+not flicker, is not resized, and may go on. `const job = stage.begin(options)` fixes size and colours, then
+`job.draw(frame, { title, glide })` draws a frame and returns `job.canvas` (a 2D canvas of `job.width` x `job.height`
+pixels, the same one every time: read it before the next `draw`; synchronous, ready for `new VideoFrame(job.canvas)`),
+`job.measure(frame)` only widens the colour ranges, so that they do not jump during a film (call it for every frame
+first, if the frames are known), and `job.end()` frees the memory; always call it. `width` and `height` are pixels (even
+numbers if you pass even ones; without `height` as much as the lattice needs), `factor` pixels per CSS pixel, which sets
+the size of the text (a picture of 960 pixels with `factor: 1.5` is laid out like one of 640); `background` is `'dark'`,
+`'bright'` or left out for that of the view: no need to change `store.view`. `glide` (1 to 0) is how far the cells still
+are from their nodes, for films with movement between the steps. `toBlob` takes `scale` (pixels per pixel of the screen)
+or, for print, `width` in millimetres with `dpi` (85 mm and 300 by default): text then has 8 points on paper.
+
 Tools that use it (`js/view/tools/`: painting, node inspector, history, anatomy, video) are components
 that the view places in its corners; they never touch the renderer.
 
+A kept state can be compared with the present one (`tools/compare.js`): the same part of the lattice, drawn by
+`stage.begin` with the frame that `tools/past.js` kept with the bookmark.
+
 **Inside the view.** `look.js` turns `store.view`, `info` and the document into what is drawn (a setting that
-does not fit the model falls back, without being changed); `stage.js` connects frames, pointer and clock;
+does not fit the model falls back, without being changed); `follow.js` shows what a
+model gains (cell types, a field), unless the user has chosen a view: then the button of the mode gets a dot;
+`stage.js` connects frames, pointer and clock;
 `renderer/` draws: `geometry.js` (positions, channels within a node), `derive.js` (density, flux, colour
-ranges), `camera.js`, `history1d.js` (rows of a kymograph), `shaders.js`, `renderer.js`; `overlay.js` draws
+ranges, light from above for 3D cells), `camera.js`,
+`history1d.js` (rows of a kymograph), `shaders.js`, `renderer.js`; `overlay.js` draws
 axes, scale bar and outlines on a 2D canvas above. `geometry.js`, `derive.js`, `camera.js` and `colormaps.js`
 use no DOM, so they also load in Node (from a folder whose `package.json` says `"type": "module"`). A
 frame is computed once when it arrives; while cells glide only a uniform changes. For browsers without a
 graphics card, sprites are quads read from textures by `gl_VertexID` rather than instances, and every
 combination of options has its own small shader; keep both when changing the renderer.
+Vector fields are drawn as arrows, or as lines without a head where only the axis counts, in steps of whole nodes, so
+that they stay apart when the view zooms out.

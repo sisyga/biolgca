@@ -1,7 +1,7 @@
 // The history of the run: recent frames in memory (framestore.js) and a few states kept by the server, from
 // which the run can go on again.
 import { signal, effect, untracked } from '../../lib.js';
-import { frame, info, series, status } from '../../store.js';
+import { canUndo, frame, info, series, status, undoLabel } from '../../store.js';
 import { onEveryFrame, pause, send } from '../../connection.js';
 import { toast } from '../../ui.js';
 import { stage } from '../stage.js';
@@ -20,6 +20,8 @@ export const built = signal(0);
 
 const FEW = 7;               // automatic states
 const HOLD = 500;            // ms in which frames that were under way when the run was paused may still come
+/** What was changed at a step of the run, in the words of the undo list: step -> label. */
+export const changeLabels = new Map();
 let every = 20, asking = null, refused = false, pausedAt = 0, returning = null;
 
 // ------------------------------------------------------------- collect frames
@@ -31,7 +33,7 @@ function take(next) {
       store.run = next.run; store.cut(next.step);
       series.changes = returning.changes.filter((step) => step < next.step); returning = null;
       states.value = states.value.filter((item) => item.step <= next.step);
-    } else { states.value = []; every = 20; refused = false; built.value += 1; }
+    } else { states.value = []; every = 20; refused = false; changeLabels.clear(); built.value += 1; }
     back(); rewritten.value += 1;
   } else if (next.step < last) { states.value = states.value.filter((item) => item.step <= next.step); rewritten.value += 1; }
   else if (next.step > last && lookingBack.peek() !== null && performance.now() - pausedAt > HOLD) back();   // a step taken meanwhile shows itself
@@ -44,14 +46,19 @@ onEveryFrame(take);
 
 // rules that changed: a state from there on lets the steps after it be computed again as they were
 let known = 0;
-effect(() => { void series.version.value; const { length } = series.changes; if (length > known) untracked(() => keepAutomatically(true)); known = length; });
+effect(() => {
+  void series.version.value; const { length } = series.changes, step = series.changes.at(-1);
+  if (length && !changeLabels.has(step)) untracked(() => changeLabels.set(step, canUndo.value ? undoLabel.value : 'Changes undone'));
+  if (length > known) untracked(() => keepAutomatically(true));
+  known = length;
+});
 
 // --------------------------------------------------------------- keep states
 
-async function snapshot(forget = []) {
+async function snapshot(forget = [], keep = false) {
   while (asking) await asking;
   const run = built.peek();
-  asking = send('snapshot', forget.length ? { forget } : {}).finally(() => { asking = null; });
+  asking = send('snapshot', { ...(forget.length ? { forget } : {}), ...(keep ? { keep } : {}) }).finally(() => { asking = null; });
   const answer = await asking;
   if (run !== built.peek()) return null;
   // the server keeps a limited number and says which
@@ -77,11 +84,21 @@ export async function keepAutomatically(turn = false) {
 /** Keep the present state because the user asks for it. */
 export async function keepState() {
   try {
-    const made = await snapshot(); if (!made) return;
-    include({ ...made, kept: true });
-    toast(`Step ${made.step} is kept. The bookmark on the time line leads back to it.`);
+    const made = await snapshot([], true); if (!made) return;
+    const now = frame.peek();                       // its picture, to compare it with what comes later
+    include({ ...made, kept: true, frame: now?.step === made.step ? now : store.at(store.nearest(made.step)) });
+    toast('This state is kept: the bookmark on the time line leads back to it');
   } catch (error) { if (error.status !== 0) toast(`This state cannot be kept: ${error.message}`, { level: 'error' }); }
 }
+/** A kept state is not needed any more. */
+export async function dropState(item) {
+  states.value = states.peek().filter((other) => other !== item);
+  try { await send('snapshot', { forget: [item.snapshot], take: false }); } catch { /* gone with the connection */ }
+}
+/** The kept state that is compared with the present one, or null. */
+export const compared = signal(null);
+effect(() => { if (compared.value && !states.value.includes(compared.value)) compared.value = null; });
+
 /** The state before a stroke of the brush; null if the server does not keep it. */
 export const keepForUndo = () => snapshot().catch(() => null);
 /** Cells or fields were painted: a state from before the stroke no longer leads to what follows. */

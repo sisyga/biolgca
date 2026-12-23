@@ -24,6 +24,7 @@ uniform sampler2D u_values, u_lut, u_cyclic;
 uniform int u_kind;            // 0 nothing, 1 scalar, 2 direction, 3 colours
 uniform vec2 u_range; uniform bool u_paper; uniform bool u_blankZero;
 vec4 colourOf(vec4 v) {        // straight colour and opacity
+  if (u_kind == 0) return vec4(0.0);
   if (u_kind == 1) {
     if (v.x < -1e38) return vec4(0.0);
     float t = clamp((v.x - u_range.x) / max(u_range.y - u_range.x, 1e-30), 0.0, 1.0);
@@ -163,13 +164,14 @@ uniform int u_S, u_K, u_V; uniform mat4 u_matrix; uniform vec2 u_viewport; unifo
 export const cells = {
   vertex: `${COMMON}${COLOUR}${SLOTS}
 uniform usampler2D u_list;        // pairs (occupied channel, number of cells)
-uniform float u_glide, u_minimum, u_halo, u_fixedRadius; uniform vec3 u_periodic; uniform int u_colouring; uniform vec4 u_cut; uniform bool u_cutting; uniform vec2 u_depth;
-flat out vec3 v_colour; flat out float v_core, v_strength, v_crowd, v_fog; out vec2 v_at;
+uniform float u_glide, u_minimum, u_halo, u_fixedRadius; uniform vec3 u_periodic; uniform int u_colouring; uniform vec4 u_cut; uniform bool u_cutting; uniform vec2 u_depth; uniform float u_jitter;   // u_jitter, 3D: places within a node vary, or rows of nodes make a moire
+flat out vec3 v_colour; flat out float v_core, v_strength, v_crowd, v_fog, v_light; out vec2 v_at;
 void main() {
   uvec2 item = texelFetch(u_list, texel(gl_VertexID / 4), 0).xy;
   int cell = int(item.x), slots = u_S * u_K, node = cell / slots, slot = cell % slots, k = slot % u_K;
-  float n = float(item.y);
+  float n = float(item.y & 0xffffffu); v_light = 1.0;
   vec3 home = nodePosition(node), position = home; vec4 place = texelFetch(u_slots, ivec2(slot, 0), 0); position += place.xyz;
+  if (u_dims.z > 1) { v_light = float(item.y >> 24) / 255.0; if (u_cutting) v_light = 0.45 + 0.55 * v_light; position += u_jitter * (fract(sin(vec3(cell, cell + 7, cell + 13) * vec3(0.7919, 0.4871, 0.6131)) * 43758.5453) - 0.5); }
   float seen = 1.0;
   if (u_cutting && dot(home, u_cut.xyz) > u_cut.w + 0.5) seen = 0.0;
   if (k < u_V && u_glide > 0.0) {
@@ -200,18 +202,20 @@ void main() {
 }`,
   fragment: `#version 300 es
 precision highp float;
-flat in vec3 v_colour; flat in float v_core, v_strength, v_crowd, v_fog; in vec2 v_at;
-uniform bool u_paper, u_solid; uniform float u_glow; uniform vec3 u_stage;
+flat in vec3 v_colour; flat in float v_core, v_strength, v_crowd, v_fog, v_light; in vec2 v_at;
+uniform bool u_paper, u_solid, u_aura; uniform float u_glow; uniform vec3 u_stage;      // u_aura: only the light around the cell
 out vec4 result;
 void main() {
   float d = length(v_at), soft = min(0.85, v_core * 0.6), core = 1.0 - smoothstep(v_core - soft, v_core + soft, d);
   if (u_solid) {                              // 3D: near cells hide those behind them
     if (core * v_strength < 0.35) discard;
-    float y = d / v_core; vec3 c = u_paper ? v_colour : mix(v_colour, vec3(1.0), 0.5 * exp(-3.4 * y * y));
-    result = vec4(mix(c, u_stage, 0.72 * v_fog), 1.0); return;
+    vec2 p = v_at / v_core; vec3 normal = vec3(p, sqrt(max(0.0, 1.0 - dot(p, p)))); float lit = max(0.0, dot(normal, normalize(vec3(-0.35, 0.72, 0.6))));
+    vec3 c = v_colour * (u_paper ? 0.5 + 0.62 * lit : 0.34 + 0.86 * lit) * mix(u_paper ? 0.55 : 0.36, 1.0, v_light) + vec3(u_paper ? 0.12 : 0.3) * pow(lit, 18.0) * v_light;
+    result = vec4(mix(c, u_stage, (u_paper ? 0.6 : 0.66) * v_fog * v_fog), 1.0); return;
   }
   if (u_paper) { float a = core * min(1.0, v_strength); result = vec4(v_colour * a, a); return; }
   float x = d / v_core, halo = (exp(-0.55 * x * x) * 0.55 + 0.16 / (1.0 + x * x * x)) * u_glow * (1.0 - v_fog) * (1.0 - smoothstep(2.6, 3.3, x));
+  if (u_aura) { result = vec4(v_colour * halo * (1.0 - core) * v_strength, 0.0); return; }
   vec3 lit = mix(v_colour, vec3(1.0), 0.62 * exp(-3.4 * x * x));
   result = vec4((lit * core + v_colour * halo * v_crowd * (1.0 - 0.9 * core)) * v_strength, core * min(1.0, v_strength) * 0.92);
 }`,
@@ -249,20 +253,21 @@ void main() {
 /** Arrows of the flux; blocks of nodes share one when they are small. */
 export const arrows = {
   vertex: `${COMMON}${SLOTS}
-uniform sampler2D u_flux; uniform ivec4 u_visible; uniform int u_block; uniform float u_most, u_grow;
+uniform sampler2D u_flux; uniform ivec4 u_visible; uniform int u_block; uniform float u_most, u_grow; uniform bool u_axis;   // u_axis: a line without a head, both ways are the same
 out float v_side;
 const vec2 shape[9] = vec2[9](vec2(-0.5, -1.0), vec2(0.5, -1.0), vec2(0.5, 1.0), vec2(-0.5, -1.0), vec2(0.5, 1.0), vec2(-0.5, 1.0), vec2(0.5, -3.0), vec2(1.0, 0.0), vec2(0.5, 3.0));
 void main() {
   int one = gl_VertexID / 9, i0 = (u_visible.x + one / u_visible.w) * u_block, j0 = (u_visible.y + one % u_visible.w) * u_block;
   vec2 sum = vec2(0.0), middle = vec2(0.0); float n = 0.0;
   for (int i = i0; i < min(i0 + u_block, u_dims.x); i++) for (int j = j0; j < min(j0 + u_block, u_dims.y); j++) {
-    int node = i * u_dims.y + j; sum += texelFetch(u_flux, texel(node), 0).xy; middle += nodePosition(node).xy; n += 1.0; }
+    int node = i * u_dims.y + j; vec2 one = texelFetch(u_flux, texel(node), 0).xy; sum += u_axis && dot(one, sum) < 0.0 ? -one : one; middle += nodePosition(node).xy; n += 1.0; }
   float size = length(sum) / max(n, 1.0) / max(u_most, 1e-30);
   if (n < 0.5 || size < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 way = normalize(sum), side = vec2(-way.y, way.x);
   float span = float(u_block) * 0.86 * u_scale * mix(0.32, 1.0, pow(min(1.0, size * (u_block > 1 ? 1.8 : 1.0)), 0.7)), thick = clamp(span * 0.045, 0.8, 4.5);
   vec2 p = shape[gl_VertexID % 9]; float along = p.x * span, across = p.y * thick;
-  if (gl_VertexID % 9 < 6) { if (p.x > 0.0) along = 0.5 * span - thick * 4.4; along += u_grow * sign(p.x); across += u_grow * sign(p.y); }
+  if (u_axis) { along += u_grow * sign(p.x); across += u_grow * sign(p.y); if (gl_VertexID % 9 > 5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } }
+  else if (gl_VertexID % 9 < 6) { if (p.x > 0.0) along = 0.5 * span - thick * 4.4; along += u_grow * sign(p.x); across += u_grow * sign(p.y); }
   else { along = p.x > 0.75 ? 0.5 * span + u_grow * 2.0 : 0.5 * span - thick * 5.0 - u_grow; across = p.y * thick + u_grow * 1.7 * sign(p.y); if (p.x > 0.75) across = 0.0; }
   gl_Position = u_matrix * vec4(middle / n, 0.0, 1.0);
   gl_Position.xy += (way * along + side * across) * 2.0 / u_viewport;
@@ -276,15 +281,16 @@ export const spheres = {
   vertex: `${COMMON}${COLOUR}${SLOTS}
 uniform usampler2D u_list;        // pairs (node, number of cells)
 uniform float u_most; uniform bool u_mist; uniform vec4 u_cut; uniform bool u_cutting; uniform vec2 u_depth; uniform vec3 u_stage;
-flat out vec4 v_colour; flat out float v_fog; flat out float v_size; out vec2 v_at;
+flat out vec4 v_colour; flat out float v_fog; flat out float v_size, v_light; out vec2 v_at;
 void main() {
   uvec2 item = texelFetch(u_list, texel(gl_VertexID / 4), 0).xy; int node = int(item.x); vec3 position = nodePosition(node);
   v_colour = colourOf(texelFetch(u_values, texel(node), 0));
   if (u_kind == 3) v_colour.a = 1.0;
+  v_light = float(item.y >> 24) / 255.0;
   gl_Position = u_matrix * vec4(position, 1.0);
-  float t = clamp(float(item.y) / u_most, 0.0, 1.0), radius = u_mist ? 0.72 : 0.12 + 0.34 * pow(t, 0.45);
+  float t = clamp(float(item.y & 0xffffffu) / u_most, 0.0, 1.0), radius = u_mist ? 0.72 : 0.12 + 0.34 * pow(t, 0.45);
   float size = max(radius * u_scale / gl_Position.w, 0.9);
-  if (u_mist) { float x = texelFetch(u_values, texel(node), 0).x; v_colour.a = 0.02 + 0.5 * pow(clamp((x - u_range.x) / max(u_range.y - u_range.x, 1e-30), 0.0, 1.0), 1.5); }
+  if (u_mist) { float x = texelFetch(u_values, texel(node), 0).x; float t = clamp((x - u_range.x) / max(u_range.y - u_range.x, 1e-30), 0.0, 1.0); v_colour.a = u_blankZero ? (x > 0.0 ? 0.25 + 0.75 * t : 0.0) : 0.02 + 0.5 * pow(t, 1.5); if (u_blankZero && !u_paper) v_colour.rgb = max(v_colour.rgb, texture(u_lut, vec2(0.45, 0.5)).rgb * 0.8); }
   v_fog = clamp((gl_Position.w - u_depth.x) / (u_depth.y - u_depth.x), 0.0, 1.0);
   vec2 corner = cornerOf(gl_VertexID); v_at = corner * (1.0 + 1.0 / size); v_size = size;
   gl_Position.xy += corner * (size + 1.0) * 2.0 / u_viewport * gl_Position.w;
@@ -292,7 +298,7 @@ void main() {
 }`,
   fragment: `#version 300 es
 precision highp float;
-flat in vec4 v_colour; flat in float v_fog, v_size; in vec2 v_at; uniform bool u_mist, u_paper, u_hard; uniform vec3 u_stage; out vec4 result;
+flat in vec4 v_colour; flat in float v_fog, v_size, v_light; in vec2 v_at; uniform bool u_mist, u_paper, u_hard; uniform vec3 u_stage; out vec4 result;
 void main() {
   float d2 = dot(v_at, v_at);
   if (u_mist) { float a = v_colour.a * exp(-3.0 * d2) * (1.0 - smoothstep(0.8, 1.0, d2)) * (1.0 - 0.6 * v_fog) * 0.42; result = vec4(v_colour.rgb * a, u_paper ? a : 0.0); return; }
@@ -300,7 +306,7 @@ void main() {
   if (a <= (u_hard ? 0.5 : 0.02)) discard;
   vec3 normal = vec3(v_at, sqrt(max(0.0, 1.0 - d2))), light = normalize(vec3(-0.45, 0.6, 0.66));
   float diffuse = max(0.0, dot(normal, light)), shine = pow(max(0.0, dot(reflect(-light, normal), vec3(0.0, 0.0, 1.0))), 24.0);
-  vec3 lit = v_colour.rgb * (u_paper ? 0.55 + 0.55 * diffuse : 0.3 + 0.85 * diffuse) + vec3(0.22) * shine;
+  vec3 lit = v_colour.rgb * (u_paper ? 0.55 + 0.55 * diffuse : 0.46 + 0.85 * diffuse) * mix(u_paper ? 0.62 : 0.5, 1.0, v_light) + vec3(0.22) * shine * v_light;
   result = vec4(mix(lit, u_stage, (u_paper ? 0.62 : 0.72) * v_fog * v_fog), a);
 }`,
 };

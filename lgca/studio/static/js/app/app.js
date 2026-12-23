@@ -5,6 +5,7 @@ import { Toasts, Tooltips, Confirm } from '../ui.js';
 import { Window } from './layout.js';
 import { Dialogs } from './dialogs.js';
 import { Tour } from './tour.js';
+import { LessonWatch } from '../lessons/panel.js';
 import { listenForShortcuts } from './shortcuts.js';
 
 export function App() {
@@ -13,7 +14,7 @@ export function App() {
   const title = doc.value?.model.description.title;
   useEffect(() => { document.title = title ? `${title} – biolgca Studio` : 'biolgca Studio'; }, [title]);
   if (!doc.value) return html`<div class="starting" role="status"><img src="/static/icon.svg" alt="" width="56" height="56" /><span>Starting biolgca Studio…</span></div>`;
-  return html`<${Window} /><${Dialogs} /><${Tour} /><${Toasts} /><${Tooltips} /><${Confirm} />`;
+  return html`<${Window} /><${Dialogs} /><${Tour} /><${LessonWatch} /><${Toasts} /><${Tooltips} /><${Confirm} />`;
 }
 
 /** In place of the window when it cannot start. */

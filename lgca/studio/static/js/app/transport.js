@@ -2,7 +2,7 @@
 // the page, because it changes with every frame.
 import { html, computed, effect, useEffect, useRef } from '../lib.js';
 import { status, info, speed, doc } from '../store.js';
-import { togglePlay, step, reset, setSpeed, onEveryFrame } from '../connection.js';
+import { togglePlay, step, reset, setSpeed } from '../connection.js';
 import { Button, Popover, NumberField, Field } from '../ui.js';
 import { Icon } from '../icons.js';
 import { newSeed, setSeed, record, saveData } from './actions.js';
@@ -26,18 +26,6 @@ const position = computed(() => {
 });
 export const changeSpeed = (direction) => setSpeed(SPEEDS[Math.max(0, Math.min(TOP, position.value + direction))]);
 const speedText = (item) => (item.fps === 0 ? 'as fast as possible' : `${Number(perSecond(item).toPrecision(3))} ${perSecond(item) === 1 ? 'step' : 'steps'} per second`);
-
-/** "As fast as possible" shows about 12 pictures a second and puts as many steps between them as the model
- *  manages: the number of steps per picture follows the pace of the pictures. */
-let lastFrame = 0, pace = 80;
-onEveryFrame(() => {
-  const now = performance.now(), gap = now - lastFrame; lastFrame = now;
-  if (speed.value.fps !== 0 || !playing.value || gap > 5000) return;
-  pace += 0.25 * (gap - pace);
-  const steps = speed.value.steps_per_frame;
-  if (pace < 50 && steps < 500) { setSpeed({ steps_per_frame: Math.min(500, steps * 2) }); pace = 80; }
-  else if (pace > 180 && steps > 1) { setSpeed({ steps_per_frame: Math.max(1, Math.floor(steps / 2)) }); pace = 80; }
-});
 
 function Speed() {
   const now = speed.value, at = position.value;

@@ -11,10 +11,12 @@ import { rule } from './choices.js';
 import { Editor, board } from './editor.js';
 import { Inspector } from './inspector.js';
 import { Explain } from './explain.js';
+import { Live } from './live.js';
 import { Questions } from './questions.js';
 import { templatesFor } from './templates.js';
 import { firstSentence } from './workspace.js';
 
+const OPEN = 'studio.builder.open';
 /** The editor of the open rule, for the parts of the screen. */
 const editor = signal(null);
 
@@ -28,7 +30,7 @@ export function Builder() {
 const close = () => setUi({ screen: 'model', builder: null });
 
 function RuleBuilder({ target, blocks }) {
-  const host = useRef(null), [failed, setFailed] = useState(null), [explaining, setExplaining] = useState(false);
+  const host = useRef(null), [failed, setFailed] = useState(null), [explaining, setExplaining] = useState(false), [live, setLive] = useState(false);
   const { theme } = ui.value;
   useEffect(() => {
     let made = null, gone = false, observer = null;
@@ -49,6 +51,11 @@ function RuleBuilder({ target, blocks }) {
       const key = event.key.toLowerCase();
       // Space plays also after a click on the empty workspace; on a block it belongs to Blockly.
       if (event.code === 'Space' && !event.repeat && event.target.classList?.contains('blocklyWorkspace')) { event.preventDefault(); event.stopImmediatePropagation(); togglePlay(); return; }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && ['c', 'x', 'v'].includes(key) && event.target.closest?.('.blk-host, body') && !event.target.closest('input, textarea, .dialog, .blk-inspector') && !getSelection().toString()) {
+        const board = editor.value?.board;
+        if (key === 'v' ? board?.paste() : board?.copy(key === 'x')) { event.preventDefault(); event.stopImmediatePropagation(); }
+        return;
+      }
       if (!(event.ctrlKey || event.metaKey) || event.altKey || !['z', 'y'].includes(key) || event.target.closest?.('input:not([type=range]):not([type=checkbox]), textarea, .dialog')) return;
       event.preventDefault(); event.stopImmediatePropagation();
       editor.value?.board.undo(key === 'y' || event.shiftKey);
@@ -56,14 +63,19 @@ function RuleBuilder({ target, blocks }) {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
+  useEffect(() => {   // a page that is loaded again comes back to the builder (js/rules/actions.js)
+    sessionStorage.setItem(OPEN, JSON.stringify({ builder: ui.value.builder, title: doc.value.model.description.title }));
+    return () => sessionStorage.removeItem(OPEN);
+  }, []);
   const ready = !!editor.value;
   return html`<div class="blk">
-    <${Header} explaining=${explaining} onExplain=${() => setExplaining(!explaining)} blocks=${blocks} />
+    <${Header} explaining=${explaining} onExplain=${() => setExplaining(!explaining)} live=${live} onLive=${() => setLive(!live)} blocks=${blocks} />
     <div class="blk-space">
       <${Search} />
       <div class="blk-host" ref=${host} aria-label="Workspace of blocks"></div>
       ${!ready && !failed && html`<${Skeleton} />`}
       ${failed && html`<${Empty} icon="triangle-alert" title="The blocks could not be loaded"><p class="hint">${failed.message}</p><${Button} onClick=${() => location.reload()}>Load the page again<//><//>`}
+      ${ready && live && !board.value.empty && html`<${Live} editor=${editor.value} onClose=${() => setLive(false)} />`}
       ${ready && html`<${LooseHint} /><${Zoom} />`}
       ${ready && explaining && html`<${Explain} editor=${editor.value} onClose=${() => setExplaining(false)} />`}
     </div>
@@ -74,7 +86,7 @@ function RuleBuilder({ target, blocks }) {
 
 // ------------------------------------------------------------------- header
 
-function Header({ explaining, onExplain, blocks }) {
+function Header({ explaining, onExplain, live, onLive, blocks }) {
   const own = editor.value, { canUndo, canRedo } = board.value, now = rule.value, templates = templatesFor(blocks, now?.kind);
   return html`<header class="blk-head">
     <${Icon} name=${now?.kind === 'cue' ? 'compass' : 'blocks'} size=${18} />
@@ -84,6 +96,7 @@ function Header({ explaining, onExplain, blocks }) {
     ${templates.length > 0 && html`<${Menu} align="end" button=${({ open, toggle }) => html`<${Button} kind="ghost" icon="wand-sparkles" disabled=${!own} aria-expanded=${open} onClick=${toggle} tip="Replace the blocks with a worked example, to change it from there">Start from…<//>`}
       items=${templates.map((template) => ({ label: template.title, description: firstSentence(template.summary), onClick: () => own.start(template) }))} />`}
     <${Button} kind="ghost" icon="graduation-cap" active=${explaining} disabled=${!own || board.value.empty} onClick=${onExplain} tip="Go through the rule block by block">Explain<//>
+    <${Button} kind="ghost" icon="scan-eye" active=${live} disabled=${!own || board.value.empty} onClick=${onLive} tip="Write on every block what it gives now, at one node of the running model">Values<//>
     <${Button} kind="ghost" icon="undo-2" tip="Undo (Ctrl+Z)" disabled=${!canUndo} onClick=${() => own.board.undo()} />
     <${Button} kind="ghost" icon="redo-2" tip="Redo (Ctrl+Y)" disabled=${!canRedo} onClick=${() => own.board.undo(true)} />
     <${Button} kind="primary" icon="check" onClick=${close} tip="Back to the model; the rule is already in it">Done<//>
@@ -99,11 +112,16 @@ function Search() {
     if (!own) return undefined;   // choosing a category ends the search
     const listener = (event) => { if (event.type === window.Blockly.Events.TOOLBOX_ITEM_SELECT && event.newItem) setText(''); };
     own.board.workspace.addChangeListener(listener);
+    own.board.onAdded = () => setText('');
     return () => { if (!own.disposed) own.board.workspace.removeChangeListener(listener); };
   }, [own]);
   return html`<div class="blk-search"><${Icon} name="search" size=${14} />
     <input type="search" placeholder="Find a block" aria-label="Find a block" value=${text} disabled=${!own} onInput=${(event) => show(event.target.value)}
-      onFocus=${() => { if (text) own?.board.search(text); }} onKeyDown=${(event) => { if (event.key === 'Escape') { show(''); event.stopPropagation(); } }} /></div>`;
+      onFocus=${() => { if (text) own?.board.search(text); }} onKeyDown=${(event) => {
+        if (event.key === 'Escape') { show(''); event.stopPropagation(); }
+        else if (event.key === 'Enter' && text && own?.board.takeFirst()) event.preventDefault();
+        else if (event.key === 'ArrowDown' && text && own?.board.enterFlyout()) event.preventDefault();
+      }} /></div>`;
 }
 
 function Skeleton() {

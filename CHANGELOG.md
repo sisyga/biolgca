@@ -27,6 +27,12 @@ This file records notable user-facing changes. Changes remain under
   after another. The command line reports a broken model file in one line
   there too.
 
+### Changed
+
+- Switching between species with volume exclusion (`phenotype_switch`,
+  `LatticeState.switch`) takes about half the time; runs with the same seed
+  are the same as before.
+
 ### Added
 
 - biolgca Studio, a graphical interface in the browser: `biolgca studio`, or
@@ -40,7 +46,8 @@ This file records notable user-facing changes. Changes remain under
 - Rules built from blocks (`lgca.blocks`): an interaction as data in the
   model file, with the operators `blocks.field`, `blocks.reorientation`,
   `blocks.phenotype_switch` and `blocks.birth_death` and the cue `blocks.cue`.
-  `lgca.blocks.to_python` shows the rule as code.
+  `lgca.blocks.to_python` shows the rule as code. Their own parameters have
+  short names in `lgca.study.vary` and `sweep`.
 - The first cell of the tutorial, zoo and example notebooks installs biolgca
   in JupyterLite, as it does in Google Colab.
 

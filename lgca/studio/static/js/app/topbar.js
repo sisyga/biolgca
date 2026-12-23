@@ -7,6 +7,7 @@ import { SaveMenu } from './savemenu.js';
 import { chooseFile, setDialog, toggleTheme, isNarrow, showSide } from './actions.js';
 import { notesOpen, showNotes } from './notes.js';
 import { startTour } from './tour.js';
+import { atHome } from '../lessons/state.js';
 import { MOD } from './shortcuts.js';
 
 /** The name of the model; click it to change it. */
@@ -47,11 +48,12 @@ export function TopBar() {
     <${ModelName} />
     <div class="group end">
       <${StateChip} />
-      ${!building && html`<${Button} kind="ghost" icon="lightbulb" class="notes-button" active=${notesOpen.value && (right || drawer === 'right')} tip=${notesOpen.value ? 'Hide the notes about this model' : 'What this model shows and what to try'}
-        onClick=${() => showNotes(!(notesOpen.value && (isNarrow() ? drawer === 'right' : right)))} />
-      <${Button} kind="ghost" icon="chart-line" active=${isNarrow() ? drawer === 'right' : right} tip=${right ? 'Hide the measurements' : 'Show the measurements'} onClick=${toggleRight} data-tour="measurements" />`}
+      ${!building && !atHome.value && html`<${Button} kind="ghost" icon="lightbulb" class="notes-button" active=${notesOpen.value && (right || drawer === 'right')} tip=${notesOpen.value ? 'Hide the notes about this model' : 'What this model shows and what to try'}
+        onClick=${() => showNotes(!(notesOpen.value && (isNarrow() ? drawer === 'right' : right)))} />`}
+      ${!building && html`<${Button} kind="ghost" icon="chart-line" active=${isNarrow() ? drawer === 'right' : right} tip=${right ? 'Hide the measurements' : 'Show the measurements'} onClick=${toggleRight} data-tour="measurements" />`}
       <${Button} kind="ghost" icon=${theme === 'dark' ? 'sun' : 'moon'} tip=${theme === 'dark' ? 'Light panels' : 'Dark panels'} onClick=${toggleTheme} />
       <${Menu} align="end" button=${({ toggle, open }) => html`<${Button} kind="ghost" icon="circle-help" tip="Help" aria-expanded=${open} onClick=${toggle} />`} items=${[
+        { label: 'Lessons', description: 'Build six models step by step', icon: 'book-open', onClick: () => setDialog('lessons') },
         { label: 'Take the tour', description: 'Two minutes, with your own hands', icon: 'graduation-cap', onClick: startTour },
         { label: 'How a time step works', description: 'Cells, channels, rules, movement', icon: 'info', onClick: () => setDialog('concepts') },
         { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onClick: () => setDialog('shortcuts') },

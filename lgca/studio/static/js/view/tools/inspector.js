@@ -13,7 +13,7 @@ import { beside, directionName, nodeCount, nodeName } from './geometry.js';
 import { senses, speciesOf } from './sensing.js';
 
 const EVERY = 110;           // ms between two drawings while the model runs
-const WIDTH = 292;          // px, as in tools.css
+const WIDTH = 254;          // px, as in tools.css
 const ASK = 260;             // ms between two questions to the server (labels, traits, fields)
 
 /** The frame on view, at most every EVERY ms. */
@@ -70,7 +70,7 @@ function Cells({ cells, names, info: lattice }) {
 }
 
 function Explanation({ lattice }) {
-  const [open, setOpen] = useState(() => localStorage.getItem('studio.node-help') !== '0');
+  const [open, setOpen] = useState(() => localStorage.getItem('studio.node-help') === '1');
   const toggle = () => { localStorage.setItem('studio.node-help', open ? '0' : '1'); setOpen(!open); };
   const { velocitychannels: V, restchannels: R, volume_exclusion: hard } = lattice;
   return html`<div class="explain"><button type="button" class="explain-head" aria-expanded=${open} onClick=${toggle}><${Icon} name="chevron-right" size=${13} class="chevron" />What am I looking at?</button>
@@ -96,8 +96,14 @@ export function Inspector() {
   }, [node]);
   const [left, setLeft] = useState(false);
   useEffect(() => {   // the panel makes way for the node that it describes
-    const at = node === null ? null : stage.nodeCenter(node), width = stage.element?.clientWidth; if (!at || !width) return;
-    setLeft((now) => (now ? !(at.x < 370 && at.x > 40) : at.x > width - WIDTH - 24));
+    if (node === null) return undefined;
+    const makeWay = () => {
+      const at = stage.nodeCenter(node), width = stage.element?.clientWidth; if (!at || !width) return;
+      const room = at.size / 2 + 6, onLeft = at.x - room < 54 + WIDTH, onRight = at.x + room > width - WIDTH - 8;
+      setLeft((now) => (now ? !onLeft || onRight : onRight && !onLeft));
+    };
+    makeWay(); const timer = setInterval(makeWay, 250);        // also when the view is moved or zoomed
+    return () => clearInterval(timer);
   }, [node]);
   if (node === null || !lattice) return null;
   const close = () => { inspected.value = null; if (active.value === 'inspect') active.value = 'pointer'; };
@@ -120,7 +126,7 @@ export function Inspector() {
     <div class="tool-body scroll">
     ${!fits ? html`<p class="hint">Waiting for the first picture…</p>` : html`
       ${solid ? html`<${ChannelList} lattice=${lattice} counts=${counts(node)} names=${names} />`
-        : html`<${NodeDrawing} info=${lattice} index=${node} counts=${counts} colours=${colours} hovered=${hovered} onHover=${setHovered} onPick=${(next) => { inspected.value = next; }} />`}
+        : html`<${NodeDrawing} info=${lattice} index=${node} counts=${counts} colours=${colours} hovered=${hovered} onHover=${setHovered} onPick=${(next) => { inspected.value = next; }} size=${224} />`}
       ${!solid && html`<p class="caption" aria-live="polite">${hovered ? channelText({ info: lattice, index: node, counts, names: names.map((item) => item.name), ...hovered })
         : sense.around ? 'Point at a channel to read it, click a neighbour to go there. Bright cells around arrive here when the cells move next.' : 'Point at a channel to read it, click a neighbour to go there.'}</p>`}
       <div class="tallies"><div><b class="num">${sense.cells}</b><span>${sense.cells === 1 ? 'cell' : 'cells'} here</span></div>

@@ -42,7 +42,7 @@ export function RulesPanel() {
       <span class="grow"></span>
       ${all.length > 1 && html`<${Button} size="small" kind="ghost" icon=${folded ? 'maximize' : 'minimize'} tip=${folded ? 'Show all settings' : 'Fold all cards'} onClick=${() => foldAll(!folded)} />`}
       <${Button} size="small" icon="plus" kind=${all.length ? undefined : 'ghost'} onClick=${() => openLibrary()}>Add a rule<//></header>
-    ${all.length ? html`<ol class="rule-list" ref=${list}>${all.map((rule, index) => html`<${RuleCard} key=${rule._id} rule=${rule} index=${index} count=${all.length} listRef=${list} say=${say} />`)}</ol>
+    ${all.length ? html`<ol class="rule-list" ref=${list}>${all.map((rule, index) => html`<${RuleCard} key=${`${rule._id}.${rule.name}`} rule=${rule} index=${index} count=${all.length} listRef=${list} say=${say} />`)}</ol>
       <button type="button" class="add-rule" data-tour="add-rule" onClick=${() => openLibrary()}><${Icon} name="plus" size=${15} />Add a rule</button>` : html`<${NoRules} />`}
     <${Propagation} />
     <p class="again"><${Icon} name="repeat" size=${13} />Then the next time step begins.</p>

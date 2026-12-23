@@ -37,7 +37,7 @@ export function newDocument({ title, geometry, size, cells, types, exclusion, st
     studio: { species: Array.from({ length: n }, (_, index) => defaultSpecies(index, n)), view: {}, notes: NOTES({ wander, cells }) } };
 }
 const NOTES = ({ wander, cells }) => [
-  wander ? 'A model of your own. So far the cells only wander: at every step each one picks a new direction at random.' : 'A model of your own. It has no rules yet, so every cell flies straight on, one node per step.',
+  wander ? 'A model of your own. It begins with cells that wander: at every step each one picks a new direction at random.' : 'A model of your own. Without a rule every cell flies straight on, one node per step.',
   'Try:',
   '- Stop and go on with the space bar; change the speed on the right of it.',
   '- Under Rules, choose “Add a rule”: let cells align, attract each other, divide or die.',

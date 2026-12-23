@@ -91,10 +91,11 @@ export class FrameStore {
   }
 
   /** The frame as the server sent it (js/connection.js), marked `past`. */
-  at(index) {
-    const entry = this.entries[index];
-    if (!entry) return null;
-    return { frame: -1 - index, step: entry.step, run: this.run, past: true, shape: entry.shape, counts: unpackCounts(entry.counts),
+  at(index) { return this.entries[index] ? this.open(this.entries[index]) : null; }
+
+  /** The same for an entry of `entries`, which stays readable when the store drops it. */
+  open(entry) {
+    return { frame: -1 - entry.step, step: entry.step, run: this.run, past: true, shape: entry.shape, counts: unpackCounts(entry.counts),
       fields: mapValues(entry.fields, unpackValues), traits: mapValues(entry.traits, unpackValues), traitValues: {}, bytes: entry.size };
   }
 }

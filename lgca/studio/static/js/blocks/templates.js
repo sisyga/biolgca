@@ -1,8 +1,9 @@
 // Worked examples to start from: which ones suit the model, what they need of it, and the names they use.
-import { doc, family, fieldNames, traitNames, GEOMETRY } from '../store.js';
-import { confirm } from '../ui.js';
-import { ensure } from './choices.js';
-import { walk } from './program.js';
+import { doc, family, GEOMETRY } from '../store.js';
+import { confirm, toast } from '../ui.js';
+import { change } from '../setup/model.js';
+import { mergeKey } from './choices.js';
+import { also, fit, misfit, showTypes } from './needs.js';
 
 /** The examples for a rule or a cue that work on the lattice of the model. */
 export function templatesFor(blocks, kind) {
@@ -23,33 +24,14 @@ export function suggestions(templates, count = 3) {
   return chosen.slice(0, count);
 }
 
-/**
- * Gives the model what an example needs (types of cells, rest channels, fields, traits) and answers its
- * program with the names of this model; null if the user does not want the change.
- */
-export async function adapt(template, table) {
-  const needs = template.needs ?? {}, names = { field: {}, vector_field: {}, trait: {} }, state = doc.value.model.state;
-  if (needs.families && !needs.families.includes(family.value)) {
-    const single = needs.families.some((name) => name.endsWith('ib'));
-    if (!single && Object.keys(state.traits).length && !(await confirm({ title: 'Count cells instead of following each one?', text: `“${template.title}” works in models without individual cells. The traits of this model go away.`, action: 'Count cells' }))) return null;
-    ensure.identity(single);
-  }
-  if (needs.restchannels && !state.restchannels) ensure.rest();
-  if (needs.n_species > 1) ensure.species(needs.n_species);
-  const written = {};                                           // field -> the first block that changes it
-  walk(template.program, (block) => { for (const argument of table[block.block]?.arguments ?? []) if (argument.type === 'field' && table[block.block].shape === 'statement') written[block[argument.name]] ??= block.block; });
-  for (const name of needs.fields ?? []) {
-    const own = fieldNames.value.scalar;
-    // A field that is only read may be the one that the model has; one that the rule changes is new.
-    names.field[name] = own.includes(name) || !own.length || written[name] ? name : own[0];
-    ensure.field(names.field[name], written[name] === 'change_field' ? { $pattern: 'constant', value: 0 } : { $pattern: 'gradient', axis: 0, from: 0, to: 1 });
-  }
-  for (const name of needs.vector_fields ?? []) {
-    names.vector_field[name] = fieldNames.value.vector.includes(name) ? name : fieldNames.value.vector[0] ?? name;
-    ensure.field(names.vector_field[name], { $pattern: 'direction', angle: 0, strength: 1 });
-  }
-  for (const [name, value] of Object.entries(needs.traits ?? {})) { names.trait[name] = name; if (!traitNames.value.includes(name)) ensure.trait(name, value); }
-  const program = structuredClone(template.program);
-  walk(program, (block) => { for (const argument of table[block.block]?.arguments ?? []) { const to = names[argument.type]?.[block[argument.name]]; if (to) block[argument.name] = to; } });
+/** Changes the model so that an example works in it; its program, or null if the user does not want the change. */
+export async function adapt(template) {
+  const { needs = {} } = template, { state } = doc.value.model;
+  if (misfit(template, doc.value.model)) { toast(misfit(template, doc.value.model), { level: 'warning' }); return null; }
+  if (needs.families && !needs.families.some((name) => name.endsWith('ib')) && Object.keys(state.traits).length && !(await confirm({ title: 'Count cells instead of following each one?', text: `“${template.title}” works in models without individual cells. The traits of this model go away.`, action: 'Count cells' }))) return null;
+  let program = null;
+  if (also(template, doc.value.model)) change(`Prepare the model for “${template.title}”`, (draft) => { program = fit(draft, template); }, { merge: mergeKey() });
+  else program = fit(structuredClone(doc.value), template);
+  if ((needs.n_species ?? 1) > 1) showTypes();
   return program;
 }

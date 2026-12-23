@@ -23,7 +23,7 @@ export function LatticeSection({ model }) {
   const { space } = model, dims = dimsOf(space), geometry = GEOMETRIES[space.geometry];
   const [linked, setLinked] = useState(() => dims.every((n) => n === dims[0]));
   const nodes = nodesOf(space), channels = nodes * channelCount(model) * model.state.n_species;
-  const slow = channels > (model.state.identity_based ? 120000 : 400000);
+  const slow = channels > (model.state.identity_based ? 250000 : 500000);
   const setGeometry = (value) => change(`Lattice: ${geometryLabel(value)}`, ({ model: next }) => { next.space.dims = dimsFor(value, space); next.space.geometry = value; });
   const resize = (axis, size) => change('Lattice size', ({ model: next }) => {
     next.space.dims = dims.map((n, i) => (i === axis ? size : linked ? Math.max(1, Math.min(geometry.max, Math.round((n * size) / dims[axis]))) : n));
@@ -46,7 +46,7 @@ export function LatticeSection({ model }) {
         <${Button} size="small" active=${dims.every((n) => n === size)} tip=${dims.map(() => size).join(' × ')} onClick=${() => all(size)}>${name}<//>`; })}
         <span class="hint num su-nodes">${count(nodes)} nodes</span></div>
     </div>
-    ${slow && html`<${Note} level="warning">This is a large lattice: every step takes long. Build and test the model on a small one, then enlarge it.<//>`}
+    ${slow && html`<${Note} level="warning">This is a large lattice: expect about ten steps per second or fewer. Build and test the model on a small one, then enlarge it.<//>`}
     <${Field} label="At the edges" help="What happens to a cell that moves over the edge of the lattice.">
       <${Choices} label="At the edges" value=${space.boundary} columns=${space.boundary === 'inflow' ? 4 : 3} class="su-boundaries"
         onChange=${(value) => change(`Edges: ${boundaryLabel(value).toLowerCase()}`, ({ model: next }) => { next.space.boundary = value; })}

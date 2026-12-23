@@ -4,6 +4,7 @@
 //
 // `onChange(value, live)`: `live` is true while a slider still moves; `undefined` unsets the parameter.
 import { html, useState, useRef, useErrorBoundary } from '../../lib.js';
+import { doc } from '../../store.js';
 import { Icon } from '../../icons.js';
 import { applies, labelOf, isUnset } from '../facts.js';
 import { NumberEditor, BooleanEditor, ChoiceEditor, SpeciesEditor, SpeciesListEditor, ChannelsEditor, FieldEditor, TraitEditor, JsonEditor } from './basic.js';
@@ -34,8 +35,11 @@ export function Parameters({ parameters, values, onChange, rule, aside, most = 3
   const [more, setMore] = useState(false);
   const shown = parameters.filter((parameter) => applies(parameter, values)), isSet = (parameter) => !isUnset(values?.[parameter.name]) && JSON.stringify(values[parameter.name]) !== JSON.stringify(parameter.default ?? null);
   // which parameters are on the card is decided once, so that none jumps while it is changed
-  const first = useRef(null);
-  first.current ||= new Set(shown.filter((parameter, index, all) => !parameter.advanced && (parameter.required || isSet(parameter) || all.slice(0, index).filter((item) => !item.advanced).length < most)).map((parameter) => parameter.name));
+  const first = useRef(null), types = doc.value?.model.state.n_species ?? 1;
+  if (first.current?.types !== types) first.current = null;
+  // with several types of cells, whom a rule is about is among the first questions
+  const asked = (parameter) => types > 1 && parameter.name === 'species';
+  first.current ||= Object.assign(new Set(shown.filter((parameter, index, all) => !parameter.advanced && (parameter.required || isSet(parameter) || asked(parameter) || all.slice(0, index).filter((item) => !item.advanced).length < most)).map((parameter) => parameter.name)), { types });
   const main = shown.filter((parameter) => first.current.has(parameter.name) || (parameter.required && isUnset(values?.[parameter.name]))), rest = shown.filter((parameter) => !main.includes(parameter));
   const changed = rest.filter(isSet);
   const editor = (parameter) => html`<${ParameterEditor} key=${parameter.name} parameter=${parameter} value=${values?.[parameter.name]} rule=${rule} onChange=${(value, live) => onChange(parameter, value, live)} />`;

@@ -1,6 +1,5 @@
 // The brush: drop cells into the running model, wipe them away, paint a field. A stroke covers every node
 // between two pointer events, goes to the server in small batches and can be taken back as a whole.
-// The server sets a field to one value per message, so soft edges are painted in a few levels.
 import { signal, effect, untracked } from '../../lib.js';
 import { doc, info, status, frame } from '../../store.js';
 import { send, want } from '../../connection.js';
@@ -14,7 +13,6 @@ import { built, keepForUndo, painted, restore } from './past.js';
 const BATCH = 50;            // ms between two messages
 const POUR = 180;            // ms after which a brush held still over a running model paints again
 const KEPT = 5;              // strokes that can be taken back
-const LEVELS = 10;           // values per message round of a soft brush
 
 /** Strokes that can be taken back: `[{snapshot, step, what}]`. */
 export const strokes = signal([]);
@@ -46,9 +44,7 @@ function messages(nodes, weights, heading) {
   const now = (status.value.playing ? frame.value?.fields?.[field] : stroke?.before ?? frame.value?.fields?.[field])?.data;
   if (mode === 'set' && (!soft || !now)) return [{ tool: 'field', nodes, field, value }];
   const wanted = nodes.map((node, i) => (mode === 'add' ? (now?.[node] ?? 0) + weights[i] * value : (now?.[node] ?? 0) + weights[i] * (value - (now?.[node] ?? 0))));
-  const low = Math.min(...wanted), size = (Math.max(...wanted) - low) / LEVELS, levels = new Map();
-  wanted.forEach((target, i) => { const level = size > 0 ? Math.min(LEVELS - 1, Math.floor((target - low) / size)) : 0; if (!levels.has(level)) levels.set(level, { nodes: [], sum: 0 }); const group = levels.get(level); group.nodes.push(nodes[i]); group.sum += target; });
-  return [...levels.values()].map((group) => ({ tool: 'field', nodes: group.nodes, field, value: group.sum / group.nodes.length }));
+  return [{ tool: 'field', nodes, field, values: wanted }];
 }
 
 function flush() {

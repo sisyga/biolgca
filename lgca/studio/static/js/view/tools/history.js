@@ -5,7 +5,7 @@ import { series, info } from '../../store.js';
 import { onEveryFrame } from '../../connection.js';
 import { Button } from '../../ui.js';
 import { Icon } from '../../icons.js';
-import { store, states, rewritten, lookingBack, lookAt, lookFurther, back, keepState, stateBefore, changedSince, continueFrom } from './past.js';
+import { store, states, rewritten, lookingBack, lookAt, lookFurther, back, keepState, stateBefore, changedSince, continueFrom, changeLabels, dropState, compared } from './past.js';
 
 const spaced = (n) => Math.round(n).toLocaleString('en').replace(/,/g, '\u202f');
 
@@ -48,7 +48,7 @@ export function HistoryBar() {
   const move = (event) => {
     if (dragging.current) look(event);
     const box = track.current.getBoundingClientRect();
-    track.current.classList.add('aimed'); track.current.style.setProperty('--at', `${event.clientX - box.left}px`);
+    track.current.classList.toggle('aimed', !event.target.closest?.('[data-tip]')); track.current.style.setProperty('--at', `${event.clientX - box.left}px`);
     track.current.querySelector('.peek').textContent = `step ${spaced(store.entries[store.nearest(stepAt(event))]?.step ?? 0)}`;
   };
   const up = () => { dragging.current = false; };
@@ -58,6 +58,7 @@ export function HistoryBar() {
     event.preventDefault(); event.stopPropagation(); action();
   };
   const state = at === null ? null : stateBefore(at), again = state ? at - state.step : 0;
+  const mine = at === null ? null : kept.find((item) => item.kept && item.step === at);
   const goOn = !state ? 'No state was kept before this step, so the run cannot go on from here'
     : again === 0 ? 'The model returns to exactly this state; the steps after it are dropped'
       : `The model returns to the state kept at step ${spaced(state.step)} and computes ${again === 1 ? 'one step' : `${spaced(again)} steps`} again${changedSince(state.step) ? ', with the present rules' : ''}; the steps after this one are dropped`;
@@ -65,7 +66,8 @@ export function HistoryBar() {
     <span class="end num from">0</span>
     <div class="track" ref=${track} role="slider" tabindex="0" aria-label="Look back at the run" onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onPointerLeave=${() => track.current.classList.remove('aimed')} onKeyDown=${key}>
       <div class="rail"></div><div class="done"></div>
-      ${changesOf().map((step) => html`<i key=${`c${step}`} class="change" data-step=${step} data-tip=${`Rules changed after step ${spaced(step)}`}></i>`)}
+      ${changesOf().map((step) => html`<button type="button" key=${`c${step}`} class="change" data-step=${step} tabindex="-1" aria-label=${`${changeLabels.get(step) ?? 'Rules changed'}, step ${step}`} data-tip=${`${changeLabels.get(step) ?? 'Rules changed'}, after step ${spaced(step)}. Click to look at it`}
+        onPointerDown=${(event) => { event.stopPropagation(); lookAt(step); }}></button>`)}
       ${kept.filter((item) => item.kept).map((item) => html`<button key=${item.snapshot} type="button" class="kept" data-step=${item.step} tabindex="-1" aria-label=${`Kept state, step ${item.step}`} data-tip=${`Kept state: step ${item.step}`}
         onPointerDown=${(event) => { event.stopPropagation(); lookAt(item.step); }}><${Icon} name="bookmark" size=${12} /></button>`)}
       <div class="thumb"></div><span class="peek num" aria-hidden="true"></span>
@@ -77,6 +79,8 @@ export function HistoryBar() {
         <${Button} kind="ghost" size="small" icon="bookmark-plus" tip="Keep this state, to come back to it later and try something else from here" disabled=${!info.value} onClick=${() => keepState()} />`
       : html`<span class="where">Step <b class="num">${spaced(at)}</b></span>
         <${Button} size="small" kind="primary" icon="git-branch" disabled=${!state} tip=${goOn} onClick=${() => continueFrom(at)}>Continue from here<//>
+        ${mine && html`<${Button} kind="ghost" size="small" icon="columns-2" tip="Compare this kept state with the present one" disabled=${!mine.frame} onClick=${() => { compared.value = mine; back(); }} />
+          <${Button} kind="ghost" size="small" icon="bookmark-x" tip="Remove this bookmark" onClick=${() => dropState(mine)} />`}
         <${Button} size="small" tip="Show the present step again" onClick=${() => back()}>Back to live<//>`}
   </div>`;
 }

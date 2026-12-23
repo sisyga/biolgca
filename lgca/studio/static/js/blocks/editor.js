@@ -27,6 +27,7 @@ export class Editor {
     this.board = new RuleWorkspace(Blockly, element, {
       blocks, kind: now.kind, onChange: (result) => this.changed(result), onSettings: (settings) => this.applySettings(settings), onState: () => this.state(),
     });
+    this.board.onParameters = (settings) => this.settings(settings, { structure: true });
     this.written = fingerprint(now);
     this.board.load(now, looseOf(target.key));
     this.state();
@@ -156,7 +157,7 @@ export class Editor {
 
   /** Replace the rule by a template, with what the template needs of the model. */
   async start(template) {
-    const program = await adapt(template, this.board.table);
+    const program = await adapt(template);
     if (!program || this.disposed) return;
     this.board.group(() => {
       const { title } = rule.value, given = /^My (rule|cue)$/.test(title) || this.fromTemplate === title;

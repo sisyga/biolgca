@@ -1,10 +1,11 @@
 // One rule of the time step as a card.
 import { html, useEffect, useLayoutEffect, useRef, useState } from '../lib.js';
-import { problems, rules, ui } from '../store.js';
+import { problems, rules, status, ui } from '../store.js';
+import { play, reset } from '../connection.js';
 import { Icon } from '../icons.js';
 import { Button, Menu, Note } from '../ui.js';
 import { describeRule, isBlocks, isCombined, isCue, cueShape, isUnset, ruleTitle } from './facts.js';
-import { applyFix, change, collapsed, duplicate, fresh, misfits, move, mute, openBuilder, remove, rename, setParameter, toggleCollapsed } from './actions.js';
+import { applyFix, change, collapsed, duplicate, fresh, misfits, move, mute, openBuilder, remove, rename, setParameter, toggleCollapsed, untried, isLate } from './actions.js';
 import { sentences } from './sentences.js';
 import { Parameters } from './editors/index.js';
 import { ResponseCurve } from './editors/probability.js';
@@ -82,6 +83,16 @@ function Troubles({ rule }) {
   return reported.map((problem) => html`<${Note} level=${problem.level || 'error'} key=${problem.message}>${problem.message}<//>`);
 }
 
+/** Why nothing is to be seen of a rule, and what to do about it. */
+function Next({ rule }) {
+  if (rule._muted) return html`<p class="rule-next"><${Icon} name="info" size=${14} /><span>Switched off: the model runs without this rule.</span><button type="button" class="link-button" onClick=${() => mute(rule, false)}>Switch on</button></p>`;
+  if (untried.value?.id !== rule._id || (isBlocks(rule) && !rule.parameters?.program?.length)) return null;
+  const { step } = untried.value, again = async () => { await reset(); play(); };
+  if (isLate(step)) return html`<p class="rule-next"><${Icon} name="info" size=${14} /><span>At work since step ${step}. Start again to see its full effect.</span><${Button} size="small" icon="rotate-ccw" onClick=${again}>Start again<//></p>`;
+  if (status.value.playing) return null;
+  return html`<p class="rule-next"><${Icon} name="info" size=${14} /><span>The model stands still. Press play to see this rule at work.</span><${Button} size="small" icon="play" onClick=${play}>Play<//></p>`;
+}
+
 export function RuleCard({ rule, index, count, listRef, say }) {
   const entry = describeRule(rule), folded = collapsed.value.has(rule._id), muted = !!rule._muted;
   const [editing, setEditing] = useState(false), [about, setAbout] = useState(false), card = useRef(null);
@@ -115,7 +126,7 @@ export function RuleCard({ rule, index, count, listRef, say }) {
         { label: 'Move down', icon: 'arrow-down', disabled: index === count - 1, onClick: () => shift(1) },
         !isBlocks(rule) && (entry.formula || entry.help || entry.summary) && { label: about ? 'Hide the explanation' : 'Explain this rule', icon: 'book-open', onClick: () => setAbout(!about) },
         '-', { label: 'Delete', icon: 'trash-2', danger: true, onClick: () => remove(rule) }]} /></div>
-    <${Sentence} text=${sentence} />
+    <${Sentence} text=${sentence} /><${Next} rule=${rule} />
     <div class="rule-body"><${Troubles} rule=${rule} />
       ${about && html`<div class="about"><div class="row"><strong class="grow">What it does</strong><${Button} size="small" kind="ghost" icon="x" tip="Close" onClick=${() => setAbout(false)} /></div>
         <p>${entry.summary}</p>${entry.help && html`<p>${entry.help}</p>`}${entry.formula && html`<p class="formula">${entry.formula}</p>`}${entry.known && !isCombined(rule) && html`<p class="hint">In Python: <code>${rule.name}</code></p>`}</div>`}

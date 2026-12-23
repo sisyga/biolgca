@@ -10,10 +10,24 @@ export const MODES = [
   { value: 'cells', label: 'Cells', icon: 'circle-dot', tip: 'Every cell, drawn in the channel it is in: moving cells sit on the side they are heading for, resting cells in the middle', when: () => true },
   { value: 'density', label: 'Density', icon: 'grid-3x3', tip: 'Number of cells at every node', when: () => true },
   { value: 'flux', label: 'Flux', icon: 'compass', tip: 'Net movement at every node: the direction as colour, the strength as brightness', when: () => true },
-  { value: 'species', label: 'Mixture', icon: 'users', tip: 'Which species are where: their colours are mixed by the number of cells', when: (i) => i.n_species > 1 },
+  { value: 'species', label: 'Mixture', icon: 'users', tip: 'Which types of cells are where: their colours are mixed by the number of cells', when: (i) => i.n_species > 1 },
   { value: 'field', label: 'Field', icon: 'waves', tip: 'A field on its own, for example oxygen or a signal', when: (i) => i.fields.length > 0 },
   { value: 'trait', label: 'Trait', icon: 'dna', tip: 'Mean of a trait of the cells at every node; empty nodes stay dark', when: (i) => i.traits.length > 0 },
 ];
+
+/** Fields of directions that count both ways, such as fibres: those that only contact guidance reads. */
+export const axes = computed(() => {
+  const found = new Set(), others = new Set();
+  const walk = (part, cue) => {
+    if (!part || typeof part !== 'object') return;
+    if (Array.isArray(part)) { for (const one of part) walk(one, cue); return; }
+    const own = part.name ?? part.type ?? cue;
+    for (const [key, value] of Object.entries(part)) if (key === 'field' && typeof value === 'string') (own === 'contact_guidance' ? found : others).add(value); else walk(value, own);
+    if (part.name === 'contact_guidance' && !JSON.stringify(part).includes('"field"')) found.add('director');
+  };
+  walk(doc.value?.model.dynamics.operators);
+  return [...found].filter((name) => !others.has(name));
+});
 
 const known = (name, names) => (names.includes(name) ? name : names[0] ?? null);
 
@@ -49,7 +63,7 @@ export const paper = computed(() => view.value.background === 'bright');
 export const look = computed(() => {
   const now = fitting.value; if (!now) return null;
   const settings = view.value, S = info.value.n_species, mapped = now.mode === 'cells' ? 'trait' : now.mode;
-  return { ...now, paper: paper.value, smooth: !!settings.smooth, channels: settings.channels !== false, ranges: settings.ranges ?? {}, palette: speciesList.value.map((s) => parseColour(s.color)),
+  return { ...now, axes: axes.value, paper: paper.value, smooth: !!settings.smooth, channels: settings.channels !== false, ranges: settings.ranges ?? {}, palette: speciesList.value.map((s) => parseColour(s.color)),
     colormap: colormapOf(settings, mapped, { d: now.d, species: now.species, S, paper: paper.value }), fieldmap: colormapOf(settings, 'field', { d: now.d }) };
 });
 /** Names for the scale `key` of the renderer: `density`, `density:1`, `flux`, `field:oxygen`, `trait:kappa`. */

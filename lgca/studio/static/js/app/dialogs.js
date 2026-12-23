@@ -10,8 +10,9 @@ import { PythonDialog, RecordDialog } from './savemenu.js';
 import { ShortcutsDialog } from './shortcuts.js';
 import { WelcomeDialog } from './welcome.js';
 import { ConceptsDialog } from './concepts.js';
+import { LessonsDialog } from '../lessons/list.js';
 
-const DIALOGS = { gallery: GalleryDialog, new: NewModelDialog, python: PythonDialog, record: RecordDialog, shortcuts: ShortcutsDialog, welcome: WelcomeDialog, concepts: ConceptsDialog };
+const DIALOGS = { gallery: GalleryDialog, new: NewModelDialog, python: PythonDialog, record: RecordDialog, shortcuts: ShortcutsDialog, welcome: WelcomeDialog, concepts: ConceptsDialog, lessons: LessonsDialog };
 
 export function Dialogs() {
   const Current = DIALOGS[ui.value.dialog];

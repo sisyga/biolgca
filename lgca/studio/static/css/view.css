@@ -12,6 +12,8 @@
 .stage-bar button[aria-pressed="true"] .icon { color: var(--lit); }
 .stage-bar button:disabled { opacity: .4; cursor: default; }
 .stage-bar .modes { display: flex; gap: 1px; }
+.stage-bar .modes button { position: relative; }
+.stage-bar .modes .fresh::after { content: ""; position: absolute; top: 4px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--lit); }
 .stage-bar .tool { padding: 0 8px; }
 .stage-bar .input.quiet { width: auto; max-width: 168px; margin-left: 6px; border-color: var(--edge); background-color: transparent; color: var(--on); font-size: var(--text-s); }
 .stage-bar .input.quiet:hover { border-color: var(--on-3); }

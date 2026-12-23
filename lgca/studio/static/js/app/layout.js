@@ -8,6 +8,8 @@ import { TopBar } from './topbar.js';
 import { Transport } from './transport.js';
 import { Lost } from './connection_state.js';
 import { ModelNotes } from './notes.js';
+import { LessonPanel } from '../lessons/panel.js';
+import { atHome } from '../lessons/state.js';
 
 const StageView = lazy(() => import('../view/view.js'), 'StageView');
 const HistoryBar = lazy(() => import('../view/tools/history.js'), 'HistoryBar', { optional: true });
@@ -77,7 +79,8 @@ function LeftPanel({ hidden }) {
 function RightPanel({ hidden }) {
   return html`<aside class=${`side right ${ui.value.drawer === 'right' ? 'open' : ''}`} hidden=${hidden} aria-label="Measurements">
     <${Button} class="drawer-close" kind="ghost" icon="x" tip="Close" onClick=${() => setUi({ drawer: null })} />
-    <div class="side-body scroll"><${ModelNotes} /><${PlotsPanel} /></div></aside>`;
+    <${LessonPanel} at="right" />
+    <div class="side-body scroll">${!atHome.value && html`<${ModelNotes} />`}<${PlotsPanel} /></div></aside>`;
 }
 
 function BuilderArea() {
@@ -99,6 +102,7 @@ export function Window() {
     <${LeftPanel} key="left" hidden=${building} />
     ${building && html`<${BuilderArea} key="builder" />`}
     <main class="centre" key="stage" data-theme="dark">
+      <${LessonPanel} at="stage" />
       <div class="stage-box"><${StageView} /><${Lost} /></div>
       <${HistoryBar} /><${Transport} />
     </main>

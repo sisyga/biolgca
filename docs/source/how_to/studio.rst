@@ -151,7 +151,7 @@ Save and go on
    * - Picture, video, GIF
      - a figure or a talk
    * - Measurements (CSV), state and recording (NPZ)
-     - your own analysis with pandas and NumPy
+     - your own analysis with NumPy and pandas, ``pd.read_csv(file, comment="#")``
 
 A model runs the same in Studio, from the script and from the command line:
 the same version of biolgca and the same seed give the same cells, unless you
@@ -159,9 +159,9 @@ painted cells or changed parameters during the run.
 
 A rule from blocks is stored in the model file as data, in the parameters of a
 registered operator (``blocks.birth_death`` and so on, :mod:`lgca.blocks`).
-Its parameters have paths like any other, so :func:`lgca.study.sweep` can vary
-them: ``dynamics.operators[0].parameters.values.infection``. From a clone of
-the repository, ``docs/development/studio.md`` describes the format.
+Its parameters can be varied like any other, ``sweep(spec, {"infection": [0.05,
+0.1]})`` (:doc:`studying_a_model`). From a clone of the repository,
+``docs/development/studio.md`` describes the format.
 
 Rules that you wrote in Python (:doc:`custom_interactions`) appear in the
 library when their module is named at the start:

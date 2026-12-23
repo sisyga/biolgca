@@ -7,12 +7,11 @@ import { Icon } from '../icons.js';
 import { groupOf, isCombined, describeName } from './facts.js';
 import { requirements, missingFields, addRule, addOwnRule, addTerm, combineWith, templateMisfit, templateAlso } from './actions.js';
 import { Picture, BlocksPicture } from './pictures.js';
+import { score, substanceIn, wordsOf } from './search.js';
 
 /** `{mode: 'rule' | 'cue', rule: id}` while the library is open. */
 export const library = signal(null);
 export const openLibrary = (options = { mode: 'rule' }) => { library.value = options; };
-
-const fits = (text, words) => words.every((word) => text.toLowerCase().includes(word));
 
 /** What stands in the way of a rule, and what adding it changes besides. */
 function condition(entry) {
@@ -34,7 +33,7 @@ function Item({ entry, onPick }) {
 
 function Own({ cue, words, onPick }) {
   const [all, showAll] = useState(false);
-  const templates = (catalogue.value?.blocks?.templates || []).filter((template) => (template.kind === 'cue') === cue && fits(`${template.title} ${template.summary}`, words));
+  const templates = (catalogue.value?.blocks?.templates || []).filter((template) => (template.kind === 'cue') === cue && score(template, words) > 0).sort((a, b) => score(b, words) - score(a, words));
   const shown = all || words.length ? templates : templates.slice(0, 6);
   const searching = words.length > 0;
   return html`${!searching && html`<section class="own"><div class="own-words"><h3>${cue ? 'Create your own cue' : 'Create your own interaction'}</h3>
@@ -54,7 +53,7 @@ export function Library() {
 
 function LibraryDialog({ mode, rule: id }) {
   const [query, setQuery] = useState(''), [only, setOnly] = useState(null);
-  const cue = mode === 'cue', words = query.toLowerCase().split(/\s+/).filter(Boolean), close = () => { library.value = null; };
+  const cue = mode === 'cue', words = wordsOf(query), close = () => { library.value = null; };
   void family.value; void doc.value;
   const groups = useMemo(() => {
     const rules = (catalogue.value?.rules || []).filter((entry) => (cue ? entry.cue : !entry.cue_only)).map((entry) => describeName(entry.name));
@@ -69,13 +68,13 @@ function LibraryDialog({ mode, rule: id }) {
   };
   const pick = (name) => {
     close();
-    if (!cue) { addRule(name); return; }
+    if (!cue) { addRule(name, { substance: substanceIn(words) }); return; }
     const rule = ruleById(id);
     if (isCombined(rule)) addTerm(rule, name); else combineWith(rule, name);
   };
-  const shown = groups.filter((group) => !only || group.name === only).map((group) => ({ ...group, rules: group.rules.filter((entry) => fits(`${entry.title} ${entry.summary} ${group.title} ${entry.name}`, words)) })).filter((group) => group.rules.length);
+  const shown = groups.filter((group) => !only || group.name === only).map((group) => ({ ...group, rules: group.rules.filter((entry) => score(entry, words, group.title) > 0).sort((a, b) => score(b, words, group.title) - score(a, words, group.title)) })).filter((group) => group.rules.length);
   return html`<${Dialog} title=${cue ? 'Add a cue' : 'Add a rule'} width=${940} class="library" onClose=${close}>
-    <div class="library-find"><label class="search"><${Icon} name="search" size=${15} /><input type="search" class="input" placeholder=${cue ? 'Search cues' : 'Search rules, for example “oxygen” or “align”'} aria-label="Search" value=${query} onInput=${(event) => setQuery(event.target.value)} /></label>
+    <div class="library-find"><label class="search"><${Icon} name="search" size=${15} /><input type="search" class="input" placeholder=${cue ? 'Search cues' : 'What should the cells do? For example “divide”, “oxygen”, “infection”, “stop”'} aria-label="Search" value=${query} onInput=${(event) => setQuery(event.target.value)} /></label>
       ${groups.length > 1 && html`<div class="rx-chips" role="group" aria-label="Groups"><button type="button" class="rx-chip" aria-pressed=${!only} onClick=${() => setOnly(null)}>All</button>
         ${groups.map((group) => html`<button type="button" class="rx-chip" aria-pressed=${only === group.name} data-tip=${group.help} onClick=${() => setOnly(only === group.name ? null : group.name)}><span class="group-dot" style=${{ '--group': group.color }}></span>${group.title}</button>`)}</div>`}</div>
     ${!only && html`<${Own} cue=${cue} words=${words} onPick=${pickOwn} />`}

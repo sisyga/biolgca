@@ -129,7 +129,28 @@ export function registerFields(Blockly) {
       div.getContentDiv().style.height = '';
       div.showPositionedByField(this, () => { this.updateSlider = null; }, undefined, false);
     }
+    /** The parameter that a typed text names: "death rate" is `death_rate`; null for numbers, and where no block fits. */
+    named() {
+      const text = this.htmlInput_?.value.trim().replace(/[\s-]+/g, '_') ?? '', socket = this.sourceBlock_?.outputConnection?.targetConnection;
+      return socket && this.sourceBlock_.workspace.nameNumber && /^[A-Za-z]\w*$/.test(text) ? text : null;
+    }
+    onHtmlInputChange() {
+      super.onHtmlInputChange();
+      const name = this.named(), content = Blockly.DropDownDiv.getContentDiv();
+      let hint = content.querySelector('.studio-number-name');
+      this.htmlInput_?.classList.toggle('names-parameter', Boolean(name));
+      if (!name) { hint?.remove(); return; }
+      if (!hint) { hint = Object.assign(document.createElement('p'), { className: 'studio-number-name' }); hint.setAttribute('role', 'status'); content.append(hint); }
+      hint.textContent = this.sourceBlock_.workspace.hasParameter(name) ? `Enter: use the parameter “${name}”` : `Enter: make the parameter “${name}”`;
+    }
+    widgetDispose_() {
+      const name = this.givenUp ? null : this.named(), { workspace } = this.sourceBlock_ ?? {};
+      this.givenUp = false;
+      super.widgetDispose_();
+      if (name) setTimeout(() => { if (this.sourceBlock_ && !this.sourceBlock_.isDisposed()) workspace.nameNumber(this, name); }, 0);
+    }
     onHtmlInputKeyDown_(event) {
+      if (event.key === 'Escape') this.givenUp = true;
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault(); event.stopPropagation();
         const { integer } = this.range(), before = this.getValue(), value = this.number();

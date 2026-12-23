@@ -1,7 +1,7 @@
 // "One step, slowly": one time step taken apart. The server computes it on a copy of the model and sends the
 // lattice before, after every rule, and after the cells have moved; the film strip walks through them.
 import { html, useEffect, useRef } from '../../lib.js';
-import { doc, info, status, frame, ruleById, catalogue } from '../../store.js';
+import { doc, info, status, frame, ruleById, catalogue, view, setView } from '../../store.js';
 import { send, pause } from '../../connection.js';
 import { Button, toast } from '../../ui.js';
 import { Icon } from '../../icons.js';
@@ -9,11 +9,13 @@ import { stage } from '../stage.js';
 import { anatomy, inspected } from './state.js';
 import { mark } from './marks.js';
 import { changes, movers, speciesOf } from './sensing.js';
-import { nodeCount, nodeName } from './geometry.js';
+import { directionName, nodeCount, nodeName } from './geometry.js';
 import { NodeGlyph } from './nodedrawing.js';
 import { back, onLookBack } from './past.js';
 
-const PACE = 2400;          // ms per picture of the film
+const PACE = 2600;          // ms per picture of the film
+const GLIDE = 1100;         // ms in which the cells move to their neighbours in it
+const PANEL = 190;          // px at the lower edge of the stage that the film covers
 const TYPES = { u1: Uint8Array, u2: Uint16Array, u4: Uint32Array, uint8: Uint8Array, uint16: Uint16Array, uint32: Uint32Array, i8: BigInt64Array, int64: BigInt64Array };
 const spaced = (n) => n.toLocaleString('en').replace(/,/g, '\u202f');
 const cells = (n) => `${spaced(n)} ${n === 1 ? 'cell' : 'cells'}`;
@@ -24,6 +26,15 @@ function decode({ counts, dtype }) {
   const values = new (TYPES[String(dtype).replace(/[<|=]/, '')] || Uint8Array)(bytes.buffer);
   return values instanceof BigInt64Array ? Uint32Array.from(values, Number) : values;
 }
+
+/** The cells of an identity-based model by label, `{label: Int32Array, node, channel}`, or null. */
+function decodeCells(text) {
+  if (!text) return null;
+  const raw = atob(text), bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+  const all = new Int32Array(bytes.buffer), n = all.length / 3;
+  return { label: all.subarray(0, n), node: all.subarray(n, 2 * n), channel: all.subarray(2 * n) };
+}
+const find = (cells, label) => { const at = cells?.label.indexOf(label) ?? -1; return at < 0 ? null : { node: cells.node[at], channel: cells.channel[at] }; };
 
 // ---------------------------------------------------------------- in words
 
@@ -41,13 +52,15 @@ function describe(stages, index, lattice) {
   const before = stages[index - 1];
   if (now.moves) {
     const { moving, resting } = movers(before.frame.counts, lattice), lost = before.total - now.total;
-    return { title: 'Move', count: `${cells(moving)} moved`, text: `Every cell in a moving channel goes one node in the direction of its channel${resting ? `; ${cells(resting)} in rest channels ${resting === 1 ? 'stays' : 'stay'}` : ''}. No rule decides here.${lost > 0 ? ` ${cells(lost)} left the lattice at its edge.` : ''}` };
+    return { title: 'Move', count: `${cells(moving)} moved`, text: `Every cell in a moving channel goes one node in the direction of its channel, all at the same time${resting ? `; ${cells(resting)} in rest channels ${resting === 1 ? 'stays' : 'stay'}` : ''}. No rule decides here.${lost > 0 ? ` ${cells(lost)} left the lattice at its edge.` : ''}` };
   }
-  const found = changes(before.frame.counts, now.frame.counts, lattice), kind = lattice.operators.find((item) => item.id === now.operator)?.kind, parts = [];
+  // the server knows every single cell of an identity-based model; otherwise the numbers per channel tell
+  const seen = changes(before.frame.counts, now.frame.counts, lattice), found = now.events ? { ...seen, ...now.events } : seen, kind = lattice.operators.find((item) => item.id === now.operator)?.kind, parts = [];
   const add = (n, what) => { if (n) parts.push(`${parts.length ? spaced(n) : cells(n)} ${what}`); };
   add(found.born, 'born'); add(found.died, 'died'); add(found.switched, 'changed type');
   // a birth and a death at one node look like a cell that turned; name turns only where they are more than that
-  if (found.turned > found.born + found.died) add(found.turned, 'turned');
+  if (now.events ? found.turned : found.turned > found.born + found.died) add(found.turned, 'turned');
+  for (const [name, n] of Object.entries(now.events?.traits ?? {})) add(n, `with a new ${name}`);
   if (now.fields.length && !parts.length) parts.push(`${now.fields.join(', ')} changed`);
   const none = lattice.identity_based && now.changed.length ? `cells changed at ${now.changed.length} ${now.changed.length === 1 ? 'node' : 'nodes'}` : 'nothing changed';
   return { title: now.title, count: parts.join(', ') || none, text: now.summary || DOES[kind] || 'This rule changes the cells.' };
@@ -63,7 +76,8 @@ const titleOf = (raw) => {
 /** Take the next step apart and show its first picture. */
 export async function openAnatomy() {
   if (anatomy.value?.loading) return;
-  anatomy.value = { loading: true };
+  const before = anatomy.value, shown = before?.shown ?? { mode: view.peek().mode, at: stage.whereabouts() }, close = before?.close ?? localStorage.getItem('studio.film-close') !== '0';
+  anatomy.value = { loading: true, shown };
   if (status.value.playing) await pause();
   back();
   try {
@@ -72,22 +86,52 @@ export async function openAnatomy() {
       const counts = decode(raw);
       const moves = raw.name === 'propagation';
       let total = 0; for (let i = 0; i < counts.length; i += 1) total += counts[i];
-      return { operator: raw.operator, title: titleOf(raw), summary: raw.summary, moves, fields: raw.fields || [], changed: raw.changed || [], total,
-        frame: { frame: -1000 - index, glide: moves, step: status.value.step, run: lattice.run, past: true, anatomy: index, counts, shape: raw.shape, fields: live?.fields ?? {}, traits: live?.traits ?? {}, traitValues: {}, bytes: 0 } };
+      return { operator: raw.operator, title: titleOf(raw), summary: raw.summary, moves, fields: raw.fields || [], changed: raw.changed || [], total, events: raw.events, cells: decodeCells(raw.cells),
+        frame: { frame: -1000 - index, glide: moves && GLIDE, step: status.value.step, run: lattice.run, past: true, anatomy: index, counts, shape: raw.shape, fields: live?.fields ?? {}, traits: live?.traits ?? {}, traitValues: {}, bytes: 0 } };
     });
     stages.forEach((item, index) => Object.assign(item, describe(stages, index, lattice)));
-    anatomy.value = { stages, index: 0, playing: true, step: status.value.step, run: lattice.run, follow: interesting(stages, lattice), crop: occupied(stages, lattice) };
+    const same = before?.follow !== undefined && before.follow !== null && before.follow < nodeCount(lattice.dims), follow = same ? (find(stages[0].cells, before.cell)?.node ?? before.follow) : inspected.value ?? interesting(stages, lattice);
+    anatomy.value = { stages, index: 0, playing: true, step: status.value.step, run: lattice.run, crop: occupied(stages, lattice), shown, close, ...followed(stages, follow, before?.cell) };
+    if (view.peek().mode !== 'cells') setView({ mode: 'cells' });      // the other modes do not show channels
+    if (close) approach();
   } catch (error) {
-    anatomy.value = null;
+    leave(shown); anatomy.value = null;
     if (error.status !== 0) toast(`The step could not be taken apart: ${error.message}`, { level: 'error' });
   }
 }
 
 export function closeAnatomy() {
   if (!anatomy.value) return;
-  anatomy.value = null; mark('anatomy', null); mark('follow', null); stage.show(null);
+  const { shown } = anatomy.value; anatomy.value = null; leave(shown); mark('anatomy', null); mark('follow', null); stage.show(null);
 }
 onLookBack(() => closeAnatomy());
+/** Back to the mode and the place that the view had before the film. */
+function leave(shown) { if (!shown) return; if (view.peek().mode === 'cells' && shown.mode !== 'cells') setView({ mode: shown.mode }); stage.place(shown.at); }
+/** The node to follow, and in an identity-based model one of its cells: the one asked for, or the first. */
+function followed(stages, node, wish = null) {
+  const { cells } = stages[0]; if (!cells) return { follow: node, cell: null };
+  const here = Array.from(cells.label).filter((_, i) => cells.node[i] === node);
+  return { follow: node, cell: here.includes(wish) ? wish : here[0] ?? null };
+}
+const approach = () => { const { follow, stages } = anatomy.value; if (follow !== null && stages) stage.focus(follow, { across: info.value.dims.length === 1 ? 12 : 6.5, bottom: PANEL }); };
+/** Follow another node, for example one that was clicked. */
+const pickNode = (node) => { const now = anatomy.value; if (!now?.stages) return; anatomy.value = { ...now, ...followed(now.stages, node) }; if (inspected.value !== null) inspected.value = node; if (now.close) approach(); };
+function toggleClose() {
+  const now = anatomy.value, close = !now.close; localStorage.setItem('studio.film-close', close ? '1' : '0'); anatomy.value = { ...now, close };
+  if (close) approach(); else stage.fit();
+}
+/** The running model takes this step, with the same random numbers, and the one after it is taken apart. */
+async function nextStep() {
+  const film = anatomy.value; if (!film?.stages) return;
+  try { await send('step', { n: 1 }); for (let wait = 0; frame.value.step === film.step && wait < 100; wait += 1) await new Promise((resolve) => { setTimeout(resolve, 20); }); } catch (error) { toast(error.message, { level: 'error' }); return; }
+  if (anatomy.value === film || anatomy.value?.stages === film.stages) openAnatomy();
+}
+/** The arrow keys go through the film wherever the focus is; before the stage and the app see them. */
+export function onFilmKey(event) {
+  if (!anatomy.value?.stages || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || event.target.closest?.('.inspector, [role=slider], [role=tab], input')) return;
+  const { index, stages } = anatomy.value;
+  event.preventDefault(); event.stopPropagation(); go({ ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: stages.length - 1 }[event.key]);
+}
 const go = (index) => { const { stages } = anatomy.value; anatomy.value = { ...anatomy.value, index: Math.max(0, Math.min(stages.length - 1, index)), playing: false }; };
 
 /** The node where most happens in this step: a good one to follow. */
@@ -149,15 +193,25 @@ function Thumbnail({ stage: item, first, lattice, colours, crop }) {
 export function Anatomy() {
   const film = anatomy.value, lattice = info.value, list = useRef(null);
   const { stages, index, playing } = film || {};
+  const bright = view.value.background === 'bright', changes = stages && index > 0 && !stages[index].moves ? stages[index].changed.length : 0;
+  // outlines around nearly every node would only hide the cells
+  const outlined = changes > 0 && changes <= (lattice.dims.length > 2 ? 400 : 0.6 * nodeCount(lattice.dims));
   useEffect(() => {
     if (!stages) return;
     const item = stages[index];
     stage.show(item.frame);
-    mark('anatomy', item.moves || index === 0 || item.changed.length > 0.6 * nodeCount(lattice.dims) ? null : item.changed, '#ffd166', 1.25);
+    mark('anatomy', outlined ? item.changed : null, bright ? '#b36b00' : '#ffd166', bright ? 1.75 : 1.25);
     list.current?.children[index]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [stages, index]);
+  }, [stages, index, bright]);
   const own = inspected.value;
-  useEffect(() => { mark('follow', stages && own === null && lattice.dims.length < 3 ? [film.follow] : null, '#ffffff'); }, [stages, own]);
+  const { follow, cell } = film ?? {}, there = stages ? find(stages[index].cells, cell) : null;
+  useEffect(() => {     // the cell takes the outline along when it moves; without identities the place stays
+    const node = there?.node ?? follow, dark = view.value.background !== 'bright';
+    mark('follow', stages && own !== node ? [node] : null, dark ? '#ffffff' : '#15202a', 2.25);
+    const home = stages && stages[index].moves && there && there.node !== follow; mark('follow-home', home ? [follow] : null, dark ? 'rgba(255, 255, 255, .4)' : 'rgba(20, 32, 42, .4)', 1.25);
+  }, [stages, index, own, follow, cell]);
+  useEffect(() => { if (!stages) return undefined; stage.clicked.value = pickNode; return () => { stage.clicked.value = null; mark('follow-home', null); }; }, [!!stages]);
+  useEffect(() => { if (stages && own !== null && own !== follow) pickNode(own); }, [own]);
   useEffect(() => {
     if (!playing) return undefined;
     const timer = setTimeout(() => { const now = anatomy.value; if (now?.stages) anatomy.value = now.index + 1 < now.stages.length ? { ...now, index: now.index + 1 } : { ...now, playing: false }; }, PACE);
@@ -166,22 +220,37 @@ export function Anatomy() {
   useEffect(() => { if (film?.stages && (lattice?.run !== film.run || status.value.playing)) closeAnatomy(); }, [lattice, status.value.playing]);
   if (!film || !lattice) return null;
   if (film.loading) return html`<section class="tool-panel film over"><p class="hint">Taking the next step apart…</p></section>`;
-  const last = stages.length - 1, colours = speciesOf(doc.value, lattice.n_species).map((item) => item.color), size = lattice.n_species * lattice.K, node = inspected.value ?? film.follow;
+  const last = stages.length - 1, colours = speciesOf(doc.value, lattice.n_species).map((item) => item.color), size = lattice.n_species * lattice.K, node = film.follow;
   const key = (event) => {
-    const turn = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (turn) { event.preventDefault(); event.stopPropagation(); go(index + turn); list.current?.querySelectorAll('.picture')[anatomy.value.index]?.focus(); }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeAnatomy(); }
   };
   return html`<section class="tool-panel film over" aria-label="One step, slowly" onKeyDown=${key}>
-    <header><${Icon} name="footprints" size=${16} /><h3>One step, slowly</h3><span class="hint">from step <span class="num">${film.step}</span> to <span class="num">${film.step + 1}</span>, on a copy of the model</span><span class="grow"></span>
+    <header><${Icon} name="footprints" size=${16} /><h3>One step, slowly</h3><span class="hint">step <span class="num">${film.step}</span> to <span class="num">${film.step + 1}</span></span><span class="grow"></span>
+      ${lattice.dims.length < 3 && html`<${Button} kind="ghost" size="small" icon=${film.close ? 'maximize' : 'zoom-in'} tip=${film.close ? 'Show the whole lattice' : 'Go close to one node, to see its channels'} onClick=${toggleClose} />`}
       <${Button} kind="ghost" size="small" icon="chevron-left" tip="Previous picture (←)" disabled=${index === 0} onClick=${() => go(index - 1)} />
       <${Button} kind="ghost" size="small" icon=${playing ? 'pause' : 'play'} tip=${playing ? 'Stop the film' : 'Play the film'} onClick=${() => { anatomy.value = { ...film, playing: !playing, index: !playing && index === last ? 0 : index }; }} />
       <${Button} kind="ghost" size="small" icon="chevron-right" tip="Next picture (→)" disabled=${index === last} onClick=${() => go(index + 1)} />
+      <${Button} size="small" icon="skip-forward" tip="The model takes this step; then the next one is taken apart" onClick=${nextStep}>Next step<//>
       <${Button} kind="ghost" size="small" icon="x" tip="Close, back to the running model" onClick=${closeAnatomy} /></header>
     <ol class="strip scroll" ref=${list}>${stages.map((item, i) => html`<li key=${i}><button type="button" class="picture" aria-current=${i === index ? 'step' : undefined} autofocus=${i === 0} onClick=${() => go(i)}>
         <span class="pictures"><${Thumbnail} stage=${item} first=${i === 0} lattice=${lattice} colours=${colours} crop=${film.crop} />
           ${node !== null && lattice.dims.length < 3 && html`<${NodeGlyph} info=${lattice} counts=${item.frame.counts.subarray(node * size, (node + 1) * size)} colours=${colours} size=${60} />`}</span>
         <span class="name"><span class="num">${i === 0 ? '' : `${i} `}</span>${item.title}</span><span class="count">${item.count}</span></button></li>`)}</ol>
-    <p class="caption"><b>${stages[index].title}.</b> ${stages[index].text}${index > 0 && stages[index].changed.length > 0 && !stages[index].moves ? html` <span class="hint">Outlined: the ${stages[index].changed.length === 1 ? 'node' : `${stages[index].changed.length} nodes`} where something changed.</span>` : null}
-      ${lattice.dims.length < 3 && index === 0 ? html` <span class="hint">The ${lattice.geometry === 'hex' ? 'hexagons follow' : 'small drawings follow'} the node ${nodeName(node, lattice.dims)}, outlined in white; look at another one with <b>I</b>.</span>` : null}</p></section>`;
+    <p class="caption" aria-live="polite"><b>${stages[index].title}: ${stages[index].count}.</b> ${stages[index].text}${changes ? html` <span class="hint">${outlined ? `Outlined: the ${changes === 1 ? 'node' : `${spaced(changes)} nodes`} where something changed.` : `Something changed at ${spaced(changes)} nodes.`}</span>` : null}</p>
+    <p class="caption follow"><i class="ring"></i><${Followed} film=${film} lattice=${lattice} /></p></section>`;
+}
+
+/** What happens at the node, or to the cell, that is followed. */
+function Followed({ film, lattice }) {
+  const { stages, index, follow, cell } = film, { velocitychannels: V, n_species: S, K, c } = lattice, size = S * K, solid = lattice.dims.length > 2;
+  const channel = (k) => (k >= V ? 'rests' : `heads ${directionName(c[k])}`);
+  const others = () => { const { cells: all } = stages[0], here = Array.from(all.label).filter((_, i) => all.node[i] === follow); return here; };
+  if (cell !== null) {
+    const now = find(stages[index].cells, cell), was = index ? find(stages[index - 1].cells, cell) : null, here = others();
+    const text = !now ? (was ? 'died here.' : 'is dead.') : stages[index].moves ? (now.node === was?.node ? 'stayed on its node.' : `moved to ${nodeName(now.node, lattice.dims)}.`) : was && was.channel !== now.channel ? `turned: it now ${channel(now.channel)}.` : `${channel(now.channel)}${index ? ', as before' : ''}.`;
+    return html`Cell <b class="num">${cell}</b> ${text} ${here.length > 1 && html`<button type="button" class="link" onClick=${() => { anatomy.value = { ...film, cell: here[(here.indexOf(cell) + 1) % here.length] }; }}>Follow another of the ${here.length} cells here</button>`}<span class="hint"> Click a node to follow its cells.</span>`;
+  }
+  const counts = (i) => { const part = stages[i].frame.counts.subarray(follow * size, (follow + 1) * size); let moving = 0, resting = 0; part.forEach((n, slot) => { if (slot % K < V) moving += n; else resting += n; }); return { moving, resting, all: moving + resting }; };
+  const now = counts(index), was = index ? counts(index - 1) : now, less = now.all - was.all;
+  return html`Node ${nodeName(follow, lattice.dims)}: <b class="num">${cells(now.all)}</b>${now.all > 0 && lattice.restchannels > 0 && html`, ${spaced(now.moving)} ${now.moving === 1 ? 'heads' : 'head'} for a neighbour, ${spaced(now.resting)} ${now.resting === 1 ? 'rests' : 'rest'}`}${less !== 0 && html` (${less > 0 ? '+' : '−'}${Math.abs(less)}${stages[index].moves ? ' by moving' : ''})`}. <span class="hint">Click another node to follow it${solid ? '' : '; the small drawings show its channels'}.</span>`;
 }

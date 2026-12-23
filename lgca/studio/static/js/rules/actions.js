@@ -1,12 +1,20 @@
 // Everything the panel does to the document: add, move, combine, repair rules. One undo step each.
-import { signal } from '../lib.js';
-import { doc, edit, editRule, sealEdit, newId, setUi, undo, undoLabel, isVectorField, fieldNames } from '../store.js';
+import { effect, signal } from '../lib.js';
+import { catalogue, doc, status, edit, editRule, sealEdit, newId, setUi, undo, undoLabel, isVectorField, fieldNames } from '../store.js';
 import { toast } from '../ui.js';
 import { change as changeModel, cellLimit, resizeSpecies, startOf, writeStart } from '../setup/model.js';  // keeps the start of the cells and other rules consistent
+import { also, fit, giveTypes, misfit, showTypes } from '../blocks/needs.js';
 import { describeName, describeRule, ruleTitle, dimensions, isUnset, isBlocks, DECISION, TERM } from './facts.js';
 
 /** The rule that was just added: its card scrolls into view and lights up. */
 export const fresh = signal(null);
+/** `{id, step}` of a rule that was added or switched on, until it is seen at work: its card says what to do. */
+export const untried = signal(null);
+const LATE = 60;                                  // steps after which a run may be past what the rule changes
+export const isLate = (step) => step >= LATE;
+effect(() => { const { playing, step } = status.value, now = untried.value; if (now && ((playing && !isLate(now.step)) || step < now.step)) untried.value = null; });
+const try_ = (id) => { untried.value = { id, step: status.peek().step }; };
+effect(() => { if (fresh.value) try_(fresh.value); });
 /** Cards that show only their first line. */
 export const collapsed = signal(new Set());
 export function toggleCollapsed(id) { const next = new Set(collapsed.value); if (!next.delete(id)) next.add(id); collapsed.value = next; }
@@ -37,8 +45,15 @@ const isField = (parameter) => parameter.type === 'field' || parameter.type === 
 
 // ------------------------------------------------------------------------ add
 
+/** The types that a built-in rule about two types is easiest to see with, where the model has only one. */
+const TYPES = {
+  phenotype_switch: [{ name: 'undifferentiated', color: '#3ddc84' }, { name: 'differentiated', color: '#d07bff', start: [] }],
+  'go_or_grow.switch': [{ name: 'moving cells', color: '#3ddc84' }, { name: 'resting cells', color: '#ff5d73', start: [{ shape: 'everywhere', filling: 0.1, channels: 'rest' }] }],
+};
+const twoTypes = (name) => (draft) => { if (TYPES[name]) giveTypes(draft, TYPES[name]); else resizeSpecies(draft, null, 2); };
+
 /** The parameters a new rule starts with: `start` of the catalogue, and fields, tables and events that fit the model. */
-function startParameters(draft, entry) {
+function startParameters(draft, entry, before = draft.model.state.n_species, substance = null) {
   const parameters = structuredClone(entry.start || {}), created = [], state = draft.model.state, n = state.n_species;
   for (const parameter of entry.parameters) {
     if (!isUnset(parameters[parameter.name])) continue;
@@ -50,10 +65,10 @@ function startParameters(draft, entry) {
         const taken = list(draft).filter((rule) => rule.name === 'pde').map((rule) => rule.parameters?.field);
         name = fits.find((field) => !taken.includes(field));
       }
-      if (!name) { name = addField(draft, { ...fieldStart(entry.name, vector), ...(parameter.default ? { name: parameter.default } : {}) }); created.push(name); }
+      if (!name) { name = addField(draft, { ...fieldStart(entry.name, vector), ...(substance && !vector ? { name: substance } : parameter.default ? { name: parameter.default } : {}) }); created.push(name); }
       parameters[parameter.name] = name;
     } else if (parameter.type === 'rates' && parameter.required) {
-      parameters[parameter.name] = Array.from({ length: n }, (_, a) => Array.from({ length: n }, (__, b) => (a !== b && Math.abs(a - b) === 1 ? 0.05 : 0)));
+      parameters[parameter.name] = Array.from({ length: n }, (_, a) => Array.from({ length: n }, (__, b) => ((n > before ? b === a + 1 : Math.abs(a - b) === 1) ? 0.05 : 0)));
     } else if (parameter.type === 'mutation' && parameter.required) {
       const trait = Object.keys(state.traits || {})[0];
       parameters[parameter.name] = { probability: 0.02, traits: { [trait]: { value: 1, operation: 'set' } } };
@@ -63,22 +78,35 @@ function startParameters(draft, entry) {
 }
 
 /** Add a built-in rule at the end of the time step, with what it needs (`requirements`). */
-export function addRule(name, { at = null } = {}) {
+export function addRule(name, { at = null, substance = null } = {}) {
   const entry = describeName(name), id = newId();
   let created = [];
   const write = requirements(name).length ? changeModel : edit;
+  const types = doc.value.model.state.n_species;
   write(`Add “${entry.title}”`, (draft) => {
     for (const need of requirements(name, draft)) if (need.fix) need.fix(draft);
-    const start = startParameters(draft, entry), rule = entry.template ? structuredClone(entry.template) : { name, parameters: start.parameters };
+    const start = startParameters(draft, entry, types, substance), rule = entry.template ? structuredClone(entry.template) : { name, parameters: start.parameters };
     created = start.created;
     list(draft).splice(at ?? list(draft).length, 0, { ...rule, _id: id });
   });
+  if (doc.value.model.state.n_species > types) showTypes();
   fresh.value = id;
   if (created.length) toast(`Added the field “${created[0]}” for this rule. You can change its shape in “Setup”.`, { duration: 6000 });
   return id;
 }
 
 export const openBuilder = (id, term) => setUi({ screen: 'builder', builder: term === undefined ? id : { id, term } });
+
+// The page was loaded again while the builder was open: go back to it once the model is there.
+const back = JSON.parse(sessionStorage.getItem('studio.builder.open') ?? 'null');
+if (back) {
+  const stop = effect(() => {
+    if (!doc.value || !catalogue.value) return;
+    const id = typeof back.builder === 'object' ? back.builder?.id : back.builder;
+    if (doc.value.model.description.title === back.title && doc.value.model.dynamics.operators.some((rule) => rule._id === id)) setTimeout(() => setUi({ screen: 'builder', builder: back.builder }));
+    queueMicrotask(() => stop());
+  });
+}
 
 /** A rule of one's own; opens the block builder unless `open` is false. `template`: one of the catalogue. */
 export function addOwnRule(template = null, { open = true } = {}) {
@@ -88,55 +116,17 @@ export function addOwnRule(template = null, { open = true } = {}) {
     list(draft).push({ name: 'blocks.birth_death', _id: id,  // the widest kind; the builder narrows it
       parameters: { title: template?.title || 'My rule', program, values: { ...template?.values }, ranges: structuredClone(template?.ranges || {}) } });
   });
+  if ((template?.needs?.n_species ?? 1) > 1) showTypes();
   fresh.value = id;
   if (open) openBuilder(id);
   return id;
 }
 
-/** The program of a template with what it needs added to the model, naming the fields that the model has. */
-function programFor(draft, template) {
-  if (!template) return [];
-  const { needs = {} } = template, state = draft.model.state, d = dimensions(), names = {}, fields = state.fields ||= {};
-  for (const [wanted, vector] of [...(needs.fields || []).map((name) => [name, false]), ...(needs.vector_fields || []).map((name) => [name, true])]) {
-    if (wanted in fields && isVectorField(fields[wanted], d) === vector) continue;
-    const other = Object.keys(fields).find((name) => isVectorField(fields[name], d) === vector && !Object.values(names).includes(name));
-    names[wanted] = other || addField(draft, { name: wanted, vector });
-  }
-  const rename = (value) => {
-    if (Array.isArray(value)) return value.map(rename);
-    if (!value || typeof value !== 'object') return value;
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'field' && typeof item === 'string' ? names[item] || item : rename(item)]));
-  };
-  if ((needs.restchannels || 0) > state.restchannels) state.restchannels = needs.restchannels;
-  if ((needs.n_species || 1) > state.n_species && !state.identity_based) resizeSpecies(draft, null, needs.n_species);
-  if (needs.families?.length && needs.families.every((family) => family.includes('ib')) && state.n_species === 1) state.identity_based = true;
-  for (const [name, start] of Object.entries(needs.traits || {})) (state.traits ||= {})[name] ??= start;
-  return rename(structuredClone(template.program || []));
-}
-/** Why a template cannot be used in this model, or null. */
-export function templateMisfit(template) {
-  const { needs = {} } = template, state = doc.value.model.state, family = familyOf(state);
-  if (needs.dimensions && ![].concat(needs.dimensions).includes(dimensions())) return `Needs a lattice of ${[].concat(needs.dimensions).join(' or ')} dimensions.`;
-  if ((needs.n_species || 1) > state.n_species && state.identity_based) return 'Needs several cell types, which cells with an identity do not have.';
-  if (needs.families?.length && !needs.families.includes(family)) {
-    if (needs.families.every((item) => item.includes('ib'))) return state.n_species > 1 ? 'Needs cells with an identity, which works with one cell type only.' : null;
-    return 'Does not work with this kind of cells.';
-  }
-  return null;
-}
-
-/** What adding a template changes in the model besides, in words: `programFor` does it. */
-export function templateAlso(template) {
-  const { needs = {} } = template, state = doc.value.model.state, { scalar, vector } = fieldNames.value, also = [];
-  if ((needs.n_species || 1) > state.n_species) also.push(`use ${needs.n_species} cell types`);
-  if (needs.families?.length && !needs.families.includes(familyOf(state))) also.push('give cells an identity');
-  if ((needs.restchannels || 0) > state.restchannels) also.push(needs.restchannels > 1 ? `have ${needs.restchannels} rest channels` : 'add a rest channel');
-  const missing = Math.max(0, (needs.fields || []).length - scalar.length) + Math.max(0, (needs.vector_fields || []).length - vector.length);
-  if (missing) also.push(missing > 1 ? `add ${missing} fields` : `add the field “${[...(needs.fields || []), ...(needs.vector_fields || [])].at(-1)}”`);
-  const traits = Object.keys(needs.traits || {}).filter((name) => !(name in (state.traits || {})));
-  if (traits.length) also.push(`give cells the trait${traits.length > 1 ? 's' : ''} ${traits.map((name) => `“${name}”`).join(', ')}`);
-  return also.join(', ');
-}
+/** The program of a template; the model gets what it needs (js/blocks/needs.js). */
+const programFor = (draft, template) => (template ? fit(draft, template) : []);
+/** Why a template cannot be used in this model, or null; what adding it changes besides, in words. */
+export const templateMisfit = (template) => misfit(template, doc.value.model);
+export const templateAlso = (template) => also(template, doc.value.model, doc.value.studio.species);
 
 // --------------------------------------------------------- change, move, remove
 
@@ -157,7 +147,10 @@ export function rename(rule, label) {
   if (isBlocks(rule)) return editRule(rule._id, 'Rename rule', (draft) => { draft.parameters.title = text || 'My rule'; delete draft._label; });
   return editRule(rule._id, 'Rename rule', (draft) => { if (text && text !== describeRule(rule).title) draft._label = text; else delete draft._label; });
 }
-export const mute = (rule, on) => editRule(rule._id, on ? 'Switch rule off' : 'Switch rule on', (draft) => { if (on) draft._muted = true; else delete draft._muted; });
+export function mute(rule, on) {
+  editRule(rule._id, on ? 'Switch rule off' : 'Switch rule on', (draft) => { if (on) draft._muted = true; else delete draft._muted; });
+  if (!on) try_(rule._id); else if (untried.value?.id === rule._id) untried.value = null;
+}
 
 export function duplicate(rule) {
   const id = newId();
@@ -262,7 +255,7 @@ export function requirements(name, draft = doc.value) {
     if (!found.length) add('This rule does not work with this kind of cells.');
   }
   const [least, most] = { several: [2, 99], two: [2, 2], 'one or two': [1, 2], one: [1, 1] }[entry.species] || [1, 99];
-  if (state.n_species < least) add(`This rule needs ${least === most ? 'two' : 'several'} cell types${state.identity_based ? ', which cells with an identity do not have' : ''}.`, 'Use two cell types', !state.identity_based && ((d) => { resizeSpecies(d, null, 2); }));
+  if (state.n_species < least) add(`This rule needs ${least === most ? 'two' : 'several'} cell types${state.identity_based ? ', which cells with an identity do not have' : ''}.`, 'Use two cell types', !state.identity_based && twoTypes(name));
   else if (state.n_species > most) add(`This rule works with ${most === 1 ? 'one cell type' : 'at most two cell types'}.`);
   if (needs.includes('rest_channels') && state.restchannels < 1) {
     add('This rule needs a rest channel, a place at the node where cells do not move.', 'Add a rest channel', (d) => { d.model.state.restchannels = 1; });

@@ -49,7 +49,7 @@ export class PlaneCamera {
 
 /** Looks at the middle of a box from `distance`; `yaw` around the vertical axis, `pitch` above the horizon. */
 export class OrbitCamera {
-  constructor() { this.yaw = -0.62; this.pitch = 0.42; this.zoomed = 1; this.goalZoom = 1; this.spin = [0, 0]; this.width = 1; this.height = 1; this.center = [0, 0, 0]; this.radius = 1; this.shift = [0, 0]; this.inset = 0; this.fitted = true; this.goal = null; }
+  constructor() { this.yaw = -0.62; this.pitch = 0.42; this.zoomed = 1; this.goalZoom = 1; this.spin = [0, 0]; this.width = 1; this.height = 1; this.center = [0, 0, 0]; this.radius = 1; this.shift = [0, 0]; this.inset = 0; this.goalInset = 0; this.fitted = true; this.goal = null; }
   /** Room for the bounding box, without the `inset` at the lower edge that tools cover. */
   get size() { return Math.min(this.width, this.height - this.inset); }
   setBox({ x0, x1, y0, y1, z0, z1 }) { this.center = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]; this.radius = 0.5 * Math.hypot(x1 - x0, y1 - y0, z1 - z0); }
@@ -62,6 +62,7 @@ export class OrbitCamera {
   fling(vx, vy) { this.spin = [vx, vy]; }
   advance(dt, rotating = false) {
     let moving = false;
+    if (this.inset !== this.goalInset) { const gap = this.goalInset - this.inset; this.inset = Math.abs(gap) < 0.5 ? this.goalInset : this.inset + gap * (1 - Math.exp(-dt / 90)); moving = true; }
     if (Math.abs(this.goalZoom / this.zoomed - 1) > 0.001) { this.zoomed *= (this.goalZoom / this.zoomed) ** (1 - Math.exp(-dt / EASE)); moving = true; } else this.zoomed = this.goalZoom;
     if (this.goal) { const t = 1 - Math.exp(-dt / 110); const turn = Math.atan2(Math.sin(this.goal.yaw - this.yaw), Math.cos(this.goal.yaw - this.yaw)); this.yaw += turn * t; this.pitch += (this.goal.pitch - this.pitch) * t; if (Math.abs(turn) + Math.abs(this.goal.pitch - this.pitch) < 0.002) this.goal = null; moving = true; }
     if (Math.hypot(...this.spin) > 0.01) { this.yaw -= this.spin[0] * 0.008 * dt; this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch + this.spin[1] * 0.008 * dt)); const drag = Math.exp(-dt / 180); this.spin[0] *= drag; this.spin[1] *= drag; moving = true; }

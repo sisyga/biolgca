@@ -1,5 +1,6 @@
 // The examples: large, in groups, with a picture of each, to search and to open.
 import { html, signal, computed, useEffect, useMemo, useRef, useState } from '../lib.js';
+import { LessonsHint } from '../lessons/list.js';
 import { api } from '../connection.js';
 import { Button, Dialog, Empty, Note } from '../ui.js';
 import { Icon } from '../icons.js';
@@ -52,6 +53,7 @@ export function GalleryDialog() {
         onKeyDown=${(event) => { if (event.key === 'Enter' && found.length === 1) open(found[0].id); }} /></label>
       <div class="topics" role="group" aria-label="Topics"><button type="button" aria-pressed=${!group} onClick=${() => setGroup(null)}>All <span class="num">${list.length || ''}</span></button>
         ${groups.value.map((name) => html`<button type="button" aria-pressed=${group === name} onClick=${() => setGroup(group === name ? null : name)}>${label(name)}</button>`)}</div></div>
+    ${!search && !group && html`<${LessonsHint} />`}
     ${error && html`<${Note} level="error">The examples could not be loaded: ${error.message} <button type="button" class="text-link" onClick=${load}>Try again</button><//>`}
     ${!examples.value && !error && html`<div class="example-grid">${Array.from({ length: 6 }, () => html`<div class="example-card skeleton"></div>`)}</div>`}
     <div ref=${body}>${groups.value.filter((name) => found.some((item) => (item.group || 'Examples') === name)).map((name) => html`<section class="example-group" key=${name}><h3>${label(name)}</h3>

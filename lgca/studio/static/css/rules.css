@@ -33,6 +33,11 @@ input.rule-title { flex: 1; height: 26px; padding: 0 5px; font-weight: 600; }
 .rule-sentence .link-button { margin-top: 2px; }
 .rule-body { display: grid; gap: var(--s3); padding: 0 12px 12px 12px; }
 .rule.folded .rule-body, .sorting .rule-body { display: none; }
+.rule-next { display: flex; align-items: center; gap: var(--s2); margin: 0 12px 10px; padding: 6px 8px; border-radius: var(--r-s, 6px); background: var(--panel-2); color: var(--ink-2); font-size: var(--text-s); }
+.rule-next span { flex: 1; min-width: 0; }
+.rule-next .icon { flex: none; color: var(--ink-3); }
+.rule-next .link-button { flex: none; }
+.rule.muted .rule-next { background: none; padding-block: 0; }
 .rule.folded .rule-sentence p, .sorting .rule-sentence p { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rule.folded .rule-sentence .link-button, .sorting .rule-sentence .link-button { display: none; }
 .rule.muted { background: var(--panel-2); box-shadow: none; }
@@ -65,11 +70,12 @@ select.input.mini:hover { color: var(--ink); }
 .species-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; vertical-align: bottom; }
 .species-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .more { display: grid; gap: var(--s3); }
-.more-toggle { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink-2); font-size: var(--text-s); font-weight: 500; cursor: pointer; }
+.more-toggle { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; padding: 0; border: 0; background: none; color: var(--ink-2); font-size: var(--text-s); font-weight: 500; cursor: pointer; }
 .more-toggle:hover { color: var(--ink); }
 .more-toggle .icon { color: var(--ink-3); transition: transform .15s; }
 .more-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
-.more-toggle .hint { margin-left: auto; padding-left: var(--s2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.more-toggle .icon { flex: none; }
+.more-toggle .hint { min-width: 0; margin-left: auto; padding-left: var(--s2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
 .more-body { display: grid; gap: var(--s3); padding-left: var(--s3); border-left: 2px solid var(--line); }
 .error-text { color: var(--danger); }
 .rx-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

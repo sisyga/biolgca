@@ -5,26 +5,27 @@ import { Button, Popover, Segmented, Select, Switch, Slider } from '../ui.js';
 import { Icon } from '../icons.js';
 import { stage, fitted } from './stage.js';
 import { MODES, fitting, look, speciesList, colormapOf } from './look.js';
+import { fresh } from './follow.js';
 import { COLORMAPS, SEQUENTIAL, stops, cssGradient, parseColour } from './colormaps.js';
 
 function Modes({ now, model }) {
   return html`<div class="modes" role="group" aria-label="What is shown">${MODES.filter((m) => m.when(model)).map((m) => html`
-    <button type="button" key=${m.value} aria-pressed=${now.mode === m.value} aria-label=${m.label} data-tip=${m.tip} onClick=${() => setView({ mode: m.value })}><${Icon} name=${m.icon} size=${15} /><span>${m.label}</span></button>`)}</div>`;
+    <button type="button" key=${m.value} aria-pressed=${now.mode === m.value} class=${fresh.value.includes(m.value) ? 'fresh' : ''} aria-label=${fresh.value.includes(m.value) ? `${m.label}, new in this model` : m.label} data-tip=${fresh.value.includes(m.value) ? `New in this model. ${m.tip}` : m.tip} onClick=${() => setView({ mode: m.value })}><${Icon} name=${m.icon} size=${15} /><span>${m.label}</span></button>`)}</div>`;
 }
 
-/** The choice that belongs to the mode: colour of the cells, which species, which field or trait. */
+/** The choice that belongs to the mode: colour of the cells, which cell type, which field or trait. */
 function Choice({ now, model }) {
   const names = speciesList.value;
   if (now.mode === 'cells') {
     const value = now.colouring === 'trait' ? `trait:${now.trait}` : now.colouring;
     return html`<${Select} class="quiet" aria-label="Colour of the cells" data-tip="What the colour of a cell means" value=${value}
-      options=${[{ value: 'species', label: model.n_species > 1 ? 'Colour by species' : 'One colour' }, { value: 'direction', label: 'Colour by direction' }, ...model.traits.map((t) => ({ value: `trait:${t}`, label: `Colour by mean ${t}` }))]}
+      options=${[{ value: 'species', label: model.n_species > 1 ? 'Colour by type' : 'One colour' }, { value: 'direction', label: 'Colour by direction' }, ...model.traits.map((t) => ({ value: `trait:${t}`, label: `Colour by mean ${t}` }))]}
       onChange=${(v) => { const [kind, name] = v.split(/:(.*)/s); setView(kind === 'trait' ? { colouring: 'trait', trait: name } : { colouring: kind }); }} />`;
   }
   if (['density', 'flux'].includes(now.mode) && model.n_species > 1) {
-    return html`<${Select} class="quiet" aria-label="Species" value=${now.species} options=${[{ value: null, label: 'All species' }, ...names.map((s, i) => ({ value: i, label: s.name }))]} onChange=${(species) => setView({ species })} />`;
+    return html`<${Select} class="quiet" aria-label="Cell types" value=${now.species} options=${[{ value: null, label: 'All cell types' }, ...names.map((s, i) => ({ value: i, label: s.name }))]} onChange=${(species) => setView({ species })} />`;
   }
-  if (now.mode === 'field') return html`<${Select} class="quiet" aria-label="Field" value=${now.field} options=${model.fields.map((f) => ({ value: f.name, label: f.vector ? `${f.name} (length)` : f.name }))} onChange=${(field) => setView({ field })} />`;
+  if (now.mode === 'field') return html`<${Select} class="quiet" aria-label="Field" value=${now.field} options=${model.fields.map((f) => ({ value: f.name, label: f.vector ? `${f.name} (arrows)` : f.name }))} onChange=${(field) => setView({ field })} />`;
   if (now.mode === 'trait') return html`<${Select} class="quiet" aria-label="Trait" value=${now.trait} options=${model.traits} onChange=${(trait) => setView({ trait })} />`;
   return null;
 }
@@ -32,7 +33,7 @@ function Choice({ now, model }) {
 const OVERLAYS = [
   { value: 'none', label: 'Nothing', icon: 'x' },
   { value: 'arrows', label: 'Arrows of the flux', icon: 'arrow-up-right', description: 'Where the cells of a node head on average' },
-  { value: 'field', label: 'Field below the cells', icon: 'waves', field: true, description: 'Dimmed, so that the cells stay visible' },
+  { value: 'field', label: 'Field below the cells', icon: 'waves', field: true, description: 'Dimmed, so that the cells stay visible; directions as arrows or lines' },
   { value: 'contours', label: 'Contour lines of a field', icon: 'layers', field: true, description: 'Lines of equal value' },
 ];
 function Overlay({ now, model }) {
@@ -68,6 +69,7 @@ function Settings({ now, model }) {
         <${Switch} label="Axes" checked=${settings.axes !== false} onChange=${on('axes')} />
         ${now.d < 3 && now.mode !== 'cells' && html`<${Switch} label="Smooth between nodes" checked=${!!settings.smooth} onChange=${on('smooth')} help="The model only knows the values at the nodes; in between they are interpolated" />`}
         ${now.d < 3 && now.mode === 'cells' && now.overlay === 'field' && html`<${Switch} label="Smooth field" checked=${!!settings.smooth} onChange=${on('smooth')} help="The model only knows the values at the nodes; in between they are interpolated" />`}
+        ${now.d === 3 && now.mode === 'density' && html`<${Switch} label="As a soft cloud" checked=${!!settings.smooth} onChange=${on('smooth')} help="Shows the density as glowing mist that one can look into, instead of one ball per node" />`}
         ${now.d === 2 && now.mode === 'cells' && html`<${Switch} label="Channels when zoomed in" checked=${settings.channels !== false} onChange=${on('channels')} help="A ring for every channel of a node: one per direction, and the rest channels in the middle. A filled ring holds a cell." />`}
         ${now.mode === 'cells' && html`<${Switch} label="Cells glide between steps" checked=${settings.glide !== false} onChange=${on('glide')} help="Shows the movement at the end of a time step: every moving cell goes one node in the direction of its channel" />`}
         ${now.d === 3 && html`<${Switch} label="Turn slowly" checked=${!!settings.rotate} onChange=${on('rotate')} />`}

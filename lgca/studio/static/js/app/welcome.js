@@ -7,6 +7,8 @@ import { setDialog } from './actions.js';
 import { newInteraction } from './shortcuts.js';
 import { startTour } from './tour.js';
 import { Thumb, firstOf, loadExamples } from './gallery.js';
+import { LessonsLine } from '../lessons/list.js';
+import { startLesson } from '../lessons/state.js';
 
 const SEEN = 'studio.welcome';
 export const welcomeSeen = () => localStorage.getItem(SEEN) !== null;
@@ -39,6 +41,7 @@ export function WelcomeDialog() {
       <span class="hint grow">You find this page again under Help.</span><${Button} onClick=${close}>Look around first<//>
       <${Button} kind="primary" icon="graduation-cap" onClick=${go(startTour)}>Take the two-minute tour<//>`}>
     <p class="lead">Cells on a lattice, each following a few simple rules at every step: that is a lattice-gas cellular automaton. ${doc.value && html`Behind this page one is already running.`} How do you want to begin?</p>
+    <${LessonsLine} onOpen=${go(() => setDialog('lessons'))} onStart=${(id) => { close(); startLesson(id); }} />
     <div class="ways">${ways.map((way) => html`<button type="button" class="way" onClick=${way.run}>${way.picture}<strong>${way.title}</strong><span>${way.text}</span>
       <span class="way-action">${way.action}<${Icon} name="arrow-right" size=${14} /></span></button>`)}</div><//>`;
 }

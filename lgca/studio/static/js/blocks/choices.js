@@ -90,5 +90,6 @@ export const ensure = {
   identity(single) { if (!!doc.value.model.state.identity_based !== single) change(single ? 'Follow individual cells' : 'Count cells', (d) => { d.model.state.identity_based = single; if (!single) d.model.state.traits = {}; }); },
 };
 
+export const speciesCount = () => doc.value?.model.state.n_species ?? 1;
 export const isIdentityBased = () => family.value === 'ib' || family.value === 'nove_ib';
 

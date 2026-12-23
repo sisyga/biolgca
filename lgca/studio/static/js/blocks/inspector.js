@@ -35,7 +35,7 @@ export function Inspector({ editor, templates }) {
       <div class="blk-tabs" role="tablist">${TABS.filter(([name]) => !wide || name !== 'parameters').map(([name, label]) => html`<button type="button" role="tab" aria-selected=${shown === name} onClick=${() => setTab(name)}>${label}${name === 'parameters' && count ? html` <span class="num">${count}</span>` : ''}</button>`)}
         <${State} /></div>
       <${Problems} editor=${editor} />
-      <div class="blk-body scroll" role="tabpanel">${shown === 'words' ? html`<${Words} />` : shown === 'python' ? html`<${Python} />` : html`<${Parameters} editor=${editor} />`}</div>
+      <div class="blk-body scroll" role="tabpanel">${shown === 'words' ? html`<${Words} editor=${editor} />` : shown === 'python' ? html`<${Python} />` : html`<${Parameters} editor=${editor} />`}</div>
     </div>`}
     ${wide && !starting && html`<div class="blk-pane"><div class="blk-tabs"><h3>Parameters</h3></div><div class="blk-body scroll"><${Parameters} editor=${editor} /></div></div>`}
   </section>`;
@@ -64,10 +64,15 @@ function Problems({ editor }) {
   return html`<ul class="blk-problems">${issues.map((issue) => html`<li class=${issue.level}><button type="button" onClick=${() => editor?.board.point(issue.path)} data-tip="Show the block"><${Icon} name=${issue.level === 'error' ? 'circle-x' : 'triangle-alert'} size=${14} /><span>${issue.message}</span><${Icon} name="crosshair" size=${13} /></button></li>`)}</ul>`;
 }
 
-function Words() {
-  const { text, ok } = report.value;
+function Words({ editor }) {
+  const { text, ok, sentences = [] } = report.value;
   if (board.value.empty) return html`<p class="hint">Here you will read, in one or two sentences, what your blocks do.</p>`;
   if (!text) return ok ? html`<p class="hint">Reading the blocks…</p>` : html`<p class="hint">The sentence appears when the rule is complete.</p>`;
+  // Pointing at a sentence shows its block, a click goes there.
+  const mark = (index, on) => () => editor?.board.mark(['program', index], on);
+  if (sentences.length > 1 && sentences.filter(Boolean).join(' ') === text) {
+    return html`<div class="blk-words"><p>${sentences.map((sentence, index) => sentence && html`<span key=${index} onMouseEnter=${mark(index, true)} onMouseLeave=${mark(index, false)} onClick=${() => editor?.board.point(['program', index])}>${sentence}</span> `)}</p></div>`;
+  }
   return html`<div class="blk-words">${text.split(/\n+/).map((line) => html`<p>${line}</p>`)}</div>`;
 }
 
@@ -83,7 +88,7 @@ function Python() {
 function Parameters({ editor }) {
   const { values = {}, ranges = {} } = rule.value ?? {}, names = Object.keys(values), { uses } = board.value;
   const add = html`<${Button} size="small" icon="plus" disabled=${!editor} onClick=${() => create('parameter', {})}>New parameter<//>`;
-  if (!names.length) return html`<div class="blk-none"><p class="hint">A parameter is a number with a name, such as a division rate. Use one in place of a number to change it here with a slider while the model runs.</p>${add}</div>`;
+  if (!names.length) return html`<div class="blk-none"><p class="hint">A parameter is a number with a name, such as a division rate. Click on a number in a block and type a name, such as “division rate”: then you change it here with a slider while the model runs.</p>${add}</div>`;
   return html`<div class="blk-parameters">${names.map((name) => html`<${Parameter} key=${name} editor=${editor} name=${name} value=${values[name]} range=${ranges[name]} uses=${uses[name] || 0} />`)}${add}</div>`;
 }
 
@@ -103,7 +108,7 @@ function Parameter({ editor, name, value, range, uses }) {
     if (problem) toast(problem, { level: 'warning' }); else editor.renameParameter(name, next.trim());
   };
   return html`<div class="blk-parameter">
-    <${Slider} label=${html`${name}${!uses && html`<em data-tip="No block reads this parameter yet: find it in the toolbox.">not used</em>`}`} value=${value} min=${low} max=${high} onInput=${(next) => editor.live(values(next))} onChange=${(next) => editor.settings(values(next))} />
+    <${Slider} name=${name} label=${html`${name}${!uses && html`<em data-tip="No block reads this parameter yet: find it in the toolbox.">not used</em>`}`} value=${value} min=${low} max=${high} onInput=${(next) => editor.live(values(next))} onChange=${(next) => editor.settings(values(next))} />
     <${Button} size="small" kind="ghost" icon="settings" active=${open} aria-expanded=${open} aria-label=${`Settings of ${name}`} tip="Name, range, delete" onClick=${() => setOpen(!open)} />
     ${open && html`<div class="blk-parameter-more"><label>Name<${TextField} value=${name} onChange=${rename} /></label>
       <label>From<${NumberField} value=${low} max=${high} onChange=${(next) => limits([next, high])} /></label><label>to<${NumberField} value=${high} min=${low} onChange=${(next) => limits([low, next])} /></label>

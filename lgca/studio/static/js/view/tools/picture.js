@@ -1,38 +1,21 @@
-// Pictures of the stage: the lattice with its colour bar, title and step, as a file or for a video.
-import { doc, view, setView } from '../../store.js';
+// Pictures of the stage: the lattice with its legend, title and step, as a file.
+import { doc } from '../../store.js';
 import { stage } from '../stage.js';
 
 export const modelTitle = () => doc.value?.model.description.title || 'Untitled model';
 export const fileStem = () => modelTitle().trim().toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'model';
-export const nextPaint = (n = 2) => new Promise((resolve) => { const wait = () => { n -= 1; if (n < 0) resolve(); else requestAnimationFrame(wait); }; wait(); });
+export const titleAt = (step) => `${modelTitle()}${step === undefined ? '' : `, step ${step}`}`;
 
-/** Runs `work` with the background asked for, and puts the user's own back. */
-export async function withBackground(background, work) {
-  const before = view.value.background;
-  if (!background || background === before) return work();
-  setView({ background }); await nextPaint(3);
-  try { return await work(); } finally { setView({ background: before }); }
-}
+/** Sizes to choose from: for the screen `scale` times its pixels, for print the width of a column or a page in mm. */
+export const SIZES = [
+  { value: 'screen', label: 'Slide', text: 'Twice the pixels of the screen, for slides and web pages.', scale: 2 },
+  { value: 'column', label: 'Column', text: '85 mm wide at 300 dpi: one column of a journal. The text has 8 points.', width: 85 },
+  { value: 'page', label: 'Page', text: '174 mm wide at 300 dpi: the full width of a page. The text has 8 points.', width: 174 },
+  { value: 'poster', label: 'Poster', text: '174 mm wide at 600 dpi, to be enlarged for a poster.', width: 174, dpi: 600 },
+];
 
-/** The view as an image file. `scale`: 1, 2 or 4 times the pixels of the screen. */
-export async function pictureOf({ scale = 2, legend = true, title = true, type = 'image/png' } = {}) {
-  const step = stage.shown.value?.step;
-  return stage.toBlob({ scale, type, quality: 0.97, legend, title: title ? `${modelTitle()}${step === undefined ? '' : `, step ${step}`}` : null });
-}
-
-/** Width and height of such a picture on the screen's own scale. */
-export async function sizeOf(options) {
-  const picture = await createImageBitmap(await pictureOf({ ...options, scale: 1, type: 'image/jpeg' })), { width, height } = picture;
-  picture.close();
-  return { width, height };
-}
-
-/** The view drawn into a canvas, with even sides as video encoders want them. */
-export async function drawInto(canvas, options) {
-  const picture = await createImageBitmap(await pictureOf(options));
-  if (canvas.dataset.sized !== '1') {   // the first picture sets the size of all
-    canvas.width = picture.width - (picture.width % 2); canvas.height = picture.height - (picture.height % 2); canvas.dataset.sized = '1';
-  }
-  canvas.getContext('2d', { willReadFrequently: true }).drawImage(picture, 0, 0, canvas.width, canvas.height); picture.close();
-  return canvas;
+/** The view as an image file. `size`: the value of one of SIZES. */
+export function pictureOf({ size = 'screen', legend = true, title = true, background } = {}) {
+  const { scale, width, dpi = 300 } = SIZES.find((item) => item.value === size) ?? SIZES[0];
+  return stage.toBlob({ ...(width ? { width, dpi } : { scale }), legend, background, title: title ? titleAt(stage.shown.value?.step) : '' });
 }

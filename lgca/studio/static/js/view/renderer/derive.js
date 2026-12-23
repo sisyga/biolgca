@@ -13,6 +13,19 @@ export function density(counts, { N, S, K }, species, out) {
   return max;
 }
 
+/** How much light from above reaches every node of a 3D lattice, 0 to 255: cells shade what lies below them, and the
+ *  light spreads a little on its way, so that dense groups look solid. `cells`: numbers per node. */
+export function lightFromAbove(cells, { lx, ly, lz }, out, opacity) {
+  const keep = new Float32Array(1024); for (let n = 0; n < 1024; n += 1) keep[n] = Math.exp(-opacity * n);
+  const at = (x, y, z) => (x < 0 || y < 0 || x >= lx || y >= ly ? 1 : light[(x * ly + y) * lz + z] * keep[Math.min(1023, cells[(x * ly + y) * lz + z])]), light = new Float32Array(lx * ly * lz);
+  for (let z = lz - 1; z >= 0; z -= 1) for (let x = 0; x < lx; x += 1) for (let y = 0; y < ly; y += 1) {
+    const i = (x * ly + y) * lz + z;
+    light[i] = z === lz - 1 ? 1 : 0.36 * at(x, y, z + 1) + 0.16 * (at(x - 1, y, z + 1) + at(x + 1, y, z + 1) + at(x, y - 1, z + 1) + at(x, y + 1, z + 1));
+    out[i] = Math.round(255 * light[i]);
+  }
+  return out;
+}
+
 /** What stands for "cells, but no net movement" in place of 0, so that such a node does not look empty. */
 export const STILL = 1e-9;
 /** Sum of the velocities of the cells of every node, `width` numbers per node (2 or 4); the largest length. */
