@@ -1,5 +1,7 @@
 """Trait buffers and the operations of the cell table."""
 
+import gc
+
 import numpy as np
 import pytest
 
@@ -92,3 +94,25 @@ def test_pick_limits_the_cells_per_node():
     chosen = cells.pick(np.ones(len(cells), dtype=bool), 1)
     per_node = np.bincount(cells.index[chosen], minlength=900)
     np.testing.assert_array_equal(per_node, np.minimum(1, state.density.ravel()))
+
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_steps_leave_no_states_for_the_garbage_collector(ve):
+    """States in reference cycles kept the cell tables of hundreds of steps: 3 GB instead of 0.2 GB."""
+    model = build_model(ModelSpec(
+        space=SpaceSpec(geometry="hex", dims=(10, 10)),
+        state=StateSpec(density=1.0, restchannels=1, volume_exclusion=ve, identity_based=True,
+                        traits={"r_b": 0.2}, **({} if ve else {"capacity": 8})),
+        time=TimeSpec(steps=3, seed=1),
+        dynamics=InteractionPipelineSpec(operators=[
+            {"name": "birth_death", "parameters": {"birth_rate": "r_b", "death_rate": 0.1}},
+            {"name": "random_walk"}])))
+    gc.collect()
+    gc.disable()
+    try:
+        for _ in range(3):
+            model.step()
+        left = [o for o in gc.get_objects() if type(o) is LatticeState and o._lgca is model.lgca]
+    finally:
+        gc.enable()
+    assert not left

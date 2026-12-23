@@ -162,7 +162,17 @@ def _position(name, doc):
         raise AttributeError(f"cells.{name} is read-only; change the cells with their operations (kill, "
                              "divide, move), which keep labels unique and every cell in a channel")
 
-    return property(lambda cells: getattr(cells, "_" + name), refuse, doc=doc)
+    return property(lambda cells: cells._positions[name], refuse, doc=doc)
+
+
+def cell_positions(**arrays) -> dict[str, np.ndarray]:
+    """Position arrays (label, index, channel) as read-only views, by name."""
+    positions = {}
+    for name, values in arrays.items():
+        values = np.asarray(values, dtype=np.int64).view()
+        values.flags.writeable = False
+        positions[name] = values
+    return positions
 
 
 class Cells:
@@ -189,10 +199,12 @@ class Cells:
     index = _position("index", "Flat index of every cell's node in the lattice of shape ``dims`` (read-only).")
     channel = _position("channel", "The channel of every cell (read-only).")
 
-    def __init__(self, state, label, index, channel):
+    def __init__(self, state):
+        # The state owns the position arrays and does not refer to this object. In a reference cycle, the arrays of
+        # every step would stay in memory until Python's garbage collector runs, gigabytes in a growing population.
         self._state = state
         self._lgca = state._lgca
-        self._set(label=label, index=index, channel=channel)
+        self._positions = state._positions
 
     # ------------------------------------------------------------------ views
 
@@ -349,11 +361,8 @@ class Cells:
     # --------------------------------------------------------------- helpers
 
     def _set(self, **arrays):
-        """Store new position arrays (label, index, channel) as read-only views."""
-        for name, values in arrays.items():
-            values = np.asarray(values, dtype=np.int64).view()
-            values.flags.writeable = False
-            setattr(self, "_" + name, values)
+        """Store new position arrays (label, index, channel) as read-only views, also for the state."""
+        self._positions.update(cell_positions(**arrays))
 
     def _mask(self, which) -> np.ndarray:
         which = np.asarray(which)

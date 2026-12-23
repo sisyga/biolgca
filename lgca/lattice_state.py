@@ -126,7 +126,7 @@ class LatticeState:
         # lgca.nonborder as slices: the interior as a view, without copying through index arrays
         self._interior = tuple(slice(lgca.r_int, lgca.r_int + size) for size in self._dims)
         self._identity = isinstance(lgca, IBLGCA_base)
-        self._cells = None
+        self._positions = None  # label, index and channel of the cells of an identity-based model, see Cells
         self._ghost_cells = None
         table = lgca._cell_table() if isinstance(lgca, NoVE_IBLGCA_base) else None
         if table is not None:  # the model holds a cell table: no lists to read
@@ -134,7 +134,7 @@ class LatticeState:
         else:
             interior = np.asarray(lgca.nodes[self._interior])
             if self._identity:  # labelled cells: a table with one entry per cell
-                self._cells = _cells_from_nodes(self, interior)
+                self._positions = _cells_from_nodes(interior)
                 interior = lgca._channel_counts(interior)
         self._has_species_axis = interior.ndim == len(self._dims) + 2
         if not self._has_species_axis:
@@ -277,9 +277,8 @@ class LatticeState:
     def _copy(self) -> LatticeState:
         """A shallow copy for reading, with cells of its own, so that its flags hold for ``cells`` too."""
         view = copy.copy(self)
-        if self._cells is not None:
-            view._cells = copy.copy(self._cells)
-            view._cells._state = view
+        if self._positions is not None:
+            view._positions = dict(self._positions)
         return view
 
     @property
@@ -289,10 +288,16 @@ class LatticeState:
         Gives each cell's label, node, channel and traits, and operations on
         individual cells (``kill``, ``divide``, ``move``, ``set_trait``).
         """
-        if self._cells is None:
+        if self._positions is None:
             raise TypeError("state.cells exists in identity-based models; in models without identities, cells "
                             "have no labels, so rules use state.counts and the operations")
         return self._cells
+
+    @property
+    def _cells(self):
+        from .cells import Cells
+
+        return Cells(self)
 
     def neighbor_sum(self, values) -> np.ndarray:
         """Sum of ``values`` over each node's neighbours, excluding the node.
@@ -735,13 +740,13 @@ class LatticeState:
 
     def _cells_from_table(self, lgca, labels, slots):
         """Cells from the model's table (labels, padded slots); returns the counts per channel."""
-        from .cells import Cells
+        from .cells import cell_positions
 
         K = int(lgca.K)
         inner = lgca._slot_table()["interior"][slots]
         inside = inner >= 0
         self._ghost_cells = (labels[~inside], slots[~inside])  # in flight beyond a wall
-        self._cells = Cells(self, labels[inside], inner[inside] // K, inner[inside] % K)
+        self._positions = cell_positions(label=labels[inside], index=inner[inside] // K, channel=inner[inside] % K)
         counts = np.bincount(inner[inside], minlength=int(np.prod(self._dims)) * K)
         return counts.reshape(self._dims + (K,))
 
@@ -1144,20 +1149,20 @@ def channel_mask(channels, K, velocitychannels):
     return mask
 
 
-def _cells_from_nodes(state, interior):
-    """The table of cells from interior labels: an array (0 empty) or lists of labels per channel."""
-    from .cells import Cells
+def _cells_from_nodes(interior):
+    """The positions of the cells from interior labels: an array (0 empty) or lists of labels per channel."""
+    from .cells import cell_positions
 
     K = interior.shape[-1]
     flat = interior.reshape(-1)
     if interior.dtype != object:
         slot = np.flatnonzero(flat)
-        return Cells(state, flat[slot], slot // K, slot % K)
+        return cell_positions(label=flat[slot], index=slot // K, channel=slot % K)
     lengths = np.fromiter(map(len, flat), dtype=np.intp, count=flat.size)
     labels = np.fromiter((label for channel in flat for label in channel), dtype=np.int64,
                          count=int(lengths.sum()))
     slot = np.repeat(np.arange(flat.size), lengths)
-    return Cells(state, labels, slot // K, slot % K)
+    return cell_positions(label=labels, index=slot // K, channel=slot % K)
 
 
 def _nodes_from_cells(cells, counts, dtype):

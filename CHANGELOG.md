@@ -161,6 +161,10 @@ same seed.
   switches with volume exclusion, balanced growth, rules that need a vector
   field) and finds unseeded traits and fields.
 - Models and results of every family can be pickled.
+- Identity-based models need much less memory. The cell tables of earlier steps
+  stayed in memory until Python's garbage collector ran; the zoo's `evolving_front`
+  took up to 3 GB and now takes 0.2 GB. In the browser such models stopped with
+  "Unable to allocate".
 - In the browser (Pyodide), errors of a model file are reported in one line, as
   elsewhere, instead of a traceback through the installed packages.
 - `sweep(n_jobs=...)` works in a process that you started yourself, and its
