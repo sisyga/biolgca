@@ -7,11 +7,14 @@ operators do not need to import the built-in plugin catalogue.
 
 from __future__ import annotations
 
+import inspect
 import textwrap
 from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
+
+import numpy as np
 
 __all__ = [
     "BirthDeathOperator",
@@ -29,6 +32,30 @@ __all__ = [
 # True while operator objects are copied as templates for a new model (lgca.pipeline._copy_templates); the
 # copies may then leave out what the operator's ``setup`` computes again, such as the matrices of a field
 _COPYING_TEMPLATES: ContextVar[bool] = ContextVar("lgca_copying_templates", default=False)
+
+
+def array_defaults(function) -> dict[str, np.ndarray]:
+    """The parameters of a user's function whose default is an array (see :func:`read_only`)."""
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):  # e.g. a compiled function without a signature
+        return {}
+    return {name: parameter.default for name, parameter in parameters.items()
+            if isinstance(parameter.default, np.ndarray)}
+
+
+def read_only(parameters: Mapping[str, Any]) -> dict[str, Any]:
+    """``parameters`` for a call of a user's function, with arrays as read-only views.
+
+    The arrays belong to the model's spec, or are the function's defaults, which all models share: an edit in
+    place, e.g. ``rates *= 0.5``, would last for the rest of the run or reach later models, so it raises.
+    """
+    arguments = dict(parameters)
+    for name, value in arguments.items():
+        if isinstance(value, np.ndarray):
+            arguments[name] = value.view()
+            arguments[name].flags.writeable = False
+    return arguments
 
 
 # fields of ParameterSpec that nothing in lgca sets; they are deprecated

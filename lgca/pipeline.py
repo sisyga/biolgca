@@ -17,7 +17,7 @@ import numpy as np
 
 from ._warnings import warn_user
 from .lattice_state import channel_mask, occupations
-from .operator_base import _COPYING_TEMPLATES
+from .operator_base import _COPYING_TEMPLATES, array_defaults, read_only
 from .operator_registry import UnknownPluginError
 from .plugins import (
     ConservationLaw,
@@ -802,6 +802,7 @@ class _FieldTerm(_ReorientationTerm):
         except ValueError as exc:
             raise ValueError(f"parameters: {exc}") from exc
         self.definition = definition
+        self._array_defaults = array_defaults(definition.function)
         self.coupling = definition.coupling
         self.field = None
         self.weights = None
@@ -827,7 +828,7 @@ class _FieldTerm(_ReorientationTerm):
         if self.sensed_species is not None:
             state = state.sensing(self.sensed_species)
         try:
-            field = self.definition.function(state, **self.parameters)
+            field = self.definition.function(state, **read_only({**self._array_defaults, **self.parameters}))
         except UnknownFieldError as exc:  # a KeyError of the term's own code stays one, with its traceback
             raise ValueError(f"{self.name}: {exc.args[0] if exc.args else exc}") from exc
         self.fields_read |= state.fields_read

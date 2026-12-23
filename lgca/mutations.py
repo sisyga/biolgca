@@ -54,6 +54,7 @@ from typing import Any
 
 import numpy as np
 
+from .operator_base import array_defaults, read_only
 from .switching import Probability, parse_probability
 
 __all__ = ["mutation_effect"]
@@ -229,7 +230,7 @@ def _require_trait(state, name):
 
 def _effect(spec, where) -> _Effect:
     if callable(spec):
-        return _Effect(spec, "add", -np.inf, np.inf, False)
+        return _Effect(_draw("function", spec, {}, where), "add", -np.inf, np.inf, False)
     if isinstance(spec, (int, float)) and not isinstance(spec, bool):
         spec = {"distribution": "normal", "scale": spec}
     if not isinstance(spec, Mapping):
@@ -271,5 +272,6 @@ def _draw(kind, source, parameters: dict[str, Any], where) -> Callable:
     if function is None:
         raise ValueError(f"{where}['function'] {source!r} is not registered; decorate it with "
                          f"lgca.mutation_effect (registered: {sorted(_EFFECTS) or 'none'})")
+    parameters = read_only({**array_defaults(function), **parameters})
     return lambda rng, size: function(rng, size, **parameters)
 

@@ -87,6 +87,8 @@ from typing import Any
 
 import numpy as np
 
+from .operator_base import array_defaults, read_only
+
 __all__ = ["Probability", "list_switch_cues", "parse_probability", "switch_cue"]
 
 _CUES: dict[str, Callable] = {}
@@ -460,7 +462,7 @@ def _values(state, cue):
         inspect.signature(function).bind(view, **cue.parameters)
     except TypeError as exc:
         raise ValueError(f"cue {cue.name!r}: {exc}") from exc
-    values = np.asarray(function(view, **cue.parameters), dtype=float)
+    values = np.asarray(function(view, **read_only({**array_defaults(function), **cue.parameters})), dtype=float)
     if values.shape != state.dims:
         raise ValueError(f"the cue {cue.name!r} must give one value per node, shape {state.dims}, "
                          f"got {values.shape}")

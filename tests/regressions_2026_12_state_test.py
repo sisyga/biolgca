@@ -3,11 +3,17 @@
 import numpy as np
 import pytest
 
-from lgca.fields import PDESpec
+from lgca.fields import PDESpec, reaction
 from lgca.lattice_state import LatticeState
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
-from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
-from lgca.rules import interaction
+from lgca.mutations import mutation_effect
+from lgca.pipeline import (
+    InteractionPipelineSpec,
+    ReorientationSpec,
+    ReorientationTermSpec,
+)
+from lgca.rules import interaction, reorientation_term, stack
+from lgca.switching import switch_cue
 
 FAMILIES = {"classical": (True, False), "nove": (False, False), "ib": (True, True), "nove_ib": (False, True)}
 IDENTITY = ("ib", "nove_ib")
@@ -239,3 +245,91 @@ def test_chemotaxis_does_not_follow_the_edge_of_a_uniform_field_written_between_
     term = model.pipeline.operators[0].terms[0]
     term.prepare(lgca)
     np.testing.assert_allclose(term.weights, 0, atol=1e-12)
+
+
+# -------------------------------------------------------- parameters and rules
+
+
+def _in_place(kind, default):
+    """A model step whose user function edits its array parameter ``a`` in place; ``a`` is given unless ``default``."""
+    array = np.array([0.5, 0.5])
+    given = {} if default else {"a": np.array([0.5, 0.5])}
+    rate = {"max": 0.5}
+
+    if kind == "interaction":
+        @interaction(kind="birth_death", families=tuple(FAMILIES))
+        def halve(state, a=array):
+            a *= 0.5
+
+        return array, halve(**given)
+    if kind == "stack":
+        @stack(kind="reorientation", families=tuple(FAMILIES))
+        def halve(state, a=array):
+            a *= 0.5
+            return [{"name": "random_walk"}]
+
+        return array, halve(**given)
+    if kind == "term":
+        @reorientation_term(coupling="rest")
+        def halve(state, a=array):
+            a *= 0.5
+            return a[0]
+
+        return array, ReorientationSpec(terms=[halve(**given)])
+    if kind == "reaction":
+        @reaction(name="halve")
+        def halve(state, c, a=array):
+            a *= 0.5
+            return a[0], 0.0
+
+        return array, PDESpec(field="signal", diffusion=0.1, reactions=[{"name": "halve", **given}])
+    if kind == "cue":
+        @switch_cue(name="halve")
+        def halve(state, a=array):
+            a *= 0.5
+            return np.full(state.dims, a[0])
+
+        return array, {"name": "birth_death",
+                       "parameters": {"birth_rate": {**rate, "cues": [{"name": "halve", **given}]}}}
+    if kind == "effect":
+        @mutation_effect(name="halve")
+        def halve(rng, size, a=array):
+            a *= 0.5
+            return np.full(size, a[0])
+
+        effect = {"function": "halve", **given}
+    else:  # a function itself as the effect
+        def effect(rng, size, a=array):
+            a *= 0.5
+            return np.full(size, a[0])
+    return array, {"name": "birth_death", "parameters": {"birth_rate": 0.5, "mutation": {"x": effect}}}
+
+
+@pytest.mark.parametrize("kind,default", [
+    (kind, default) for kind in ("interaction", "stack", "term", "reaction", "cue", "effect", "effect function")
+    for default in (False, True) if default or kind != "effect function"])
+def test_an_array_parameter_cannot_be_edited_in_place(kind, default):
+    """The edit would last for the rest of the run and, of a default, reach every later model."""
+    array, operator = _in_place(kind, default)
+    traits = {"traits": {"x": 0.0}} if kind.startswith("effect") else {}
+    spec = _spec([operator], "nove_ib" if traits else "nove", density=5, fields={"signal": 1.0}, **traits)
+    with pytest.raises(ValueError, match="read-only"):
+        build_model(spec).step()
+    np.testing.assert_array_equal(array, 0.5)
+
+
+def test_an_array_parameter_keeps_its_value_and_the_callers_array_stays_writable():
+    seen, half = [], np.array([0.5])
+
+    @interaction(kind="phenotype_switch", families="nove", n_species=2)
+    def switch(state, rates, factor=half):
+        rates = rates * factor
+        seen.append(rates[0, 1])
+        state.switch_phenotype(rates)
+
+    rates = np.array([[0.0, 0.4], [0.0, 0.0]])
+    model = build_model(_spec([switch(rates=rates)], "nove", n_species=2))
+    for _ in range(3):
+        model.step()
+    assert seen == [0.2] * 3
+    assert rates.flags.writeable and rates[0, 1] == 0.4

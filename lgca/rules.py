@@ -31,7 +31,7 @@ import numpy as np
 
 from ._warnings import warn_user
 from .lattice_state import _WIDTH, ContractWarning, LatticeState
-from .operator_base import InteractionOperator, PluginInfo
+from .operator_base import InteractionOperator, PluginInfo, array_defaults, read_only
 from .operator_registry import UnknownPluginError
 from .plugins import _law_for_kind, register_plugin, validate_plugin_parameters
 
@@ -113,7 +113,8 @@ def interaction(
     Parameters are the keyword arguments after ``state``: a default makes a
     parameter optional, no default makes it required. The first paragraph of
     the docstring becomes the description, and a numpydoc ``Parameters``
-    section describes the parameters. Use only ``state.rng`` for random
+    section describes the parameters. Array parameters are read-only, as an edit in
+    place would last for the rest of the run. Use only ``state.rng`` for random
     numbers, so that runs are reproducible from their seed.
     """
 
@@ -209,6 +210,7 @@ class FunctionInteractionOperator(InteractionOperator):
             info = replace(info, mutates_families=True)
         super().__init__(info=info, parameters=parameters)
         self.rule = rule
+        self._array_defaults = array_defaults(rule.function)
         self.capacity = None  # state.capacity of the rule: StateSpec.capacity or the LatticeState default
         self._capacity = None  # StateSpec.capacity, None if the model sets none
 
@@ -245,7 +247,7 @@ class FunctionInteractionOperator(InteractionOperator):
         state = LatticeState(context.lgca, step=step, capacity=self._capacity, kind=self.operator_kind)
         state._owner = self
         before = state.flux if "momentum" in self.rule.conserves else None
-        self.rule.function(state, **self.parameters)
+        self.rule.function(state, **read_only({**self._array_defaults, **self.parameters}))
         if before is not None:
             changed = np.any(~np.isclose(state.flux, before), axis=-1)
             if np.any(changed):
@@ -342,7 +344,7 @@ class Stack(Interaction):
 
     def operators(self, state, **parameters) -> list:
         """The stacked operator entries for a model's state and these parameters."""
-        return list(self.function(state, **{**self.defaults(), **parameters}))
+        return list(self.function(state, **read_only({**self.defaults(), **parameters})))
 
 
 class StackOperator(InteractionOperator):

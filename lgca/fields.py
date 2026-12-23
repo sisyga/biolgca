@@ -55,7 +55,7 @@ from scipy.sparse import linalg as spla
 
 from ._warnings import warn_user
 from .lattice_state import LatticeState, _pad_by_sides, _species_indices, channel_mask
-from .operator_base import _COPYING_TEMPLATES, FieldOperator, ParameterSpec, PluginInfo
+from .operator_base import _COPYING_TEMPLATES, FieldOperator, ParameterSpec, PluginInfo, array_defaults, read_only
 from .plugins import _law_for_kind, register_plugin
 
 __all__ = ["FieldSolverError", "PDEOperator", "PDESpec", "laplacian", "list_reactions", "reaction"]
@@ -1227,13 +1227,13 @@ class _Reaction:
         except TypeError as exc:
             accepted = list(signature.parameters)[2:]
             raise ValueError(f"{path}: the reaction {name!r} takes the parameters {accepted}; {exc}") from None
-        return cls(name, function, parameters, path)
+        return cls(name, function, {**array_defaults(function), **parameters}, path)
 
     def evaluate(self, state, dims, c):
         """Production and loss rate per node, flattened, at the field values c."""
         values = c.reshape(dims).view()
         values.flags.writeable = False
-        result = self.function(state, values, **self.parameters)
+        result = self.function(state, values, **read_only(self.parameters))
         if not isinstance(result, tuple) or len(result) != 2:
             raise TypeError(f"the reaction {self.name!r} must return (production, loss_rate), got "
                             f"{type(result).__name__}")

@@ -67,7 +67,9 @@ model file the same entry reads ``{"name": "logistic_growth", "parameters":
 {"r_b": 0.3}}``. This short name belongs to a rule defined in a notebook or
 in a script you run; a rule defined in an imported module is registered as
 ``<module>.<function>``, e.g. ``"interactions.logistic_growth"`` (see
-`Sharing a rule`_). Parameters without a default are required.
+`Sharing a rule`_). Parameters without a default are required. A parameter
+keeps its value for the whole run, so arrays among them are read-only: write
+``rates = rates * x`` rather than ``rates *= x``.
 
 ``families`` names the model families the rule is written for:
 ``"classical"`` with volume exclusion (at most one cell per channel and
