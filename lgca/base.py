@@ -282,19 +282,22 @@ def channel_sum(nodes):
 
 def calc_nematic_tensor(v):
     """
-    Given a vector field 'v', calculate the nematic tensor at each location. This tensor can be used to calculate
-    transition probabilites or characterize order. See https://en.wikipedia.org/wiki/Liquid_crystal#Order_parameter
+    Given a vector field 'v', calculate the nematic tensor ``v v^T - I / d`` at each location. This tensor can be used
+    to calculate transition probabilites or characterize order; it has no trace if the vectors are unit vectors.
+    See https://en.wikipedia.org/wiki/Liquid_crystal#Order_parameter
+
     Parameters
     ----------
     v: :py:class:`numpy.ndarray`
-    Last two dimensions should be length 2.
+        The last dimension holds the ``d`` components of the vectors.
 
     Returns
     -------
     Array of nematic tensors.
     If 'v' has shape (nx, ny, 2) then the array of tensors has the shape (nx, ny, 2, 2).
     """
-    return np.einsum('...i,...j->...ij', v, v) - 0.5 * np.diag(np.ones(2))[None, ...]
+    d = np.shape(v)[-1]
+    return np.einsum('...i,...j->...ij', v, v) - np.eye(d)[None, ...] / d
 
 
 def _generate_permutations(K: int, n: int) -> np.ndarray:
@@ -983,8 +986,13 @@ class LGCA_base(ABC):
         print(self.interactions)
 
     def print_nodes(self):
-        """Print the full lattice configuration as integers."""
-        print(self.nodes.astype(int))
+        """Print the full lattice configuration, ghost nodes included.
+
+        Every channel shows its number of cells, or in identity-based models the label of its cell (0 for an
+        empty channel); without volume exclusion the list of the labels of its cells.
+        """
+        nodes = self.nodes
+        print(nodes if nodes.dtype == object else nodes.astype(int))
 
     def random_reset(self, density):
         """Randomly fill channels so that each node has on average ``density`` particles.
@@ -1104,7 +1112,10 @@ class LGCA_base(ABC):
         """
         # geometry-dependent and small; the nematic tensors of the states are computed on demand
         # (get_si_permutations), as only nematic rules read them
-        self.cij = np.einsum('ij,kj->jik', self.c, self.c) - 0.5 * np.diag(np.ones(self.c.shape[0]))[None, ...]
+        # c c^T - |c|^2 I / d, without trace in any number of dimensions and for channels of any length
+        d = self.c.shape[0]
+        self.cij = (np.einsum('ij,kj->jik', self.c, self.c)
+                    - np.einsum('ij,ij->j', self.c, self.c)[:, None, None] / d * np.eye(d))
         self._si_cache = {}
         # For geometries with many channels, use lazy computation
         if self.K > 15:  # threshold for when precomputation becomes expensive

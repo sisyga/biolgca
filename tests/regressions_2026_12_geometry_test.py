@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from lgca import get_lgca
+from lgca.base import calc_nematic_tensor
 from lgca.lattice_state import LatticeState
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
@@ -434,3 +435,41 @@ def test_set_r_int_keeps_the_default_fields_of_an_interaction(interaction):
         lgca.timestep()
         untouched.timestep()
     np.testing.assert_array_equal(_counts(lgca), _counts(untouched))
+
+
+# ----------------------------------------------------------------------- nematic tensors, printing
+
+
+@all_geometries
+def test_nematic_tensors_have_no_trace(geometry, dims):
+    """They subtracted I/2 in any number of dimensions, so in 3D they favoured moving or resting."""
+    lgca = _lgca(geometry, dims, "ve")
+    lgca.calc_permutations()
+    c, d = lgca.c, lgca.c.shape[0]
+    np.testing.assert_allclose(np.trace(lgca.cij, axis1=1, axis2=2), 0, atol=1e-12)
+    for channel, tensor in enumerate(lgca.cij):
+        off_diagonal = np.outer(c[:, channel], c[:, channel])
+        np.testing.assert_allclose((tensor - off_diagonal)[~np.eye(d, dtype=bool)], 0, atol=1e-12)
+    if geometry == "square":  # as before, to the last bit
+        np.testing.assert_array_equal(lgca.cij, np.einsum("ij,kj->jik", c, c) - 0.5 * np.eye(2))
+    states = lgca.get_permutations(2)[:, :lgca.velocitychannels]
+    np.testing.assert_allclose(lgca.get_si_permutations(2), np.einsum("si,iab->sab", states, lgca.cij), atol=1e-12)
+
+
+@pytest.mark.parametrize("d", [1, 2, 3])
+def test_nematic_tensor_of_unit_vectors_in_any_dimension(d):
+    vectors = np.random.default_rng(0).normal(size=(4, 5, d))
+    vectors /= np.linalg.norm(vectors, axis=-1, keepdims=True)
+    tensors = calc_nematic_tensor(vectors)
+    assert tensors.shape == (4, 5, d, d)
+    np.testing.assert_allclose(np.trace(tensors, axis1=-2, axis2=-1), 0, atol=1e-12)
+    np.testing.assert_allclose(np.einsum("...i,...ij,...j", vectors, tensors, vectors), 1 - 1 / d)
+
+
+@all_families
+def test_print_nodes(family, capsys):
+    """Without volume exclusion, a model with identities raised a TypeError on its lists of labels."""
+    lgca = _lgca("lin", (4,), family)
+    lgca.print_nodes()
+    printed = capsys.readouterr().out
+    assert printed == f"{lgca.nodes if family == 'nove_ib' else lgca.nodes.astype(int)}\n"
