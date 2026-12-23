@@ -580,9 +580,10 @@ class PDEOperator(FieldOperator):
                              "(decay, uptake by cells, or a fixed value at the boundary); with periodic or "
                              "no-flux boundaries and no loss there is no unique steady state")
 
-    def attach_field(self, lgca, solve: bool = True) -> None:
+    def attach_field(self, lgca, solve: bool = True, step: int = 0) -> None:
         """Store the field as a float array with ghost nodes filled by its boundary condition; a steady field is
-        solved, unless ``solve`` is false (see :func:`_attach_together`)."""
+        solved, unless ``solve`` is false (see :func:`_attach_together`). ``step`` is the step that the model has
+        reached (0 when it is built), which reactions may read."""
         values = np.asarray(getattr(lgca, self.field), dtype=float)
         if values.shape != self._dims:
             values = values[self._interior]
@@ -592,7 +593,7 @@ class PDEOperator(FieldOperator):
         lgca._field_sides = {**getattr(lgca, "_field_sides", {}), self.field: self._sides}
         setattr(lgca, self.field, self._pad(values))
         if solve and self.solver == "steady":  # the first operators see the field at equilibrium
-            self._store(lgca, self._new_values(lgca, step=0))
+            self._store(lgca, self._new_values(lgca, step))
 
     def apply(self, context, step: int) -> None:
         self.store(context, self.solve(context, step))
@@ -1274,13 +1275,13 @@ class PDEOperator(FieldOperator):
         return _pad_by_sides(values, self._sides, int(self._interior[0].start))
 
 
-def _attach_together(operators, lgca) -> None:
+def _attach_together(operators, lgca, step: int = 0) -> None:
     """Attach the fields of ``pde`` operators that update them simultaneously: the steady ones are solved from
     the fields as they were before any of them, as at every step."""
     for operator in operators:
         operator.attach_field(lgca, solve=False)
     steady = [operator for operator in operators if operator.solver == "steady"]
-    solutions = [operator._new_values(lgca, step=0) for operator in steady]
+    solutions = [operator._new_values(lgca, step) for operator in steady]
     for operator, values in zip(steady, solutions):
         operator._store(lgca, values)
 

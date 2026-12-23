@@ -392,11 +392,11 @@ class StackOperator(InteractionOperator):
         for operator in self.operators:
             operator.setup(context)
 
-    def attach_field(self, lgca) -> None:
+    def attach_field(self, lgca, step: int = 0) -> None:
         """Initialize fields of the stacked operators, including nested stacks."""
         from .pipeline import _attach_fields
 
-        _attach_fields(self.operators, lgca, self.field_updates)
+        _attach_fields(self.operators, lgca, self.field_updates, step)
 
     def apply(self, context, step: int) -> None:
         from .pipeline import _apply_operators

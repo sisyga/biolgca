@@ -10,6 +10,7 @@ import lgca.fields
 from lgca.fields import FieldSolverError, PDESpec, laplacian, reaction
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec
+from lgca.rules import stack
 
 HAVE_PYAMG = importlib.util.find_spec("pyamg") is not None
 AMG = pytest.param("amg", marks=pytest.mark.skipif(not HAVE_PYAMG, reason="pyamg has no wheels for Python 3.14 yet"))
@@ -258,3 +259,47 @@ def test_the_absolute_tolerance_of_a_field_of_order_1_or_given_by_the_user_is_ke
         for _ in range(4):  # (the field falls by e^-8; the tolerance follows its largest value)
             model.step()
     assert used == pytest.approx([1e-6] * 4 + [1e-7] * 4 + [1e-8] * 4, rel=1e-12)
+
+
+# ------------------------------------------------------------------------- reconfiguring a model with a steady field
+
+@pytest.mark.parametrize("arrangement", ["one", "together", "stack"])
+def test_reconfigure_solves_a_steady_field_for_the_step_that_the_model_has_reached(arrangement):
+    """It was solved for step 0: a drug given from step 3 on was gone after a change of anything at step 5."""
+    @reaction
+    def dose_from_step_3(state, c):
+        return (1.0 if state.step >= 3 else 0.0), 0.5
+
+    pdes = [PDESpec(field=name, decay=0.5, reactions=[{"name": "dose_from_step_3"}], solver="steady")
+            for name in (("u", "v") if arrangement == "together" else ("u",))]
+    if arrangement == "stack":
+        @stack(kind="reorientation", families="nove", name="regressions_fields.treatment")
+        def treatment(state):
+            """A stack with the pde."""
+            return [{"name": "pde", "parameters": parameters}]
+
+        parameters, operators, pdes = pdes[0].parameters, [treatment()], []
+    else:
+        operators = []
+    model = _model(*pdes, dims=6, fields={"u": 0.0, "v": 0.0}, cells=np.ones(6, dtype=int),
+                   operators=[{"name": "birth_death", "parameters": {"birth_rate": 0.0}}, *operators])
+    assert np.all(_u(model) == 0)  # solved for step 0 when it is built
+    for _ in range(5):
+        model.step()
+    np.testing.assert_allclose(_u(model), 1.0)
+    model.reconfigure({"birth_rate": 0.01})
+    np.testing.assert_allclose(_u(model), 1.0)
+    if arrangement == "together":
+        np.testing.assert_allclose(_u(model, "v"), 1.0)
+
+
+def test_a_field_operator_class_of_the_user_may_take_the_lattice_only():
+    from lgca.pipeline import _attach_fields
+
+    class Operator:
+        def attach_field(self, lattice):
+            self.lattice = lattice
+
+    operator = Operator()
+    _attach_fields([operator], "lattice", "simultaneous", step=5)
+    assert operator.lattice == "lattice"
