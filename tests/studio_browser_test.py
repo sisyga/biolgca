@@ -4,9 +4,12 @@ Needs Playwright and its Chromium, which are not dependencies of the project; sk
 
     uv run --with playwright playwright install chromium
     uv run --with playwright python -m pytest tests/studio_browser_test.py
+
+``STUDIO_BROWSER=firefox`` takes another browser of Playwright; Firefox needs a display, or one that Xvfb makes.
 """
 
 import json
+import os
 
 import pytest
 
@@ -28,9 +31,12 @@ def studio():
 
 @pytest.fixture(scope="module")
 def browser():
+    name = os.environ.get("STUDIO_BROWSER", "chromium")
+    options = ({"args": ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]} if name == "chromium"
+               else {"headless": not os.environ.get("DISPLAY")})
     with sync_api.sync_playwright() as playwright:
         try:
-            browser = playwright.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+            browser = getattr(playwright, name).launch(**options)
         except sync_api.Error as exc:
             pytest.skip(f"no browser: {exc}")
         yield browser
