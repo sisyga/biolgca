@@ -464,14 +464,17 @@ the row offsets, so a linear ramp in physical coordinates has its exact
 gradient. At the edge of the lattice, the ghost nodes supply the values
 beyond it. For the cell density these follow the boundary condition: wrapped
 with periodic boundaries, zero beyond reflecting or absorbing walls. A named
-field such as the chemotaxis signal keeps the ghost values stored with it,
-which repeat its edge values unless you set them, so a linear ramp has half
-its slope across the edge.
+field such as the chemotaxis signal follows the boundary condition of the
+``pde`` operator that owns it, otherwise the lattice's: it wraps around a
+periodic lattice, where a linear ramp falls back at the seam, and takes the
+values at the edge beyond walls, where a ramp has half its slope.
 
 Each reorientation operator reads named chemotaxis and contact-guidance
 fields once, at its start, from their current arrays ``lgca.<field_name>``
-(with ghost nodes). Change their values on the lattice through ``field[lgca.nonborder]``,
-between steps or in a custom operator listed before. Gradients and normalized
+(with ghost nodes). Change their values on the lattice with ``state.set_field``
+in a rule of kind ``field`` listed before, or between steps through
+``field[lgca.nonborder]``. Gradients take the values beyond the edge from the
+boundary condition, not from the stored ghost nodes. Gradients and normalized
 directors are computed once per operator, not per node. Contact guidance is
 nematic: negating a director keeps its axis; rotating the axis changes the
 cue.
@@ -489,7 +492,8 @@ With volume exclusion, a cell that switches species needs a channel that is
 free for its new species. ``phenotype_switch`` (and
 ``LatticeState.switch_phenotype``, on which it is built) lets every cell try
 to switch on its own: a switching cell picks a random channel of its new
-species at the node, in the set ``channels`` (all channels by default), and
+species at the node, in the set ``channels`` (by default all channels for the
+rule, while the method keeps the cell's channel, ``channels="same"``), and
 the switch fails if that channel is occupied. A cell switching with
 probability ``p`` into a species with ``n`` cells in ``C`` channels thus
 switches with probability ``p (1 - n / C)``, as does a cell that divides into

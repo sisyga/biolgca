@@ -66,6 +66,7 @@ class LGCA_1D(LGCA_base):
     geometry = 'lin'
     velocitychannels = 2
     c = np.array([1., -1.])[None, ...] #directions of velocity channels; shape: (1,2)
+    c.flags.writeable = False  # shared by all models
 
     def set_dims(self, dims=None, nodes=None, restchannels=0):
         """

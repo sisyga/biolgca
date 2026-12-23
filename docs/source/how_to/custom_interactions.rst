@@ -67,7 +67,9 @@ model file the same entry reads ``{"name": "logistic_growth", "parameters":
 {"r_b": 0.3}}``. This short name belongs to a rule defined in a notebook or
 in a script you run; a rule defined in an imported module is registered as
 ``<module>.<function>``, e.g. ``"interactions.logistic_growth"`` (see
-`Sharing a rule`_). Parameters without a default are required.
+`Sharing a rule`_). Parameters without a default are required. A parameter
+keeps its value for the whole run, so arrays among them are read-only: write
+``rates = rates * x`` rather than ``rates *= x``.
 
 ``families`` names the model families the rule is written for:
 ``"classical"`` with volume exclusion (at most one cell per channel and
@@ -97,13 +99,18 @@ rule therefore works for one and for several species.
    * - ``state.flux``
      - Sum of the cell velocities per node, shape ``dims + (d,)``.
    * - ``state.neighbor_sum(a)``, ``state.gradient(a)``
-     - Sum over the neighbours and centred gradient of ``a``; the boundary
-       conditions supply the values beyond the edge.
+     - Sum over the neighbours and centred gradient of ``a``. Beyond the edge
+       an array wraps around with periodic boundaries and is 0 beyond walls,
+       where there are no cells.
    * - ``state.neighbor_values(a)``
      - ``a`` at the neighbour each velocity channel points to, shape
-       ``dims + (velocitychannels,)``.
+       ``dims + (velocitychannels,)``; beyond the edge as above.
    * - ``state.field(name)``
      - A field from ``StateSpec.fields``.
+   * - ``state.gradient(name)``
+     - Gradient of a field, with the field's own boundary condition. Pass the
+       name: ``state.gradient(state.field(name))`` takes the field as 0 beyond
+       walls, a steep false gradient there.
    * - ``state.capacity``, ``state.has_capacity``
      - Cells per node at which a node counts as crowded, and whether the
        model sets it (``StateSpec.capacity``; always without volume
@@ -132,8 +139,10 @@ Probabilities and numbers of cells can be one value, one value per node
 probabilities, per channel. Operations act on every cell separately: without
 volume exclusion, a channel with five cells loses each of them independently,
 not all five at once. ``channels`` is ``"all"``, ``"rest"``, ``"velocity"``,
-channel indices, or one of these per species, e.g. ``{0: "velocity", 1:
-"rest"}``.
+channel indices, a boolean mask of the channels, or one of these per species,
+e.g. ``{0: "velocity", 1: "rest"}``. It is one set for all cells; to send every
+cell to a channel of its own, move the cells of one channel at a time, e.g.
+``cells.move(target == i, [i])``.
 
 The kind says what a rule may do. A ``reorientation`` moves cells between the
 channels of their node (``shuffle_cells``, or ``state.counts = new`` with the
@@ -211,7 +220,7 @@ coupling needs (or one that broadcasts to it):
        away from them.
 
 ``d`` is the spatial dimension and ``state.c`` (shape ``(d,
-velocitychannels)``) holds the velocity of every channel. The velocity
+velocitychannels)``, read-only) holds the velocity of every channel. The velocity
 channels come first and the rest channels after them. On the square lattice
 channel 0 points along the first array axis (``+x``), then ``+y``, ``-x``
 and ``-y``; on the hexagonal lattice the six channels go round
@@ -324,6 +333,10 @@ cell. The operations are ``kill``, ``divide`` (daughters inherit all traits;
 daughters, found new families), ``set_trait``, ``move`` (to other channels of
 the node) and ``pick`` (at most a given number of cells per node, e.g. as many
 as there are free channels).
+
+They select cells by a boolean mask with one entry per cell, or by an array of
+cell positions; ``set_trait`` gives value ``i`` to position ``i``. A trait that
+marks cells with 0 and 1 is not a mask: write ``cells["infected"] == 1``.
 
 ``kill`` and ``divide`` change the cell table: ``kill`` removes the dead
 cells' entries, so the positions of the cells after them shift, and

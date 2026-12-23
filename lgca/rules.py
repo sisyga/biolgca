@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -31,7 +31,7 @@ import numpy as np
 
 from ._warnings import warn_user
 from .lattice_state import _WIDTH, ContractWarning, LatticeState
-from .operator_base import InteractionOperator, PluginInfo
+from .operator_base import InteractionOperator, PluginInfo, array_defaults, read_only
 from .operator_registry import UnknownPluginError
 from .plugins import _law_for_kind, register_plugin, validate_plugin_parameters
 
@@ -75,9 +75,12 @@ def interaction(
         (without volume exclusion), and the identity-based families ``"ib"``
         and ``"nove_ib"``, whose cells carry labels. Rules for ``"classical"``
         and ``"nove"`` work for any number of species. A model of another family is rejected when the
-        model is built. In identity-based models, rules can read the state and
-        use the operations that keep track of labels (so far
-        :meth:`~lgca.lattice_state.LatticeState.shuffle_cells`).
+        model is built. In identity-based models, rules change the state with
+        ``shuffle_cells``, ``remove_cells``, ``divide_cells`` and the operations
+        of ``state.cells``, which keep track of labels and traits; ``counts``
+        can be read but not assigned, and ``add_cells`` and
+        ``switch_phenotype`` are not available
+        (see :class:`~lgca.lattice_state.LatticeState`).
     geometries : str or sequence of str, optional
         Lattices the rule is written for, from ``"lin"``, ``"square"``,
         ``"hex"``, ``"cubic"`` and ``"moore"``. Default: all.
@@ -113,8 +116,10 @@ def interaction(
     Parameters are the keyword arguments after ``state``: a default makes a
     parameter optional, no default makes it required. The first paragraph of
     the docstring becomes the description, and a numpydoc ``Parameters``
-    section describes the parameters. Use only ``state.rng`` for random
-    numbers, so that runs are reproducible from their seed.
+    section describes the parameters. Array parameters are read-only, as an edit in
+    place would last for the rest of the run. Use only ``state.rng`` for random
+    numbers, so that runs are reproducible from their seed. The rule changes the
+    state; its return value is not used.
     """
 
     def decorate(function):
@@ -209,6 +214,7 @@ class FunctionInteractionOperator(InteractionOperator):
             info = replace(info, mutates_families=True)
         super().__init__(info=info, parameters=parameters)
         self.rule = rule
+        self._array_defaults = array_defaults(rule.function)
         self.capacity = None  # state.capacity of the rule: StateSpec.capacity or the LatticeState default
         self._capacity = None  # StateSpec.capacity, None if the model sets none
 
@@ -244,14 +250,28 @@ class FunctionInteractionOperator(InteractionOperator):
     def apply(self, context, step: int) -> None:
         state = LatticeState(context.lgca, step=step, capacity=self._capacity, kind=self.operator_kind)
         state._owner = self
-        before = state.flux if "momentum" in self.rule.conserves else None
-        self.rule.function(state, **self.parameters)
-        if before is not None:
-            changed = np.any(~np.isclose(state.flux, before), axis=-1)
+        before = state._counts  # operations and assignments put a new array in its place
+        result = self.rule.function(state, **read_only({**self._array_defaults, **self.parameters}))
+        if isinstance(result, np.ndarray) and state._counts is before and not state.fields_written:
+            self._refuse_lost_counts(result, state)
+        if "momentum" in self.rule.conserves:
+            # the velocities of the change in cells: the rounding errors of the flux grow with the cell numbers
+            change = (state._counts.astype(np.int64) - before)[..., :state.velocitychannels].sum(axis=-2)
+            changed = np.any(np.abs(change @ np.asarray(state.c).T) > 1e-6, axis=-1)
             if np.any(changed):
                 raise ValueError(f"{self.rule.name} declares that it conserves momentum, but the sum of "
                                  f"the cell velocities changed at {int(changed.sum())} nodes")
         state.commit()
+
+    def _refuse_lost_counts(self, result, state):
+        """A rule that changed nothing returned an array: refuse it if it holds other cell numbers."""
+        counts = state._counts
+        if state.n_species == 1 and result.ndim == counts.ndim - 1:  # dims + (K,), which state.counts = accepts
+            counts = counts[..., 0, :]
+        if result.shape == counts.shape and np.any(result != counts):
+            raise TypeError(f"{self.rule.name} returned an array of cell numbers, but the return value of a rule is "
+                            "not used and the rule did not change the state; assign the array, state.counts = "
+                            "counts, or use the operations of the state")
 
 
 def stack(
@@ -342,7 +362,12 @@ class Stack(Interaction):
 
     def operators(self, state, **parameters) -> list:
         """The stacked operator entries for a model's state and these parameters."""
-        return list(self.function(state, **{**self.defaults(), **parameters}))
+        entries = self.function(state, **read_only({**self.defaults(), **parameters}))
+        if entries is None or isinstance(entries, (str, Mapping)):
+            raise ValueError(f"the stack {self.name} must return a list of operator entries, e.g. "
+                             f"[{{'name': 'random_walk'}}], got {entries!r}"
+                             f"{'; is a return missing?' if entries is None else ''}")
+        return list(entries)
 
 
 class StackOperator(InteractionOperator):

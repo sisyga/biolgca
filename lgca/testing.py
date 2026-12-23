@@ -191,6 +191,10 @@ def check_interaction(
                                   else (2, 3) if rule.kind == "phenotype_switch" else (1, 2))
                     if family not in _IDENTITY or count == 1]
     else:
+        if isinstance(rule, Mapping):
+            raise TypeError("check_interaction takes the rule and its parameters separately, e.g. "
+                            f"check_interaction({rule.get('name', 'rule')!r}, {rule.get('parameters', {})!r}), "
+                            "got an operator entry")
         # built-in plugins name their families: "multispecies" means classical with several species
         info = describe_plugin(str(rule))
         declared_geometries = tuple(_DIMS)
@@ -395,9 +399,8 @@ def _compare(lgca, before, kind, momentum) -> list[str]:
     if momentum:
         velocity = lgca.velocitychannels
         c = np.asarray(lgca.c, dtype=float)
-        flux_old = old[..., :velocity].sum(axis=-2) @ c.T
-        flux_new = new[..., :velocity].sum(axis=-2) @ c.T
-        changed = np.any(~np.isclose(flux_old, flux_new), axis=-1)
+        change = (new - old)[..., :velocity].sum(axis=-2) @ c.T
+        changed = np.any(np.abs(change) > 1e-6, axis=-1)
         if np.any(changed):
             problems.append(f"momentum is declared conserved but changed at {int(changed.sum())} nodes")
     return problems

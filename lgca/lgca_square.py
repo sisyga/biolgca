@@ -74,6 +74,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
     cix = np.array([1, 0, -1, 0], dtype=float)
     ciy = np.array([0, 1, 0, -1], dtype=float)
     c = np.array([cix, ciy])
+    c.flags.writeable = cix.flags.writeable = ciy.flags.writeable = False  # shared by all models
     dy = np.sin(2 * np.pi / velocitychannels)
     # attributes to draw polygons representing the nodes
     r_poly = 0.5 / np.cos(np.pi / velocitychannels)
