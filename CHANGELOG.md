@@ -27,6 +27,11 @@ same seed.
   uptake takes longer: 1.2 to 1.8 times for slow diffusion (`D` about 1 in
   lattice units), 2 to 3 times at `D = 50` and about 14 times at `D = 1000`, on
   200 x 200 nodes; there `solver_options={"backend": "amg"}` is faster.
+- Fields spread along no-flux walls with the given `D` on Moore and hexagonal
+  lattices, and a flow carries them there with its full velocity. In the layer of
+  nodes at a wall of the Moore lattice both were 2/3 of that: in a channel of 5 x 5
+  nodes the effective `D` was 0.75 of the given one, at 20 x 20 0.93, and 0.95 to
+  0.97 on a hexagonal lattice 10 nodes wide.
 - `solver="explicit"` is right for fields with small values: its default `atol`
   follows the largest value of the field (it was 1e-6 whatever the unit).
 - Reorientation terms scaled by a cell trait (`trait=`, `CellWeights`) in
@@ -56,8 +61,10 @@ same seed.
   inflow boundary. `lgca.cij` has no trace in 1D and 3D.
 - `set_interaction(r_b=...)`, also with `kappa` or `theta`, sets the trait of all
   cells of an identity-based model. The cells kept their old values, so a loop
-  over parameter values on one model ran the same model every time. Entries
-  changed in `lgca.interaction_params` are used again.
+  over parameter values on one model ran the same model every time. A trait that
+  is not given returns to its default, as in version 1.0; in 2.0 and 2.1 the cells
+  kept theirs. To change another parameter of a population that has evolved, set
+  `lgca.interaction_params["r_d"] = 0.1`; such changes are used again.
 - The examples `tumour_spheroid` (cells double in the given doubling time; a
   hollow core is no longer filled with oxygen-rich medium) and
   `multispecies_birth_death` (the species compete, as described), and
@@ -223,6 +230,9 @@ same seed.
   `blocks.phenotype_switch` and `blocks.birth_death` and the cue `blocks.cue`.
   `lgca.blocks.to_python` shows the rule as code. Their own parameters have
   short names in `lgca.study.vary` and `sweep`.
+- A rule that sets an attribute the state does not have, such as `state.count = new`
+  for `state.counts` or `state.cells.r_b = 0.1`, gets a warning that says what may be
+  meant. The model ran without the change, and nothing said so.
 - The first cell of the tutorial, zoo and example notebooks installs biolgca
   in JupyterLite, as it does in Google Colab.
 
