@@ -37,8 +37,8 @@ from .plot_data import (
     select_density_history,
     select_scalar_field,
 )
-from .plots import (_nice_steps, colorbar_axes, estimate_figsize, freeze_layout, lattice_axes,
-                    make_animation)
+from .plots import (_nice_steps, colorbar_axes, count_colorbar, count_norm, estimate_figsize, freeze_layout,
+                    lattice_axes, make_animation)
 
 __all__ = ["SquarePlotMixin"]
 
@@ -252,19 +252,41 @@ class SquarePlotMixin:
 
         ani = animation.FuncAnimation(freeze_layout(fig), update, interval=interval, cache_frame_data=False)
         return ani
-    def plot_flow(self, nodes=None, figsize=None, cmap='viridis', vmax=None, cbar=False, **kwargs):
+    def plot_flow(self, nodes=None, figsize=None, cmap='viridis', vmax=None, cbar=False, extend=None, **kwargs):
+        """
+        Plot the flux at every node as an arrow.
 
+        Parameters
+        ----------
+        nodes : :py:class:`numpy.ndarray`, optional
+            Node configuration to plot, e.g. ``lgca.nodes_t[-1]``. Default: the current state.
+        figsize : tuple of float, optional
+            Figure size in inches. Default: estimated from the lattice.
+        cmap : str or :py:class:`matplotlib.colors.Colormap`, default='viridis'
+            Colour map for the number of cells at a node, used if `cbar` is set.
+        vmax : int, optional
+            Number of cells at the end of the colour scale. Default: the number of channels ``self.K`` times the
+            number of species, or the largest number of cells at a node if a model without volume exclusion has more.
+        cbar : bool, default=False
+            Colour the arrows by the number of cells and draw a colour bar. Otherwise, arrows are black.
+        extend : {'min', 'both'}, optional
+            ``'both'`` ends the colour bar in an arrow. Default: if a node has more than `vmax` cells.
+        **kwargs
+            Passed on to :py:meth:`setup_figure`, e.g. ``ax``.
+
+        Returns
+        -------
+        fig : :py:class:`matplotlib.figure.Figure`
+        plot : :py:class:`matplotlib.quiver.Quiver`
+        """
         if nodes is None:
             nodes = self.nodes[self.nonborder]
 
-        if vmax is None:
-            K = self.K
-
-        else:
-            K = vmax
-
         nodes = self._channel_counts(nodes).astype(float)
         density = nodes.sum(-1)
+        K = self._flow_scale(density) if vmax is None else int(np.ceil(vmax))
+        if extend is None:
+            extend = 'both' if density.max() > K else 'min'
         xx, yy = self.xcoords, self.ycoords
         jx, jy = np.moveaxis(self.calc_flux(nodes), -1, 0)
         # jx = np.ma.masked_where(density==0, jx)  # using masked arrays would also have been possible
@@ -282,14 +304,8 @@ class SquarePlotMixin:
             cmap = plt.get_cmap(cmap).with_extremes(under=(0, 0, 0, 0))
             plot.set_cmap(cmap)
             # cmap = plot.get_cmap()
-            plot.set_clim([1, K])
-            mappable = plt.cm.ScalarMappable(cmap=cmap, norm=colors.BoundaryNorm(1 + np.arange(K + 1), cmap.N))
-            mappable.set_array(np.arange(K))
-            cbar = fig.colorbar(mappable, extend='min', use_gridspec=True, cax=cax)
-            cbar.set_label('Particle number $n$')
-            cbar.set_ticks(np.linspace(0.0, K + 1, 2 * K + 3, endpoint=True)[3::2])
-            cax.yaxis.set_major_formatter(FuncFormatter(lambda x, pos: int(x - 0.5)))
-            # cbar.set_ticklabels(1 + np.arange(K)) # np.arange(K+1)
+            plot.set_norm(count_norm(K, cmap.N))
+            count_colorbar(plot, cax, K, label='Particle number $n$', extend=extend)
             plt.sca(ax)
         else:
             cmap = plt.get_cmap('Greys').with_extremes(under=(0, 0, 0, 0))
@@ -304,15 +320,20 @@ class SquarePlotMixin:
         #                   pivot='mid', angles='xy', scale_units='xy', scale=1./self.r_poly)
         return fig, plot
 
+    def _flow_scale(self, density):
+        """Top of the colour scale of plot_flow: the cells a node can hold with volume exclusion, or those it holds."""
+        return max(self.K * getattr(self, "n_species", 1), int(density.max()))
+
     def animate_flow(self, nodes_t=None, interval=100, cbar=False, steps=None, save_path=None, save_kwargs=None,
-                     **kwargs):
+                     vmax=None, **kwargs):
         nodes_t, steps = resolve_animation_history(self, "nodes_t", nodes_t, steps)
 
         counts_t = self._channel_counts(nodes_t, history=True).astype(float)
         density = counts_t.sum(-1)
         jx, jy = np.moveaxis(self.calc_flux(counts_t), -1, 0)
 
-        fig, plot = self.plot_flow(nodes_t[0], cbar=cbar, **kwargs)
+        vmax = self._flow_scale(density) if vmax is None else vmax  # one scale for all frames
+        fig, plot = self.plot_flow(nodes_t[0], cbar=cbar, vmax=vmax, **kwargs)
         title = plot.axes.set_title(f'Time $k =${steps[0]}')
 
         def update(n):
@@ -494,7 +515,7 @@ class SquarePlotMixin:
         if vmax is None:
             K = self.K * (getattr(self, "n_species", 1) if species is None else 1)
         else:
-            K = vmax
+            K = int(np.ceil(vmax))
         # values above the colour bar are drawn in its top colour: say so with an arrow
         extend = 'both' if density.max() > K else 'min'
 
@@ -502,10 +523,7 @@ class SquarePlotMixin:
         fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, tight_layout=tight_layout, ax=ax)
         # set up density translation to color
         color_map = plt.get_cmap(cmap).with_extremes(under=(0, 0, 0, 0))
-        if K > 1:
-            norm = colors.BoundaryNorm(1 + np.arange(K + 1), color_map.N)
-        else:
-            norm = colors.Normalize(vmin=0, vmax=1)
+        norm = count_norm(K, color_map.N)
         if self.geometry == 'square':
             image = ax.imshow(
                 density.T,
@@ -518,10 +536,7 @@ class SquarePlotMixin:
             )
             if cbar:
                 cax = colorbar_axes(ax, size="5%", pad=0.1)
-                colorbar = fig.colorbar(image, extend=extend, use_gridspec=True, cax=cax)
-                colorbar.set_label(cbarlabel)
-                colorbar.set_ticks(np.linspace(0.0, K + 1, 2 * K + 3, endpoint=True)[3::2])
-                cax.yaxis.set_major_formatter(FuncFormatter(lambda x, pos: int(x - 0.5)))
+                count_colorbar(image, cax, K, label=cbarlabel, extend=extend)
                 plt.sca(ax)
             return fig, image, image
 
@@ -536,11 +551,7 @@ class SquarePlotMixin:
         # draw colorbar
         if cbar:
             cax = colorbar_axes(ax, size="5%", pad=0.1)
-            cbar = fig.colorbar(cmap, extend=extend, use_gridspec=True, cax=cax)
-            cbar.set_label(cbarlabel)
-            cbar.set_ticks(np.linspace(0.0, K + 1, 2 * K + 3, endpoint=True)[3::2])
-            cax.yaxis.set_major_formatter(FuncFormatter(lambda x, pos: int(x - 0.5)))
-            #cbar.set_ticklabels(1 + np.arange(K)) # np.arange(K+1)
+            count_colorbar(cmap, cax, K, label=cbarlabel, extend=extend)
             plt.sca(ax)
 
         return fig, pc, cmap

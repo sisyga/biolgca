@@ -465,7 +465,7 @@ class Explorer:
     def _set_view(self, view, draw=False):
         with self._lock:
             lgca = self.model.lgca
-            self._figure = figure = _figure(self.figsize or _figsize(lgca, bool(self._measures)))
+            figure = _figure(self.figsize or _figsize(lgca, bool(self._measures)))
             grid = figure.add_gridspec(1, 2 if self._measures else 1, width_ratios=[1.3, 1][:1 + bool(self._measures)],
                                        wspace=0.45)
             if len(lgca.dims) < 3:
@@ -473,7 +473,11 @@ class Explorer:
             else:
                 panel = _Space if self._slice.value == "3D" else _Slice
             axes = figure.add_subplot(grid[0], projection="3d" if panel is _Space else None)
-            self._panel = panel(lgca, view, axes, self)
+            try:
+                panel = panel(lgca, view, axes, self)
+            finally:  # a figure that fails must not stay the current one of pyplot
+                _release(figure)
+            self._figure, self._panel = figure, panel
             self._series_axes = figure.add_subplot(grid[1]) if self._measures else None
             self._lines = {}
             if self._series_axes is not None:
@@ -484,7 +488,6 @@ class Explorer:
                     self._series_axes.legend(loc="upper left", frameon=False)
                 else:
                     self._series_axes.set_ylabel(next(iter(self._measures)))
-            _release(figure)
             self._update()
         if draw:
             self._draw()
@@ -670,6 +673,8 @@ class _Space:
         from matplotlib import pyplot as plt
         from matplotlib.ticker import MaxNLocator
 
+        from .plots import count_norm
+
         self.view = view
         self.axes = axes
         self.scales = explorer._scales
@@ -690,9 +695,7 @@ class _Space:
                                                 int(np.ceil(density.max())))
             # the colours of the square lattice: one per number of cells
             cmap = plt.get_cmap("viridis")
-            norm = (colors.BoundaryNorm(1 + np.arange(self.vmax + 1), cmap.N) if self.vmax > 1
-                    else colors.Normalize(vmin=0, vmax=1))
-            self.mappable = plt.cm.ScalarMappable(norm=norm, cmap=cmap)
+            self.mappable = plt.cm.ScalarMappable(norm=count_norm(self.vmax, cmap.N), cmap=cmap)
             colorbar = axes.figure.colorbar(self.mappable, ax=axes, shrink=0.7, pad=0.18)
             numbers = np.arange(1, self.vmax + 1, max(1, int(np.ceil(self.vmax / 8))))
             colorbar.set_ticks(numbers + 0.5 if self.vmax > 1 else numbers, labels=numbers)

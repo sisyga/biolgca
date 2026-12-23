@@ -6,9 +6,9 @@ import pytest
 matplotlib = pytest.importorskip("matplotlib", reason="requires matplotlib for plotting tests")
 matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.pyplot as plt
 
-from lgca import get_lgca  # noqa: E402
+from lgca import get_lgca
 
 FAMILIES = {
     "classical": {"interaction": "alignment", "restchannels": 1},
@@ -65,3 +65,233 @@ def test_animate_flux_paints_cells_without_net_flux_grey(geometry):
     expected = np.zeros((4, 4, 4))
     expected[1, 2] = [0.5, 0.5, 0.5, 1.0]
     np.testing.assert_allclose(_colours(artist), expected.reshape(-1, 4))
+
+
+# ------------------------------------------------------------------ numbers of cells and their colours
+
+
+def _read_off(colour, colorbar):
+    """The number of cells that the colour bar shows for ``colour``, by its own tick labels."""
+    mappable, axis = colorbar.mappable, colorbar.ax.yaxis
+    values = np.linspace(mappable.norm.vmin, mappable.norm.vmax, 20001)[:-1]
+    matching = values[np.all(np.isclose(mappable.to_rgba(values), colour), axis=1)]
+    assert matching.size, "the colour is not on the colour bar"
+    numbers = [float(label.get_text()) for label in axis.get_ticklabels()]
+    return np.interp(matching.mean(), axis.get_ticklocs(), numbers)
+
+
+def _nove(geometry, resting, n_species=1, restchannels=1, **kwargs):
+    """A model without volume exclusion with ``resting`` cells at the first nodes."""
+    lgca = get_lgca(geometry=geometry, dims=(4, 4), density=0, ve=False, interaction="random_walk",
+                    restchannels=restchannels, n_species=n_species, **kwargs)
+    density = np.zeros(16, dtype=int)
+    density[:len(resting)] = resting
+    nodes = np.zeros(lgca.nodes[lgca.nonborder].shape, dtype=int)
+    nodes[..., -1] = density.reshape((4, 4) + (1,) * (n_species > 1))
+    lgca.nodes[lgca.nonborder] = nodes
+    lgca.nodes_t = nodes[None]
+    lgca.nodes_steps = np.array([0])
+    return lgca
+
+
+@pytest.mark.parametrize("top", [2, 200, 256, 257, 300, 1000, 12345])
+def test_the_scale_of_cell_numbers_covers_one_to_its_top(top):
+    from lgca.plots import count_norm
+
+    numbers = np.arange(top + 3)
+    bins = np.asarray(count_norm(top, 256)(numbers))
+
+    assert bins[0] < 0  # empty nodes are below the scale: transparent
+    assert bins[1] == 0
+    assert bins[top] == 255
+    assert (np.diff(bins) >= 0).all()
+    if top <= 256:
+        assert np.unique(bins[1:top + 1]).size == top
+    else:  # equal bins
+        assert np.abs(bins[1:top + 1] - (numbers[1:top + 1] - 1) * 256 / top).max() <= 1
+
+
+@pytest.mark.parametrize("draw", ["plot_density", "animate_density", "plot_config", "animate_config"])
+@pytest.mark.parametrize("top", [200, 256, 300, 1000])
+@pytest.mark.parametrize("geometry", PLANAR)
+def test_colours_match_the_colour_bar_for_many_cells(geometry, top, draw):
+    """Above 256 cells the nodes were coloured in units of the bar's bins."""
+    cells = [top // 10, top // 2, top * 3 // 4, top]
+    lgca = _nove(geometry, cells)
+
+    if draw == "plot_density":
+        mappable = lgca.plot_density()[2]
+        artist = plt.gcf().axes[0].collections[0]
+    elif draw == "plot_config":
+        _, _, artist, mappable = lgca.plot_config()
+    elif draw == "animate_density":
+        artist = _frame(lgca.animate_density(density_t=lgca.nodes_t.sum(-1)), 0)[0]
+    else:
+        artist = _frame(lgca.animate_config(), 0)[1]
+    if draw.startswith("animate"):
+        colorbar = _colorbar(artist)
+    else:
+        colorbar = mappable.colorbar
+
+    read = [_read_off(colour, colorbar) for colour in artist.get_facecolors()[:4]]
+
+    np.testing.assert_allclose(read, cells, atol=1 + top / 256)
+    labels = [int(label.get_text()) for label in colorbar.ax.get_yticklabels()]
+    assert labels[-1] == top and len(labels) <= 32
+
+
+def _all_axes(figure):
+    return [axes for parent in figure.axes for axes in (parent, *parent.child_axes)]
+
+
+@pytest.mark.parametrize("geometry", PLANAR)
+@pytest.mark.parametrize("vmax", [None, 300, 40.0])
+def test_volume_exclusion_draws_scales_above_256(geometry, vmax):
+    """More channels, or a larger ``vmax``, than the colour map has colours stopped with a ValueError."""
+    lgca = get_lgca(geometry=geometry, dims=(3, 3), density=0.5, seed=1, restchannels=300, interaction="only_propagation")
+    top = lgca.K if vmax is None else int(vmax)
+
+    _, _, mappable = lgca.plot_density(vmax=vmax)
+
+    assert mappable.norm.vmax == top + 1
+    labels = [int(label.get_text()) for label in mappable.colorbar.ax.get_yticklabels()]
+    assert labels[-1] == top and len(labels) <= 32
+
+
+@pytest.mark.parametrize("geometry", PLANAR)
+@pytest.mark.parametrize("n_species", [1, 2])
+@pytest.mark.parametrize("cells", [1, 3])
+def test_empty_nodes_are_clear_in_an_occupancy_map(geometry, n_species, cells):
+    lgca = get_lgca(geometry=geometry, dims=(4, 4), density=0, n_species=n_species, interaction="only_propagation")
+    density = np.zeros((4, 4), dtype=int)
+    density[1, 2] = cells
+
+    fig, artist, mappable = lgca.plot_density(density, vmax=1)
+    fig.canvas.draw()
+
+    alpha = _colours(artist)[:, 3].reshape(4, 4)
+    np.testing.assert_array_equal(alpha, density > 0)
+    assert mappable.colorbar.extend == ("both" if cells > 1 else "min")
+    np.testing.assert_allclose(_colours(artist)[6], plt.get_cmap("viridis")(1.0))
+    assert [label.get_text() for label in mappable.colorbar.ax.get_yticklabels()] == ["1"]
+
+
+@pytest.mark.parametrize("geometry", PLANAR)
+def test_the_scale_of_plot_config_covers_the_resting_cells(geometry):
+    """It ended at the largest single channel, while the circles show the sum over the rest channels."""
+    lgca = _nove(geometry, [], restchannels=3)
+    nodes = np.zeros((2, 4, 4, lgca.K), dtype=int)
+    nodes[0, 0, :3, -3:] = np.arange(1, 4)[:, None]  # 3, 6 and 9 resting cells
+    nodes[1, 1, 1, -3:] = 5
+    nodes[:, 3, 3, 0] = 4
+
+    _, _, circles, mappable = lgca.plot_config(nodes[0])
+    assert mappable.norm.vmax == 9 + 1
+    assert mappable.colorbar.extend == "min"
+    assert len(np.unique(circles.get_facecolors()[:3], axis=0)) == 3
+
+    animation = lgca.animate_config(nodes)
+    circles = _frame(animation, 0)[1]
+    colours = [circles.get_facecolors()[2], _frame(animation, 1)[1].get_facecolors()[5]]
+    np.testing.assert_allclose(colours, plt.get_cmap("viridis")([8 * 255 // 14, 255]))
+
+    assert lgca.plot_config(nodes[0], vmax=5)[3].colorbar.extend == "both"
+    lgca.animate_config(nodes, vmax=20)._draw_was_started = True
+
+
+@pytest.mark.parametrize("geometry", PLANAR)
+@pytest.mark.parametrize("n_species", [1, 2])
+def test_the_scale_of_plot_flow_covers_the_cells(geometry, n_species):
+    """It ended at the number of channels, also without volume exclusion and for several species."""
+    lgca = _nove(geometry, [40], n_species=n_species)
+    top = 40 * n_species
+    few = np.zeros_like(lgca.nodes_t)
+
+    _, arrows = lgca.plot_flow(cbar=True)
+    colorbar = _colorbar(arrows)
+    assert colorbar.norm.vmax == top + 1 and colorbar.extend == "min"
+    assert _read_off(arrows.to_rgba(top), colorbar) == pytest.approx(top, abs=0.01)
+
+    assert _colorbar(lgca.plot_flow(few[0], cbar=True)[1]).norm.vmax == lgca.K * n_species + 1
+    assert _colorbar(lgca.plot_flow(cbar=True, vmax=7)[1]).extend == "both"
+    animation = lgca.animate_flow(np.concatenate((few, lgca.nodes_t)), cbar=True)  # a later frame has more
+    assert _colorbar(_frame(animation, 0)[0]).norm.vmax == top + 1
+    live = lgca.live_animate_flow(cbar=True)  # the largest number of cells is not known
+    assert _colorbar(_frame(live, 0)[0]).extend == "both"
+
+
+@pytest.mark.parametrize("vmax", [None, 300])
+def test_plot_flow_with_volume_exclusion_scales_with_the_channels(vmax):
+    lgca = get_lgca(geometry="hex", dims=(4, 4), density=0.5, seed=1, n_species=2, restchannels=1,
+                    interaction="random_walk")
+
+    _, arrows = lgca.plot_flow(cbar=True, vmax=vmax)
+
+    assert _colorbar(arrows).norm.vmax == (vmax or 2 * lgca.K) + 1
+    assert _colorbar(_frame(lgca.live_animate_flow(cbar=True), 0)[0]).extend == "min"
+
+
+def _colorbar(artist):
+    return _all_axes(artist.figure)[-1]._colorbar
+
+
+# ------------------------------------------------------------------ explorer
+
+
+def _spec(geometry="square", dims=(4, 4), operators=(), seed=1, dynamics=None, **state):
+    from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
+    from lgca.pipeline import InteractionPipelineSpec
+
+    return ModelSpec(space=SpaceSpec(geometry=geometry, dims=dims), state=StateSpec(**{"restchannels": 1, **state}),
+                     time=TimeSpec(steps=5, seed=seed),
+                     dynamics=InteractionPipelineSpec(operators=list(operators), **(dynamics or {})))
+
+
+@pytest.mark.parametrize("geometry, dims, options", [
+    ("square", (4, 4), {}),
+    ("cubic", (3, 3, 3), {}),
+    ("cubic", (3, 3, 3), {"slice": "z"}),
+    ("moore", (3, 3, 3), {}),
+])
+@pytest.mark.parametrize("capacity, cells", [(300, 20), (200, 190)])
+def test_the_explorer_shows_scales_above_256_cells(geometry, dims, options, capacity, cells):
+    """3D views stopped with a ValueError, at once or when the scale doubled while the model ran."""
+    pytest.importorskip("ipywidgets")
+    import lgca
+
+    channels = {"square": 5, "cubic": 7, "moore": 27}[geometry]
+    nodes = np.zeros(dims + (channels,), dtype=int)
+    nodes[..., -1] = cells
+    growth = {"name": "birth_death", "parameters": {"birth_rate": 1.0, "crowding": False}}
+    explorer = lgca.explore(_spec(geometry, dims, [growth], volume_exclusion=False, nodes=nodes, capacity=capacity),
+                            **options)
+
+    explorer.advance(1)
+
+    top = explorer._panel.vmax
+    assert top > 256
+    norm = explorer._panel.mappable.norm
+    assert norm(top) == 255 and norm(top // 2) == pytest.approx(127, abs=1)
+    explorer.close()
+
+
+def test_a_view_that_fails_leaves_no_figure_in_pyplot(monkeypatch):
+    pytest.importorskip("ipywidgets")
+    import lgca
+    from lgca import explorer as module
+
+    explorer = lgca.explore(_spec("cubic", (3, 3, 3)))
+    figure, panel = explorer._figure, explorer._panel
+
+    def fail(self, axes):
+        plt.sca(axes)
+        raise RuntimeError("cannot draw")
+
+    monkeypatch.setattr(module._Slice, "__init__", lambda self, lgca, view, axes, explorer: fail(self, axes))
+    explorer._slice.value = "slice z"
+
+    assert str(explorer.last_error) == "cannot draw"
+    assert plt.get_fignums() == []
+    assert explorer._figure is figure and explorer._panel is panel
+    explorer.frame()
+    explorer.close()

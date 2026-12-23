@@ -156,10 +156,7 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
 
         density_t = select_density_history(self, density_t, species=species)
 
-        if vmax is not None:
-            vmax_val = vmax
-        else:
-            vmax_val = int(density_t.max())
+        vmax_val = density_t.max() if vmax is None else vmax
 
         fig, pc, cmap = self.plot_density(density_t[0], figindex=figindex, figsize=figsize, cmap=cmap, vmax=vmax_val,
                                           tight_layout=tight_layout, edgecolor=edgecolor, ax=ax)
@@ -178,6 +175,10 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
     def live_animate_density(self, interval=100, channels=slice(None), **kwargs):
         # colourbar update is an issue
         warn_user("Live density animation not available for LGCA without volume exclusion yet.")
+
+    def live_animate_flow(self, interval=100, extend='both', **kwargs):
+        # the largest number of cells is not known: a colour bar ends in an arrow
+        return super().live_animate_flow(interval=interval, extend=extend, **kwargs)
 
     def plot_config(self, nodes=None, figsize=None, grid=False, ec='none', rel_arrowlen=0.6, cmap='viridis', cbar=True,
                     cbarlabel='Particle number $n$', vmax=None, **kwargs):
@@ -201,8 +202,7 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
         lw_arrow = 0.5 * lw_circle
 
         # colors = 'none', 'k'
-        vmax = nodes.max() if vmax is None else vmax
-        cmap = get_cmap(density, ax=ax, vmax=vmax, cmap=cmap, cbar=cbar, cbarlabel=cbarlabel)
+        cmap = get_cmap(self._drawn_counts(nodes), ax=ax, vmax=vmax, cmap=cmap, cbar=cbar, cbarlabel=cbarlabel)
         arrows = []
         for i in range(self.velocitychannels):
             cx = self.c[0, i] * 0.5
@@ -237,12 +237,19 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
 
         return fig, arrows, circles, cmap
 
-    def animate_config(self, nodes_t=None, interval=100, steps=None, save_path=None, save_kwargs=None, **kwargs):
+    def _drawn_counts(self, counts):
+        """The numbers plot_config shows: the cells in each velocity channel, and all resting cells together."""
+        moving, resting = counts[..., :self.velocitychannels], counts[..., self.velocitychannels:]
+        return np.concatenate((moving, resting.sum(-1, keepdims=True)), axis=-1)
+
+    def animate_config(self, nodes_t=None, interval=100, steps=None, save_path=None, save_kwargs=None, vmax=None,
+                       **kwargs):
         nodes_t, steps = resolve_animation_history(self, "nodes_t", nodes_t, steps)
 
         counts_t = self._channel_counts(nodes_t, history=True)
         tmax = counts_t.shape[0]
-        fig, arrows, circles, cmap = self.plot_config(nodes=nodes_t[0], vmax=counts_t.max(), **kwargs)
+        vmax = self._drawn_counts(counts_t).max() if vmax is None else vmax  # one scale for all frames
+        fig, arrows, circles, cmap = self.plot_config(nodes=nodes_t[0], vmax=vmax, **kwargs)
         title = arrows.axes.set_title(f'Time $k =${steps[0]}')
         arrow_color = cmap.to_rgba(np.moveaxis(counts_t[..., :self.velocitychannels], -1, 1)[None, ...]).reshape(tmax, -1, 4)
 
