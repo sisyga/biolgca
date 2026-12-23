@@ -960,9 +960,10 @@ class LGCA_base(ABC):
 
     def _validate_evolution(self):
         """Reject unsupported transport domains before any interaction runs."""
-        if self.geometry == "hex" and self.bc == "periodic" and self.dims[1] % 2:
-            raise ValueError("Periodic hexagonal evolution requires an even number of rows; "
-                             "odd-row domains are available for static plotting only")
+        if self.geometry == "hex" and self.bc in ("periodic", "inflow") and self.dims[1] % 2:
+            raise ValueError("Hexagonal lattices that wrap around in y direction (periodic and inflow boundaries) "
+                             "need an even number of rows to evolve; odd-row domains are available for static "
+                             "plotting only")
 
     def timestep(self):
         """

@@ -140,6 +140,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         # the lookup tables of the cell table are those of one padded shape (set_r_int changes it)
         self.__dict__["_slot_maps"] = None
 
+    def set_r_int(self, r):
+        super().set_r_int(r)
+        self.apply_boundaries()  # init_nodes of these models leaves the ghost nodes empty
+        self.update_dynamic_fields()
+
+    set_r_int.__doc__ = NoVE_LGCA_base.set_r_int.__doc__
+
     def _use_boundaries(self, apply_boundaries):
         self.__dict__["_slot_maps"] = None
         self._list_boundaries = apply_boundaries

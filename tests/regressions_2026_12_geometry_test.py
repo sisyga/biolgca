@@ -177,3 +177,86 @@ def test_set_bc_is_refused_where_a_pde_has_fixed_the_boundary_of_its_field():
     walls = _model_with_field("reflecting", operators=[pde])
     walls.lgca.set_bc("absorbing")  # the field has the same no-flux walls
     walls.step()
+
+
+# --------------------------------------------------------------------------- hexagonal rows
+
+
+@pytest.mark.parametrize("family", WITHOUT_IDENTITIES)
+def test_inflow_hex_with_an_odd_number_of_rows_is_not_stepped(family):
+    """Inflow lattices wrap around in y, where an odd number of rows does not close."""
+    lgca = _lgca("hex", (6, 5), family, bc="inflow")
+    before = lgca.nodes.copy()
+    with pytest.raises(ValueError, match="even number of rows"):
+        lgca.timestep()
+    np.testing.assert_array_equal(lgca.nodes, before)
+    _lgca("hex", (6, 6), family, bc="inflow").timestep()
+    for bc in ("reflecting", "absorbing"):  # walls work with any number of rows
+        _lgca("hex", (6, 5), family, bc=bc).timestep()
+
+
+@pytest.mark.parametrize("r_int", [1, 2, 3, 4])
+@pytest.mark.parametrize("rows", [5, 6])
+def test_hex_channels_point_to_the_node_at_their_coordinates(rows, r_int):
+    """Rows 0, 2, 4, ... are shifted by half a node, whatever the number of ghost layers."""
+    dims = (5, rows)
+    lgca = _lgca("hex", dims, "ve", r_int=r_int, bc="absorbing", density=0)
+    np.testing.assert_array_equal(lgca.xcoords[0], 0.5 * (np.arange(rows) % 2 == 0))
+    position = np.stack([lgca.xcoords, lgca.ycoords], axis=-1)
+    distance = np.linalg.norm(position[:, :, None, None] - position, axis=-1)
+    neighbours = np.isclose(distance, 1)
+    values = np.random.default_rng(0).random(dims)
+    padded = np.zeros(lgca.cell_density.shape)
+    padded[lgca.nonborder] = values
+    np.testing.assert_allclose(lgca.nb_sum(padded)[lgca.nonborder],
+                               np.einsum("xyij,ij->xy", neighbours, values))
+    for x, y, channel in np.ndindex(dims + (6,)):
+        lgca.nodes[...] = False
+        lgca.nodes[x + r_int, y + r_int, channel] = True
+        weight = lgca.channel_weight(padded)[x + r_int, y + r_int, channel]
+        target = position[x, y] + lgca.c[:, channel]
+        there = np.isclose(np.linalg.norm(position - target, axis=-1), 0)
+        assert weight == pytest.approx(values[there].sum())
+        lgca.propagation()
+        lgca.apply_boundaries()
+        np.testing.assert_array_equal(lgca.nodes[lgca.nonborder][..., channel], there)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("bc", ["periodic", "reflecting", "absorbing", "inflow"])
+def test_hex_runs_do_not_depend_on_the_number_of_ghost_layers(family, bc):
+    """With even r_int the other rows were shifted: other neighbours, paths and coordinates."""
+    if bc == "inflow" and family in IDENTITIES:
+        return
+    rows = 7 if bc in ("reflecting", "absorbing") else 6
+    interaction = {"ve": "alignment", "nove": "dd_alignment", "ib": "birthdeath", "nove_ib": "birthdeath"}.get(
+        family, "random_walk")
+    nodes = _counts(_lgca("hex", (6, rows), family, bc="absorbing"))
+    runs = []
+    for r_int in (1, 2, 3, 4):
+        lgca = _lgca("hex", None, family, nodes=nodes.astype(bool) if family == "ib" else nodes, bc=bc,
+                     r_int=r_int, interaction=interaction)
+        for _ in range(6):
+            lgca.timestep()
+        lgca.nodes  # identity-based models without volume exclusion now move lists of labels
+        lgca.propagation()
+        lgca.apply_boundaries()
+        lgca.update_dynamic_fields()
+        runs.append((_counts(lgca), lgca.xcoords, lgca.gradient(lgca.cell_density)[lgca.nonborder],
+                     lgca.nb_sum(lgca.cell_density)[lgca.nonborder]))
+    for run in runs[1:]:
+        for result, reference in zip(run, runs[0]):
+            np.testing.assert_array_equal(result, reference)
+
+
+@all_geometries
+@all_families
+def test_set_r_int_keeps_the_neighbours_of_every_node(geometry, dims, family):
+    """On the hexagonal lattice they changed; identity-based models without volume exclusion lost those across
+    a periodic edge until the next step."""
+    lgca = _lgca(geometry, dims, family)
+    counts, x, neighbours = _counts(lgca), lgca.xcoords, lgca.nb_sum(lgca.cell_density)[lgca.nonborder]
+    lgca.set_r_int(2)
+    np.testing.assert_array_equal(_counts(lgca), counts)
+    np.testing.assert_array_equal(lgca.xcoords, x)
+    np.testing.assert_array_equal(lgca.nb_sum(lgca.cell_density)[lgca.nonborder], neighbours)

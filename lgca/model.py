@@ -100,8 +100,8 @@ class SpaceSpec:
         accepted and normalized.
     dims : int or tuple of int, optional
         Number of nodes along each axis, e.g. ``(50, 50)``. Defaults to 100
-        nodes in 1D, 50 x 50 in 2D and 10 x 10 x 10 in 3D. Periodic hexagonal
-        lattices need an even number of rows.
+        nodes in 1D, 50 x 50 in 2D and 10 x 10 x 10 in 3D. Hexagonal lattices
+        with periodic or inflow boundaries need an even number of rows.
     boundary : str, default="periodic"
         ``"periodic"`` (opposite edges connected), ``"reflecting"`` (no-flux
         walls; cells bounce back) or ``"absorbing"`` (cells leaving the domain

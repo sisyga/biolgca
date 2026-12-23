@@ -475,7 +475,8 @@ directors are computed once per operator, not per node. Contact guidance is
 nematic: negating a director keeps its axis; rotating the axis changes the
 cue.
 
-A periodic hexagonal lattice needs an even number of rows to step: only then
+A hexagonal lattice with periodic boundaries, or with the ``inflow`` boundary,
+which is periodic along y, needs an even number of rows to step: only then
 does a cell that crosses the seam along one channel return to its starting
 node when it moves back along the opposite channel. A model with an odd number
 of rows can be built and plotted, but stepping it (propagation alone included)

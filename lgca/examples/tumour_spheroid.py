@@ -372,8 +372,8 @@ def _positions(geometry, dims):
     """The positions of the nodes, one array per axis, in node spacings: hexagonal rows are offset by half a
     node and sqrt(3)/2 apart.
 
-    They are ``lgca.xcoords`` and ``lgca.ycoords`` of the lattice (interaction radius 1), where the even rows
-    are the shifted ones; lattice neighbours are one node spacing apart.
+    They are ``lgca.xcoords`` and ``lgca.ycoords`` of the lattice, where the even rows are the shifted ones;
+    lattice neighbours are one node spacing apart.
     """
     index = np.indices(dims, dtype=float)
     if geometry == "hex":

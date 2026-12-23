@@ -46,8 +46,9 @@ class LGCA_Hex(LGCA_Square):
 
     Warnings
     --------
-    Boundary conditions only work for hexagonal LGCA with an even number of rows. LGCA with an uneven number of rows
-    should only be used for plotting.
+    Hexagonal lattices that wrap around in y direction (periodic and inflow boundaries) need an even number of rows to
+    evolve; with an odd number of rows they can only be built and plotted. Reflecting and absorbing walls work with any
+    number of rows.
 
     See Also
     --------
@@ -166,12 +167,22 @@ class LGCA_Hex(LGCA_Square):
         self.xcoords = self.xcoords.astype(float)
         self.ycoords = self.ycoords.astype(float)
 
-        # shift coordinate of every other row (x const.) by 0.5 to the right
-        self.xcoords[:, 1::2] += 0.5
+        # shift coordinate of every other row (x const.) by 0.5 to the right, starting with the first of the lattice
+        self.xcoords[:, self.r_int % 2::2] += 0.5
         self.ycoords *= self.dy
         self.xcoords = self.xcoords[self.r_int:-self.r_int, self.r_int:-self.r_int]
         self.ycoords = self.ycoords[self.r_int:-self.r_int, self.r_int:-self.r_int]
         self.nonborder = (xx, yy)
+
+    def _row_pairs(self):
+        """Which rows of the padded lattice lie on which: slices ``(rows, rows below them)``.
+
+        The first pair is for the rows that are shifted to the right by half a node (rows 0, 2, 4, ... of the
+        lattice, whatever the number of ghost layers), the second for the other rows.
+        """
+        odd = slice(1, None, 2), slice(None, -1, 2)
+        even = slice(2, None, 2), slice(1, -1, 2)
+        return (odd, even) if self.r_int % 2 else (even, odd)
 
     def propagation(self):
         """
@@ -261,6 +272,7 @@ class LGCA_Hex(LGCA_Square):
 
         """
         self._validate_evolution()
+        (shifted, below_shifted), (plain, below_plain) = self._row_pairs()
         newcellnodes = np.zeros(self.nodes.shape, dtype=self.nodes.dtype)
         newcellnodes[..., 6:] = self.nodes[..., 6:]
 
@@ -268,58 +280,65 @@ class LGCA_Hex(LGCA_Square):
         newcellnodes[1:, ..., 0] = self.nodes[:-1, ..., 0]
 
         # prop in 1-direction
-        newcellnodes[:, 1::2, ..., 1] = self.nodes[:, :-1:2, ..., 1]
-        newcellnodes[1:, 2::2, ..., 1] = self.nodes[:-1, 1:-1:2, ..., 1]
+        newcellnodes[:, shifted, ..., 1] = self.nodes[:, below_shifted, ..., 1]
+        newcellnodes[1:, plain, ..., 1] = self.nodes[:-1, below_plain, ..., 1]
 
         # prop in 2-direction
-        newcellnodes[:-1, 1::2, ..., 2] = self.nodes[1:, :-1:2, ..., 2]
-        newcellnodes[:, 2::2, ..., 2] = self.nodes[:, 1:-1:2, ..., 2]
+        newcellnodes[:-1, shifted, ..., 2] = self.nodes[1:, below_shifted, ..., 2]
+        newcellnodes[:, plain, ..., 2] = self.nodes[:, below_plain, ..., 2]
 
         # prop in 3-direction
         newcellnodes[:-1, ..., 3] = self.nodes[1:, ..., 3]
 
         # prop in 4-direction
-        newcellnodes[:, :-1:2, ..., 4] = self.nodes[:, 1::2, ..., 4]
-        newcellnodes[:-1, 1:-1:2, ..., 4] = self.nodes[1:, 2::2, ..., 4]
+        newcellnodes[:, below_shifted, ..., 4] = self.nodes[:, shifted, ..., 4]
+        newcellnodes[:-1, below_plain, ..., 4] = self.nodes[1:, plain, ..., 4]
 
         # prop in 5-direction
-        newcellnodes[1:, :-1:2, ..., 5] = self.nodes[:-1, 1::2, ..., 5]
-        newcellnodes[:, 1:-1:2, ..., 5] = self.nodes[:, 2::2, ..., 5]
+        newcellnodes[1:, below_shifted, ..., 5] = self.nodes[:-1, shifted, ..., 5]
+        newcellnodes[:, below_plain, ..., 5] = self.nodes[:, plain, ..., 5]
 
         self.nodes = newcellnodes
 
 
     def _apply_rbcx(self):
         # documented in parent class
-        # left boundary
+        # rows with a row on both sides, and the rows below and above them
+        odd = slice(1, -1, 2), slice(None, -2, 2), slice(2, None, 2)
+        even = slice(2, -1, 2), slice(1, -2, 2), slice(3, None, 2)
+        # left boundary: the diagonal channels of the rows that are not shifted cross it
+        plain, below, above = even if self.r_int % 2 else odd
         self.nodes[self.r_int, ..., 0] += self.nodes[self.r_int - 1, ..., 3]
-        self.nodes[self.r_int, 2:-1:2, ..., 1] += self.nodes[self.r_int - 1, 1:-2:2, ..., 4]
-        self.nodes[self.r_int, 2:-1:2, ..., 5] += self.nodes[self.r_int - 1, 3::2, ..., 2]
+        self.nodes[self.r_int, plain, ..., 1] += self.nodes[self.r_int - 1, below, ..., 4]
+        self.nodes[self.r_int, plain, ..., 5] += self.nodes[self.r_int - 1, above, ..., 2]
 
-        # right boundary
+        # right boundary: those of the shifted rows
+        shifted, below, above = odd if self.r_int % 2 else even
         self.nodes[-self.r_int - 1, ..., 3] += self.nodes[-self.r_int, ..., 0]
-        self.nodes[-self.r_int - 1, 1:-1:2, ..., 4] += self.nodes[-self.r_int, 2::2, ..., 1]
-        self.nodes[-self.r_int - 1, 1:-1:2, ..., 2] += self.nodes[-self.r_int, :-2:2, ..., 5]
+        self.nodes[-self.r_int - 1, shifted, ..., 4] += self.nodes[-self.r_int, above, ..., 1]
+        self.nodes[-self.r_int - 1, shifted, ..., 2] += self.nodes[-self.r_int, below, ..., 5]
 
         self._apply_abcx()
 
     def _apply_rbcy(self):
         # documented in parent class
-        lx, ly = self.nodes.shape[:2]
+        lx = self.nodes.shape[0]
 
-        # lower boundary
-        self.nodes[(1 - (self.r_int % 2)):, self.r_int, ..., 1] += self.nodes[:lx - (1 - (self.r_int % 2)), self.r_int - 1, ..., 4]
-        self.nodes[:lx - (self.r_int % 2), self.r_int, ..., 2] += self.nodes[(self.r_int % 2):, self.r_int - 1, ..., 5]
+        # lower boundary: the first row is shifted
+        self.nodes[:, self.r_int, ..., 1] += self.nodes[:, self.r_int - 1, ..., 4]
+        self.nodes[:-1, self.r_int, ..., 2] += self.nodes[1:, self.r_int - 1, ..., 5]
 
-        # upper boundary
-        self.nodes[:lx - ((ly - 1 - self.r_int) % 2), -self.r_int - 1, ..., 4] += self.nodes[((ly - 1 - self.r_int) % 2):, -self.r_int, ..., 1]
-        self.nodes[(1 - ((ly - 1 - self.r_int) % 2)):, -self.r_int - 1, ..., 5] += self.nodes[:lx - (1 - ((ly - 1 - self.r_int) % 2)), -self.r_int, ..., 2]
+        # upper boundary: the last row is shifted if the number of rows is odd
+        shifted = self.dims[1] % 2
+        self.nodes[:lx - shifted, -self.r_int - 1, ..., 4] += self.nodes[shifted:, -self.r_int, ..., 1]
+        self.nodes[1 - shifted:, -self.r_int - 1, ..., 5] += self.nodes[:lx - (1 - shifted), -self.r_int, ..., 2]
         self._apply_abcy()
 
     def gradient(self, qty):
         # documented in parent class
         # The neighbour sum sum_i c_i qty(r + c_i) approximates (sum_i c_i c_i^T) grad qty = (b / 2) grad qty
         # on the hexagonal lattice; dividing by b / 2 gives the gradient in lattice units.
+        (shifted, below_shifted), (plain, below_plain) = self._row_pairs()
         gx = np.zeros_like(qty, dtype=float)
         gy = np.zeros_like(qty, dtype=float)
 
@@ -328,30 +347,30 @@ class LGCA_Hex(LGCA_Square):
 
         gx[1:, ...] += self.cix[3] * qty[:-1, ...]
 
-        gx[:, :-1:2, ...] += self.cix[1] * qty[:, 1::2, ...]
-        gx[:-1, 1:-1:2, ...] += self.cix[1] * qty[1:, 2::2, ...]
+        gx[:, below_shifted, ...] += self.cix[1] * qty[:, shifted, ...]
+        gx[:-1, below_plain, ...] += self.cix[1] * qty[1:, plain, ...]
 
-        gx[1:, :-1:2, ...] += self.cix[2] * qty[:-1, 1::2, ...]
-        gx[:, 1:-1:2, ...] += self.cix[2] * qty[:, 2::2, ...]
+        gx[1:, below_shifted, ...] += self.cix[2] * qty[:-1, shifted, ...]
+        gx[:, below_plain, ...] += self.cix[2] * qty[:, plain, ...]
 
-        gx[:, 1::2, ...] += self.cix[4] * qty[:, :-1:2, ...]
-        gx[1:, 2::2, ...] += self.cix[4] * qty[:-1, 1:-1:2, ...]
+        gx[:, shifted, ...] += self.cix[4] * qty[:, below_shifted, ...]
+        gx[1:, plain, ...] += self.cix[4] * qty[:-1, below_plain, ...]
 
-        gx[:-1, 1::2, ...] += self.cix[5] * qty[1:, :-1:2, ...]
-        gx[:, 2::2, ...] += self.cix[5] * qty[:, 1:-1:2, ...]
+        gx[:-1, shifted, ...] += self.cix[5] * qty[1:, below_shifted, ...]
+        gx[:, plain, ...] += self.cix[5] * qty[:, below_plain, ...]
 
         # y-component
-        gy[:, :-1:2, ...] += self.ciy[1] * qty[:, 1::2, ...]
-        gy[:-1, 1:-1:2, ...] += self.ciy[1] * qty[1:, 2::2, ...]
+        gy[:, below_shifted, ...] += self.ciy[1] * qty[:, shifted, ...]
+        gy[:-1, below_plain, ...] += self.ciy[1] * qty[1:, plain, ...]
 
-        gy[1:, :-1:2, ...] += self.ciy[2] * qty[:-1, 1::2, ...]
-        gy[:, 1:-1:2, ...] += self.ciy[2] * qty[:, 2::2, ...]
+        gy[1:, below_shifted, ...] += self.ciy[2] * qty[:-1, shifted, ...]
+        gy[:, below_plain, ...] += self.ciy[2] * qty[:, plain, ...]
 
-        gy[:, 1::2, ...] += self.ciy[4] * qty[:, :-1:2, ...]
-        gy[1:, 2::2, ...] += self.ciy[4] * qty[:-1, 1:-1:2, ...]
+        gy[:, shifted, ...] += self.ciy[4] * qty[:, below_shifted, ...]
+        gy[1:, plain, ...] += self.ciy[4] * qty[:-1, below_plain, ...]
 
-        gy[:-1, 1::2, ...] += self.ciy[5] * qty[1:, :-1:2, ...]
-        gy[:, 2::2, ...] += self.ciy[5] * qty[:, 1:-1:2, ...]
+        gy[:-1, shifted, ...] += self.ciy[5] * qty[1:, below_shifted, ...]
+        gy[:, plain, ...] += self.ciy[5] * qty[:, below_plain, ...]
 
         return np.stack((gx, gy), axis=-1) / (self.velocitychannels / 2)
 
@@ -373,21 +392,22 @@ class LGCA_Hex(LGCA_Square):
             Weights for the velocity channels of shape ``self.dims + (self.velocitychannels,)``.
 
         """
+        (shifted, below_shifted), (plain, below_plain) = self._row_pairs()
         weights = np.zeros(qty.shape + (self.velocitychannels,))
         weights[:-1, :, 0] = qty[1:, ...]
         weights[1:, :, 3] = qty[:-1, ...]
 
-        weights[:, :-1:2, 1] = qty[:, 1::2, ...]
-        weights[:-1, 1:-1:2, 1] = qty[1:, 2::2, ...]
+        weights[:, below_shifted, 1] = qty[:, shifted, ...]
+        weights[:-1, below_plain, 1] = qty[1:, plain, ...]
 
-        weights[1:, :-1:2, 2] = qty[:-1, 1::2, ...]
-        weights[:, 1:-1:2, 2] = qty[:, 2::2, ...]
+        weights[1:, below_shifted, 2] = qty[:-1, shifted, ...]
+        weights[:, below_plain, 2] = qty[:, plain, ...]
 
-        weights[:, 1::2, 4] = qty[:, :-1:2, ...]
-        weights[1:, 2::2, 4] = qty[:-1, 1:-1:2, ...]
+        weights[:, shifted, 4] = qty[:, below_shifted, ...]
+        weights[1:, plain, 4] = qty[:-1, below_plain, ...]
 
-        weights[:-1, 1::2, 5] = qty[1:, :-1:2, ...]
-        weights[:, 2::2, 5] = qty[:, 1:-1:2, ...]
+        weights[:-1, shifted, 5] = qty[1:, below_shifted, ...]
+        weights[:, plain, 5] = qty[:, below_plain, ...]
 
         return weights
 
@@ -434,17 +454,18 @@ class LGCA_Hex(LGCA_Square):
         neighborhood (0,0), (0,1), (0,2), (1,0), (1,2) and (2,1).
 
         """
+        (shifted, below_shifted), (plain, below_plain) = self._row_pairs()
         sum = np.zeros(qty.shape)
         sum[:-1, ...] += qty[1:, ...]
         sum[1:, ...] += qty[:-1, ...]
-        sum[:, 1::2, ...] += qty[:, :-1:2, ...]
-        sum[1:, 2::2, ...] += qty[:-1, 1:-1:2, ...]
-        sum[:-1, 1::2, ...] += qty[1:, :-1:2, ...]
-        sum[:, 2::2, ...] += qty[:, 1:-1:2, ...]
-        sum[:, :-1:2, ...] += qty[:, 1::2, ...]
-        sum[:-1, 1:-1:2, ...] += qty[1:, 2::2, ...]
-        sum[1:, :-1:2, ...] += qty[:-1, 1::2, ...]
-        sum[:, 1:-1:2, ...] += qty[:, 2::2, ...]
+        sum[:, shifted, ...] += qty[:, below_shifted, ...]
+        sum[1:, plain, ...] += qty[:-1, below_plain, ...]
+        sum[:-1, shifted, ...] += qty[1:, below_shifted, ...]
+        sum[:, plain, ...] += qty[:, below_plain, ...]
+        sum[:, below_shifted, ...] += qty[:, shifted, ...]
+        sum[:-1, below_plain, ...] += qty[1:, plain, ...]
+        sum[1:, below_shifted, ...] += qty[:-1, shifted, ...]
+        sum[:, below_plain, ...] += qty[:, plain, ...]
         return sum
 
 
@@ -456,40 +477,14 @@ class IBLGCA_Hex(IBLGCA_Square, LGCA_Hex):
 
 
 class NoVE_LGCA_Hex(NoVE_LGCA_Square, LGCA_Hex):
-
-    def nb_sum(self, qty):
-        """Calculate neighbour sums on the hexagonal lattice.
-
-        Parameters
-        ----------
-        qty : numpy.ndarray
-            Array whose first two axes index lattice sites.
-
-        Returns
-        -------
-        numpy.ndarray
-            Sum of values in neighbouring lattice sites.
-        """
-        sum = np.zeros(qty.shape)
-        # shift to left padding 0 and add to shift to the right padding 0
-        sum[:-1, ...] += qty[1:, ...]
-        sum[1:, ...] += qty[:-1, ...]
-        sum[:, 1::2, ...] += qty[:, :-1:2, ...]
-        sum[1:, 2::2, ...] += qty[:-1, 1:-1:2, ...]
-        sum[:-1, 1::2, ...] += qty[1:, :-1:2, ...]
-        sum[:, 2::2, ...] += qty[:, 1:-1:2, ...]
-        sum[:, :-1:2, ...] += qty[:, 1::2, ...]
-        sum[:-1, 1:-1:2, ...] += qty[1:, 2::2, ...]
-        sum[1:, :-1:2, ...] += qty[:-1, 1::2, ...]
-        sum[:, 1:-1:2, ...] += qty[:, 2::2, ...]
-
-        return sum
+    """LGCA without volume exclusion on the hexagonal lattice."""
 
 
 class NoVE_IBLGCA_Hex(NoVE_IBLGCA_Square, LGCA_Hex):
 
     def propagation(self):
         self._validate_evolution()
+        (shifted, below_shifted), (plain, below_plain) = self._row_pairs()
         newcellnodes = get_arr_of_empty_lists(self.nodes.shape)
         newcellnodes[..., 6:] = self.nodes[..., 6:]
 
@@ -497,23 +492,23 @@ class NoVE_IBLGCA_Hex(NoVE_IBLGCA_Square, LGCA_Hex):
         newcellnodes[1:, :, 0] = self.nodes[:-1, :, 0]
 
         # prop in 1-direction
-        newcellnodes[:, 1::2, 1] = self.nodes[:, :-1:2, 1]
-        newcellnodes[1:, 2::2, 1] = self.nodes[:-1, 1:-1:2, 1]
+        newcellnodes[:, shifted, 1] = self.nodes[:, below_shifted, 1]
+        newcellnodes[1:, plain, 1] = self.nodes[:-1, below_plain, 1]
 
         # prop in 2-direction
-        newcellnodes[:-1, 1::2, 2] = self.nodes[1:, :-1:2, 2]
-        newcellnodes[:, 2::2, 2] = self.nodes[:, 1:-1:2, 2]
+        newcellnodes[:-1, shifted, 2] = self.nodes[1:, below_shifted, 2]
+        newcellnodes[:, plain, 2] = self.nodes[:, below_plain, 2]
 
         # prop in 3-direction
         newcellnodes[:-1, :, 3] = self.nodes[1:, :, 3]
 
         # prop in 4-direction
-        newcellnodes[:, :-1:2, 4] = self.nodes[:, 1::2, 4]
-        newcellnodes[:-1, 1:-1:2, 4] = self.nodes[1:, 2::2, 4]
+        newcellnodes[:, below_shifted, 4] = self.nodes[:, shifted, 4]
+        newcellnodes[:-1, below_plain, 4] = self.nodes[1:, plain, 4]
 
         # prop in 5-direction
-        newcellnodes[1:, :-1:2, 5] = self.nodes[:-1, 1::2, 5]
-        newcellnodes[:, 1:-1:2, 5] = self.nodes[:, 2::2, 5]
+        newcellnodes[1:, below_shifted, 5] = self.nodes[:-1, shifted, 5]
+        newcellnodes[:, below_plain, 5] = self.nodes[:, plain, 5]
 
         self.nodes = newcellnodes
         return self.nodes
