@@ -25,6 +25,8 @@ from lgca.simulation import (
     NodeRecorder,
     OrderParameterRecorder,
     PopulationRecorder,
+    ScalarTimeSeriesRecorder,
+    Schedule,
 )
 from lgca.study import sweep, vary
 
@@ -249,3 +251,35 @@ def test_sweep_with_overwrite_leaves_no_inputs_of_the_earlier_sweep(broken, tmp_
         assert _files(output) == sorted([*before, "resources/initial_state_mine.npz"])
     else:
         assert _files(output) == ["resources/initial_state_mine.npz", "sweep.json", "table.csv"]
+
+
+def _keep_files(spec, folder, *options):
+    model = save_model_spec(spec, folder / "model.json")
+    output = folder / "sweep"
+    return main(["sweep", str(model), "--keep-files", "--output", str(output), *options]), output
+
+
+@pytest.mark.parametrize("observers", [
+    [ScalarTimeSeriesRecorder(), ScalarTimeSeriesRecorder(schedule=Schedule(every=5))],
+    [CSVSnapshotObserver(filename="density.csv")],
+])
+def test_a_sweep_that_keeps_files_refuses_files_that_overwrite_each_other(observers, tmp_path, capsys):
+    code, output = _keep_files(_growth(observers), tmp_path, "--vary", "birth_rate=0.1,0.2")
+    assert code == 2 and "Output collision" in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("path", ["steps", "time.steps"])
+@pytest.mark.parametrize("values, collides", [("5,10", True), ("10,5", True), ("3,5", False), ("5,1e1", True)])
+def test_the_files_of_the_longest_run_of_a_sweep_are_checked(path, values, collides, tmp_path, capsys):
+    spec = _growth([CSVSnapshotObserver(filename="density.csv", schedule=Schedule(steps=[0, 8]))], steps=9)
+    code, output = _keep_files(spec, tmp_path, "--vary", f"{path}={values}")
+    assert code == (2 if collides else 0), capsys.readouterr().err
+    assert output.exists() != collides
+
+
+def test_kept_files_may_have_the_names_of_the_files_of_a_run(tmp_path):
+    """They lie in the folder of their run, where the command writes nothing else."""
+    code, output = _keep_files(_growth([ScalarTimeSeriesRecorder(output_path="measurements.npz")]), tmp_path)
+    assert code == 0
+    assert _files(output) == ["seed=1/measurements.npz", "sweep.json", "table.csv"]

@@ -444,6 +444,8 @@ def _sweep(args) -> int:
         running = deepcopy(portable_spec if copied else spec)
         if args.keep_files:  # the files of every run in a folder of its own in the output directory
             _resolve_output_paths(running, output_dir, trusted_paths=args.trusted_paths)
+            _preflight_output_namespace(_longest_run(running, grid), output_dir, trusted_paths=args.trusted_paths,
+                                        reserved=())
         table = sweep(running, grid=(portable_grid if copied else grid) or None, seeds=seeds, measure=measure,
                       n_jobs=args.n_jobs, long=args.long, plugins=plugins, showprogress=args.show_progress,
                       resource_base=staging if copied else model_path.parent, trusted_paths=args.trusted_paths,
@@ -467,6 +469,17 @@ def _sweep(args) -> int:
     (output_dir / "sweep.json").write_text(json.dumps(_json_safe(description), indent=2), encoding="utf-8")
     print(output_dir)
     return 0
+
+
+def _longest_run(spec, grid):
+    """The model with the largest number of steps of the grid: that run writes the most files."""
+    from .study import _canonical_path
+
+    for path, values in grid.items():
+        if _canonical_path(spec, path) == "time.steps":
+            steps = [int(value) for value in values if isinstance(value, (int, float)) and np.isfinite(value)]
+            spec = replace(spec, time=replace(spec.time, steps=max(steps, default=0)))
+    return spec
 
 
 def _parse_vary(entry):
@@ -567,8 +580,11 @@ def _validate_relative_output(path, *, trusted_paths: bool) -> None:
         )
 
 
-def _preflight_output_namespace(spec, output_dir, *, trusted_paths):
-    """Reject file collisions before any archive or observer output is written."""
+def _preflight_output_namespace(spec, output_dir, *, trusted_paths, reserved=_RUN_FILES):
+    """Reject file collisions before any archive or observer output is written.
+
+    ``reserved`` names the files that the command itself writes next to those of the observers.
+    """
     targets = {}
     directories = {}
 
@@ -585,7 +601,7 @@ def _preflight_output_namespace(spec, output_dir, *, trusted_paths):
         for parent in parents:
             directories[parent] = owner
 
-    for name in _RUN_FILES:
+    for name in reserved:
         reserve(output_dir / name, "reserved archive " + name)
     if spec.analysis is None:
         return
