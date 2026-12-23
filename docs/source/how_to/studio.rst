@@ -1,0 +1,168 @@
+biolgca Studio: models without programming
+==========================================
+
+biolgca Studio is the graphical interface of biolgca. You watch a model run,
+stop it, change it and go on from the same cells; you put a model together
+from rules, and you build an interaction of your own from blocks, without
+writing a function. Everything you make is an ordinary biolgca model that also
+runs from Python and the command line.
+
+.. figure:: /_static/studio/model.png
+   :alt: The window of biolgca Studio with the rules, the lattice and the measurements
+
+   A model in Studio: its rules (left), the running lattice (middle) and
+   measurements of every step (right).
+
+Start
+-----
+
+.. code-block:: bash
+
+   uv run biolgca studio
+
+This opens the page in your browser; Ctrl+C in the terminal ends it.
+``biolgca studio my_model.json`` opens a model of your own. In an environment
+without JupyterLab, install the extra first: ``pip install "biolgca[gui]"``.
+
+**The model runs on another computer** (a server without a screen): start
+Studio there with ``uv run biolgca studio``. It prints an address and the
+command for a tunnel. Run that command on your own computer, leave its
+terminal open, and open the address in your own browser:
+
+.. code-block:: bash
+
+   ssh -N -L 8765:127.0.0.1:8765 user@server
+
+The server listens only on its own machine and asks for the secret in the
+address, as Jupyter does. ``--token SECRET`` (or the environment variable
+``BIOLGCA_STUDIO_TOKEN``) keeps the address the same after a restart.
+
+From a notebook or a script, :func:`lgca.studio.launch` does the same, also
+with a :class:`~lgca.model.ModelSpec`:
+
+.. code-block:: python
+
+   from lgca.studio import launch
+
+   studio = launch(spec)
+   studio.stop()
+
+The first ten minutes
+---------------------
+
+The welcome page offers a tour, lessons and the examples. On your own:
+
+1. **Examples** opens the gallery. Choose *Flocking* and press **play** (or
+   the space bar).
+2. Drag the slider *Strength β* while the cells move. The run goes on, and a
+   dashed line in the curves marks the change.
+3. Turn the mouse wheel over the lattice to come closer, until you see the
+   channels of a node. The footprints in the tool bar (*One step, slowly*)
+   take a time step apart: what each rule changes, and then the movement.
+4. Drag the time line back to an earlier step. *Continue from here* goes on
+   from there, for example with another parameter.
+5. **Add a rule** opens the library. Rules act one after the other in each
+   time step; drag their cards to change the order, or switch one off.
+
+The tab *Setup* holds the lattice, the kinds of cells, where they start, the
+fields (signals, oxygen, fibres) and the traits of individual cells. A change
+of the rules keeps the cells on the lattice; a change of the setup starts the
+model again.
+
+Build your own interaction
+--------------------------
+
+*Add a rule*, then *Start with an empty rule*, or a template close to what you
+want. The block builder opens beside the running lattice.
+
+.. figure:: /_static/studio/builder.png
+   :alt: The block builder with a rule for infection by contact
+
+   A rule made of blocks, the same rule in words, and its parameters. The
+   lattice at the right follows every change.
+
+An interaction is a list of sentences about the cells at a node: *each cell
+divides with probability p*, *each infected cell becomes a recovered cell with
+probability p*, *each cell chooses its channel anew, guided by ...*. They act
+from top to bottom, and each sees the cells as the one above left them. Into
+the gaps go numbers, and numbers can be what a cell senses. This is what may
+go into an interaction:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Blocks
+     - What they say
+   * - Cells
+     - cells divide, die, appear, or become another cell type
+   * - Movement
+     - cells choose a direction, rest or start to move
+   * - Cues for the direction
+     - what guides that choice: neighbours, a signal, fibres, the way so far
+   * - Traits
+     - a value that each cell carries, inherits and changes
+   * - Fields
+     - cells release, take up or change a signal at their node
+   * - Conditions
+     - *if ... then*, comparisons, chance
+   * - What a cell senses
+     - the number of cells here or at the neighbours, crowding, the value of a
+       field, a trait
+   * - Numbers, directions
+     - your own parameters, arithmetic, response curves, gradients, the
+       movement of the neighbours
+
+A rule cannot do more than this, and that is on purpose: cells know their own
+node and its neighbours, and they act in one time step. With these limits the
+rule is a lattice-gas cellular automaton and runs for every lattice.
+
+Give the numbers that matter a name (*New parameter*). They become sliders,
+and they can be varied in a comparison. Below the blocks, *In words* says what
+the rule does, and *Python* shows the function that runs. It is made of the
+operations described in :doc:`custom_interactions`, so it is also a way to
+learn them; copy it when you want to go on in Python.
+
+Compare parameter values
+------------------------
+
+*Compare parameter values*, below the measurements, runs the model for several
+values of one parameter, several times each with different random numbers. Each
+run is a dot, the line joins the means. With a second parameter the result is
+a phase diagram. A click on a point puts its values into the model on the
+lattice; *Table* saves every run as CSV.
+
+Save and go on
+--------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Save as
+     - To
+   * - Project (``.biolgca.json``)
+     - open it again in Studio, with view, colours and notes
+   * - Model file (``.json``)
+     - ``biolgca run model.json``, or :func:`lgca.model.load_model_spec`; see
+       :doc:`model_specs_and_plugins`
+   * - Python script
+     - go on in Python: the script builds and runs the same model
+   * - Picture, video, GIF
+     - a figure or a talk
+   * - Measurements (CSV), state and recording (NPZ)
+     - your own analysis with pandas and NumPy
+
+A model runs the same in Studio, from the script and from the command line:
+the same version of biolgca and the same seed give the same cells, unless you
+painted cells or changed parameters during the run.
+
+A rule from blocks is stored in the model file as data, in the parameters of a
+registered operator (``blocks.birth_death`` and so on, :mod:`lgca.blocks`).
+Its parameters have paths like any other, so :func:`lgca.study.sweep` can vary
+them: ``dynamics.operators[0].parameters.values.infection``. From a clone of
+the repository, ``docs/development/studio.md`` describes the format.
+
+Rules that you wrote in Python (:doc:`custom_interactions`) appear in the
+library when their module is named at the start:
+``uv run biolgca studio --plugins my_rules``.

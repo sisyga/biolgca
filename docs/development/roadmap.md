@@ -46,6 +46,11 @@ the 30 September review are done, apart from the items below:
   physical units. Not planned: irregular domains (they would need walls for
   the cells too) and VTK export.
 
+- biolgca Studio ([studio.md](studio.md)): try it in Firefox and Safari, on
+  a touch screen and with a real graphics card (so far only headless Chromium
+  with software rendering); measurements of one's own, built from blocks like
+  the rules.
+
 ### Optional engineering (when profiling or users ask)
 
 - Field solver, direct backend: a chord finishing step and SuperLU's
@@ -111,6 +116,9 @@ the 30 September review are done, apart from the items below:
   objects remain for class-based operators that are not registered, and for
   objects that hold more than their name and parameters or that another
   object refers to.
+- Rules built in Studio are data, not code: a block program in the parameters
+  of a registered operator (`lgca.blocks`), so that model files never run
+  code. The Python shown for a rule is the source that runs (2026-12-23).
 - Input files: a model made in Python finds them as `np.load` does; with
   `resource_base` (model files, the `biolgca` command) relative paths must
   stay inside it unless `trusted_paths=True`.

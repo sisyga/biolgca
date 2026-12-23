@@ -50,6 +50,13 @@ get biolgca and launch JupyterLab:
 :doc:`getting_started` explains the installation and alternatives to uv.
 Open ``docs/source/tutorials/01_fundamentals.ipynb`` for the first lesson.
 
+Or start without programming
+----------------------------
+
+``uv run biolgca studio`` opens biolgca Studio in the browser: examples to
+watch and change while they run, guided lessons, and a builder that puts your
+own interaction together from blocks. See :doc:`how_to/studio`.
+
 A first model in Python
 -----------------------
 

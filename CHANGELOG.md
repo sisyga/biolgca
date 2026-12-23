@@ -29,6 +29,18 @@ This file records notable user-facing changes. Changes remain under
 
 ### Added
 
+- biolgca Studio, a graphical interface in the browser: `biolgca studio`, or
+  `lgca.studio.launch` from Python (extra `gui`; JupyterLab installs what it
+  needs). Run a model, stop it, change its rules and go on from the same
+  cells; build an interaction from blocks and see it in words and as Python;
+  41 examples and guided lessons; paint cells and signals, look into a node,
+  take a time step apart, go back in time; compare parameter values (curves
+  and phase diagrams); save projects, model files, Python scripts, pictures,
+  videos and data. It works through an SSH tunnel.
+- Rules built from blocks (`lgca.blocks`): an interaction as data in the
+  model file, with the operators `blocks.field`, `blocks.reorientation`,
+  `blocks.phenotype_switch` and `blocks.birth_death` and the cue `blocks.cue`.
+  `lgca.blocks.to_python` shows the rule as code.
 - The first cell of the tutorial, zoo and example notebooks installs biolgca
   in JupyterLite, as it does in Google Colab.
 

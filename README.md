@@ -30,6 +30,8 @@ With biolgca you can:
   guidance, aggregation, birth and death, go-or-grow and phenotype switching;
 - write a new interaction as a decorated Python function and use it like a built-in;
 - track individual cells with heritable traits to study evolution;
+- build models and your own interactions from blocks in the browser, without
+  programming (`biolgca studio`);
 - watch a model run in a notebook while you change its parameters with sliders;
 - run on 1D, square, hexagonal and 3D lattices; and
 - save every model as a JSON file that reruns from its seed with the same data

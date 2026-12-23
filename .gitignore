@@ -64,6 +64,7 @@ __pycache__/
 # Unless you specifically want to keep small documentation images
 !docs/images/*.png
 !docs/images/readme/*.png
+!docs/source/_static/studio/*.png
 
 # Patch and temporary files
 *.patch

@@ -86,8 +86,8 @@ export function NumberField({ value, onChange, min = -Infinity, max = Infinity, 
 
 /** Slider with a number field. `onInput(value)` while dragging, `onChange(value)` at the end (both get
  *  called; give one). A number typed beyond the range is accepted within `hardMin`..`hardMax`.
- *  `onReset`: a double click on the label, announced by `resetTip`. */
-export function Slider({ label, help, value, min = 0, max = 1, step, log, integer, onInput, onChange, hardMin = -Infinity, hardMax = Infinity, hideNumber, disabled, onReset, resetTip }) {
+ *  `onReset`: a double click on the label, announced by `resetTip`; `name`: for screen readers, if the label is not a string. */
+export function Slider({ label, help, value, min = 0, max = 1, step, log, integer, onInput, onChange, hardMin = -Infinity, hardMax = Infinity, hideNumber, disabled, onReset, resetTip, name }) {
   const id = useId();
   const low = Math.min(min, value ?? min), high = Math.max(max, value ?? max);
   const to = (v) => (log ? Math.log10(Math.max(v, 1e-12)) : v), from = (v) => (log ? 10 ** v : v);
@@ -103,7 +103,7 @@ export function Slider({ label, help, value, min = 0, max = 1, step, log, intege
       style=${{ '--fill': `${Math.max(0, Math.min(100, fill))}%` }}
       onInput=${(event) => onInput?.(read(event))} onChange=${(event) => onChange?.(read(event))} />
     ${!hideNumber && html`<${NumberField} value=${value} min=${hardMin} max=${hardMax} integer=${integer} disabled=${disabled}
-      aria-label=${typeof label === 'string' ? label : undefined}
+      aria-label=${name ?? (typeof label === 'string' ? label : undefined)}
       onChange=${(v) => { onInput?.(v); onChange?.(v); }} />`}
   </div>`;
 }

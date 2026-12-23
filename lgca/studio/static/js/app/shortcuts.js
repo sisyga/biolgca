@@ -5,6 +5,7 @@ import { togglePlay, step, reset } from '../connection.js';
 import { Dialog } from '../ui.js';
 import { chooseFile, saveProject, newSeed, setDialog, toggleTheme } from './actions.js';
 import { changeSpeed } from './transport.js';
+import { TOOL_KEYS } from '../view/tools/tools.js';
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 /** How the main modifier key is written: "Ctrl+" or "⌘". */
@@ -87,7 +88,7 @@ export function listenForShortcuts() {
 
 export function ShortcutsDialog() {
   return html`<${Dialog} title="Keyboard shortcuts" width=${720} onClose=${() => setDialog(null)}>
-    <div class="shortcut-groups">${SHORTCUTS.map(({ group, items }) => html`<section><h3>${group}</h3><dl>
+    <div class="shortcut-groups">${[...SHORTCUTS, { group: 'Tools of the view', items: TOOL_KEYS }].map(({ group, items }) => html`<section><h3>${group}</h3><dl>
       ${items.map((item) => html`<div><dt>${item.label}</dt><dd>${item.keys.map((key) => html`<kbd>${key}</kbd>`)}</dd></div>`)}</dl></section>`)}</div>
     <p class="hint">In the view: turn the wheel to zoom, drag to move. In number fields the arrow keys change the value, with Shift ten times as fast.</p><//>`;
 }
