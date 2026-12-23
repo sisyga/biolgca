@@ -260,3 +260,41 @@ def test_set_r_int_keeps_the_neighbours_of_every_node(geometry, dims, family):
     np.testing.assert_array_equal(_counts(lgca), counts)
     np.testing.assert_array_equal(lgca.xcoords, x)
     np.testing.assert_array_equal(lgca.nb_sum(lgca.cell_density)[lgca.nonborder], neighbours)
+
+
+# -------------------------------------------------------------------------- capacity from nodes
+
+VELOCITY_CHANNELS = {"lin": 2, "square": 4, "hex": 6, "cubic": 6, "moore": 26}
+
+
+@pytest.mark.parametrize("rest", [0, 1])
+@pytest.mark.parametrize("family", ["nove", "ms_nove", "nove_ib"])
+@all_geometries
+def test_capacity_of_nodes_is_their_number_of_channels(geometry, dims, family, rest):
+    """The default of one rest channel was added to nodes without rest channels: capacity K + 1."""
+    K = VELOCITY_CHANNELS[geometry] + rest
+    species = (2,) if family == "ms_nove" else ()
+    nodes = np.ones(dims + species + (K,), dtype=int)
+    for lgca in (_lgca(geometry, dims, family, nodes=nodes),
+                 build_model(ModelSpec(
+                     space=SpaceSpec(geometry=geometry, dims=dims),
+                     state=StateSpec(nodes=nodes, restchannels=rest, volume_exclusion=False,
+                                     identity_based=family == "nove_ib", n_species=len(species) + 1))).lgca):
+        assert (lgca.restchannels, lgca.K, lgca.capacity) == (rest, K, K)
+
+
+def test_rest_channels_without_nodes_default_to_one():
+    from lgca.lgca_1d import NoVE_IBLGCA_1D, NoVE_LGCA_1D
+
+    for model in (NoVE_LGCA_1D, NoVE_IBLGCA_1D):
+        lgca = model(dims=5, density=1, interaction="only_propagation")
+        assert (lgca.restchannels, lgca.capacity) == (1, 3)
+
+
+def test_births_in_nodes_without_rest_channels_stop_at_their_channel_number():
+    nodes = np.zeros((4000, 2, 2), dtype=int)
+    nodes[:, 0, 0] = 1
+    lgca = get_lgca(geometry="lin", ve=False, n_species=2, nodes=nodes, interaction="birth", r_b=1.0, seed=0)
+    lgca.timestep()
+    divided = lgca.total_population() / 4000 - 1  # probability 1 - 1 / K = 0.5, was 2/3
+    assert abs(divided - 0.5) < 4 * 0.5 / np.sqrt(4000)

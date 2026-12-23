@@ -45,14 +45,14 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         valid.add("capacity")
         return valid
 
-    def __init__(self, nodes=None, dims=None, restchannels=1, density=0.1,
+    def __init__(self, nodes=None, dims=None, restchannels=None, density=0.1,
                  bc='periodic', seed=None, capacity=None,
                  propagation=True, **kwargs):
         """
         Initialize class instance.
         :param nodes: :py:class:`numpy.ndarray` initial configuration set manually
         :param dims: tuple determining lattice dimensions
-        :param restchannels: number of resting channels
+        :param restchannels: number of resting channels; default: one, or those of ``nodes``
         :param density: float, if nodes is None, initialize lattice randomly with this particle density
         :param bc: boundary conditions
         :param r_int: interaction range
@@ -64,7 +64,10 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         self.r_int = _validate_positive_int(kwargs.pop("r_int", 1), "r_int")
         self.rng = npr.default_rng(seed=seed)
         self.set_bc(bc)
-        restchannels = _validate_nonnegative_int(restchannels, "restchannels")
+        if restchannels is not None:
+            restchannels = _validate_nonnegative_int(restchannels, "restchannels")
+        elif nodes is None:
+            restchannels = 1
         if nodes is not None:
             nodes = _validate_count_nodes(nodes)
         self.set_dims(dims=dims, restchannels=restchannels, nodes=nodes, capacity=capacity)

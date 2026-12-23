@@ -254,13 +254,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         "random_walk",
     }
 
-    def __init__(self, nodes=None, dims=None, density=.1, restchannels=1,
+    def __init__(self, nodes=None, dims=None, density=.1, restchannels=None,
                  bc='periodic', seed=None, propagation=True, **kwargs):
         """
         Initialize class instance.
         :param nodes:
         :param l:
-        :param restchannels:
+        :param restchannels: these models have one rest channel; default: one, or that of ``nodes``
         :param density:
         :param bc:
         :param r_int:
@@ -276,7 +276,8 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
                                                       count=arr.size).reshape(arr.shape)
         self.set_bc(bc)
         self.interaction_params = {}
-        restchannels = _validate_nonnegative_int(restchannels, "restchannels")
+        if restchannels is not None:
+            restchannels = _validate_nonnegative_int(restchannels, "restchannels")
         if nodes is not None:
             nodes = np.asarray(nodes)
             if nodes.dtype != object:
@@ -294,10 +295,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
                         if int(label) in seen:
                             raise ValueError("nodes particle IDs must be unique on the physical lattice")
                         seen.add(int(label))
-        if restchannels != 1:
-            warn_user(f"identity-based models without volume exclusion have one rest channel, which holds any "
-                      f"number of cells; restchannels={restchannels} runs with restchannels=1 (pass "
-                      "restchannels=1 to silence this warning)")
+            if restchannels != 1:  # the nodes set the rest channels, and with them the capacity
+                restchannels = None
+        elif restchannels != 1:
+            if restchannels is not None:
+                warn_user(f"identity-based models without volume exclusion have one rest channel, which holds any "
+                          f"number of cells; restchannels={restchannels} runs with restchannels=1 (pass "
+                          "restchannels=1 to silence this warning)")
             restchannels = 1
         self.set_dims(dims=dims, restchannels=restchannels, nodes=nodes, capacity=kwargs.get("capacity"))
         self._validate_model_setup(nodes=nodes)
