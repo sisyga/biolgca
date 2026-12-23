@@ -69,7 +69,7 @@ export async function openFile(file) {
 // ----------------------------------------------------------------- save
 
 const failed = (what) => (error) => { toast(`Could not save ${what}: ${error.message}`, { level: 'error' }); return false; };
-export const fileStem = () => modelTitle().trim().toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'model';
+export const fileStem = () => modelTitle().trim().toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'model';
 
 /** Moves the focus out of a field first, so that what was typed there counts. */
 function commitTyping() { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); }

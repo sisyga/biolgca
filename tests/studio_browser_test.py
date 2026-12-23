@@ -45,7 +45,7 @@ def page(studio, browser):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.set_default_timeout(20_000)
     page.goto(studio.url)
-    page.wait_for_function(f"async () => {{ {STORE} return !!s.info.value && !!s.frame.value; }}")
+    until(page, "!!s.doc.value && !!s.info.value && !!s.frame.value")
     yield page
     context.close()
     assert not errors
@@ -57,7 +57,12 @@ def state(page, expression):
 
 
 def until(page, expression):
-    page.wait_for_function(f"async () => {{ {STORE} return {expression}; }}")
+    """Wait until the expression is true; ``wait_for_function`` takes the promise of an async function for true."""
+    for _ in range(400):
+        if state(page, expression):
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(f"still not true: {expression}")
 
 
 def test_play_change_a_parameter_and_go_on(page):
@@ -91,7 +96,7 @@ def test_a_rule_from_a_template_runs_and_is_saved(page, tmp_path):
     page.click("text=Contact inhibition")
     until(page, "s.ui.value.screen === 'builder'")
     page.wait_for_selector(".blocklyBlockCanvas .blocklyDraggable")
-    page.wait_for_selector("text=Running")
+    page.wait_for_selector("text=In the model")
     page.click("text=Done")
     until(page, "s.ui.value.screen === 'model'")
     page.keyboard.press(".")
@@ -106,3 +111,76 @@ def test_a_rule_from_a_template_runs_and_is_saved(page, tmp_path):
     from lgca.model import load_model_spec, run_model
 
     assert run_model(load_model_spec(tmp_path / "model.json"), showprogress=False).lgca.cell_density.sum() > 0
+
+
+def test_the_knob_of_the_time_line_can_be_grabbed_at_its_edge(page):
+    page.click('[data-tour="play"]')
+    until(page, "s.status.value.step > 12")
+    page.click('[data-tour="play"]')
+    until(page, "!s.status.value.playing")
+    box = page.locator(".history-bar .track").bounding_box()
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(box["x"] + box["width"] + 4, y)  # the right half of the knob lies beyond the track
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 3, y, steps=6)
+    page.mouse.up()
+    page.wait_for_selector("text=Continue from here")
+
+
+def test_a_slider_keeps_its_scale_while_it_is_dragged_back(page):
+    row = page.locator("#panel-rules .slider-field").first
+    number, slider = row.locator("input.number"), row.locator("input[type=range]")
+    number.fill("24")  # far beyond the end of the slider: the scale widens
+    number.press("Enter")
+    page.wait_for_function("document.querySelector('#panel-rules .slider-field input[type=range]').max === '24'")
+    box = slider.bounding_box()
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(box["x"] + box["width"] - 7, y)
+    page.mouse.down()
+    for share in (0.9, 0.8, 0.7, 0.6, 0.5):
+        page.mouse.move(box["x"] + share * box["width"], y)
+        page.wait_for_timeout(80)
+    page.mouse.up()
+    assert 10 < float(number.input_value()) < 14
+
+
+def test_a_finished_lesson_stays_finished(page):
+    lessons = "const l = await import('/static/js/lessons/state.js');"
+    page.evaluate(f"async () => {{ {lessons} await l.startLesson('first_model'); }}")
+    page.wait_for_selector(".lesson")
+    page.evaluate(f"async () => {{ {lessons} l.goTo(l.lesson.value.steps.length - 1); }}")
+    page.click(".lesson-nav >> text=Finish")
+    page.reload()
+    assert page.evaluate(f"async () => {{ {lessons} return l.finished.value.first_model > 0; }}")
+
+
+def test_a_name_with_a_space_becomes_a_name_for_python(page):
+    page.evaluate(f"""async () => {{ {STORE} s.edit('Add a field', (draft) => {{ draft.model.state.fields = {{ signal: 1 }}; }}); s.setUi({{ tab: 'setup' }}); }}""")
+    if not page.get_by_label("Name of the field").is_visible():
+        page.click(".su-item-head >> text=signal")
+    name = page.get_by_label("Name of the field")
+    name.fill("growth factor")
+    name.press("Enter")
+    until(page, "'growth_factor' in s.doc.value.model.state.fields")
+
+
+@pytest.mark.parametrize("name", ["birth_death", "polar_alignment"])
+def test_a_rule_added_to_go_or_grow_keeps_the_places_of_the_types(page, name):
+    """The switch between moving and resting type stops the run at the first cell in a channel of the other type."""
+    page.evaluate("""async (name) => {
+        const s = await import('/static/js/store.js'), c = await import('/static/js/connection.js');
+        s.openDocument(await c.api('gallery/start:go_or_grow'));
+        (await import('/static/js/rules/actions.js')).addRule(name);
+    }""", name)
+    until(page, "s.info.value?.operators?.length === 4 || s.doc.value.model.dynamics.operators.length === 4")
+    added = state(page, "s.doc.value.model.dynamics.operators.at(-1)")
+    assert added["parameters"]["channels"] == ("rest" if name == "birth_death" else "velocity")
+    assert page.get_by_text("go to any channel here").count() == 0
+    page.evaluate("""async () => { const s = await import('/static/js/store.js');
+        s.edit('All channels', (draft) => { delete draft.model.dynamics.operators.at(-1).parameters.channels; }); }""")
+    page.get_by_text("go to any channel here").wait_for()
+    page.get_by_role("button", name="Only cells in").click()
+    page.get_by_text("go to any channel here").wait_for(state="detached")
+    page.keyboard.press("Space")
+    until(page, "s.status.value.step > 70")
+    assert state(page, "s.problems.value.length") == 0

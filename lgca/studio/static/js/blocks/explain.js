@@ -18,6 +18,10 @@ export function Explain({ editor, onClose }) {
       .then((answer) => { if (!gone) setTexts((now) => ({ ...now, [index]: answer.text || '' })); }, () => {});
     return () => { gone = true; };
   }, [index, JSON.stringify(statement)]);
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('.popover, .backdrop')) onClose(); };
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
+  }, []);
   if (!statement) return null;
   const last = index === program.length - 1;
   return html`<div class="blk-explain" role="region" aria-label="Explanation" aria-live="polite">

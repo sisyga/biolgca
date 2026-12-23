@@ -4,7 +4,12 @@ import { formatNumber } from '../ui.js';
 import { css } from './colour.js';
 
 const W = 560, H = 380, M = { left: 62, right: 14, top: 12, bottom: 46 };
-const short = (label) => (label.length > 44 ? `${label.slice(0, 42)}…` : label);
+/** A label that fits below the axis: of “rule: parameter” the name of the rule is cut, the parameter stays. */
+const short = (label) => {
+  if (label.length <= 44) return label;
+  const at = label.lastIndexOf(': '), name = at > 0 ? label.slice(at) : '', room = 43 - name.length;
+  return room > 6 ? `${label.slice(0, room).trimEnd()}…${name}` : `${label.slice(at > 0 ? at + 2 : 0).slice(0, 43)}…`;
+};
 
 const ticks = (from, to) => {
   const size = 10 ** Math.floor(Math.log10((to - from) / 4 || 1)), step = [1, 2, 5, 10].map((f) => f * size).find((s) => (to - from) / s <= 5) ?? 10 * size;

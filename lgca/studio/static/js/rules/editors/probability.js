@@ -26,7 +26,7 @@ const FORMS = [
   { value: 'boltzmann', label: 'Exponential', tip: 'Every unit of the cue multiplies the odds: w = rate · exp(β · cue), p = w / (1 + w)' },
 ];
 const CUES = [
-  { name: 'density', title: 'Crowding here', unit: 'cells per place at the node', parameters: [{ name: 'scope', label: 'Counted over', type: 'choice', default: 'node', options: [{ value: 'node', label: 'this node' }, { value: 'neighbourhood', label: 'node and neighbours' }] }] },
+  { name: 'density', title: 'Crowding here', unit: 'crowding, 1: the node is full', parameters: [{ name: 'scope', label: 'Counted over', type: 'choice', default: 'node', options: [{ value: 'node', label: 'this node' }, { value: 'neighbourhood', label: 'node and neighbours' }] }] },
   { name: 'field', title: 'Value of a field', parameters: [{ name: 'field', label: 'Field', type: 'field', required: true }] },
   { name: 'gradient', title: 'Steepness of a field', parameters: [{ name: 'field', label: 'Field', type: 'field', required: true }] },
   { name: 'flux', title: 'How aligned cells are', unit: '0 mixed, 1 all in one direction', parameters: [{ name: 'scope', label: 'Counted over', type: 'choice', default: 'node', options: [{ value: 'node', label: 'this node' }, { value: 'neighbourhood', label: 'node and neighbours' }] }] },

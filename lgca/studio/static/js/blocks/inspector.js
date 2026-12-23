@@ -53,7 +53,7 @@ function State() {
   if (board.value.empty) return null;
   if (state === 'offline') return html`<span class="blk-state warning">Not checked: no connection</span>`;
   if (state === 'waiting') return null;
-  return ok ? html`<span class="blk-state ok" data-tip="The model on the right runs with these blocks."><${Icon} name="circle-check" size=${13} />Running</span>`
+  return ok ? html`<span class="blk-state ok" data-tip="The model on the right runs with these blocks."><${Icon} name="circle-check" size=${13} />In the model</span>`
     : html`<span class="blk-state warning" data-tip="The blocks are not a complete rule yet. Until then the model on the right goes on with the last rule that worked."><${Icon} name="triangle-alert" size=${13} />Last working rule goes on</span>`;
 }
 
@@ -80,7 +80,7 @@ function Python() {
   const { python } = report.value;
   if (!python) return html`<p class="hint">The Python appears when the rule is complete.</p>`;
   const copy = async () => { try { await navigator.clipboard.writeText(python); toast('Python copied'); } catch { toast('The browser did not allow copying. Select the text and press Ctrl+C.', { level: 'warning' }); } };
-  return html`<div class="blk-python"><p class="hint">This is what runs for these blocks. Use it as a start for a rule written in Python.</p><${Button} size="small" icon="copy" onClick=${copy}>Copy<//><${PythonCode} text=${python} /></div>`;
+  return html`<div class="blk-python"><p class="hint">This is what runs for these blocks. Use it as a start for a rule written in Python.</p><${Button} size="small" icon="copy" onClick=${copy}>Copy<//><${PythonCode} text=${python} follow /></div>`;
 }
 
 // ---------------------------------------------------------------- parameters
@@ -111,7 +111,7 @@ function Parameter({ editor, name, value, range, uses }) {
     <${Slider} name=${name} label=${html`${name}${!uses && html`<em data-tip="No block reads this parameter yet: find it in the toolbox.">not used</em>`}`} value=${value} min=${low} max=${high} onInput=${(next) => editor.live(values(next))} onChange=${(next) => editor.settings(values(next))} />
     <${Button} size="small" kind="ghost" icon="settings" active=${open} aria-expanded=${open} aria-label=${`Settings of ${name}`} tip="Name, range, delete" onClick=${() => setOpen(!open)} />
     ${open && html`<div class="blk-parameter-more"><label>Name<${TextField} value=${name} onChange=${rename} /></label>
-      <label>From<${NumberField} value=${low} max=${high} onChange=${(next) => limits([next, high])} /></label><label>to<${NumberField} value=${high} min=${low} onChange=${(next) => limits([low, next])} /></label>
+      <label>From<${NumberField} value=${low} max=${high} onChange=${(next) => limits([next, high])} /></label><label>To<${NumberField} value=${high} min=${low} onChange=${(next) => limits([low, next])} /></label>
       <${Button} size="small" kind="danger" icon="trash-2" onClick=${remove}>Delete<//></div>`}
   </div>`;
 }

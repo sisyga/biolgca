@@ -24,6 +24,10 @@ export function variables(model, rules, species = []) {
       });
     } else if (operator.parameters?.program) own(operator.parameters.values, operator.parameters.ranges, 'parameters.values', title);
     else for (const parameter of known?.parameters ?? []) {
+      if (parameter.type === 'pde_cells') {   // what cells release or take up: one rate for each entry
+        const terms = operator.parameters?.[parameter.name] ?? [];
+        terms.forEach((term, i) => { for (const [key, name] of [['production', 'Release per cell'], ['uptake', 'Uptake per cell']]) add(`parameters.${parameter.name}[${i}].${key}`, `${title}: ${name}${terms.length > 1 ? `, ${i + 1}` : ''}`, term[key], { min: 0 }); });
+      }
       if (!['number', 'integer', 'probability'].includes(parameter.type)) continue;
       const value = operator.parameters?.[parameter.name] ?? parameter.default, path = `parameters.${parameter.name}`, name = `${title}: ${parameter.label || parameter.name}`;
       const limits = { min: parameter.min, max: parameter.type === 'probability' ? 1 : parameter.max, integer: parameter.type === 'integer', advanced: parameter.advanced };
@@ -31,7 +35,7 @@ export function variables(model, rules, species = []) {
     }
   }
   if (typeof model.state.density === 'number') found.push({ path: 'state.density', label: 'Starting cells per node', value: model.state.density, min: 0 });
-  model.state.nodes?.regions?.forEach((region, i, all) => { if (typeof region.density === 'number') found.push({ path: `state.nodes.regions[${i}].density`, label: `Starting cells per node${all.length > 1 ? `, group ${i + 1}` : ''}`, value: region.density, min: 0 }); });
+  model.state.nodes?.regions?.forEach((region, i, all) => { if (typeof region.density === 'number') found.push({ path: `state.nodes.regions[${i}].density`, label: `Starting cells per node${all.length > 1 ? `, region ${i + 1}` : ''}`, value: region.density, min: 0 }); });
   return [...found.filter((item) => !item.advanced), ...found.filter((item) => item.advanced)];
 }
 
@@ -48,10 +52,13 @@ function around({ value, min, max }) {
   return { from: min < 0 && value >= 0 ? 0 : min ?? 0, to: max === undefined || max === null ? wide : Math.min(max, value ? wide : max), count: 6, log: false };
 }
 
+/** “rule: parameter” as “parameter · rule”: a long name of a rule must not hide which parameter it is. */
+const parameterFirst = (label) => { const at = label.lastIndexOf(': '); return at < 0 ? label : `${label.slice(at + 2)} · ${label.slice(0, at)}`; };
+
 function Axis({ label, options, axis, onChange }) {
   const set = (changes) => onChange({ ...axis, ...changes });
   return html`<div class="sweep-axis">
-    <${Field} label=${label}><${Select} value=${axis.path} options=${options.map(({ path, label: text }) => ({ value: path, label: text }))} onChange=${(path) => set({ path, ...around(options.find((item) => item.path === path)) })} /><//>
+    <${Field} label=${label}><${Select} value=${axis.path} options=${options.map(({ path, label: text }) => ({ value: path, label: parameterFirst(text) }))} onChange=${(path) => set({ path, ...around(options.find((item) => item.path === path)) })} /><//>
     <div class="cols-3"><${Field} label="From"><${NumberField} value=${axis.from} onChange=${(from) => set({ from, log: axis.log && from > 0 })} /><//>
       <${Field} label="To"><${NumberField} value=${axis.to} onChange=${(to) => set({ to })} /><//>
       <${Field} label="Values"><${NumberField} value=${axis.count} integer min=${2} max=${40} onChange=${(count) => set({ count })} /><//></div>

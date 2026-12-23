@@ -88,6 +88,7 @@ export function addRule(name, { at = null, substance = null } = {}) {
     const start = startParameters(draft, entry, types, substance), rule = entry.template ? structuredClone(entry.template) : { name, parameters: start.parameters };
     created = start.created;
     list(draft).splice(at ?? list(draft).length, 0, { ...rule, _id: id });
+    for (const need of strays(inDraft(draft, { _id: id }), draft)) if (need.fix) need.fix(draft, inDraft(draft, { _id: id }));
   });
   if (doc.value.model.state.n_species > types) showTypes();
   fresh.value = id;
@@ -269,8 +270,26 @@ export function requirements(name, draft = doc.value) {
   return found;
 }
 
+/**
+ * A rule that would put cells where the two types of "Switch between moving and resting type" must not be: the run
+ * would stop at the first such cell. `go_or_grow.growth` keeps to the places of the types by itself.
+ */
+function strays(rule, draft = doc.value) {
+  const keeper = list(draft).find((other) => other._id !== rule._id && !other._muted && other.name?.startsWith('go_or_grow.'));
+  const kind = rule.type || describeName(rule.name)?.kind, { channels, species } = rule.parameters || {};
+  if (!keeper || draft.model.state.n_species !== 2 || (!isUnset(channels) && channels !== 'all')) return [];
+  if (kind !== 'birth_death' && kind !== 'reorientation' || !(rule.terms || describeName(rule.name).parameters.some((item) => item.name === 'channels'))) return [];
+  const divides = kind === 'birth_death', type = !isUnset(species) && species.length === 1 ? species[0] : divides ? 1 : 0;
+  return [{
+    message: `${divides ? 'Daughter cells' : 'Cells'} go to any channel here, but “${ruleTitle(keeper)}” keeps the first cell type in moving channels and the second in rest channels.`,
+    action: type ? 'Only cells in rest channels' : 'Only cells in moving channels',
+    fix: (_, target) => { Object.assign(target.parameters ||= {}, { channels: PLACES[type], species: [type] }); },
+  }];
+}
+
 /** What keeps a rule of the document from working, with its fixes, also for its cues. */
-export function misfits(rule) {
+export function misfits(rule) { return [...lacks(rule), ...strays(rule)]; }
+function lacks(rule) {
   if (isBlocks(rule)) return requirements(rule.name);
   if (rule.type === 'reorientation') return rule.terms.flatMap((term, index) => (term.name === 'blocks.cue' ? [] : [...requirements(term.name), ...missingFields(term.name, term.parameters, (target) => (target.terms[index].parameters ||= {}))])).filter((need, i, all) => all.findIndex((other) => other.message === need.message) === i);
   return [...requirements(rule.name), ...missingFields(rule.name, rule.parameters, (target) => (target.parameters ||= {}))];

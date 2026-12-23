@@ -39,7 +39,7 @@ export function WelcomeDialog() {
     { title: 'Create your own interaction', text: 'Put blocks together that say what a cell does. No programming; Studio writes the Python for you.', action: 'Open the block builder', run: go(newInteraction), picture: html`<${BlocksPicture} />` }];
   return html`<${Dialog} title="Welcome to biolgca Studio" width=${960} class="welcome" onClose=${close} footer=${html`
       <span class="hint grow">You find this page again under Help.</span><${Button} onClick=${close}>Look around first<//>
-      <${Button} kind="primary" icon="graduation-cap" onClick=${go(startTour)}>Take the two-minute tour<//>`}>
+      <${Button} icon="graduation-cap" onClick=${go(startTour)}>Take the two-minute tour<//>`}>
     <p class="lead">Cells on a lattice, each following a few simple rules at every step: that is a lattice-gas cellular automaton. ${doc.value && html`Behind this page one is already running.`} How do you want to begin?</p>
     <${LessonsLine} onOpen=${go(() => setDialog('lessons'))} onStart=${(id) => { close(); startLesson(id); }} />
     <div class="ways">${ways.map((way) => html`<button type="button" class="way" onClick=${way.run}>${way.picture}<strong>${way.title}</strong><span>${way.text}</span>

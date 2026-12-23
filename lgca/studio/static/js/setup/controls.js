@@ -62,11 +62,12 @@ export function ColorPicker({ value, label, onChange }) {
   <//>`;
 }
 
-/** A name that must be a Python identifier and not taken: says at once what is wrong. */
+/** A name that must be a Python identifier and not taken: spaces and hyphens become _, as in the blocks; anything else wrong is said at once. */
 export function NameField({ value, taken, onChange, label, what }) {
   const [draft, setDraft] = useState(null);
-  const problem = draft === null || draft === value ? null : nameProblem(draft, taken, what);
-  const commit = () => { if (draft !== null && draft !== value && !problem) onChange(draft); setDraft(null); };
+  const name = draft?.trim().replace(/[\s-]+/g, '_') ?? value;
+  const problem = name === value ? null : nameProblem(name, taken, what);
+  const commit = () => { if (name !== value && !problem) onChange(name); setDraft(null); };
   return html`<div class="su-name-field"><input type="text" class="input mono" aria-label=${label} aria-invalid=${!!problem} spellcheck=${false} value=${draft ?? value}
       onInput=${(event) => setDraft(event.target.value)} onBlur=${commit}
       onKeyDown=${(event) => { if (event.key === 'Enter') event.target.blur(); else if (event.key === 'Escape') { event.stopPropagation(); setDraft(null); } }} />

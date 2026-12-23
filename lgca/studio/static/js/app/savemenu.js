@@ -60,7 +60,7 @@ export function RecordDialog() {
   };
   return html`<${Dialog} title="Record the run" width=${460} onClose=${close} footer=${html`<${Button} onClick=${close}>Cancel<//><${Button} kind="primary" icon="circle-dot" autofocus onClick=${start}>Start recording<//>`}>
     <div class="stack"><p>Studio keeps the number of cells in every channel of every node while the model runs. You get one file (NPZ) that <code>numpy.load</code> opens.</p>
-      <${Field} inline label="Keep one step out of" help="1 keeps every step. A larger number makes the file smaller."><${NumberField} integer min=${1} max=${10000} value=${every} onChange=${setEvery} aria-label="Keep one step out of" style="width:72px" /><//>
+      <${Field} inline label="Keep one step out of every" help="1 keeps every step. A larger number makes the file smaller."><${NumberField} integer min=${1} max=${10000} value=${every} onChange=${setEvery} aria-label="Keep one step out of every" style="width:72px" /><//>
       <${Switch} checked=${fresh} onChange=${setFresh} label="Start again from the first step" />
       <p class="hint">Recording ends by itself at 500 MB.</p></div><//>`;
 }

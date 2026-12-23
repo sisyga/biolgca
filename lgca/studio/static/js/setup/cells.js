@@ -86,13 +86,13 @@ export function CellsSection({ model, species }) {
     <${Field} label="Cells are" help="All alike: the model counts cells; fast. Individuals: every cell has a number and traits of its own, e.g. a division rate, which daughters inherit and mutations change. Needed for evolution.">
       <${Segmented} label="Cells are" value=${state.identity_based} onChange=${(value) => changeKind(value ? 'Individual cells' : 'Cells all alike', (next) => { next.identity_based = value; })}
         options=${[{ value: false, label: 'All alike' }, { value: true, label: 'Individuals with traits' }]} /><//>
-    <div class="field"><div class="label"><span>${many > 1 ? 'Types of cells' : 'Type of cells'}</span></div>
+    <div class="field"><div class="label"><span>${many > 1 ? 'Cell types' : 'Cell type'}</span></div>
       <div class="su-species-list">${species.map((item, index) => html`<div class="su-species-row" key=${index}>
         <${ColorPicker} value=${item.color} label=${item.name} onChange=${(color) => setSpecies(index, `Colour of ${item.name}`, { color })} />
         <${TextField} value=${item.name} aria-label=${`Name of type ${index + 1}`} maxlength="40" onChange=${(name) => { if (name.trim()) setSpecies(index, 'Rename type', { name: name.trim() }); }} />
         ${many > 1 && html`<${Button} kind="ghost" size="small" icon="x" tip=${`Remove ${item.name}`} onClick=${() => remove(index)} />`}</div>`)}</div>
       ${state.identity_based ? html`<div class="hint">Individual cells are all of one type. Differences between them are traits.</div>` : many < 8 && html`<div>
-        <${Button} size="small" icon="plus" onClick=${() => change('Add a type of cells', (draft) => resizeSpecies(draft, null, many + 1))}>Add a type<//></div>`}
+        <${Button} size="small" icon="plus" onClick=${() => change('Add a cell type', (draft) => resizeSpecies(draft, null, many + 1))}>Add a type<//></div>`}
     </div>
   <//>`;
 }

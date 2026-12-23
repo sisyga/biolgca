@@ -10,7 +10,7 @@ export const MODES = [
   { value: 'cells', label: 'Cells', icon: 'circle-dot', tip: 'Every cell, drawn in the channel it is in: moving cells sit on the side they are heading for, resting cells in the middle', when: () => true },
   { value: 'density', label: 'Density', icon: 'grid-3x3', tip: 'Number of cells at every node', when: () => true },
   { value: 'flux', label: 'Flux', icon: 'compass', tip: 'Net movement at every node: the direction as colour, the strength as brightness', when: () => true },
-  { value: 'species', label: 'Mixture', icon: 'users', tip: 'Which types of cells are where: their colours are mixed by the number of cells', when: (i) => i.n_species > 1 },
+  { value: 'species', label: 'Mixture', icon: 'users', tip: 'Which cell types are where: their colours are mixed by the number of cells', when: (i) => i.n_species > 1 },
   { value: 'field', label: 'Field', icon: 'waves', tip: 'A field on its own, for example oxygen or a signal', when: (i) => i.fields.length > 0 },
   { value: 'trait', label: 'Trait', icon: 'dna', tip: 'Mean of a trait of the cells at every node; empty nodes stay dark', when: (i) => i.traits.length > 0 },
 ];

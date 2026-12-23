@@ -20,7 +20,7 @@ export const lesson = signal(null);
 export const place = signal(null);
 /** `{id: time}` of finished lessons, and `{id: step}` of those that were left. */
 export const finished = signal(read(FINISHED, {}));
-const started = signal(read(`${PLACE}s`, {}));
+const started = signal(read(`${PLACE}.left`, {}));
 export const startedAt = (id) => started.value[id] ?? 0;
 export const step = computed(() => (lesson.value && place.value ? lesson.value.steps[place.value.index] ?? null : null));
 /** The model on the screen is the one of the lesson; another one was opened otherwise. */
@@ -34,7 +34,7 @@ function remember() {
   if (!lesson.value) { localStorage.removeItem(PLACE); return; }
   const { index, done, begin } = place.value, { id } = lesson.value;
   keep(PLACE, { id, index, done, session: sessionUrl(''), run: begin.run, step: begin.step });
-  started.value = { ...started.value, [id]: index }; keep(`${PLACE}s`, started.value);
+  started.value = { ...started.value, [id]: index }; keep(`${PLACE}.left`, started.value);
 }
 function show(index, begin = beginning()) {
   place.value = { ...place.value, index, begin };
@@ -83,7 +83,7 @@ export const folded = signal(false);
 export function leaveLesson() { lesson.value = null; place.value = null; pointing.value = false; remember(); }
 function finish() {
   finished.value = { ...finished.value, [lesson.value.id]: Date.now() }; keep(FINISHED, finished.value);
-  started.value = { ...started.value, [lesson.value.id]: 0 }; keep(`${PLACE}s`, started.value);
+  started.value = { ...started.value, [lesson.value.id]: 0 }; keep(`${PLACE}.left`, started.value);
   leaveLesson(); setUi({ dialog: 'lessons' });
 }
 

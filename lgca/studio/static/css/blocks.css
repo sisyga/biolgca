@@ -79,6 +79,7 @@
 .blk-parameter .slider-field .label { font-family: var(--mono); color: var(--ink); }
 .blk-parameter .slider-field em { margin-left: 8px; color: var(--ink-3); font: 400 var(--text-xs) var(--font); }
 .blk-parameter-more { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(80px, 1.4fr) 1fr 1fr auto; gap: var(--s2); align-items: end; padding: var(--s2); border-radius: var(--r2); background: var(--panel-2); }
+.blk-parameter-more .btn { height: var(--control); }
 .blk-parameter-more label { display: grid; gap: 3px; color: var(--ink-2); font-size: var(--text-xs); }
 .blk-wrong { color: var(--danger); }
 
@@ -151,6 +152,8 @@
 .blocklyWidgetDiv .blocklyHtmlInput { border: 0 !important; background: var(--panel); color: var(--ink); box-shadow: 0 0 0 2px var(--accent); font: 500 1em var(--font); font-variant-numeric: tabular-nums; }
 .blocklyWidgetDiv .blocklyHtmlInput.blocklyInvalidInput { background: var(--danger-soft); box-shadow: 0 0 0 2px var(--danger); }
 .blocklyWidgetDiv { box-shadow: none !important; }
+/* a context menu near the lower edge goes on above the panel below */
+.builder-area:has(.blocklyContextMenu), .blk-space:has(.blocklyContextMenu), .injectionDiv:has(.blocklyContextMenu) { overflow: visible; }
 .blocklyInputWarning { display: none; }
 .blocklyWidgetDiv .blocklyHtmlInput.names-parameter { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
 .studio-number-name { margin: 0; padding: 2px 8px 7px; color: var(--ink); font: 500 var(--text-s)/1.35 var(--font); }

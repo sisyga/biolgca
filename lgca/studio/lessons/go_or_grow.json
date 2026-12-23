@@ -262,7 +262,7 @@
   },
   {
    "title": "Name the numbers",
-   "text": "Make **threshold** and **steepness** parameters with these names, so that you can change and compare them. Make them under Numbers with **New parameter…** and drag their blocks into the place of the two numbers.",
+   "text": "Turn the two numbers of the switch into parameters, so that you can change and compare them. Click on the 0.3 in the block, type `threshold` instead and press Enter. Then make the 5 a parameter called `steepness` in the same way.",
    "brief": "threshold with the value 0.3, then steepness with the value 5 and a slider from −10 to 10",
    "where": {
     "screen": "builder",
@@ -348,7 +348,7 @@
      }
     }
    ],
-   "hint": "In the toolbox: Numbers, **New parameter…**. Values: threshold 0.3 and steepness 5."
+   "hint": "A name typed into the place of a number becomes a parameter with the value that was there. Or use Numbers, **New parameter…** and drag its block into the place: threshold 0.3 and steepness 5."
   },
   {
    "title": "A sharper switch",

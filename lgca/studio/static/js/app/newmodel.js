@@ -9,12 +9,12 @@ const LATTICES = [
   { value: 'hex', label: 'Hexagonal', text: 'Six directions. The usual choice for cells on a surface.' },
   { value: 'square', label: 'Square', text: 'Four directions. Simple and fast; patterns can follow the grid.' },
   { value: 'lin', label: 'Line', text: 'Left and right only. Good for fronts and for theory.' },
-  { value: 'cubic', label: 'Cube, 6 directions', text: '3D. Slower to compute and harder to see.' },
-  { value: 'moore', label: 'Cube, 26 directions', text: '3D with diagonal steps. The slowest.' }];
+  { value: 'cubic', label: 'Cubic, 6 directions', text: '3D. Slower to compute and harder to see.' },
+  { value: 'moore', label: 'Cubic, 26 directions', text: '3D with diagonal steps. The slowest.' }];
 const SIZES = { 1: { small: [60], medium: [150], large: [400] }, 2: { small: [30, 30], medium: [60, 60], large: [120, 120] }, 3: { small: [10, 10, 10], medium: [18, 18, 18], large: [30, 30, 30] } };
 const CELLS = [
   { value: 'same', label: 'Identical cells', text: 'All cells follow the same rules with the same numbers.' },
-  { value: 'types', label: 'Several types', text: 'Two or more kinds of cells, such as tumour and immune cells.' },
+  { value: 'types', label: 'Several cell types', text: 'Two or more cell types, such as tumour and immune cells.' },
   { value: 'individual', label: 'Individuals with traits', text: 'Every cell has values of its own, which daughters inherit and mutations change.' }];
 const ROOM = [
   { value: true, label: 'One cell per channel', text: 'Cells take up space: a node holds a limited number.' },

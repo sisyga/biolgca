@@ -23,7 +23,7 @@ const roundly = (value) => Number(value.toPrecision(2));
 /** Buttons for the types of cells, with their colours. */
 function Species({ value, onChange, all, names }) {
   const options = [...(all ? [{ value: null, name: 'All' }] : []), ...names.map((item, i) => ({ value: i, ...item }))];
-  return html`<div class="species-pick" role="group" aria-label="Type of cells">${options.map((item) => html`<button key=${String(item.value)} type="button" aria-pressed=${item.value === value} onClick=${() => onChange(item.value)}>
+  return html`<div class="species-pick" role="group" aria-label="Cell type">${options.map((item) => html`<button key=${String(item.value)} type="button" aria-pressed=${item.value === value} onClick=${() => onChange(item.value)}>
     ${item.color && html`<i class="dot" style=${{ background: item.color }}></i>`}${item.name}</button>`)}</div>`;
 }
 

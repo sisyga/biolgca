@@ -23,7 +23,7 @@ const toModel = (tab = 'rules') => () => { if (ui.value.screen !== 'model' || ui
 const STEPS = [
   { title: 'Let the cells move', text: 'Press play. Every cell looks at its neighbours, turns, and moves on by one node.', target: () => find('[data-tour="play"]'), side: 'top', clear: true,
     enter: () => setUi({ screen: 'model', drawer: null }), done: () => status.value.playing, auto: true },
-  { title: 'Look closely', text: 'Every light is a cell. Turn the mouse wheel over the view to come closer until you see single cells jump, and drag to move around.', target: () => find('.stage-box'), inside: true },
+  { title: 'Look closely', text: 'Every hexagon is a node with room for several cells; its colour is the direction in which they move together. Turn the mouse wheel over the view to come closer, and drag to move around. “Cells”, above the lattice, shows the single cells.', target: () => find('.stage-box'), inside: true },
   { title: 'Change a number while it runs', text: 'This rule makes cells align with their neighbours. Drag its strength to 0: the order falls apart. Drag it up again: the cells find a common direction.', clear: true, beside: '.side.left', enter: toModel(),
     target: () => find('#panel-rules input[type=range]')?.closest('.slider-field') || find('#panel-rules'), done: (start) => dynamics() !== start.dynamics },
   { title: 'Stop', text: 'Pause whenever you like. You can change the model while it stands still, and then go on from the same cells.', target: () => find('[data-tour="play"]'), side: 'top', clear: true,

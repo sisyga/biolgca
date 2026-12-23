@@ -41,19 +41,21 @@
 .readout { display: flex; align-items: center; gap: var(--s3); min-width: 0; overflow: hidden; color: var(--on); white-space: nowrap; }
 .readout > * { flex: none; }
 .readout.idle, .readout .weak { color: var(--on-3); }
-.readout.idle { display: block; text-overflow: ellipsis; }
+.readout { flex: 0 3 auto; }
+.readout.idle { display: block; flex-shrink: 1000; text-overflow: ellipsis; }
 .readout .at { min-width: 78px; color: var(--on-2); }
 .readout .at b { color: var(--on-3); font-weight: 500; }
 .readout .key, .legend .key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .readout .key i, .legend .key i { width: 9px; height: 9px; border-radius: 50%; }
 .legend { display: inline-flex; align-items: center; gap: var(--s2); flex: none; color: var(--on); }
-.legends { display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); flex: none; min-width: 0; }
+.legends { display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); flex: 0 1 auto; min-width: 0; }
+.legends > * { min-width: 0; }
 .legend.species { gap: var(--s3); min-width: 0; flex: 0 1 auto; overflow: hidden; }
-.legend .words { color: var(--on-2); }
+.legend .words { overflow: hidden; color: var(--on-2); text-overflow: ellipsis; white-space: nowrap; }
 .legend .words em { margin-left: 4px; padding: 0 5px; border-radius: 7px; background: var(--hold); font-style: normal; font-size: var(--text-xs); }
-.legend.bar { height: 28px; padding: 0 8px; border: 0; border-radius: var(--r2); background: none; font-size: var(--text-s); cursor: pointer; }
+.legend.bar { max-width: 100%; min-width: 0; flex: 0 1 auto; height: 28px; padding: 0 8px; border: 0; border-radius: var(--r2); background: none; font-size: var(--text-s); cursor: pointer; }
 .legend.bar:hover, .legend.bar[aria-expanded="true"] { background: var(--hold); }
-.legend .ramp { width: clamp(70px, 18cqw, 150px); height: 10px; border-radius: 2px; box-shadow: 0 0 0 1px var(--edge); }
+.legend .ramp { flex: none; width: clamp(70px, 18cqw, 150px); height: 10px; border-radius: 2px; box-shadow: 0 0 0 1px var(--edge); }
 .legend .low, .legend .high { min-width: 1.6em; } .legend .low { text-align: right; }
 .legend .wheel { display: block; }
 

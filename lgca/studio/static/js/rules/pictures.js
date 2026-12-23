@@ -47,10 +47,14 @@ export function Picture({ entry, width = 64 }) {
   return html`<span class="rx-picture" style=${{ width: `${width}px`, height: `${width * 0.75}px` }} aria-hidden="true">${draw ? html`<svg viewBox="0 0 64 48" width=${width} height=${width * 0.75}>${draw()}</svg>` : html`<${Icon} name=${entry.icon} size=${24} stroke=${1.5} />`}</span>`;
 }
 
-/** Blocks of a sentence, for "Create your own interaction". */
-export function BlocksPicture() {
+/** Blocks of a sentence, for "Create your own interaction" and, with `cue`, for "Create your own cue". */
+export function BlocksPicture({ cue }) {
   const block = (x, y, w, color) => `M${x} ${y + 4}a4 4 0 0 1 4 -4h8l3 4h9l3 -4h${w - 31}a4 4 0 0 1 4 4v16a4 4 0 0 1 -4 4h${31 - w}l-3 4h-9l-3 -4h-8a4 4 0 0 1 -4 -4z|${color}`;
   const pill = (x, y, w) => html`<rect class="own-pill" x=${x} y=${y} width=${w} height="12" rx="6" />`;
+  if (cue) return html`<svg class="own-picture" viewBox="0 0 230 74" aria-hidden="true">
+    ${[block(6, 6, 206, 'var(--movement)'), block(20, 34, 198, 'var(--movement)')].map((item) => { const [d, color] = item.split('|'); return html`<path d=${d} style=${{ fill: color }} />`; })}
+    ${pill(130, 12, 72)}${pill(112, 40, 96)}
+    <g class="own-text"><text x="14" y="22">cells prefer to go</text><text x="28" y="50">with strength</text></g></svg>`;
   return html`<svg class="own-picture" viewBox="0 0 230 104" aria-hidden="true">
     ${[block(6, 6, 206, 'var(--sensing)'), block(20, 34, 198, 'var(--growth)'), block(20, 62, 160, 'var(--movement)')].map((item) => { const [d, color] = item.split('|'); return html`<path d=${d} style=${{ fill: color }} />`; })}
     ${pill(68, 12, 60)}${pill(136, 12, 28)}${pill(76, 40, 44)}${pill(150, 40, 54)}${pill(80, 68, 84)}

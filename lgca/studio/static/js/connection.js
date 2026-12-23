@@ -36,8 +36,17 @@ export const sessionUrl = (name) => `/api/session/${sessionId}/${name}`;
 let socket = null, counter = 0, retry = 500;
 const waiting = new Map();
 
+/** What goes on whether or not the running model has the last change of the document; the rest waits for it. */
+const AT_ONCE = new Set(['sync', 'pause', 'speed', 'subscribe', 'ack']);
 /** Send a message and get its answer; rejects with a StudioError if the server refuses. */
 export function send(type, fields = {}) {
+  if (type === 'pause') pauses += 1;
+  const settling = AT_ONCE.has(type) ? null : settle(), before = pauses;
+  if (!settling) return post(type, fields);
+  return settling.then(() => (type === 'play' && pauses > before ? undefined : post(type, fields)));   // a pause overtook it
+}
+let pauses = 0;
+function post(type, fields) {
   return new Promise((resolve, reject) => {
     if (socket?.readyState !== WebSocket.OPEN) { reject(new StudioError({ message: 'not connected to the server' }, 0)); return; }
     const id = (counter += 1);
@@ -70,7 +79,9 @@ function onMessage(message) {
   } else if (message.type === 'status') status.value = { ...status.value, ...message };
   else if (message.type === 'failed') {
     problems.value = [{ level: 'error', message: message.message, operator: message.operator ?? null, step: message.step }];
-    toast(`Step ${message.step} failed: ${message.message}`, { level: 'error' });
+    const rule = doc.value?.model.dynamics.operators.find((one) => one._id === message.operator);
+    const title = rule && (rule._label || catalogue.value?.rules.find((entry) => entry.name === rule.name)?.title);
+    toast(`Step ${message.step} failed${title ? ` in “${title}”` : ''}: ${message.message}`, { level: 'error' });
   } else if (message.type === 'notice') toast(message.message, { level: message.level });
 }
 
@@ -124,7 +135,7 @@ const MOST_STEPS = 400000;
 
 // ------------------------------------------------- the running model follows the document
 
-let timer = 0, sending = false, pending = null, marked = false;
+let timer = 0, sending = null, pending = null, marked = false;
 onDocumentChange((options) => pushDocument(options));
 
 /** Send the document soon; the last of several quick changes wins. `merged`: it continues the last step of undo. */
@@ -135,10 +146,17 @@ export function pushDocument({ restart = false, merged = false }) {
   clearTimeout(timer);
   timer = setTimeout(flush, pending.restart ? 0 : 60);
 }
-async function flush() {
+/** Hand over what is pending now; null if the server has it all. Without this, "play" would overtake the last change. */
+function settle() {
+  if (timer) { clearTimeout(timer); flush(); }
+  return sending;
+}
+function flush() {
   timer = 0;
-  if (sending || !pending || !doc.value || socket?.readyState !== WebSocket.OPEN) return;
-  const { restart } = pending; pending = null; sending = true;
+  sending ||= (async () => { while (pending && doc.value && socket?.readyState === WebSocket.OPEN) await handOver(); })().finally(() => { sending = null; });
+}
+async function handOver() {
+  const { restart } = pending; pending = null;
   status.value = { ...status.value, busy: true };
   try {
     const answer = await send('sync', { document: doc.value, restart });
@@ -150,8 +168,7 @@ async function flush() {
   } catch (error) {
     if (error.status !== 0) problems.value = [{ level: 'error', message: error.message, operator: error.operator ?? null, path: error.path ?? null }];
   } finally {
-    sending = false; status.value = { ...status.value, busy: false };
-    if (pending) flush();
+    status.value = { ...status.value, busy: false };
   }
 }
 

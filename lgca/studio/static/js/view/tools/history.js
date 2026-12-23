@@ -17,6 +17,7 @@ export function HistoryBar() {
   const [, redraw] = useState(0);
   const at = lookingBack.value, kept = states.value;
   void rewritten.value;
+  const step = store.length ? store.first : 0;   // more than 0 after the page was loaded again
 
   // ------------------------------------------------ positions, once per picture
   useEffect(() => {
@@ -71,7 +72,7 @@ export function HistoryBar() {
       ${kept.filter((item) => item.kept).map((item) => html`<button key=${item.snapshot} type="button" class="kept" data-step=${item.step} tabindex="-1" aria-label=${`Kept state, step ${item.step}`} data-tip=${`Kept state: step ${item.step}`}
         onPointerDown=${(event) => { event.stopPropagation(); lookAt(item.step); }}><${Icon} name="bookmark" size=${12} /></button>`)}
       <div class="thumb"></div><span class="peek num" aria-hidden="true"></span>
-      <span class="invite">The run appears here as a time line. Drag it to look back.</span>
+      <span class="invite">${step ? `Pictures are kept from step ${spaced(step)} on. Run the model, then drag here to look back.` : 'The run appears here as a time line. Drag it to look back.'}</span>
     </div>
     <span class="end num to">0</span>
     ${at === null

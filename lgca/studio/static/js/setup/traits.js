@@ -41,6 +41,6 @@ export function TraitsSection({ model }) {
     ${missing.map((name) => html`<${Note} level="warning">A rule reads the trait <strong class="mono">${name}</strong>, but the cells start without it. <button type="button" class="link" onClick=${() => add(name, 0.1)}>Add it</button><//>`)}
     ${list.length ? html`<div class="su-items">${list.map((name) => html`<${TraitItem} key=${name} model=${model} name=${name} value=${state.traits[name]} open=${open === name} onToggle=${() => setOpen(open === name ? null : name)} onRename=${setOpen} />`)}</div>`
       : html`<span class="hint">Numbers that every cell carries, such as its division rate. Daughters inherit them, with small changes if the rule for division has mutations.</span>`}
-    <div><${Button} size="small" icon="plus" onClick=${() => add()}>Add trait<//></div>
+    <div><${Button} size="small" icon="plus" onClick=${() => add()}>Add a trait<//></div>
   <//>`;
 }

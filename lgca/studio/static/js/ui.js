@@ -89,7 +89,8 @@ export function NumberField({ value, onChange, min = -Infinity, max = Infinity, 
  *  `onReset`: a double click on the label, announced by `resetTip`; `name`: for screen readers, if the label is not a string. */
 export function Slider({ label, help, value, min = 0, max = 1, step, log, integer, onInput, onChange, hardMin = -Infinity, hardMax = Infinity, hideNumber, disabled, onReset, resetTip, name }) {
   const id = useId();
-  const low = Math.min(min, value ?? min), high = Math.max(max, value ?? max);
+  const held = useRef(null);   // a value beyond the ends widens the scale; it stays as wide while the knob is dragged back
+  const { low, high } = held.current ?? { low: Math.min(min, value ?? min), high: Math.max(max, value ?? max) };
   const to = (v) => (log ? Math.log10(Math.max(v, 1e-12)) : v), from = (v) => (log ? 10 ** v : v);
   const fine = integer ? 1 : log ? 0.01 : step || niceStep((high - low) / 200);
   const read = (event) => {
@@ -101,6 +102,7 @@ export function Slider({ label, help, value, min = 0, max = 1, step, log, intege
     <label class="label" for=${id}><span onDblClick=${onReset} data-tip=${onReset && resetTip}>${label}</span><${Help} text=${help} /></label>
     <input id=${id} type="range" min=${to(low || (log ? 1e-6 : 0))} max=${to(high)} step=${fine} value=${to(value ?? low)} disabled=${disabled}
       style=${{ '--fill': `${Math.max(0, Math.min(100, fill))}%` }}
+      onPointerDown=${() => { held.current = { low, high }; }} onPointerUp=${() => { held.current = null; }} onPointerCancel=${() => { held.current = null; }}
       onInput=${(event) => onInput?.(read(event))} onChange=${(event) => onChange?.(read(event))} />
     ${!hideNumber && html`<${NumberField} value=${value} min=${hardMin} max=${hardMax} integer=${integer} disabled=${disabled}
       aria-label=${name ?? (typeof label === 'string' ? label : undefined)}

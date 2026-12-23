@@ -524,7 +524,7 @@ export class RuleWorkspace {
 
 /** Blocks that the model has no use for are not offered; a line says why, and a button changes the model. */
 const MISSING = {
-  species: ['There are more blocks for two or more types of cells.', 'Add a type of cell'],
+  species: ['There are more blocks for two or more cell types.', 'Add a cell type'],
   rest: ['There are more blocks for models with rest channels.', 'Add a rest channel'],
   identity: ['There are more blocks for cells that carry their own traits.', 'New trait…'],
   counted: ['Adding cells and changing their type work in models without traits.'],

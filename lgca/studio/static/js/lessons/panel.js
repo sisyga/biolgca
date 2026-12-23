@@ -102,6 +102,7 @@ function waiting(check) {
   const parts = check.all ?? [check], counting = parts.find((part) => 'steps' in part), begin = place.value.begin;
   if (!counting || parts.some((part) => part !== counting && !('measure' in part) && !holds(part, begin))) return 'Your turn';
   const done = stepsMade(begin);
+  if (counting.steps === 1 && done < 1) return 'Your turn';
   return done >= counting.steps ? 'Nearly there' : `${done} of ${counting.steps} steps${status.value.playing ? '' : ', press play'}`;
 }
 

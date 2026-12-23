@@ -98,7 +98,7 @@ function Header({ explaining, onExplain, live, onLive, blocks }) {
     <${Button} kind="ghost" icon="graduation-cap" active=${explaining} disabled=${!own || board.value.empty} onClick=${onExplain} tip="Go through the rule block by block">Explain<//>
     <${Button} kind="ghost" icon="scan-eye" active=${live} disabled=${!own || board.value.empty} onClick=${onLive} tip="Write on every block what it gives now, at one node of the running model">Values<//>
     <${Button} kind="ghost" icon="undo-2" tip="Undo (Ctrl+Z)" disabled=${!canUndo} onClick=${() => own.board.undo()} />
-    <${Button} kind="ghost" icon="redo-2" tip="Redo (Ctrl+Y)" disabled=${!canRedo} onClick=${() => own.board.undo(true)} />
+    <${Button} kind="ghost" icon="redo-2" tip="Redo (Ctrl+Shift+Z)" disabled=${!canRedo} onClick=${() => own.board.undo(true)} />
     <${Button} kind="primary" icon="check" onClick=${close} tip="Back to the model; the rule is already in it">Done<//>
   </header>`;
 }

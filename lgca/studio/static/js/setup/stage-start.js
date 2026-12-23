@@ -1,4 +1,4 @@
-// "Start from what is on the stage now": the cells of the picture on view (and the fields that rules have
+// "Start from what the view shows now": the cells of the picture on view (and the fields that rules have
 // changed) become the starting state of the model. The arrays reach the server as those of a project file do.
 import { doc, info, frame, edit } from '../store.js';
 import { api, want } from '../connection.js';
@@ -27,7 +27,7 @@ function frameWith(fields) {
   return new Promise((resolve, reject) => {
     let stop = () => {};
     const done = (act) => { clearTimeout(timer); queueMicrotask(() => stop()); want('setup.stage', null); act(); };
-    const timer = setTimeout(() => done(() => reject(new Error('The state on the stage did not arrive. Try again.'))), 5000);
+    const timer = setTimeout(() => done(() => reject(new Error('The state in the view did not arrive. Try again.'))), 5000);
     stop = frame.subscribe((item) => { if (complete(item)) done(() => resolve(item)); });
   });
 }
@@ -54,7 +54,7 @@ export async function startFromStage() {
   const nodes = await pack(now.counts, species > 1 ? [...dims, species, K] : [...dims, K], state.volume_exclusion ? 'bool' : undefined);
   const fields = await Promise.all(changing.map(async (name) => [name, await pack(Float64Array.from(now.fields[name].data), now.fields[name].shape)]));
   await deliver(model, nodes, fields);
-  begin('Start from the stage', nodes, fields);
+  begin('Start from the view', nodes, fields);
   const cells = now.counts.reduce((sum, n) => sum + n, 0);
   toast(`The model now starts with the ${cells} cells of step ${now.step}.${state.identity_based ? ' Their traits start anew.' : ''}`);
 }

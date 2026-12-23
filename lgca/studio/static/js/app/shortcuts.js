@@ -29,7 +29,7 @@ function showMode(mode) {
   setView({ mode });
 }
 
-const MODES = [['cells', 'Cells'], ['density', 'Density'], ['flux', 'Direction of movement'], ['species', 'Types of cells'], ['field', 'Field'], ['trait', 'Trait']];
+const MODES = [['cells', 'Cells'], ['density', 'Density'], ['flux', 'Flux'], ['species', 'Mixture'], ['field', 'Field'], ['trait', 'Trait']];
 /** `keys` as shown; `when(event)` decides; `mod` shortcuts also work while a field has the focus. */
 export const SHORTCUTS = [
   { group: 'Run', items: [

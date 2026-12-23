@@ -95,13 +95,13 @@
 .speed-end { display: grid; place-items: center; width: 24px; height: 26px; padding: 0; border: 0; border-radius: var(--r1); background: none; color: var(--ink-3); cursor: pointer; }
 .speed-end:hover { color: var(--ink); }
 .popover-pad { padding: var(--s3); }
-.speed-panel, .seed-panel { width: 300px; }
+.speed-panel, .seed-panel { width: 300px; } .speed-panel .cols-2 { align-items: end; }
 .rec { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border: 1px solid rgba(255, 138, 128, .5); border-radius: 13px; background: rgba(255, 138, 128, .12); color: #ffb3ac; font-size: var(--text-s); font-weight: 500; white-space: nowrap; cursor: pointer; }
 .rec .stop { display: none; } .rec:hover .stop, .rec:focus-visible .stop { display: inline; } .rec .stop::before { content: "· "; }
 .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff5d50; animation: pulse 1s infinite alternate; }
 @container transport (max-width: 620px) { .speed input[type=range] { width: 64px; } .transport-right { gap: var(--s2); } .seed span { display: none; } }
 @container transport (max-width: 440px) { .seed, .speed input[type=range] { display: none; } .rec { font-size: 0; gap: 0; } }
-@container transport (max-width: 350px) { .speed { display: none; } }
+@container transport (max-width: 350px) { .speed .speed-end { display: none; } }
 
 .lost { position: absolute; z-index: 30; inset: 0; display: grid; align-content: center; justify-items: center; gap: var(--s2); padding: var(--s5); background: rgba(6, 11, 15, .82); color: var(--stage-ink); text-align: center; animation: fade .3s; }
 .lost .icon { color: var(--stage-ink-2); }
@@ -180,8 +180,10 @@
 /* ----------------------------------------------------------- Python, shortcuts */
 .python-code { display: grid; grid-template-columns: auto minmax(0, 1fr); max-height: min(56vh, 520px); border: 1px solid var(--line); border-radius: var(--r2); background: var(--panel-2); font: 400 12px/1.6 var(--mono); }
 .python-code pre { margin: 0; padding: var(--s3); font-size: 12px; } .python-code .lines { padding-left: 0; tab-size: 4; } .python-code .line-numbers { position: sticky; left: 0; background: var(--panel-2); color: var(--ink-3); text-align: right; user-select: none; }
+.python-code .lines { position: relative; } .python-code .line-numbers { z-index: 1; } .changed-line { position: absolute; left: 0; right: 0; opacity: 0; background: color-mix(in oklab, var(--accent) 28%, transparent); scroll-margin: 24px 0; pointer-events: none; }
 .tok-comment { color: var(--ink-3); font-style: italic; } .tok-string { color: var(--custom); } .tok-number { color: var(--fields); } .tok-keyword { color: var(--switching); font-weight: 500; } .tok-call { color: var(--movement); } .tok-decorator { color: var(--growth); }
-.shortcut-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s5); margin-bottom: var(--s4); }
+.shortcut-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s5); align-items: start; margin-bottom: var(--s4); }
+@media (min-width: 1001px) { .shortcut-groups > :nth-child(2) { grid-area: 1 / 2 / span 2; } .shortcut-groups > :nth-child(4) { grid-area: 1 / 3 / span 2; } .shortcut-groups > :nth-child(3) { grid-area: 2 / 1; } }
 .shortcut-groups h3 { margin-bottom: var(--s2); font-weight: 600; } .shortcut-groups dl { display: grid; gap: 7px; margin: 0; } .shortcut-groups dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2); }
 .shortcut-groups dt { color: var(--ink-2); } .shortcut-groups dd { display: flex; flex: none; gap: 3px; margin: 0; }
 

@@ -110,7 +110,7 @@ export function FieldsSection({ model }) {
   // Fields that are given node by node are drawn from the running model.
   const arrays = names.filter((name) => fields[name]?.$array).join();
   useEffect(() => { want('setup', arrays && info.value && ui.value.tab === 'setup' ? { fields: arrays.split(',') } : null); return () => want('setup', null); }, [arrays, info.value?.run, ui.value.tab]);
-  const add = html`<${Menu} button=${({ toggle }) => html`<${Button} size="small" icon="plus" onClick=${toggle}>Add field<//>`} items=${KINDS.map((kind) => ({ label: kind.label, description: kind.description, icon: kind.icon, onClick: () => setOpen(addField(kind, model)) }))} />`;
+  const add = html`<${Menu} button=${({ toggle }) => html`<${Button} size="small" icon="plus" onClick=${toggle}>Add a field<//>`} items=${KINDS.map((kind) => ({ label: kind.label, description: kind.description, icon: kind.icon, onClick: () => setOpen(addField(kind, model)) }))} />`;
   return html`<${Section} id="setup.fields" title="Fields" open=${names.length > 0} summary=${names.length ? names.join(', ') : 'none'}>
     <${Problems} at=${/^(model\.)?state\.fields/} />
     ${names.length ? html`<div class="su-items">${names.map((name) => html`<${FieldItem} key=${name} model=${model} name=${name} value=${fields[name]} open=${open === name} onToggle=${() => setOpen(open === name ? null : name)} onRename=${setOpen} />`)}</div><div>${add}</div>`

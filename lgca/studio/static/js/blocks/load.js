@@ -36,6 +36,7 @@ export function loadBlockly() {
     await Promise.all(['500 13px "Instrument Sans"', '600 13px "Instrument Sans"'].map((font) => document.fonts.load(font)));
     const { Blockly } = window;
     Blockly.Scrollbar.scrollbarThickness = 9;
+    Blockly.Msg.CONTROL_KEY = 'Ctrl';   // as on the other keys the page names
     measureExactly(Blockly);
     registerRenderer(Blockly); registerFields(Blockly); registerToolbox(Blockly); registerMenus(Blockly); registerConnections(Blockly);
     return Blockly;

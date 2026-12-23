@@ -24,7 +24,7 @@ export function choices(argument) {
     case 'species': {
       const any = argument.any ?? (argument.default === null || argument.default === undefined);
       const all = [...(any ? [{ value: null, label: 'any' }] : []), ...(argument.own ? [{ value: 'own', label: 'its own type of' }] : [])];
-      return [...all, ...species.map((item, index) => ({ value: index, label: item.name, colour: item.color })), ...(isIdentityBased() ? [] : [{ create: 'species', label: 'New type of cell…' }])];
+      return [...all, ...species.map((item, index) => ({ value: index, label: item.name, colour: item.color })), ...(isIdentityBased() ? [] : [{ create: 'species', label: 'New cell type…' }])];
     }
     case 'channels':
       if (model.state.restchannels || !(list ?? CHANNELS).some((option) => option.value === 'rest')) return list ?? CHANNELS;
@@ -78,7 +78,7 @@ export const ensure = {
   /** At least `count` types of cells, or with `more` one more than now; gives the index of the last. */
   species(count, more = false) {
     const now = doc.value.model.state.n_species, target = more ? now + 1 : Math.max(now, count);
-    if (target > now) change('New type of cell', (d) => resizeSpecies(d, null, target));
+    if (target > now) change('New cell type', (d) => resizeSpecies(d, null, target));
     return target - 1;
   },
   field(name, content) { if (!(name in doc.value.model.state.fields)) change('New field', (d) => { d.model.state.fields[name] = content; }); return name; },

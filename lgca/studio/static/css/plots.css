@@ -4,16 +4,16 @@
 .plots > header h2 { flex: 1; font-weight: 600; }
 .plot-list { padding: 0 0 var(--s4); }
 .plot { padding: var(--s3) var(--s4) var(--s2); border-bottom: 1px solid var(--line); }
-.plot-head { display: flex; align-items: baseline; gap: var(--s2); min-height: 24px; }
-.plot-head h3 { font-weight: 600; font-size: var(--text-s); color: var(--ink-2); }
-.plot-head .now { margin-left: auto; font-size: var(--text-l); font-weight: 600; font-variant-numeric: tabular-nums; }
+.plot-head { display: flex; align-items: center; gap: var(--s2); min-height: 24px; }
+.plot-head h3 { min-width: 0; overflow-wrap: anywhere; font-weight: 600; font-size: var(--text-s); color: var(--ink-2); }
+.plot-head .now { flex: none; margin-left: auto; font-size: var(--text-l); font-weight: 600; font-variant-numeric: tabular-nums; }
 .plot-head .btn { align-self: center; margin-right: -6px; opacity: 0; }
 .plot:hover .plot-head .btn, .plot-head .btn:focus-visible, .plot-head .btn[aria-expanded="true"] { opacity: 1; }
 .plot-body { height: 112px; margin: 0 -4px 0 -6px; }
 .plot-body.tall { height: 128px; }
 .plot-legend { display: flex; flex-wrap: wrap; gap: 2px var(--s3); font-size: var(--text-s); color: var(--ink-2); }
-.plot-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.plot-legend i { width: 12px; height: 3px; border-radius: 2px; }
+.plot-legend span { min-width: 0; overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 5px; }
+.plot-legend i { flex: none; width: 12px; height: 3px; border-radius: 2px; }
 .plot-legend b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .plot-at { height: 16px; color: var(--ink-3); font-size: var(--text-xs); text-align: right; font-variant-numeric: tabular-nums; }
 .plot .uplot { font-family: var(--font); }

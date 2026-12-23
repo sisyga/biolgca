@@ -30,7 +30,7 @@ export function StateChip() {
   if (!here && status.value.refused) return html`<span class="server-state off" role="status" data-tip="biolgca Studio was started again and has a new address. Open the one that it printed in the terminal; your model is kept in this browser."><span class="dot"></span><span class="words">Open the new address</span></span>`;
   if (lost.value) return html`<span class="server-state off" role="status" data-tip="The server does not answer. The window tries again every few seconds."><span class="dot"></span><span class="words">Not connected</span></span>`;
   if (!here) return html`<span class="server-state wait" role="status"><span class="dot"></span><span class="words">${met.value ? 'Reconnecting…' : 'Connecting…'}</span></span>`;
-  if (slow.value) return html`<span class="server-state wait" role="status" data-tip="The model on the stage is being brought up to date"><span class="dot"></span><span class="words">Updating…</span></span>`;
+  if (slow.value) return html`<span class="server-state wait" role="status" data-tip="The model in the view is being brought up to date"><span class="dot"></span><span class="words">Updating…</span></span>`;
   const list = problems.value;
   if (list.length) return html`<${Problems} list=${list} />`;
   return html`<span class="server-state ok" role="status" data-tip=${`The model runs as shown on the left. ${dirty.value ? 'Changes are kept in this browser until you save them.' : ''}`}><span class="dot"></span><span class="words">Ready</span></span>`;
