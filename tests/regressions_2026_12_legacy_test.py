@@ -424,3 +424,25 @@ def test_excitable_medium_ms_takes_the_rest_channels_of_the_nodes():
     np.testing.assert_array_equal(models[0].nodes, models[1].nodes)
     with pytest.raises(ValueError, match="restchannels must be a non-negative integer"):
         get_lgca(geometry="square", n_species=2, dims=(6, 6), interaction="excitable_medium_ms", restchannels=None)
+
+
+# ----------------------------------------------------------------------------------- capacity after random_reset
+
+
+@pytest.mark.parametrize("name, capacity", [("evo_steric", 512), ("random_walk", 3), ("birthdeath", 8)])
+def test_random_reset_does_not_turn_the_default_capacity_into_a_given_one(name, capacity):
+    lgca = _model("birth", "nove_ib")
+    lgca.random_reset(1.0)
+    assert lgca.capacity == lgca.interaction_params["capacity"] == 8
+    lgca.set_interaction(interaction=name)
+    assert lgca.capacity == lgca.interaction_params["capacity"] == capacity
+
+
+@pytest.mark.parametrize("give", [lambda capacity: _model("birth", "nove_ib", capacity=capacity),
+                                  lambda capacity: _model("birth", "nove_ib")])
+def test_a_given_capacity_survives_random_reset(give):
+    lgca = give(20)
+    lgca.interaction_params["capacity"] = 20  # or changed there
+    lgca.random_reset(1.0)
+    lgca.set_interaction(interaction="evo_steric")
+    assert lgca.capacity == lgca.interaction_params["capacity"] == 20

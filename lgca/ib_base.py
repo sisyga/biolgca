@@ -293,7 +293,10 @@ class IBLGCA_base(LGCA_base, ABC):
             self.props = {}
             for name in ("family_props", "maxfamily"):
                 self.__dict__.pop(name, None)
-            self.set_interaction(interaction=self.interaction.__name__, **self.interaction_params)
+            parameters = dict(self.interaction_params)
+            if not self.__dict__.get("_capacity_given") and parameters.get("capacity") == self.capacity:
+                del parameters["capacity"]  # a default, which leaves with the interaction; not one that was given
+            self.set_interaction(interaction=self.interaction.__name__, **parameters)
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, showprogress=True,
                 recordfampop=False):
