@@ -7,7 +7,7 @@ This file records notable user-facing changes. Changes remain under
 
 ### Changed
 
-A bug hunt over the whole package in December 2026 corrected about 150 problems.
+A bug hunt over the whole package in December 2026 corrected more than 150 problems.
 This is the summary: first the corrections after which the same script gives
 other numbers, then the ones most users can meet. Every change is listed, item
 by item, in
@@ -24,14 +24,18 @@ same seed.
   secretion or reactions. A step that changed the field by less than about 1e-6
   of its norm did nothing, without a warning: one cell that degrades a matrix
   at a rate of 1e-4 had no effect on 101 x 101 nodes. An implicit step with
-  uptake takes about 1.3 to 1.8 times as long.
+  uptake takes longer: 1.2 to 1.8 times for slow diffusion (`D` about 1 in
+  lattice units), 2 to 3 times at `D = 50` and about 14 times at `D = 1000`, on
+  200 x 200 nodes; there `solver_options={"backend": "amg"}` is faster.
 - `solver="explicit"` is right for fields with small values: its default `atol`
   follows the largest value of the field (it was 1e-6 whatever the unit).
 - Reorientation terms scaled by a cell trait (`trait=`, `CellWeights`) in
   identity-based models with volume exclusion reach the Boltzmann distribution
   also in crowded nodes with strong cues. From 4 cells per node on, the scores
-  were 2 to 6 % too low at `beta=6`. All seeded runs with such terms change, and
-  `sweeps` now says how often every pair of a node's channels may swap.
+  were 2 to 6 % too low at `beta=6`; with a second strong cue, many nodes ended
+  in a wrong state. Up to 8 channels (e.g. hexagonal with up to two rest
+  channels) are now drawn exactly; for more, `sweeps` says how often every pair
+  of a node's channels may swap. All seeded runs with such terms change.
 - `resting` with `channels` set to some of the velocity and rest channels counts
   only those, so that a cell alone rests with the given probability.
 - `birth_death(crowding=False)` with volume exclusion and several species fills
@@ -42,7 +46,9 @@ same seed.
   even one, cells moved to wrong nodes. The default 1 was right.
 - `get_lgca(geometry="1d", interaction="chemotaxis")` without `gradient=` is as
   strong as in version 1.0 again. In 2.0 and 2.1 the cells walked almost at
-  random on long lattices.
+  random on long lattices. In all geometries, the default gradient no longer
+  pushes cells off reflecting and absorbing walls, where it was 5 to 50 times too
+  steep.
 - Models without volume exclusion built from `nodes` without rest channels no
   longer count one rest channel too many in their default capacity.
 - Polar and mean alignment are 1 for complete alignment on the Moore lattice too
@@ -64,11 +70,19 @@ same seed.
   `{"name": "polar_alignment", "beta": 3.0}` ran with the default `beta`. Also
   `operators=[rule]` instead of `[rule()]`.
 - Birth and death rates outside 0 to 1, NaN and None; numbers given as text.
+  Values that miss 0 or 1 by a rounding error are accepted.
 - The inflow boundary in identity-based models: all cells that entered had the
   same label.
-- An integer array of zeros and ones as a selection of cells
-  (`cells.kill(cells["infected"])` killed the cells 0 and 1; write
-  `cells["infected"] == 1`), and channel sets with repeated indices.
+- A list of integer zeros and ones, one for each channel, as a set of channels.
+  An integer array of zeros and ones as a selection of cells warns
+  (`cells.kill(cells["infected"])` kills the cells 0 and 1; write
+  `cells["infected"] == 1`).
+- Negative values that a rule writes into a field of a `pde`. The implicit solver
+  set them to 0 and so created the missing amount.
+- Cues that change the state (`state.remove_cells` in a `@switch_cue` removed the
+  cells of the simulation).
+- `random_reset` of an identity-based model that has traits and a function as its
+  interaction; the new cells had the traits of the old ones.
 - In-place edits of `state.c`, `lgca.c` and of array parameters of a rule. They
   changed every later step, or every later model of the process.
 - A rule that returns new cell numbers instead of assigning `state.counts`.
@@ -82,8 +96,14 @@ same seed.
 
 - `biolgca validate` also tries the first step of the model and checks the
   recorders.
-- `biolgca run --overwrite` removes the files of the earlier run in the
-  directory and keeps all others.
+- `biolgca run --overwrite` and `sweep --overwrite` remove the files that an
+  earlier run or sweep of the directory wrote and that have not changed since, and
+  keep all others. `metadata.json` and `sweep.json` list them under
+  `written_files`; a run that fails leaves a `metadata.json` with the error.
+- An error or Ctrl-C ends a `sweep` with worker processes once the runs under way
+  have finished; the waiting runs all went on in the background.
+- `sweep` warns if its worker processes run another version of a rule than the
+  session, e.g. after its module was edited.
 - The recorded population and channel populations are signed integers, so
   differences of a shrinking population no longer wrap around to 1.8e19.
 - `CompiledModel.reconfigure` warns if a changed parameter is the initial value of
@@ -111,9 +131,14 @@ same seed.
   interior nodes.
 - Failed steps are rolled back completely for every way to write a trait, and
   `get_lgca` models with a function as interaction are freed from memory.
+- `random_walk` and `shuffle_cells` work with 63 and more channels and volume
+  exclusion; they filled the memory of the machine.
+- A cue with `sensed_species` inside a reorientation term that has
+  `sensed_species` too reads the species it names, not another one.
 - `solver="explicit"` works with reactions where the field is near 0, steady
-  fields removed only by saturating uptake are solved, and `reconfigure` solves
-  steady fields for the step the model has reached instead of step 0.
+  fields removed only by saturating uptake or by a loss reaction such as `k c²`
+  are solved, and `reconfigure` solves steady fields for the step the model has
+  reached instead of step 0.
 - `biolgca sweep --vary flag=True,False` ran both rows with the flag on.
 - Numbers such as `1e-05` in YAML model files are read as numbers, not text.
 - Saving a model no longer deletes the array file of another model file with the
@@ -133,6 +158,11 @@ same seed.
   switches with volume exclusion, balanced growth, rules that need a vector
   field) and finds unseeded traits and fields.
 - Models and results of every family can be pickled.
+- `sweep(n_jobs=...)` works in a process that you started yourself, and its
+  workers know the rules without `name=` of the script that runs it.
+- Snapshot observers no longer delete a write-protected file that they could not
+  open, and the `biolgca` command no longer writes through links to files outside
+  the output directory.
 - `metadata["provenance"]` records the source of every cue, mutation effect and
   function that ran.
 - A model file that names a rule of a shipped example or zoo entry runs in a
