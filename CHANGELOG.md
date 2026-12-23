@@ -168,6 +168,10 @@ same seed.
   switches with volume exclusion, balanced growth, rules that need a vector
   field) and finds unseeded traits and fields.
 - Models and results of every family can be pickled.
+- Identity-based models need much less memory. The cell tables of earlier steps
+  stayed in memory until Python's garbage collector ran; the zoo's `evolving_front`
+  took up to 3 GB and now takes 0.2 GB. In the browser such models stopped with
+  "Unable to allocate".
 - In the browser (Pyodide), and where packages are installed outside the main
   environment (`pip install --user`, `uv run --with`, Debian packages), errors of a
   model file are reported in one line, as elsewhere, instead of a traceback through
@@ -233,6 +237,10 @@ same seed.
 - A rule that sets an attribute the state does not have, such as `state.count = new`
   for `state.counts` or `state.cells.r_b = 0.1`, gets a warning that says what may be
   meant. The model ran without the change, and nothing said so.
+- Every tutorial, zoo and example notebook in the documentation has a button "Try it
+  in your browser". It opens the notebook in JupyterLite, where Python runs in the
+  browser: nothing to install and no account. The notebooks there use the version of
+  biolgca that the documentation describes.
 - The first cell of the tutorial, zoo and example notebooks installs biolgca
   in JupyterLite, as it does in Google Colab.
 

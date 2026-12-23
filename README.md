@@ -54,6 +54,11 @@ that reproduces published LGCA models with these rules.
 
 ## Quick start
 
+To try biolgca without installing anything, open the
+[first tutorial in your browser](https://biolgca.readthedocs.io/en/latest/lite/notebooks/index.html?path=tutorials/01_fundamentals.ipynb)
+and choose *Run > Run All Cells*. Every notebook of the
+[documentation](https://biolgca.readthedocs.io/) has such a button. To install it:
+
 1. [Install uv](https://docs.astral.sh/uv/getting-started/installation/), which
    manages Python and all dependencies for you:
 
