@@ -343,3 +343,84 @@ def test_an_unknown_type_of_families_is_an_error(ve):
     with pytest.raises(ValueError, match="'homogeneous' or 'heterogeneous', got 'heterogenous'"):
         lgca.init_families("heterogenous")
     assert lgca.props["family"] == families and lgca.family_props is tree
+
+
+# geometries without volume exclusion
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("geometry, dims", GEOMETRIES)
+def test_set_r_int_keeps_the_labels_and_refreshes_the_ghost_nodes(geometry, dims, ve):
+    """Without volume exclusion ``maxlabel`` fell to the largest living label, and the ghost nodes were empty."""
+    lgca = get_lgca(geometry=geometry, dims=dims, ib=True, ve=ve, density=2, restchannels=1, seed=1,
+                    interaction="birthdeath", r_b=0.9)
+    nodes = lgca.nodes
+    if ve:
+        nodes[nodes == lgca.maxlabel] = 0  # the newest cell dies
+    else:
+        for channel in nodes.flat:
+            if lgca.maxlabel in channel:
+                channel.remove(lgca.maxlabel)
+    lgca.update_dynamic_fields()
+    maxlabel, labels = lgca.maxlabel, _labels(lgca)
+    assert labels.max() < maxlabel
+
+    lgca.set_r_int(3)
+
+    assert lgca.maxlabel == maxlabel
+    np.testing.assert_array_equal(_labels(lgca), labels)
+    density = lgca.cell_density.copy()
+    assert density.sum() > density[lgca.nonborder].sum()  # periodic copies in the ghost nodes
+    lgca.apply_boundaries()
+    lgca.update_dynamic_fields()
+    np.testing.assert_array_equal(density, lgca.cell_density)
+    lgca.timeevo(2, showprogress=False)
+    assert lgca.maxlabel > maxlabel
+    assert np.unique(_labels(lgca)).size == _labels(lgca).size
+
+
+@pytest.mark.parametrize("geometry, dims, channels", [("lin", (4,), 3), ("square", (3, 3), 5), ("hex", (4, 4), 7),
+                                                      ("cubic", (3, 3, 3), 7), ("moore", (3, 3, 3), 27)])
+def test_the_lists_of_labels_of_the_caller_are_copied(geometry, dims, channels):
+    """A function interaction that edits ``lgca.nodes`` in place changed the initial state of the next model."""
+    nodes = np.empty(dims + (channels,), dtype=object)
+    for index in np.ndindex(nodes.shape):
+        nodes[index] = []
+    nodes[(1,) * len(dims) + (0,)] = [0, 1, 2]
+
+    def loses_a_cell(lgca):
+        next(channel for channel in lgca.nodes[lgca.nonborder].flat if channel).pop()
+
+    for _ in range(2):
+        lgca = get_lgca(geometry=geometry, nodes=nodes, ib=True, ve=False, interaction=loses_a_cell, seed=1)
+        assert _labels(lgca).tolist() == [0, 1, 2]
+        lgca.timeevo(2, showprogress=False)
+        assert _labels(lgca).size == 1
+    assert nodes[(1,) * len(dims) + (0,)] == [0, 1, 2]
+
+
+@pytest.mark.parametrize("boundary", BOUNDARIES)
+@pytest.mark.parametrize("channels", [2, 3])
+def test_1d_cells_move_alike_whether_or_not_a_rule_reads_the_nodes(boundary, channels):
+    """Without a rest channel, the propagation of the lists kept the left-moving cells where they were."""
+    nodes = np.empty((7, channels), dtype=object)
+    for index in np.ndindex(nodes.shape):
+        nodes[index] = []
+    for channel in range(channels):
+        nodes[3, channel] = [channel]
+    models = [get_lgca(geometry="lin", nodes=nodes, ib=True, ve=False, bc=boundary, interaction=interaction)
+              for interaction in ("only_propagation", lambda lgca: lgca.nodes)]
+    for _ in range(9):
+        states = []
+        for lgca in models:
+            lgca.timeevo(1, showprogress=False)
+            states.append(lgca.nodes[lgca.nonborder].tolist())
+        assert states[0] == states[1]
+
+
+@pytest.mark.parametrize("channels", [2, 3])
+def test_1d_cells_without_a_rest_channel_move_left(channels):
+    nodes = np.zeros((7, channels), dtype=int)
+    nodes[3, :2] = 1
+    lgca = get_lgca(geometry="lin", nodes=nodes, ib=True, ve=False, interaction=lambda lgca: lgca.nodes)
+    lgca.timeevo(2, showprogress=False)
+    np.testing.assert_array_equal(lgca.cell_density[lgca.nonborder], [0, 1, 0, 0, 0, 1, 0])

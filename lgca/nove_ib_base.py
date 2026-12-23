@@ -351,6 +351,14 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self.calc_max_label()
         self._cells_replaced()
 
+    def set_r_int(self, r):
+        """Change the interaction radius; see :meth:`lgca.base.LGCA_base.set_r_int`."""
+        maxlabel = self.maxlabel
+        super().set_r_int(r)
+        self.maxlabel = maxlabel  # init_nodes counts living cells only, but no cell gets the label of a dead one
+        self.apply_boundaries()
+        self.update_dynamic_fields()
+
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, recordchanneldens=False,
                 showprogress=True, recordfampop=False):
         from .simulation import (

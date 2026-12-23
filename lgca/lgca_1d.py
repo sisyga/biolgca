@@ -39,7 +39,7 @@ from lgca.base import (
     np,
     plt,
 )
-from lgca.list_utils import get_arr_of_empty_lists
+from lgca.list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 from lgca.plots import colorbar_axes, lattice_axes
 
 
@@ -853,7 +853,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
         newnodes[:-1, 1] = self.nodes[1:, 1]
 
         # resting cells stay
-        newnodes[:, -1] = self.nodes[:, -1]
+        newnodes[:, 2:] = self.nodes[:, 2:]
 
         self.nodes = newnodes
 
@@ -882,7 +882,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
 
         elif nodes.dtype == object:
             self._warn_nodes_shape(nodes)
-            self.nodes[self.nonborder] = nodes
+            self.nodes[self.nonborder] = _copy_arr_of_lists(nodes)
 
         else:
             self._warn_nodes_shape(nodes)
