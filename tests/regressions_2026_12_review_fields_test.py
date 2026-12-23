@@ -126,3 +126,40 @@ def test_a_step_that_fails_between_two_operators_of_a_field_leaves_its_boundary(
         model.step()
     np.testing.assert_array_equal(model.lgca.u, before[0])
     assert model.lgca._field_sides == before[1]
+
+
+# --------------------------------------------------------- negative values written by a rule
+
+def _eat(amount):
+    """A field rule that takes ``amount`` at every node, whether it is there or not."""
+    def rule(state):
+        state.set_field("u", state.field("u") - amount)
+
+    return interaction(rule, kind="field", families="nove", name=f"review_fields.eat_{amount}")()
+
+
+@pytest.mark.parametrize("pde", [
+    {}, {"solver": "explicit"}, {"solver": "steady", "decay": 0.1, "production": 0.1},
+    {"cells": [{"uptake": 0.1, "saturation": 0.5}]},
+    {"cells": [{"uptake": 0.1, "saturation": 0.5}], "solver_options": {"nonlinear": "picard"}}], ids=str)
+def test_negative_values_that_a_rule_wrote_into_the_field_are_refused(pde):
+    """The implicit solver set them to 0, which added the missing amount; the others blamed themselves."""
+    model = _model(_eat(0.6), PDESpec(field="u", diffusion=0.2, **pde), dims=(5, 5), cells=np.ones((5, 5), int), u0=1.0)
+    if pde.get("solver") != "steady":  # (solved again at every step)
+        model.step()
+    else:
+        model.lgca.u[...] = 0.4
+    before = model.lgca.u.copy()
+    with pytest.raises(ValueError, match=r"pde 'u'.*negative.*-0\.2.*set_field.*np\.maximum"):
+        model.step()
+    np.testing.assert_array_equal(model.lgca.u, before)
+
+
+def test_rounding_below_zero_is_no_negative_value():
+    model = _model(PDESpec(field="u", diffusion=0.2), dims=6, u0=1.0)
+    model.lgca.u[model.lgca.nonborder] = [1.0, 1.0, 1.0, 1.0, 1.0, -1e-13]
+    model.step()
+    assert _u(model).min() >= 0
+    model.lgca.u[model.lgca.nonborder] = [1.0, 1.0, 1.0, 1.0, 1.0, -1e-11]
+    with pytest.raises(ValueError, match="negative"):
+        model.step()

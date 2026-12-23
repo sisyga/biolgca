@@ -158,6 +158,10 @@ takes the values at the edge beyond walls. A ramp on a periodic lattice
 therefore falls back where the edges meet, and cells there sense a steep
 gradient the other way; give a ramp a lattice with walls.
 
+A rule may take from a field that a ``pde`` updates, but not more than is
+there: the operator stops the run with an error if it finds negative values.
+Write ``np.maximum(values, 0)`` where a rule removes a fixed amount per cell.
+
 Choosing a solver
 -----------------
 

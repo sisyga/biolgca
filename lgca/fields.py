@@ -681,6 +681,10 @@ class PDEOperator(FieldOperator):
         if isinstance(self.advection, str) and not np.array_equal(self._read_velocity(lgca), self._velocity):
             self._assemble(lgca)  # the velocity field has changed
         c = np.array(getattr(lgca, self.field)[self._interior], dtype=float).ravel()
+        if c.min() < -1e-12 * c.max():  # (not rounding, which the solvers set to 0)
+            raise ValueError(f"pde {self.field!r}: the field has negative values (down to {c.min():.3g}) before its "
+                             "update, probably as a rule took more from it than was there (state.set_field): limit "
+                             "what the rule takes, or write np.maximum(values, 0)")
         production, loss, saturating = self._sources(lgca, step)
         if self.solver == "explicit":
             c = self._explicit(c, production, loss, saturating)

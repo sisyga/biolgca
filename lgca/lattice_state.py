@@ -344,6 +344,10 @@ class LatticeState:
             @interaction(kind="field", families="classical")
             def degradation(state, rate=0.1):
                 state.set_field("ecm", state.field("ecm") * (1 - rate * state.density / state.capacity))
+
+        A ``pde`` operator needs a field that is nowhere negative and raises ``ValueError`` otherwise. A
+        rule that takes a fixed amount per cell must not take more than is there, e.g.
+        ``np.maximum(state.field("food") - rate * state.density, 0)``.
         """
         self._allow("set fields", "field")
         current = self.field(name)
