@@ -79,3 +79,38 @@ def test_the_number_of_channels_may_be_a_numpy_integer(small_tables):
     drawn = [random_occupancy(np.random.default_rng(1), number, channels) for channels in (63, np.int64(63))]
     np.testing.assert_array_equal(drawn[0].sum(axis=-1), number)
     np.testing.assert_array_equal(*drawn)
+
+
+# ------------------------------------------------- fields stored without ghost nodes
+
+
+@pytest.mark.parametrize("boundary", ["periodic", "reflecting", "absorbing"])
+@pytest.mark.parametrize("geometry", DIMS)
+def test_a_field_attached_without_ghost_nodes_gets_those_of_its_boundary_condition(geometry, boundary):
+    dims = DIMS[geometry]
+    values = 1 + np.random.default_rng(5).random(dims)
+    given = build_model(_spec([], geometry=geometry, boundary=boundary, fields={"signal": values})).lgca
+    attached = build_model(_spec([], geometry=geometry, boundary=boundary)).lgca
+    attached.signal = values
+    expected = LatticeState(given).gradient("signal")
+    np.testing.assert_allclose(LatticeState(attached).gradient("signal"), expected, atol=1e-12)
+    np.testing.assert_array_equal(LatticeState(attached).field("signal"), values)
+    state = LatticeState(attached)
+    state.set_field("signal", values)  # written, not committed
+    np.testing.assert_allclose(state.gradient("signal"), expected, atol=1e-12)
+    attached.signal = np.full(dims, 2.0)
+    np.testing.assert_allclose(LatticeState(attached).gradient("signal"), 0, atol=1e-12)
+
+
+@pytest.mark.parametrize("boundary", ["reflecting", "absorbing"])
+@pytest.mark.parametrize("geometry,dims", [("lin", 40), ("square", (20, 20)), ("hex", (20, 20)), ("cubic", (8, 8, 8))])
+def test_the_default_chemotaxis_does_not_push_cells_off_the_walls(geometry, dims, boundary):
+    """Beyond the walls the default concentration was 0, so the gradient was steepest there."""
+    lgca = get_lgca(geometry=geometry, dims=dims, bc=boundary, density=0.2, seed=1, interaction="chemotaxis")
+    steepness = np.linalg.norm(LatticeState(lgca).gradient("concentration"), axis=-1)
+    inner = steepness[tuple(slice(1, -1) for _ in steepness.shape)]
+    assert steepness.max() <= inner.max() * (1 + 1e-12)
+    spec = _spec([], geometry=geometry, dims=np.atleast_1d(dims).tolist(), boundary=boundary,
+                 fields={"concentration": np.asarray(lgca.concentration)})
+    np.testing.assert_allclose(LatticeState(lgca).gradient("concentration"),
+                               LatticeState(build_model(spec).lgca).gradient("concentration"), atol=1e-12)

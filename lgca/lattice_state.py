@@ -360,7 +360,7 @@ class LatticeState:
         return tuple(self._fields_written)
 
     def _padded_field(self, name):
-        """The field as the model stores it, with ghost nodes, or padded like cells."""
+        """The field with ghost nodes: as the model stores it, or filled by the field's boundary condition."""
         if not hasattr(self._lgca, name):
             raise UnknownFieldError(f"state.fields.{name} does not exist; declare the field in StateSpec.fields")
         self.fields_read.add(name)
@@ -375,7 +375,7 @@ class LatticeState:
             return values
         if values.shape[:len(self._dims)] != self._dims:
             raise ValueError(f"field {name!r} has shape {values.shape}, which does not match the lattice")
-        return self._pad(values)
+        return _pad_field(self._lgca, name, values)
 
     @property
     def dims(self) -> tuple[int, ...]:
