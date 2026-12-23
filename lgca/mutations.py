@@ -54,6 +54,9 @@ from typing import Any
 
 import numpy as np
 
+from .operator_base import array_defaults, read_only
+from .operator_registry import register_function, reserved_parameters
+from .provenance import source_hash
 from .switching import Probability, parse_probability
 
 __all__ = ["mutation_effect"]
@@ -66,16 +69,21 @@ _DISTRIBUTIONS = frozenset({
     "standard_cauchy", "standard_exponential", "standard_gamma", "standard_normal", "standard_t",
     "triangular", "uniform", "vonmises", "wald", "weibull", "zipf",
 })
+_EFFECT_KEYS = ("distribution", "value", "function", "operation", "bounds", "at_bounds")
 _OPERATIONS = ("add", "subtract", "multiply", "set")
 _REDRAWS = 100
 
 
-def mutation_effect(function: Callable | None = None, *, name: str | None = None):
+def mutation_effect(function: Callable | None = None, *, name: str | None = None, replace: bool = False):
     """Register ``function(rng, size, **parameters)`` as a distribution of mutation effects.
 
-    The function returns ``size`` effects, which change a trait like the draws
-    of a NumPy distribution (see :mod:`lgca.mutations`). Model files refer to
-    it by name, ``{"function": "driver_effect", "scale": 0.1}``.
+    The function returns ``size`` effects, an array of shape ``(size,)``, which
+    change a trait like the draws of a NumPy distribution (see
+    :mod:`lgca.mutations`); any other shape raises. Model files refer to
+    it by name, ``{"function": "driver_effect", "scale": 0.1}``. A name that
+    another module registered is refused unless ``replace=True``. The keys of
+    an effect (``operation``, ``bounds``, ``at_bounds``, ``function``,
+    ``distribution``, ``value``) cannot be parameters of the function.
 
     Examples
     --------
@@ -87,7 +95,12 @@ def mutation_effect(function: Callable | None = None, *, name: str | None = None
     ...     return np.where(rng.random(size) < p_large, large, rng.exponential(scale, size))
     """
     def register(function):
-        _EFFECTS[name or function.__name__] = function
+        reserved = reserved_parameters(function, _EFFECT_KEYS, 2)
+        if reserved:
+            raise TypeError(f"{name or function.__name__}: {', '.join(reserved)} are keys of the effect and never "
+                            "reach the function; rename the parameter")
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
+        register_function(_EFFECTS, name or function.__name__, function, replace, "mutation effect")
         return function
 
     return register(function) if function is not None else register
@@ -115,6 +128,10 @@ class _Effect:
 
     def _changed(self, values, effects):
         effects = np.asarray(effects, dtype=float)
+        if effects.shape != values.shape:  # one number would give all daughters of the step the same effect
+            raise ValueError(f"a mutation effect must give one value per daughter, shape {values.shape}, got shape "
+                             f"{effects.shape}; pass size to the random draw, e.g. rng.normal(0, scale, size), or "
+                             "write {'value': v} for the same effect in all")
         if not np.all(np.isfinite(effects)):
             raise ValueError("mutation effects must contain finite values")
         with np.errstate(over="ignore"):  # apply clips a result beyond the float range or rejects it
@@ -123,7 +140,7 @@ class _Effect:
             if self.operation == "subtract":
                 return values - effects
             if self.operation == "set":
-                return np.broadcast_to(effects, np.shape(values)).copy()
+                return effects.copy()
             return values * effects
 
 
@@ -155,6 +172,9 @@ def parse_mutation(mutation, name: str = "mutation") -> list[_Mutation]:
         where = name if isinstance(mutation, Mapping) else f"{name}[{index}]"
         if not isinstance(block, Mapping):
             raise TypeError(f"{where} must be a dict with 'traits' (and 'probability'), got {block!r}")
+        if "traits" not in block and {"probability", "when"} & set(block):
+            raise ValueError(f"{where} has {sorted({'probability', 'when'} & set(block))} but no 'traits'; write e.g. "
+                             "{'probability': 0.1, 'traits': {'r_b': 0.01}}")
         if "traits" not in block:  # a dict of traits: one kind of mutation, always
             block = {"traits": block}
         unknown = set(block) - {"probability", "traits", "when"}
@@ -177,7 +197,7 @@ def _when(conditions, where):
         raise TypeError(f"{where} must map trait names to values or ranges, e.g. {{'alignment': 0}}")
     ranges = {}
     for name, condition in conditions.items():
-        if isinstance(condition, (list, tuple)):
+        if isinstance(condition, (list, tuple)) or np.ndim(condition):
             if len(condition) != 2:
                 raise ValueError(f"{where}[{name!r}] must be a value or a range [low, high]")
             low, high = (-np.inf if condition[0] is None else float(condition[0]),
@@ -229,8 +249,8 @@ def _require_trait(state, name):
 
 def _effect(spec, where) -> _Effect:
     if callable(spec):
-        return _Effect(spec, "add", -np.inf, np.inf, False)
-    if isinstance(spec, (int, float)) and not isinstance(spec, bool):
+        return _Effect(_draw("function", spec, {}, where), "add", -np.inf, np.inf, False)
+    if isinstance(spec, (int, float, np.integer, np.floating)) and not isinstance(spec, bool):
         spec = {"distribution": "normal", "scale": spec}
     if not isinstance(spec, Mapping):
         raise TypeError(f"{where} must be a number (standard deviation of a normal change), a dict "
@@ -239,7 +259,8 @@ def _effect(spec, where) -> _Effect:
     operation = spec.pop("operation", "add")
     if operation not in _OPERATIONS:
         raise ValueError(f"{where}['operation'] must be one of {_OPERATIONS}, got {operation!r}")
-    low, high = spec.pop("bounds", None) or (None, None)
+    bounds = spec.pop("bounds", None)
+    low, high = (None, None) if bounds is None or np.size(bounds) == 0 else bounds
     low, high = -np.inf if low is None else float(low), np.inf if high is None else float(high)
     if not low <= high:
         raise ValueError(f"{where}['bounds'] must be [low, high] with low <= high")
@@ -271,5 +292,6 @@ def _draw(kind, source, parameters: dict[str, Any], where) -> Callable:
     if function is None:
         raise ValueError(f"{where}['function'] {source!r} is not registered; decorate it with "
                          f"lgca.mutation_effect (registered: {sorted(_EFFECTS) or 'none'})")
+    parameters = read_only({**array_defaults(function), **parameters})
     return lambda rng, size: function(rng, size, **parameters)
 

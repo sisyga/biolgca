@@ -3,8 +3,8 @@ Interactions
 
 One time step of an LGCA applies the interactions of the model, in the order
 they are listed, and then moves the cells along their velocity channels
-(propagation). This page explains the three kinds of interaction, how models
-with one and several species are treated, and how directional cues combine.
+(propagation). This page explains the three kinds of interaction, how a model
+handles one or several species, and how directional cues combine.
 
 Three kinds of interaction
 --------------------------
@@ -14,11 +14,11 @@ Every interaction is one of three kinds, defined by what it keeps:
 ``birth_death``
    changes the number of cells: birth, death, division.
 ``phenotype_switch``
-   changes what a cell is. In models without identities a phenotype is a species, and a
-   switch moves cells from one species to another; the number of cells at
-   every node stays the same. Such a model with one species has nothing
-   to switch to, so it rejects a phenotype switch. In identity-based models a
-   switch changes the parameters of individual cells.
+   changes what a cell is. In models without identities a phenotype is a
+   species, and a switch moves cells from one species to another; the number of
+   cells at every node stays the same. Such a model with one species has
+   nothing to switch to, so it rejects a phenotype switch. In identity-based
+   models a switch changes the parameters of individual cells.
 ``reorientation``
    rearranges the cells of a node over its channels and keeps the number of
    cells of each species at the node. Boltzmann sampling of combined cues
@@ -34,25 +34,25 @@ Species
 -------
 
 Models without identities can have several species, e.g. two cell types. With volume
-exclusion, each channel holds at most one cell of each species. Rules see the channel states as an array of
-shape ``dims + (n_species, K)``, also when there is only one species, so the
-same rule works for one and for several species. Arrays of single-species
-models keep their shape ``dims + (K,)`` outside the rules, in ``lgca.nodes``,
-recordings and model files.
+exclusion, each channel holds at most one cell of each species. Rules see the
+channel states as an array of shape ``dims + (n_species, K)``, also when there
+is only one species, so the same rule works for one and for several species.
+Arrays of single-species models keep their shape ``dims + (K,)`` outside the
+rules, in ``lgca.nodes``, recordings and model files.
 
 The library does not restrict where a species may sit. A model in which
 some cells must stay in rest channels, like the two-species form of
 go-or-grow, uses interactions that keep them there.
 
-Every part of the dynamics can be given to some species only. The parameter
-``species`` (an index or a list) of ``birth_death``, ``go_or_rest``,
+Every part of the dynamics can be restricted to some of the species. The
+parameter ``species`` (an index or a list) of ``birth_death``, ``go_or_rest``,
 ``random_walk``, the directional cues and ``ReorientationSpec(parameters=
 {"species": ...})`` chooses the species whose cells take part; the other
 cells are left as they are, but still count, e.g. for crowding.
 ``phenotype_switch`` has a rate for every pair of species. Cues computed from
 the cells (alignment, aggregation, steric repulsion, persistence) sense all
-cells by default; ``sensed_species`` chooses whose cells they read. Species 0
-following a signal and species 1 aligning with its own kind:
+cells by default; ``sensed_species`` chooses whose cells they read. Here
+species 0 follows a signal and species 1 aligns with its own kind:
 
 .. code-block:: python
 
@@ -71,9 +71,9 @@ model can be written as one reorientation:
        ReorientationTermSpec("polar_alignment", beta=2.0, species=1, sensed_species=1),
    ])
 
-The two forms agree when each cue senses only the species it moves; a cue
-that senses other species sees them after the operators before it (see
-`Order`_).
+The two forms agree when each cue senses only the species it moves; a cue that
+senses other species sees the state that the operators listed before it left
+(see `Order`_).
 
 Order
 -----
@@ -117,8 +117,8 @@ reorientation: a lone cell rests with a switching probability ``p``
 (:mod:`lgca.switching`; by default the go-or-grow switch of the density,
 ``kappa`` 5 and ``theta`` 0.75) and otherwise moves to a random velocity
 channel. The rest channels get the score ``log(p / (1 - p)) + log(v / r)``,
-where ``v`` and ``r`` are the numbers of velocity and rest channels; the
-second part cancels the larger number of velocity channels.
+where ``v`` and ``r`` are the numbers of velocity and rest channels that take
+part; the second part cancels the larger number of velocity channels.
 
 .. code-block:: python
 
@@ -141,7 +141,7 @@ cell rests by its own sensitivity.
   weighted by the preferences of all of them, and the rest channel fills more
   often in crowded nodes. For a square lattice with one rest channel,
   ``kappa`` 5 and ``theta`` 0.75, it is occupied with probability 0.03, 0.18
-  and 0.62 at 2, 3 and 4 cells with ``go_or_rest``, and with 0.08, 0.57 and
+  and 0.62 at 2, 3 and 4 cells with ``go_or_rest``, and with 0.07, 0.57 and
   0.96 with ``resting``.
 
 ``go_or_rest`` remains the rule of the classical go-or-grow model and of the
@@ -171,7 +171,8 @@ with volume exclusion): logistic growth. For death before division, list two
 operators, one with only ``death_rate`` and then one with only
 ``birth_rate``. ``crowding=False`` removes the crowding factors: cells divide
 with ``birth_rate`` into free channels, and the capacity becomes a hard limit
-on the cells per node.
+on the cells per node. With volume exclusion and no ``StateSpec.capacity``,
+only the channels limit growth.
 
 Both rates may respond to the cell's surroundings, in any form of a switching
 probability (below): e.g. cells that divide where oxygen is plentiful and die
@@ -216,18 +217,20 @@ the value of cue ``k`` at the cell's node: half the maximal probability where
 the weighted cues balance their thresholds, more where cues with positive
 ``kappa`` are large.
 
-The cues are the relative ``density`` (of the node or its neighbourhood), the
-value and the ``gradient`` of a ``field``, and the ``flux`` of the cells, each
-for all species or the ``sensed_species``. In identity-based models ``kappa``
+The cues are the relative ``density`` (of the node, or the mean over it and
+its neighbours, where places beyond a wall count as empty nodes), the value
+and the ``gradient`` of a ``field``, and the ``flux`` of the cells, each for
+all species or the ``sensed_species``. In identity-based models ``kappa``
 and ``theta`` may name traits (every cell with its own sensitivity), and
 ``{"name": "trait", "trait": "age"}`` is a cue per cell.
 :func:`lgca.switch_cue` registers cues of your own, functions of the lattice
-state with a value per node.
+state with a value per node, which they read but cannot change, under a name of
+their own (``replace=True`` replaces a built-in cue for all rules).
 
 With volume exclusion, a switch into another species succeeds only if the
-channel it lands in is free, which lowers the realised rate (see below).
-Migrating cells (species 0) that turn resting (species 1) in crowded nodes
-and return at a constant rate:
+channel it lands in is free, which lowers the realised rate (see below). In
+this example, migrating cells (species 0) start resting (species 1) in crowded
+nodes and return at a constant rate:
 
 .. code-block:: python
 
@@ -250,12 +253,11 @@ several species chooses among them and staying: it becomes ``b`` with
 probability ``w_ab / (1 + Σ_b' w_ab')``.
 
 ``rate`` is the weight where all cues are 0; while the weights are small it is
-about the probability of the switch, and ``beta_k`` says how strongly cue
-``k`` favours the switch. The
-weights of a row need no bound, since switching to one species takes
-probability from the others. Every switch of a row is written in the same form
-(or is 0). Species 0 that turns into species 1 in crowded nodes and into
-species 2 in sparse ones:
+about the probability of the switch, and ``beta_k`` says how strongly cue ``k``
+favours the switch. The weights of a row need no bound, since switching to one
+species takes probability from the others. Every switch of a row is written in
+the same form (or is 0). Here species 0 turns into species 1 in crowded nodes
+and into species 2 in sparse ones:
 
 .. code-block:: python
 
@@ -298,8 +300,9 @@ Cells of identity-based models can change their traits at any time, not only
 when they divide: ``trait_switch`` applies events written as mutations to all
 living cells. In every step, each event happens to a cell with its
 probability and changes the cell's traits by its effects; the operation
-``"set"`` switches a trait to a value. A cell that starts to align with probability 0.02 per step, for a
-cue scaled by the trait (``ReorientationTermSpec(..., trait="alignment")``):
+``"set"`` switches a trait to a value. Here a cell starts to align with
+probability 0.02 per step; the trait scales the alignment cue
+(``ReorientationTermSpec(..., trait="alignment")``):
 
 .. code-block:: python
 
@@ -374,11 +377,39 @@ trait="alignment")`` for an alignment strength per cell: cell ``a`` scores
 ``beta * alignment_a * w_i`` in channel ``i``. Without volume exclusion
 every cell still chooses its channel on its own. With it, the cells of a
 node are no longer interchangeable, and the labelled state follows
-``P(σ) ∝ exp(Σ_a s_a w_σ(a))``. It is sampled with a Metropolis chain per
-node (all nodes at once) that starts from a random arrangement and swaps the
-contents of two channels; ``ReorientationSpec(parameters={"sweeps": 10})``
-sets its length, ``sweeps * K`` proposals per node. Placing the cells one
-after another would be faster but samples a different distribution.
+``P(σ) ∝ exp(Σ_a s_a w_σ(a))``. If up to 8 channels take part (1D, square,
+hexagonal and cubic lattices with up to two rest channels), this state is
+drawn exactly. Placing the cells one after another would be faster but
+samples a different distribution.
+
+With more channels, the state is sampled with a Markov chain per node (all
+nodes at once) that starts from a random arrangement and swaps the contents
+of two channels with the heat-bath probability;
+``ReorientationSpec(parameters={"sweeps": 10})`` sets its length, how often
+every pair of channels is tried. With a single cue, ten sweeps agreed with
+the exact distribution within sampling noise at all cell numbers tested. Two
+strong cues, one of them with a ``trait``, can rank the channels differently
+for every cell of a node, and the chain can then be caught in a state that no
+single swap improves. The table shows how far from the exact distribution it
+ended for three cells per node with the traits 1.5, 2 and 0 in two
+``directed_motion`` cues at an angle of 75°, the second with the trait, on
+a hexagonal lattice with three rest channels (total variation distance: 0 is
+exact, 1 is all wrong; sampling noise up to 0.02).
+
+==================  =========  ==========
+``beta`` of both    10 sweeps  100 sweeps
+==================  =========  ==========
+3                   0.01       0.01
+5                   0.04       0.01
+8                   0.20       0.01
+15                  0.35       0.36
+==================  =========  ==========
+
+This setting is an unfavourable one: among random angles and traits at
+``beta = 8``, about one in fifty was off by more than 0.05. With cues this
+strong, or with a :class:`~lgca.rules.CellWeights` term, compare the results of
+10 and 100 sweeps. That they agree is no proof, as the last row shows: if you
+can, use at most 8 channels, where the draw is exact.
 
 Supported reorientation terms
 -----------------------------
@@ -387,8 +418,8 @@ Use :func:`lgca.pipeline.list_reorientation_terms` to retrieve the names in
 code. ``J(s')`` is the flux of a candidate state, the sum of the velocities of
 its cells. Every term is a field of the lattice state together with a
 coupling that turns it into a score; new terms are written the same way with
-:func:`lgca.reorientation_term <lgca.rules.reorientation_term>`, and the built-in ones are defined in
-:mod:`lgca.builtin_rules`.
+:func:`lgca.reorientation_term <lgca.rules.reorientation_term>`, and the
+built-in ones are defined in :mod:`lgca.builtin_rules`.
 
 .. list-table::
    :header-rows: 1
@@ -463,19 +494,23 @@ the row offsets, so a linear ramp in physical coordinates has its exact
 gradient. At the edge of the lattice, the ghost nodes supply the values
 beyond it. For the cell density these follow the boundary condition: wrapped
 with periodic boundaries, zero beyond reflecting or absorbing walls. A named
-field such as the chemotaxis signal keeps the ghost values stored with it,
-which repeat its edge values unless you set them, so a linear ramp has half
-its slope across the edge.
+field such as the chemotaxis signal follows the boundary condition of the
+``pde`` operator that owns it, otherwise the lattice's: it wraps around a
+periodic lattice, where a linear ramp falls back at the seam, and takes the
+values at the edge beyond walls, where a ramp has half its slope.
 
 Each reorientation operator reads named chemotaxis and contact-guidance
 fields once, at its start, from their current arrays ``lgca.<field_name>``
-(with ghost nodes). Change their values on the lattice through ``field[lgca.nonborder]``,
-between steps or in a custom operator listed before. Gradients and normalized
+(with ghost nodes). Change their values on the lattice with ``state.set_field``
+in a rule of kind ``field`` listed before, or between steps through
+``field[lgca.nonborder]``. Gradients take the values beyond the edge from the
+boundary condition, not from the stored ghost nodes. Gradients and normalized
 directors are computed once per operator, not per node. Contact guidance is
 nematic: negating a director keeps its axis; rotating the axis changes the
 cue.
 
-A periodic hexagonal lattice needs an even number of rows to step: only then
+A hexagonal lattice with periodic boundaries, or with the ``inflow`` boundary,
+which is periodic along y, needs an even number of rows to step: only then
 does a cell that crosses the seam along one channel return to its starting
 node when it moves back along the opposite channel. A model with an odd number
 of rows can be built and plotted, but stepping it (propagation alone included)
@@ -488,7 +523,8 @@ With volume exclusion, a cell that switches species needs a channel that is
 free for its new species. ``phenotype_switch`` (and
 ``LatticeState.switch_phenotype``, on which it is built) lets every cell try
 to switch on its own: a switching cell picks a random channel of its new
-species at the node, in the set ``channels`` (all channels by default), and
+species at the node, in the set ``channels`` (by default all channels for the
+rule, while the method keeps the cell's channel, ``channels="same"``), and
 the switch fails if that channel is occupied. A cell switching with
 probability ``p`` into a species with ``n`` cells in ``C`` channels thus
 switches with probability ``p (1 - n / C)``, as does a cell that divides into
@@ -511,11 +547,11 @@ Polar versus nematic composition
 --------------------------------
 
 ``polar_alignment`` scores the dot product of a candidate state's flux with
-the sum of the neighbours' fluxes, so opposite headings cancel. ``nematic_alignment``
-instead sums squared dot products of velocities, weighted by the numbers of
-cells in the neighbours' channels, so opposite headings reinforce the same
-axis. Both can be combined with the other cues. The ``alignment`` interaction
-of ``get_lgca`` is polar.
+the sum of the neighbours' fluxes, so opposite headings cancel.
+``nematic_alignment`` instead sums squared dot products of velocities, weighted
+by the numbers of cells in the neighbours' channels, so opposite headings
+reinforce the same axis. Both can be combined with the other cues. The
+``alignment`` interaction of ``get_lgca`` is polar.
 
 The axis cues compare traceless tensors ``c cᵀ - |c|² I / d`` (``d`` the
 spatial dimension): a cell moving along the axis scores above a resting cell,

@@ -34,9 +34,9 @@ from .cells import TraitArray
 
 __all__ = ["StepTransaction"]
 
-# transactions of steps outside a compiled model (get_lgca with a function as interaction), kept for their
-# buffers; not on the LGCA object, so that copies of it do not copy them
-_TRANSACTIONS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# the buffers of steps outside a compiled model (get_lgca with a function as interaction), reused from step to
+# step; only arrays, which do not keep the model alive, and not on the LGCA object, so that copies leave them out
+_BUFFERS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 class StepTransaction:
@@ -66,26 +66,42 @@ class StepTransaction:
         self.lgca = lgca
         self.fields = tuple(fields)
         self._buffers: dict[str, np.ndarray] = {}  # reused from step to step: no allocations
-        self._active = False
+        self._journals = []
+        self._active = self._lends_buffers = False
 
     @classmethod
     def of(cls, lgca, fields=()) -> StepTransaction:
-        """The transaction kept for ``lgca`` (created on first use)."""
-        transaction = _TRANSACTIONS.get(lgca)
-        if transaction is None or transaction.fields != tuple(fields):
-            transaction = _TRANSACTIONS[lgca] = cls(lgca, fields)
+        """A transaction for one step of ``lgca`` that uses the buffers of the last one.
+
+        Within the step of another transaction, which has these buffers, it uses its own.
+        """
+        transaction = cls(lgca, fields)
+        transaction._buffers = _BUFFERS.pop(lgca, {})
+        transaction._lends_buffers = True
         return transaction
 
     # ---------------------------------------------------------------- begin
 
     def begin(self) -> None:
         """Take the checkpoint; the step starts after this."""
+        self._close_journals()  # what an interrupt between two steps left open
+        failed = self.lgca.__dict__.get("_failed_step")
+        if failed is not None:
+            raise RuntimeError(f"a step of this model failed ({failed}) and could not be rolled back, so the model "
+                               "may be in the middle of that step; build it again to go on")
+        try:
+            self._checkpoint()
+        except BaseException:
+            self._end()
+            raise
+
+    def _checkpoint(self):
         from .nove_ib_base import NoVE_IBLGCA_base
 
         lgca = self.lgca
         self._nodes = self._lists = None
         if isinstance(lgca, NoVE_IBLGCA_base):
-            if lgca._cell_table() is None:  # e.g. inflow boundaries: the lists of labels are the state
+            if lgca._cell_table() is None:  # a boundary without lookup table: the lists of labels are the state
                 nodes = lgca.__dict__["_nodes_array"]
                 flat = nodes.reshape(-1)
                 lengths = np.fromiter(map(len, flat), dtype=np.int64, count=flat.size)
@@ -107,7 +123,7 @@ class StepTransaction:
     def _begin_traits(self, lgca):
         self._props = self._family = None
         self._traits = []
-        self._journals = []  # (trait, where this transaction's records start, whether it began the journal)
+        # self._journals: (trait, where this transaction's records start, whether it began the journal)
         props = getattr(lgca, "props", None)
         if props is None:
             return
@@ -118,8 +134,9 @@ class StepTransaction:
                 journal = getattr(values, "_journal", None)  # not None: a transaction around this one
                 began = journal is None
                 if began:
-                    journal = values._journal = []
-                self._journals.append((values, len(journal), began))
+                    journal = []
+                self._journals.append((values, len(journal), began))  # first, so that _end closes it in any case
+                values._journal = journal
             elif isinstance(values, list):
                 self._traits.append((values, None, len(values)))
             elif isinstance(values, np.ndarray):
@@ -140,7 +157,27 @@ class StepTransaction:
 
     def commit(self) -> None:
         """The step succeeded: forget the checkpoint (the buffers stay for the next step)."""
-        self._end()
+        try:
+            self._end()
+        except BaseException:  # interrupted: a journal left open would grow with every step
+            self._end()
+            raise
+
+    def undo(self, exc, step="the step") -> bool:
+        """Roll back after the exception ``exc`` and say so in a note on it; return whether that worked.
+
+        An error in the rollback does not replace ``exc``; the model then refuses further steps.
+        """
+        if not self._active:  # begin() did not finish, so the step did not start
+            return True
+        try:
+            self.rollback()
+        except BaseException as error:  # noqa: BLE001 - also a second Ctrl-C; the step's own error is raised
+            self.lgca.__dict__["_failed_step"] = f"{type(exc).__name__}: {exc}"
+            exc.add_note(f"{step} could not be rolled back ({type(error).__name__}: {error})")
+            return False
+        exc.add_note(f"{step} was rolled back: the model is in the state before it")
+        return True
 
     def rollback(self) -> None:
         """Restore the state of :meth:`begin`, in place: arrays keep their identity."""
@@ -148,8 +185,10 @@ class StepTransaction:
             return
         lgca = self.lgca
         self._restore_traits()
-        lgca.__dict__.clear()  # attributes first: arrays written in place are then the ones of the checkpoint
+        # attributes first: arrays written in place are then the ones of the checkpoint
         lgca.__dict__.update(self._attributes)
+        for name in lgca.__dict__.keys() - self._attributes.keys():  # not clear(): an interrupt would leave it empty
+            del lgca.__dict__[name]
         if self._nodes is not None:
             nodes, saved = self._nodes
             np.copyto(nodes, saved)
@@ -205,7 +244,13 @@ class StepTransaction:
                     del values[length:]
 
     def _end(self):
-        for trait, start, began in self._journals if self._active else ():
+        self._close_journals()
+        if self._lends_buffers:  # only now: a transaction within this step would overwrite the checkpoint in them
+            _BUFFERS[self.lgca] = self._buffers
+
+    def _close_journals(self):
+        for trait, _, began in self._journals:
             if began:
                 trait._journal = None
+        self._journals = []
         self._active = False

@@ -47,9 +47,10 @@ space of LGCA. In this state space, alignment, chemotaxis and go-or-grow
 switching are rules for the reorientation of channel states, and mean-field
 equations can be derived systematically from the rules. biolgca provides this
 model class as a library: the rules of the BIO-LGCA literature as composable
-building blocks, a checked contract for new rules, model files that rerun from
-their seed, parameter sweeps, and a [model zoo](https://github.com/sisyga/biolgca/blob/master/docs/source/zoo/index.rst) that
-reproduces published LGCA models with these rules.
+building blocks, checks that a new rule keeps the conservation law it declares,
+model files that rerun from their seed, parameter sweeps, and a [model
+zoo](https://github.com/sisyga/biolgca/blob/master/docs/source/zoo/index.rst)
+that reproduces published LGCA models with these rules.
 
 ## Quick start
 
@@ -142,8 +143,8 @@ recorded densities in `measurements.npz`.
      alt="A dense spheroid of cells grown from one node">
 
 Interactions can also create and remove cells. In the go-or-grow model, cells
-either migrate or rest and divide, and crowding shifts the balance between them. One
-fully occupied node grows into a spheroid:
+either migrate or rest and divide, and crowding shifts the balance between
+them. One fully occupied node grows into a spheroid:
 
 ```python
 spec = ModelSpec(
@@ -218,8 +219,8 @@ shows how to test a rule and share it with a model.
 
 Eight notebooks take you from the first random walk to a reproducible project
 and to cells that act on the molecules around them.
-Each notebook builds its models in visible cells, and CI runs every notebook
-against the current code.
+Each notebook builds its models in visible cells, and automatic tests run every
+notebook against the current code.
 
 | Lesson | You will learn to |
 | --- | --- |
@@ -268,7 +269,7 @@ Matplotlib, pandas and ipywidgets. To check that the installation works, run
 
 ## Questions and contributing
 
-- **Questions** about using biolgca, and **bug reports** and **ideas**: open
+- **Questions** about using biolgca, **bug reports** and **ideas**: open
   an issue on the [issue tracker](https://github.com/sisyga/biolgca/issues),
   which offers templates for each.
 - **Contributions** are welcome: [CONTRIBUTING.md](https://github.com/sisyga/biolgca/blob/master/CONTRIBUTING.md) explains
@@ -292,7 +293,7 @@ code grew alongside the research that used it, with contributions from the
 people listed under [Acknowledgements](#acknowledgements); it was modernised
 in 2025 and is kept on branch [`v1`](https://github.com/sisyga/biolgca/tree/v1).
 Version 2.0 (2026) rewrote the package around declarative model
-specifications, a rule contract and the model zoo.
+specifications, rules with checked conservation laws, and the model zoo.
 
 ## Citing
 
@@ -300,7 +301,7 @@ If you use biolgca in published work, please cite:
 
 > Syga S, Nava-Sedeño JM, Deutsch A (2026). A novel cellular automaton approach
 > for modeling genotypic and phenotypic heterogeneity in cell systems.
-> *The European Physical Journal Special Topics*.
+> *The European Physical Journal Special Topics* 235: 8869–8877.
 > <https://doi.org/10.1140/epjs/s11734-026-02186-1>
 
 To cite the software itself, use its Zenodo DOI, which always resolves to the

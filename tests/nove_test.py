@@ -396,9 +396,11 @@ class Test_LGCA_NoVE(T_LGCA_Common):
         np.testing.assert_array_equal(lgca.dens_t, lgca.nodes_t.sum(-1))
         np.testing.assert_array_equal(lgca.velcells_t, lgca.nodes_t[..., :lgca.velocitychannels].sum(-1))
         np.testing.assert_array_equal(lgca.velcells_t + lgca.restcells_t, lgca.dens_t)
-        # the total flux is conserved too: the polar order |sum_k n_k c_k| / N keeps its initial value
+        # the total flux is conserved too: the polar order keeps its initial value, |sum_k n_k e_k| / N with the
+        # unit vectors e_k along the channels, which are longer than 1 on the Moore lattice
         channel_totals = initial.reshape(-1, lgca.K).sum(0)[:lgca.velocitychannels]
-        polar_order = np.linalg.norm(lgca.c @ channel_totals) / initial.sum()
+        directions = lgca.c / np.linalg.norm(lgca.c, axis=0)
+        polar_order = np.linalg.norm(directions @ channel_totals) / initial.sum()
         np.testing.assert_allclose(lgca.polAlParam_t, [polar_order] * 3)
         assert all(np.shape(getattr(lgca, name)) == (3,) for name in recorded["recordorderparams"])
 

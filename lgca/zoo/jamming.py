@@ -1,7 +1,7 @@
 """Jamming transitions in invasion: cell–cell adhesion and matrix confinement set the invasion mode.
 
 Ilina O, Gritsenko PG, Syga S, Lippoldt J, La Porta CAM, Chepizhko O, Grosser S, Vullings M,
-Bakker GJ, Starruß J, Bult P, Käs JA, Zapperi S, Deutsch A, Friedl P (2020). Cell–cell adhesion and
+Bakker GJ, Starruß J, Bult P, Zapperi S, Käs JA, Deutsch A, Friedl P (2020). Cell–cell adhesion and
 3D matrix confinement determine jamming transitions in breast cancer invasion. Nat Cell Biol 22:
 1103–1115. https://doi.org/10.1038/s41556-020-0552-6
 
@@ -55,7 +55,7 @@ CARD = ZooEntry(
     question="How do cell–cell adhesion and confinement by the matrix decide whether cancer cells invade as a "
              "jammed sheet, a fluid sheet or as single cells?",
     authors="Ilina O, Gritsenko PG, Syga S, Lippoldt J, La Porta CAM, Chepizhko O, Grosser S, Vullings M, "
-            "Bakker GJ, Starruß J, Bult P, Käs JA, Zapperi S, Deutsch A, Friedl P",
+            "Bakker GJ, Starruß J, Bult P, Zapperi S, Käs JA, Deutsch A, Friedl P",
     paper="Cell–cell adhesion and 3D matrix confinement determine jamming transitions in breast cancer invasion",
     year=2020,
     venue="Nat Cell Biol 22: 1103–1115",

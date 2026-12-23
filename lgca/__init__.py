@@ -319,7 +319,8 @@ def get_lgca(geometry: str = 'hex', ib: bool = False, ve: bool = True, n_species
     >>> from lgca import get_lgca
     >>> lgca = get_lgca(interaction='random_walk')
 
-    Default values chosen for interaction parameters are logged at INFO level.
+    Default values chosen for interaction parameters are logged at INFO level, except those
+    computed from other parameters, e.g. ``r_d`` of ``evo_steric``.
     To see them, enable logging:
 
     >>> import logging
@@ -391,8 +392,6 @@ def get_lgca(geometry: str = 'hex', ib: bool = False, ve: bool = True, n_species
             raise ValueError("excitable_medium_ms requires volume exclusion.")
         if n_species != 2:
             raise ValueError("excitable_medium_ms requires a multi-species LGCA with exactly two species.")
-        if kwargs.get("restchannels", 0) < 1:
-            raise ValueError("excitable_medium_ms requires at least one rest channel.")
 
     if n_species > 1:
         kwargs["n_species"] = n_species

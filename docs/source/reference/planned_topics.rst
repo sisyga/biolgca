@@ -7,10 +7,10 @@ Restarting identity-based models
 --------------------------------
 
 A run of an identity-based model cannot yet be restarted from saved data:
-the ``from_npz`` initializer reads states without identities only, because the labels
-of the cells and their traits would have to be restored together. Rerun such
-a model from its model specification and seed instead: the same seed gives the
-same run.
+the ``from_npz`` initializer reads states without identities only, because the
+labels of the cells and their traits would have to be restored together. Rerun
+such a model from its model specification and seed instead: the same seed gives
+the same run.
 
 Initial conditions
 ------------------
@@ -26,17 +26,24 @@ Boundary conditions
 
 Periodic, reflecting and absorbing boundaries work on every lattice and in
 every model family. The ``inflow`` boundary, where cells enter at the left
-edge, exists on square and hexagonal lattices only; 1D and 3D lattices raise
-``NotImplementedError``.
+edge, exists on square and hexagonal lattices only, in models without
+identities; 1D and 3D lattices and identity-based models raise
+``NotImplementedError``. In an identity-based model the cells that enter would
+need labels, traits and families of their own.
 
 Plots
 -----
 
 :doc:`/how_to/observers_and_plotting` describes the plots and animations.
+Identity-based models also draw the mean of a trait over time
+(``plot_prop_timecourse``) and at every node (``plot_prop_spatial``) and,
+without volume exclusion, histograms of one or two traits
+(``plot_prop_hist``, ``plot_prop_2dhist``).
 Still missing: a choice between absolute and relative colour scales in all
-plots, plots of the traits and families of identity-based models beyond the
-Muller plot, and a style for publication figures in 1D and 2D (the 3D plots
-and movies share one, :mod:`lgca.mayavi_style`).
+plots, animations of traits, trait histograms for models with volume
+exclusion, plots of families beyond the Muller plot, and a style for
+publication figures in 1D and 2D (the 3D plots and movies share one,
+:mod:`lgca.mayavi_style`).
 
 Parameter studies and the explorer
 ----------------------------------
@@ -65,7 +72,7 @@ The removed wetting interaction
 -------------------------------
 
 The former ``wetting`` interaction was removed because it relied on
-undocumented model attributes and silently changed the interaction radius.
+undocumented model attributes and silently changed ``r_int``.
 The model of cell–cell adhesion, matrix confinement and jamming in breast
 cancer invasion (Ilina et al., *Nat. Cell Biol.* 2020,
 https://doi.org/10.1038/s41556-020-0552-6) is available in

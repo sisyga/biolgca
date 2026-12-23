@@ -7,11 +7,14 @@ operators do not need to import the built-in plugin catalogue.
 
 from __future__ import annotations
 
+import inspect
 import textwrap
 from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
+
+import numpy as np
 
 __all__ = [
     "BirthDeathOperator",
@@ -29,6 +32,54 @@ __all__ = [
 # True while operator objects are copied as templates for a new model (lgca.pipeline._copy_templates); the
 # copies may then leave out what the operator's ``setup`` computes again, such as the matrices of a field
 _COPYING_TEMPLATES: ContextVar[bool] = ContextVar("lgca_copying_templates", default=False)
+
+
+def _own_parameters(function) -> Mapping[str, inspect.Parameter]:
+    """The parameters that a user's function takes itself.
+
+    ``inspect.signature`` gives a function wrapped with ``functools.wraps`` the parameters of the function inside,
+    which a wrapper such as ``wrapper(state)`` does not take.
+    """
+    try:
+        return inspect.signature(function, follow_wrapped=False).parameters
+    except (TypeError, ValueError):  # e.g. a compiled function without a signature
+        return {}
+
+
+def array_defaults(function) -> dict[str, np.ndarray]:
+    """The parameters of a user's function whose default is an array (see :func:`read_only`).
+
+    Not those of a function inside a wrapper, which may set them itself.
+    """
+    return {name: parameter.default for name, parameter in _own_parameters(function).items()
+            if isinstance(parameter.default, np.ndarray)}
+
+
+def accepted_defaults(function) -> dict[str, Any]:
+    """The defaults of a stack's function that a call can name: with ``**kwargs``, a wrapper hands on those of the
+    function inside."""
+    parameters = _own_parameters(function)
+    defaults = {name: parameter.default for name, parameter in parameters.items()
+                if parameter.default is not parameter.empty}
+    if hasattr(function, "__wrapped__") and any(parameter.kind is parameter.VAR_KEYWORD
+                                                for parameter in parameters.values()):
+        inside = accepted_defaults(function.__wrapped__)
+        defaults.update({name: value for name, value in inside.items() if name not in parameters})
+    return defaults
+
+
+def read_only(parameters: Mapping[str, Any]) -> dict[str, Any]:
+    """``parameters`` for a call of a user's function, with arrays as read-only views.
+
+    The arrays belong to the model's spec, or are the function's defaults, which all models share: an edit in
+    place, e.g. ``rates *= 0.5``, would last for the rest of the run or reach later models, so it raises.
+    """
+    arguments = dict(parameters)
+    for name, value in arguments.items():
+        if isinstance(value, np.ndarray):
+            arguments[name] = value.view()
+            arguments[name].flags.writeable = False
+    return arguments
 
 
 # fields of ParameterSpec that nothing in lgca sets; they are deprecated
@@ -213,6 +264,29 @@ class PluginInfo:
     def __deepcopy__(self, memo) -> PluginInfo:
         # a registered description: the copies of an operator (one per model) share it
         return self
+
+
+def _named_fields(parameters: Mapping[str, Any], info: PluginInfo | None) -> set[str]:
+    """The fields that ``parameters`` of the rule or term ``info`` name: ``field``, or its default, and the
+    cues nested in them."""
+    field = parameters.get("field")
+    if field is None and info is not None and "field" in info.parameter_specs:
+        field = info.parameter_specs["field"].default
+    fields = {field} if isinstance(field, str) else set()
+    _add_cue_fields(parameters, fields)
+    return fields
+
+
+def _add_cue_fields(value, fields: set[str]) -> None:
+    """Add the fields read by the cues (``{"name": "field", "field": ...}``) nested in ``value``."""
+    if isinstance(value, Mapping):
+        if value.get("name") in ("field", "gradient") and isinstance(value.get("field"), str):
+            fields.add(value["field"])
+        for item in value.values():
+            _add_cue_fields(item, fields)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _add_cue_fields(item, fields)
 
 
 class InteractionOperator:

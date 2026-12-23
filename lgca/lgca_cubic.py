@@ -21,6 +21,7 @@ from lgca.mayavi_style import (
 )
 
 from .plot_data import (
+    hidden_nodes,
     history_steps,
     resolve_animation_history,
     select_density,
@@ -57,6 +58,8 @@ class LGCA_Cubic(LGCA_base):
     ciy = np.array([0, 0, 1, -1, 0, 0], dtype=float)
     ciz = np.array([0, 0, 0, 0, 1, -1], dtype=float)
     c = np.array([cix, ciy, ciz])
+    # shared by all models
+    c.flags.writeable = cix.flags.writeable = ciy.flags.writeable = ciz.flags.writeable = False
 
     def set_dims(self, dims=None, nodes=None, restchannels=0):
         """
@@ -179,16 +182,13 @@ class LGCA_Cubic(LGCA_base):
         self.nodes = newnodes
 
     def _apply_pbc_x(self):
-        self.nodes[: self.r_int, ...] = self.nodes[-2 * self.r_int : -self.r_int, ...]
-        self.nodes[-self.r_int :, ...] = self.nodes[self.r_int : 2 * self.r_int, ...]
+        self._wrap_ghosts(0)
 
     def _apply_pbc_y(self):
-        self.nodes[:, : self.r_int, ...] = self.nodes[:, -2 * self.r_int : -self.r_int, ...]
-        self.nodes[:, -self.r_int :, ...] = self.nodes[:, self.r_int : 2 * self.r_int, ...]
+        self._wrap_ghosts(1)
 
     def _apply_pbc_z(self):
-        self.nodes[:, :, : self.r_int, ...] = self.nodes[:, :, -2 * self.r_int : -self.r_int, ...]
-        self.nodes[:, :, -self.r_int :, ...] = self.nodes[:, :, self.r_int : 2 * self.r_int, ...]
+        self._wrap_ghosts(2)
 
     def apply_pbc(self):
         self._apply_pbc_x()
@@ -238,9 +238,9 @@ class LGCA_Cubic(LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.dims + x``, where ``x`` is the shape
-            of the quantity for one node, e.g. ``(2,)`` if it is a vector with 2 elements. ``self.dims`` ensures that
-            lattice positions can be indexed the same way as in ``self.nodes``.
+            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.cell_density.shape + x``, ghost
+            nodes included, where ``x`` is the shape of the quantity for one node, e.g. ``(2,)`` if it is a vector
+            with 2 elements. Lattice positions are indexed the same way as in ``self.nodes``.
 
         Returns
         -------
@@ -248,6 +248,7 @@ class LGCA_Cubic(LGCA_base):
             Sum of the content of `qty` in each node's neighborhood, shape: ``qty.shape``. Lattice positions can be
             indexed the same way as in ``self.nodes``.
         """
+        self._check_ghosts(qty)
         sum = np.zeros(qty.shape)  # floats on every lattice, also for integers and booleans
         sum[:-1, :, :, ...] += qty[1:, :, :, ...]
         sum[1:, :, :, ...] += qty[:-1, :, :, ...]
@@ -259,7 +260,8 @@ class LGCA_Cubic(LGCA_base):
 
     def gradient(self, qty):
         # documented in parent class
-        return np.stack(np.gradient(qty, axis=(0, 1, 2)), axis=-1)
+        self._check_ghosts(qty)
+        return np.stack(np.gradient(np.asarray(qty, dtype=float), axis=(0, 1, 2)), axis=-1)
 
     def channel_weight(self, qty):
         """
@@ -270,13 +272,14 @@ class LGCA_Cubic(LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Scalar field with the same shape as ``self.cell_density``.
+            Scalar field with the same shape as ``self.cell_density``, ghost nodes included.
 
         Returns
         -------
         :py:class:`numpy.ndarray` of `float`
-            Weights for the velocity channels of shape ``self.dims + (self.velocitychannels,)``.
+            Weights for the velocity channels of shape ``qty.shape + (self.velocitychannels,)``.
         """
+        self._check_ghosts(qty)
         weights = np.zeros(qty.shape + (self.velocitychannels,))
         weights[:-1, :, :, 0] = qty[1:, :, :, ...]
         weights[1:, :, :, 1] = qty[:-1, :, :, ...]
@@ -310,9 +313,12 @@ class LGCA_Cubic(LGCA_base):
             return max(float(np.max(counts, initial=0)), 1.0)
         return float(capacity)
 
-    def _density_capacity(self, channels=slice(None)):
-        """Maximum number of particles in the selected channels of one node with volume exclusion."""
-        return len(range(self.K)[channels]) * getattr(self, "n_species", 1)
+    def _density_capacity(self, channels=slice(None), species=None):
+        """Maximum number of particles in the selected channels of one node with volume exclusion.
+
+        Of all species together, or of the chosen ``species``.
+        """
+        return len(range(self.K)[channels]) * (getattr(self, "n_species", 1) if species is None else 1)
 
     def _node_density(self, density=None, channels=slice(None), species=None):
         """Particle number per node of the given or the current lattice state."""
@@ -415,14 +421,6 @@ class LGCA_Cubic(LGCA_base):
         if cbar and cubes is not None:
             add_colorbar(cubes, cbarlabel, 0, vmax, integer=True)
         return fig, cubes
-
-    @staticmethod
-    def _hidden_nodes(field, mask=None):
-        """Nodes of a scalar field that are not drawn: masked entries, NaN and `mask`."""
-        hidden = np.ma.getmaskarray(field) | ~np.isfinite(np.ma.getdata(field))
-        if mask is not None:
-            hidden = hidden | np.asarray(mask, dtype=bool)
-        return hidden
 
     @staticmethod
     def _field_limits(shown, vmin, vmax):
@@ -560,7 +558,7 @@ class LGCA_Cubic(LGCA_base):
         """
         density = self._node_density(density, channels, species)
         if vmax is None:
-            vmax = self._count_limit(density, self._density_capacity(channels))
+            vmax = self._count_limit(density, self._density_capacity(channels, species))
         return self._density_figure(density, contours, colormap, opacity, vmax, smooth, cbar, cbarlabel, size, view,
                                     **kwargs)
 
@@ -590,7 +588,7 @@ class LGCA_Cubic(LGCA_base):
         """
         density = self._node_density(density, channels, species)
         if vmax is None:
-            vmax = self._count_limit(density, self._density_capacity(channels))
+            vmax = self._count_limit(density, self._density_capacity(channels, species))
         return self._density_cubes_figure(density, colormap, opacity, vmax, cube_size, cbar, cbarlabel, size, view,
                                           **kwargs)
 
@@ -639,7 +637,7 @@ class LGCA_Cubic(LGCA_base):
             The colormap.
         """
         field = select_scalar_field(self, field)
-        hidden = self._hidden_nodes(field, mask)
+        hidden = hidden_nodes(field, mask)
         values = np.ma.getdata(field).astype(float)
         vmin, vmax = self._field_limits(values[~hidden], vmin, vmax)
         fig, obj = self._scalarfield_figure(values, hidden, hidden.any(), colormap, opacity, cbar, cbarlabel, vmin,
@@ -776,7 +774,7 @@ class LGCA_Cubic(LGCA_base):
         density_t, steps = resolve_animation_history(self, "density_t", density_t, steps, channels)
         density_t = select_density_history(self, density_t, species)
         if vmax is None:
-            vmax = self._count_limit(density_t, self._density_capacity(channels))
+            vmax = self._count_limit(density_t, self._density_capacity(channels, species))
         with offscreen(save_path is not None):
             fig, contour = self._density_figure(density_t[0], contours, colormap, opacity, vmax, smooth, cbar,
                                                 kwargs.pop("cbarlabel", "Particles"), kwargs.pop("size", None),
@@ -898,7 +896,7 @@ class LGCA_Cubic(LGCA_base):
         density_t, steps = resolve_animation_history(self, "density_t", density_t, steps, channels)
         density_t = select_density_history(self, density_t, species)
         if vmax is None:
-            vmax = self._count_limit(density_t, self._density_capacity(channels))
+            vmax = self._count_limit(density_t, self._density_capacity(channels, species))
         with offscreen(save_path is not None):
             fig, cubes = self._density_cubes_figure(density_t[0], colormap, opacity, vmax, cube_size, cbar,
                                                     kwargs.pop("cbarlabel", "Particles"), kwargs.pop("size", None),
@@ -946,7 +944,7 @@ class LGCA_Cubic(LGCA_base):
         if field_t.ndim != len(self.dims) + 1 or not len(field_t):
             raise ValueError(f"field_t must have shape (frames,) + {tuple(self.dims)}, got {field_t.shape}")
         frames = [select_scalar_field(self, frame) for frame in field_t]
-        hidden_t = np.stack([self._hidden_nodes(frame, mask) for frame in frames])
+        hidden_t = np.stack([hidden_nodes(frame, mask) for frame in frames])
         values_t = np.stack([np.ma.getdata(frame).astype(float) for frame in frames])
         steps = history_steps(self, len(values_t), None, steps)
         vmin, vmax = self._field_limits(values_t[~hidden_t], vmin, vmax)
@@ -989,7 +987,7 @@ class LGCA_Cubic(LGCA_base):
         """
         density = self._node_density(None, channels, species)
         if vmax is None:
-            vmax = self._count_limit(2 * density, self._density_capacity(channels))
+            vmax = self._count_limit(2 * density, self._density_capacity(channels, species))
         fig, contour = self._density_figure(density, contours, colormap, opacity, vmax, smooth, cbar,
                                             kwargs.pop("cbarlabel", "Particles"), kwargs.pop("size", None),
                                             kwargs.pop("view", None), **kwargs)

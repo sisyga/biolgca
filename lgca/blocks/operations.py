@@ -416,7 +416,7 @@ def _sampler():
 
 
 def _reorient_cells(state, weights, allowed, moving_nodes):
-    """:func:`reorient` with a weight per cell: exact without volume exclusion, a Metropolis chain with it."""
+    """:func:`reorient` with a weight per cell: drawn as by the sampler of the library."""
     cells = state.cells
     if not np.array_equal(weights.labels, cells.label):
         raise ValueError("CellWeights must have one row per cell, in the order of state.cells")
@@ -426,7 +426,7 @@ def _reorient_cells(state, weights, allowed, moving_nodes):
     moving = allowed[cells.channel] & moving_nodes.reshape(-1)[cells.index]
     scores = np.broadcast_to(weights.values, (len(cells), state.K))[moving][:, channels]
     if state.volume_exclusion:
-        new = _sampler()._metropolis(cells.index[moving], scores, len(channels), state.rng)
+        new = _sampler()._arrange(cells.index[moving], scores, len(channels), state.rng)
     else:
         cumulative = np.cumsum(_softmax_last_axis(scores), axis=-1)
         draws = state.rng.random(len(scores)) * cumulative[:, -1]

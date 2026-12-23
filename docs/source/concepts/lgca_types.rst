@@ -6,7 +6,8 @@ biolgca models differ along two axes: whether channels obey volume exclusion
 or tracked individually with labels and traits (identity-based). That gives
 four model families. Classical LGCA are the models with volume exclusion and
 without identities: their state is boolean. A third axis, ``n_species``, adds
-several species to models without identities. In a :class:`~lgca.model.ModelSpec` the family is chosen by
+several species to models without identities. In a
+:class:`~lgca.model.ModelSpec` the family is chosen by
 ``StateSpec(volume_exclusion=..., identity_based=..., n_species=...)``;
 :func:`lgca.get_lgca` takes ``ve=``, ``ib=`` and ``n_species=``.
 
@@ -31,9 +32,9 @@ The names in quotes are the ``families`` of :func:`lgca.interaction
 Classical LGCA
 --------------
 
-Classical LGCA have volume exclusion and no identities: they store whether
-each channel is occupied by a cell. Cells do not carry individual traits. The state array stores
-occupancy values (0 or 1) with the channel axis last.
+Classical LGCA have volume exclusion and no identities: the state array stores
+for each channel whether a cell occupies it (0 or 1), with the channel axis
+last. Cells carry no traits of their own.
 
 .. code-block:: python
 
@@ -44,13 +45,12 @@ LGCA without volume exclusion
 
 Without volume exclusion and without identities, a channel holds a number of
 cells: the state is no longer boolean, so these models are not called
-classical. This suits dense
-populations whose cells need not be distinguished. A ``capacity``
-(``StateSpec.capacity``) sets the number of cells per node at which growth
-rules count a node as crowded; by default it is the number of channels,
-velocity channels plus ``restchannels``. Several of these interactions
-assume no rest channels; pass ``restchannels=0`` when using alignment rules
-such as ``dd_alignment`` or ``di_alignment``.
+classical. They suit dense populations whose cells need not be distinguished. A
+``capacity`` (``StateSpec.capacity``) sets the number of cells per node at
+which growth rules count a node as crowded; by default it is the number of
+channels, velocity channels plus ``restchannels``. The alignment rules, such as
+``dd_alignment`` and ``di_alignment``, need no rest channels, so the example
+leaves them out. With rest channels, which score 0, some cells rest.
 
 .. code-block:: python
 
@@ -64,8 +64,8 @@ birth rate, which daughters inherit and mutations change. Rules read and
 change the cells through ``state.cells`` (see
 :doc:`/how_to/custom_interactions`); on the model object the traits are
 stored in ``lgca.props``, one array per trait indexed by label. These models
-are used for evolution and heterogeneous populations, e.g. the go-or-grow
-and glioblastoma models with traits that mutate.
+describe evolution and heterogeneous populations; examples are the go-or-grow
+and glioblastoma models, whose traits mutate.
 
 With volume exclusion, a channel holds the label of its cell, and label 0
 marks an empty channel:
@@ -86,8 +86,8 @@ Multi-species LGCA
 ------------------
 
 Multi-species LGCA are selected with ``n_species > 1``. They are models
-without identities, with or without volume exclusion; identity-based models describe
-differences between cells by their traits instead. Multi-species state
+without identities, with or without volume exclusion; identity-based models
+describe differences between cells by their traits instead. Multi-species state
 arrays include a species axis before the channel axis.
 
 .. code-block:: python
@@ -127,5 +127,5 @@ Data model summary
 
 The lattice arrays of the model object, ``lgca.nodes`` and
 ``lgca.cell_density``, include ghost nodes that implement the boundary
-conditions (``r_int`` layers, one by default); ``lgca.nodes[lgca.nonborder]`` is the lattice itself (see
-:doc:`/getting_started`).
+conditions (``r_int`` layers, one by default); ``lgca.nodes[lgca.nonborder]``
+is the lattice itself (see :doc:`/getting_started`).

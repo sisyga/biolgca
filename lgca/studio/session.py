@@ -852,9 +852,10 @@ def _copy_model(model: CompiledModel) -> CompiledModel:
         return deepcopy(model, {id(model._transaction): None, id(nodes): nodes})
     except TypeError:  # a rule holds something that cannot be copied: its rules are compiled anew from the spec
         lattice, metadata = deepcopy(model.lgca, {id(model): None}), deepcopy(model.metadata)
-        context = ModelContext(lgca=lattice, spec=model.spec, fields=dict(model.context.fields), metadata=metadata)
-        copy = CompiledModel(lgca=lattice, spec=model.spec, context=context, pipeline=_compile_running(context),
-                             metadata=metadata, _step=model._step)
+        context = ModelContext(lgca=lattice, spec=model.spec, fields=dict(model.context.fields), metadata=metadata,
+                               first_step=model._step + 1)
+        copy = CompiledModel(lgca=lattice, spec=model.spec, context=context, metadata=metadata, _step=model._step,
+                             pipeline=_compile_running(context, model._step))
         lattice._compiled_model = copy
         return copy
 

@@ -21,8 +21,9 @@ def anatomy(model, ids=(), titles=()) -> list[dict]:
     """
     nodes = getattr(model.lgca, "coord_pairs", None)  # the list of all nodes: never changes, slow to copy
     lattice = deepcopy(model.lgca, {id(model): None, id(nodes): nodes})
-    context = ModelContext(lgca=lattice, spec=model.spec, fields=dict(model.context.fields), metadata=deepcopy(model.metadata))
-    pipeline = _compile_running(context)
+    context = ModelContext(lgca=lattice, spec=model.spec, fields=dict(model.context.fields), metadata=deepcopy(model.metadata),
+                           first_step=model._step + 1)
+    pipeline = _compile_running(context, model._step)
     fields = list(model.spec.state.fields)
     before = _state(lattice, fields)
     stages = [{"operator": None, "name": "before", "title": "Before the step", "changed": [], "fields": [],

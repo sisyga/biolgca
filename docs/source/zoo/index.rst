@@ -20,11 +20,10 @@ paper's lattice and run length.
    zoo.parameter_table("allee_effect")  # the paper's symbols and their paths in the spec
 
 ``build_spec`` returns the model alone; the notebooks add what they measure.
-Every spec can be saved as a model file. Entries that define
-rules of their own (``jamming``, ``evolution_modes``) register them when
-their module is imported, and a model file that names such a rule imports
-the entry itself, so ``biolgca run model.json`` works in a new Python
-process without ``--plugins``.
+Every spec can be saved as a model file. Entries that define rules of their own
+(``jamming``, ``evolution_modes``) register them when their module is imported,
+and a model file that names such a rule imports the entry itself, so
+``biolgca run model.json`` works in a new Python process without ``--plugins``.
 
 .. list-table::
    :header-rows: 1

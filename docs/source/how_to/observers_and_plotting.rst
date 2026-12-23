@@ -1,8 +1,8 @@
 Observers and plotting
 ======================
 
-Running, logging and plotting a simulation are handled separately. The
-recording flags of ``timeevo`` still work; they use observers internally. New
+Running, recording and plotting a simulation are separate steps. The recording
+flags of ``timeevo`` still work; they use observers internally. New
 code can pass observers explicitly to
 :class:`lgca.simulation.SimulationRunner` or to a
 :class:`lgca.model.ModelSpec`.
@@ -97,10 +97,13 @@ Built-in recorder observers include:
    * - ``OrderParameterRecorder``
      - ``"entropy"``, ``"normalized_entropy"``, ``"polar_alignment"``,
        ``"mean_alignment"``
-     - NoVE entropy and alignment time series
+     - ``lgca.ent_t``, ``lgca.normEnt_t``, ``lgca.polAlParam_t``,
+       ``lgca.meanAlign_t`` (models without volume exclusion); the normalized
+       entropy is 1 - entropy / log(number of nodes): 1 if every node has the
+       same number of cells, 0 if no two nodes do
    * - ``FamilyPopulationRecorder``
      - ``"family_population"``
-     - ``lgca.fam_pop_t`` for supported family-tracking runs
+     - ``lgca.fam_pop_t`` (identity-based models whose rules found families)
    * - ``ScalarTimeSeriesRecorder``
      - the names of its metrics
      - a CSV file if ``output_path`` is given
@@ -190,13 +193,13 @@ channels: select its channels before passing it. ``AnimationObserver`` takes
 the density of the selected channels from each state it observes.
 
 The Matplotlib renderers of square and hexagonal lattices are tested with
-configuration, flux, flow and density data of classical and identity-based models and
-of models without volume exclusion. Cubic and
-Moore Mayavi animations find their steps the same way and label each frame
-with its recorded step. They open an interactive window and return the Mayavi
-``Animator``; pass ``show=False`` inside an application that already runs a
-GUI event loop. With the ``plot3d`` extra installed, the test suite renders
-every 3D plot offscreen. 1D models keep their space-time plots.
+configuration, flux, flow and density data of classical and identity-based
+models and of models without volume exclusion. Cubic and Moore Mayavi
+animations find their steps the same way and label each frame with its recorded
+step. They open an interactive window and return the Mayavi ``Animator``; pass
+``show=False`` inside an application that already runs a GUI event loop. With
+the ``plot3d`` extra installed, the test suite renders every 3D plot offscreen.
+1D models keep their space-time plots.
 
 On a compiled model, the step count of the operators continues across runs,
 while observer schedules and callbacks restart at zero.
@@ -235,8 +238,9 @@ Figures, panels and animations
 
 Each 1D and 2D plot opens a new figure, so consecutive plot calls in a script
 do not draw over each other. An empty current figure is used instead, so
-``plt.figure(figsize=...)`` followed by a plot call still works. To combine
-plots in one figure, pass the target axes with ``ax=``:
+``plt.figure(figsize=...)`` followed by a plot call still works; the figure
+keeps its size unless the plot is given ``figsize=``. To combine plots in one
+figure, pass the target axes with ``ax=``:
 
 .. code-block:: python
 
@@ -374,8 +378,9 @@ movie directly:
 The 3D plots are ``plot_density`` (nested translucent isosurfaces at
 ``contours=`` levels), ``plot_density_cubes`` (one coloured cube per occupied
 node), ``plot_flux``, ``plot_config``, ``plot_scalarfield`` and, for
-identity-based models, ``plot_prop_spatial``. Each has an ``animate_*``
-counterpart for a recorded run (``animate_scalarfield(result.data["oxygen"],
+identity-based models, ``plot_prop_spatial``. Each except
+``plot_prop_spatial`` has an ``animate_*`` counterpart for a recorded run
+(``animate_scalarfield(result.data["oxygen"],
 steps=result.data.steps("oxygen"))`` for a field), and density, flux and
 configuration also a ``live_animate_*`` one that simulates while it draws.
 Isosurface levels and colour scales stay fixed for a whole animation. A field

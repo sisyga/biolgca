@@ -5,10 +5,11 @@ from __future__ import annotations
 import copy
 import difflib
 import functools
+import itertools
 import sys
 import time
 import types
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import comb
 from typing import Any
@@ -17,7 +18,7 @@ import numpy as np
 
 from ._warnings import warn_user
 from .lattice_state import channel_mask, occupations
-from .operator_base import _COPYING_TEMPLATES
+from .operator_base import _COPYING_TEMPLATES, array_defaults, read_only
 from .operator_registry import UnknownPluginError
 from .plugins import (
     ConservationLaw,
@@ -104,9 +105,10 @@ class ReorientationTermSpec:
         ``∇f · J(s')`` for the scalar field named by ``parameters["field"]``
         in :attr:`StateSpec.fields <lgca.model.StateSpec.fields>`.
     ``"contact_guidance"``
-        ``Σ (d · c_i)²`` over occupied velocity channels ``i``: cells move along
-        the axis of the director field ``d`` named by ``parameters["field"]``
-        (default ``"director"``).
+        ``Σ ((n · c_i)² - |c_i|² / dim)`` over occupied velocity channels ``i``,
+        with ``n`` the unit director and ``dim`` the spatial dimension: cells move
+        along the axis of the director field named by ``parameters["field"]``
+        (default ``"director"``). Only its direction matters.
     ``"resting_bias"``
         Number of cells in rest channels: cells prefer to rest.
     ``"resting"``
@@ -170,13 +172,20 @@ class ReorientationSpec:
     Terms with a ``trait`` give every cell of an identity-based model its own
     weight, so the cells of a node are no longer interchangeable. Without
     volume exclusion each cell still chooses its channel on its own, exactly.
-    With volume exclusion, the labelled state of every node is sampled with
-    a Metropolis chain that starts from a random arrangement of the node's
-    cells and proposes to swap the contents of a channel holding a cell with
-    another channel, ``sweeps * K`` times per node, so the chain grows with
-    the number of channels ``K``. With a strong cue, ten sweeps reached the
-    Boltzmann distribution within sampling noise from 5 channels (square) to
-    27 (Moore) and with 6 rest channels on hex; five did not.
+    With volume exclusion, the labelled state of a node is drawn as a whole.
+    The draw is exact if up to 8 channels take part. With more channels, a
+    Markov chain starts from a random arrangement of the node's cells, and
+    in each of its ``sweeps`` every pair of channels swaps its contents once
+    with the heat-bath probability. With a single cue, the default of ten
+    sweeps reached the Boltzmann distribution within sampling noise at all
+    cell numbers tested. Where strong cues rank the channels differently for
+    the cells of a node (a cue with a ``trait`` next to another cue, or
+    :class:`~lgca.rules.CellWeights`), the chain can be caught in a state
+    that no single swap improves. For two cues of strength ``beta = 5`` on a
+    hexagonal lattice with 9 channels, ten sweeps are nearly exact; for
+    ``beta = 8``, 100 sweeps are needed; for ``beta = 15``, 100 sweeps can
+    give the same wrong distribution as ten. With cues that strong, use at
+    most 8 channels.
 
     Attributes
     ----------
@@ -188,8 +197,9 @@ class ReorientationSpec:
         ``{"species": [0]}``: only the cells of these species move; the
         others keep their channels. ``{"channels": "velocity"}``: only the
         cells in these channels move, and only among them.
-        ``{"sweeps": 10}``: length of the Metropolis chain for terms with a
-        ``trait`` in identity-based models with volume exclusion.
+        ``{"sweeps": 10}``: length of the Markov chain for terms with a
+        ``trait`` in identity-based models with volume exclusion, used if
+        more than 8 channels take part.
 
     Examples
     --------
@@ -290,10 +300,24 @@ class CompiledPipeline:
         return names
 
     def setup(self, context) -> None:
-        for operator in self.operators:
-            operator.validate_parameter_contracts(context)
-            operator.validate(context)
-            operator.setup(context)
+        from .rules import StackOperator
+
+        # first the operators of every stack and the traits they give the cells: an operator may read a trait
+        # of a stack that is listed after it
+        traits = {}
+        for index, operator in enumerate(self.operators):
+            try:
+                operator.validate_parameter_contracts(context)
+                if isinstance(operator, StackOperator):
+                    operator.expand(context, traits)
+            except ValueError as exc:
+                raise _located(f"dynamics.operators[{index}]", exc) from exc
+        for index, operator in enumerate(self.operators):
+            try:
+                operator.validate(context)
+                operator.setup(context)
+            except ValueError as exc:
+                raise _located(f"dynamics.operators[{index}]", exc) from exc
 
     def describe_schedule(self) -> str:
         """The operators in the order they run, ``->`` between them; fields updated together are joined
@@ -429,17 +453,19 @@ def _apply_operators(operators, context, step: int, field_updates: str, record=N
             record(operator, time.perf_counter() - start)
 
 
-def _attach_fields(operators, lgca, field_updates: str) -> None:
-    """Let the field operators of ``operators`` own their fields, and solve the steady ones, by group."""
-    from .fields import _attach_together
+def _attach_fields(operators, lgca, field_updates: str, step: int = 0) -> None:
+    """Let the field operators of ``operators`` own their fields, and solve the steady ones, by group, for the
+    ``step`` that the model has reached."""
+    from .fields import PDEOperator, _attach_together
+    from .rules import StackOperator
 
     for group in _field_groups(operators, field_updates):
         if len(group) > 1:
-            _attach_together(group, lgca)
+            _attach_together(group, lgca, step)
             continue
         attach = getattr(group[0], "attach_field", None)
-        if attach is not None:
-            attach(lgca)
+        if attach is not None:  # (an operator class of the user's own may take the lattice only)
+            attach(lgca, **({"step": step} if isinstance(group[0], (PDEOperator, StackOperator)) else {}))
 
 
 def _zoo_hint(name) -> str:
@@ -473,6 +499,13 @@ def _unknown_operator_hint(name) -> str:
     return ""
 
 
+def _located(where: str, exc) -> ValueError:
+    """The error ``exc`` with the operator it is about in front; its message may go on with a path in the operator,
+    e.g. ``.parameters.sweeps``."""
+    message = str(exc)
+    return ValueError(f"{where}{'' if message.startswith('.') else ' '}{message}")
+
+
 def compile_pipeline(spec: InteractionPipelineSpec | None, context) -> CompiledPipeline:
     """Compile a pipeline spec into executable operators."""
 
@@ -495,9 +528,7 @@ def compile_pipeline(spec: InteractionPipelineSpec | None, context) -> CompiledP
             raise ValueError(f"dynamics.operators[{index}] unknown operator {name!r}"
                              f"{_unknown_operator_hint(name)}") from exc
         except ValueError as exc:
-            message = str(exc)
-            separator = "" if message.startswith(".") else " "
-            raise ValueError(f"dynamics.operators[{index}]{separator}{message}") from exc
+            raise _located(f"dynamics.operators[{index}]", exc) from exc
     _reject_single_species_phenotype_switch(operators, context)
     pipeline = CompiledPipeline(operators=operators, propagation=spec.propagation, field_updates=spec.field_updates)
     pipeline.setup(context)
@@ -523,12 +554,49 @@ def _compile_operator(spec, memo=None) -> InteractionOperator:
     if isinstance(spec, Mapping):
         if "name" not in spec:
             raise ValueError(f"requires a 'name', got {dict(spec)!r}")
+        _reject_unknown_keys(spec)
         return create_plugin(spec["name"], spec.get("parameters"))
+    _reject_uncalled(spec)
     name = getattr(spec, "name", None)
     parameters = getattr(spec, "parameters", None)
     if name is None:
         raise ValueError(f"requires a 'name': write {_as_entry(spec)}, got {spec!r}")
     return create_plugin(name, parameters)
+
+
+def _reject_unknown_keys(entry: Mapping) -> None:
+    """Refuse keys of an operator entry other than 'name' and 'parameters': they would have no effect."""
+    unknown = sorted((key for key in entry if key not in ("name", "parameters")), key=str)
+    if not unknown:
+        return
+    accepted = describe_plugin(entry["name"]).parameter_specs
+    misplaced = [key for key in unknown if key in accepted]
+    if misplaced:
+        values = ", ".join(f"{key!r}: ..." for key in misplaced)
+        hint = f"parameters go into 'parameters': {{'name': {entry['name']!r}, 'parameters': {{{values}}}}}"
+    elif difflib.get_close_matches(str(unknown[0]).lower(), ["parameters"], n=1):
+        hint = "did you mean 'parameters'?"
+    else:
+        hint = "an entry has a 'name' and 'parameters'"
+    raise ValueError(f"({entry['name']!r}) has unknown keys {unknown}; {hint}")
+
+
+def _reject_uncalled(spec) -> None:
+    """Refuse a rule, term or description of a rule given in place of an entry.
+
+    They have a name and parameters too, but these describe the parameters and are not their values.
+    """
+    from .rules import Interaction, ReorientationCue
+
+    if isinstance(spec, Interaction):
+        raise ValueError(f"is the rule {spec.name!r} itself; call it to get an entry: "  # noqa: TRY004
+                         f"{spec.__name__}()")
+    if isinstance(spec, ReorientationCue):
+        raise ValueError(f"is the reorientation term {spec.name!r} itself; call it and put it in "  # noqa: TRY004
+                         f"ReorientationSpec(terms=[{spec.__name__}(beta=2.0)])")
+    if isinstance(spec, PluginInfo):
+        raise ValueError(f"is the description of the rule {spec.name!r}; give the rule as "  # noqa: TRY004
+                         f"{{'name': {spec.name!r}, 'parameters': {{...}}}}")
 
 
 def _as_entry(value) -> str:
@@ -574,8 +642,12 @@ def _template_memo(context) -> dict:
     """The memo for copying operator objects: the observers of the model are shared, not copied.
 
     An operator may refer to an observer of ``spec.analysis`` (e.g. to log events); its copy then refers to
-    the same observer, which records the run for the caller.
+    the same observer, which records the run for the caller. In the trial step of a changed model it refers
+    to the copy of the observer.
     """
+    copies = getattr(context, "_copies", None)
+    if copies is not None:
+        return dict(copies)
     analysis = getattr(getattr(context, "spec", None), "analysis", None)
     observers = () if analysis is None else analysis.observers
     return {id(observer): observer for observer in observers}
@@ -636,28 +708,34 @@ def _as_mapping(operator: InteractionOperator) -> dict[str, Any] | None:
     try:
         if not _same(vars(operator), vars(fresh)):
             return None
-    except RecursionError:
+    except (RecursionError, ValueError):  # ValueError: a function whose closure is not filled yet
         return None
     if any(isinstance(value, InteractionOperator) for value in _reachable([operator.parameters]).values()):
         return None
     return {"name": operator.name, "parameters": dict(operator.parameters)}
 
 
-def _same(a, b) -> bool:
+def _same(a, b, comparing=frozenset()) -> bool:
     """Whether ``a`` and ``b`` hold the same values; containers, arrays and objects without ``__eq__`` are
-    compared by their contents."""
-    if a is b:
+    compared by their contents, functions by their code and the values it uses. ``comparing`` holds the pairs of
+    functions under comparison: a rule refers to its factory, whose closure refers to the rule."""
+    if a is b or (id(a), id(b)) in comparing:
         return True
     if type(a) is not type(b):
         return False
+    if isinstance(a, types.FunctionType):
+        used = [(function.__defaults__, function.__kwdefaults__, vars(function),
+                 [cell.cell_contents for cell in function.__closure__ or ()]) for function in (a, b)]
+        return (a.__code__ == b.__code__ and a.__globals__ is b.__globals__
+                and _same(*used, comparing | {(id(a), id(b))}))
     if isinstance(a, np.ndarray):
         return a.shape == b.shape and a.dtype == b.dtype and bool(np.array_equal(a, b))
     if isinstance(a, Mapping):
-        return a.keys() == b.keys() and all(_same(a[key], b[key]) for key in a)
+        return a.keys() == b.keys() and all(_same(a[key], b[key], comparing) for key in a)
     if isinstance(a, (list, tuple)):
-        return len(a) == len(b) and all(map(_same, a, b))
+        return len(a) == len(b) and all(_same(x, y, comparing) for x, y in zip(a, b))
     if type(a).__eq__ is object.__eq__ and hasattr(a, "__dict__"):
-        return _same(vars(a), vars(b))
+        return _same(vars(a), vars(b), comparing)
     try:
         return bool(a == b)
     except Exception:  # noqa: BLE001 - not comparable: not known to be the same
@@ -729,9 +807,6 @@ def _candidate_batches(mask, candidates):
     """Bound score/softmax/cumulative temporaries conservatively to 32 MiB."""
     bytes_per_site = int(candidates) * np.dtype(float).itemsize * 6
     batch_size = max(1, _MAX_CANDIDATE_BATCH_BYTES // bytes_per_site)
-    if bytes_per_site > _MAX_CANDIDATE_BATCH_BYTES:
-        raise ValueError(f"One candidate calculation requires about {bytes_per_site:,} bytes; "
-                         "reduce channels or use a non-enumerating interaction")
     sites = np.flatnonzero(mask)
     for start in range(0, len(sites), batch_size):
         yield np.unravel_index(sites[start:start + batch_size], mask.shape)
@@ -802,15 +877,18 @@ class _FieldTerm(_ReorientationTerm):
         except ValueError as exc:
             raise ValueError(f"parameters: {exc}") from exc
         self.definition = definition
+        self._array_defaults = array_defaults(definition.function)
         self.coupling = definition.coupling
         self.field = None
         self.weights = None
         self.cell_weights = None  # (labels, values of shape (cells, K)) for terms with a weight per cell
-        self.step = 0
+        self.step = 1
+        self.taking_part = None  # mask of the channels the cells move among, None for all
         self.fields_read: set[str] = set()
 
     def validate(self, context) -> None:
         super().validate(context)
+        self.step = getattr(context, "first_step", 1)  # the trial passes a step that the term will see
         rng = context.lgca.rng  # a term that draws random numbers must not move the model's stream at build
         state = rng.bit_generator.state
         try:
@@ -824,10 +902,11 @@ class _FieldTerm(_ReorientationTerm):
 
         state = LatticeState(lgca, step=self.step)
         state._read_only = True  # a term scores the channels; the reorientation moves the cells
+        state._taking_part = self.taking_part
         if self.sensed_species is not None:
             state = state.sensing(self.sensed_species)
         try:
-            field = self.definition.function(state, **self.parameters)
+            field = self.definition.function(state, **read_only({**self._array_defaults, **self.parameters}))
         except UnknownFieldError as exc:  # a KeyError of the term's own code stays one, with its traceback
             raise ValueError(f"{self.name}: {exc.args[0] if exc.args else exc}") from exc
         self.fields_read |= state.fields_read
@@ -836,6 +915,8 @@ class _FieldTerm(_ReorientationTerm):
             self._prepare_cells(field, state)
             return
         self.cell_weights = None
+        if field is None:
+            raise ValueError(f"{self.name} returned nothing; is a return missing?")
         field = np.asarray(field, dtype=float)
         shapes = {"flux": [dims + (d,)], "nematic": [dims + (d, d)], "rest": [dims],
                   "channels": [dims + (velocity,), dims + (state.K,)]}[self.coupling]
@@ -911,18 +992,43 @@ def register_reorientation_term(definition, replace: bool = False) -> None:
     """Register a term definition under its name and aliases.
 
     Registering a name again from the module that registered it replaces the
-    entry (re-running a notebook cell); other modules need ``replace=True``.
+    entry and its aliases (re-running a notebook cell); other modules need
+    ``replace=True``. A name or alias that is an alias of another term also
+    needs ``replace=True``, which takes it from that term. An alias cannot be
+    the name of another term. A rejected registration changes nothing.
     """
-    names = (definition.name,) + tuple(definition.aliases)
-    for name in names:
-        canonical = _TERM_ALIASES.get(name, name)
-        previous = _REORIENTATION_TERMS.get(canonical)
-        if previous is not None and not replace and previous.module != definition.module:
-            raise ValueError(f"Reorientation term {name!r} is already registered by module "
-                             f"{previous.module!r}. Choose another name or pass replace=True.")
-    _REORIENTATION_TERMS[definition.name] = definition
-    for alias in definition.aliases:
-        _TERM_ALIASES[alias] = definition.name
+    name, aliases = definition.name, tuple(definition.aliases)
+    previous = _REORIENTATION_TERMS.get(name)
+    if previous is not None and not replace and previous.module != definition.module:
+        raise ValueError(f"Reorientation term {name!r} is already registered by module "
+                         f"{previous.module!r}. Choose another name or pass replace=True.")
+    for taken in (name, *aliases):
+        owner = _TERM_ALIASES.get(taken, name)
+        if owner != name and not replace:
+            raise ValueError(f"Reorientation term {taken!r} is already registered by module "
+                             f"{_REORIENTATION_TERMS[owner].module!r}, as an alias of {owner!r}. "
+                             "Choose another name or pass replace=True.")
+        if taken != name and taken in _REORIENTATION_TERMS:
+            raise ValueError(f"The alias {taken!r} of the reorientation term {name!r} is already registered "
+                             "as the name of another term. Choose another alias.")
+    for alias in [alias for alias, owner in _TERM_ALIASES.items() if owner == name]:
+        del _TERM_ALIASES[alias]
+    _TERM_ALIASES.pop(name, None)  # lookups try aliases first: they would find the term it was an alias of
+    _REORIENTATION_TERMS[name] = definition
+    for alias in aliases:
+        _TERM_ALIASES[alias] = name
+    definition.registered = True
+
+
+def _term_definition(name):
+    """The definition registered under a term's name or alias, or None.
+
+    A term of an example or zoo entry is registered on demand.
+    """
+    definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(name, name))
+    if definition is None and register_shipped(name):
+        definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(name, name))
+    return definition
 
 
 def list_reorientation_terms() -> tuple[str, ...]:
@@ -931,18 +1037,138 @@ def list_reorientation_terms() -> tuple[str, ...]:
     return tuple(sorted(set(_REORIENTATION_TERMS) | set(_TERM_ALIASES)))
 
 
-def _check_candidate_size(channels, candidates):
-    """Refuse oversized candidate tables before enumerating their states."""
-    matrix_bytes = channels * candidates * np.dtype(float).itemsize
-    if matrix_bytes > _MAX_CANDIDATE_BATCH_BYTES:
-        raise ValueError(f"Candidate states require {matrix_bytes:,} bytes; "
-                         "reduce channels or use a model without volume exclusion")
+def _enumerates(channels, cells):
+    """Whether the table of all states of ``cells`` cells in ``channels`` channels fits the budget."""
+    return comb(channels, cells) * channels * np.dtype(float).itemsize <= _MAX_CANDIDATE_BATCH_BYTES
 
 
 def _candidate_matrix(candidates):
     """Candidate channel states as floats, for one matrix product with the channel weights."""
-    _check_candidate_size(candidates.shape[1], len(candidates))
     return candidates.astype(float)
+
+
+_CHANNELS_PER_DRAW = 32
+
+
+def _draw_occupations(weights, cells, draws, rng):
+    """A state of ``cells`` occupied channels per row of ``weights``, ``P(s) ∝ exp(Σ_i s_i w_i)``.
+
+    Exact, without enumerating the states. ``log_sums[i, m]`` is the log of the
+    summed Boltzmann weights of all ways to put ``m`` cells into the channels
+    from ``i`` on (an elementary symmetric polynomial of ``exp(w)``). Channel
+    by channel, channel ``i`` then takes one of the ``left`` cells with
+    probability ``exp(w_i + log_sums[i + 1, left - 1] - log_sums[i, left])``.
+
+    ``draws`` holds a uniform random number per row, rescaled after every
+    decision. Occupied comes before empty, so it chooses the state it would
+    choose from the table of :func:`~lgca.lattice_state.occupations`, up to
+    rounding. A double has 53 random bits: after 32 channels a row
+    gets a new number.
+    """
+    rows, channels = weights.shape
+    log_sums = np.full((channels + 1, cells + 1, rows), -np.inf)
+    log_sums[:, 0] = 0
+    for i in reversed(range(channels)):
+        log_sums[i, 1:] = np.logaddexp(log_sums[i + 1, 1:], weights[:, i] + log_sums[i + 1, :-1])
+    new_draws = rng.random((rows, (channels - 1) // _CHANNELS_PER_DRAW))
+    states = np.zeros((rows, channels), dtype=bool)
+    left, row = np.full(rows, cells), np.arange(rows)
+    for i in range(channels):
+        if i and i % _CHANNELS_PER_DRAW == 0:
+            draws = new_draws[:, i // _CHANNELS_PER_DRAW - 1]
+        p = np.exp(np.where(left > 0, weights[:, i] + log_sums[i + 1, left - 1, row] - log_sums[i, left, row],
+                            -np.inf))
+        states[:, i] = occupied = draws < p  # p is exactly 1 if the cells left need all channels left
+        left -= occupied
+        draws = (draws - np.where(occupied, 0, p)) / np.where(occupied, p, 1 - p)
+        draws = np.minimum(draws, 1 - 2.0 ** -53)  # rounding can give 1
+    return states
+
+
+_EXACT_CHANNELS = 8  # with 9, the exact draw of the labelled state takes up to twice as long as ten sweeps
+_ARRANGEMENT_TABLE = 2 ** 17  # numbers per batch of the exact draw, so that its table stays in the processor's cache
+
+
+@functools.lru_cache
+def _channel_sets(K):
+    """For ``m = 1..K``, all sets of ``m`` of ``K`` channels, as bit masks.
+
+    Per ``m``: the ``sets``, and with shape ``(m, sets)`` each ``member`` of
+    each set and the set ``without`` this member.
+    """
+    tables = []
+    for m in range(1, K + 1):
+        member = np.array(list(itertools.combinations(range(K), m))).T
+        sets = (1 << member).sum(axis=0)
+        tables.append((sets, sets - (1 << member), member))
+    return tables
+
+
+def _draw_arrangements(scores, draws):
+    """Channels of the labelled cells of every node, all different, with ``P(σ) ∝ exp(Σ_a scores[a, σ(a)])``.
+
+    ``scores`` has the shape ``(cells, K, nodes)`` and ``draws``, uniform
+    random numbers, ``(cells, nodes)``. A row of zeros stands for an empty
+    channel. Exact, without enumerating the arrangements: the first cells and
+    the channels without a cell fill a set ``S`` of channels in many ways,
+    with the best score ``best[S]`` and the summed Boltzmann weight
+    ``ways[S] * exp(best[S])``, which cannot overflow or vanish. From the last
+    cell on, each cell then takes channel ``i`` of the set ``S`` that is left
+    with a probability proportional to ``exp(score_i)`` times the summed
+    weight of ``S`` without ``i``.
+    """
+    cells, K, nodes = scores.shape
+    best, ways = np.zeros((1 << K, nodes)), np.ones((1 << K, nodes))
+    for own, (sets, without, member) in zip(scores, _channel_sets(K)[K - cells:]):
+        total = best[without] + own[member]
+        best[sets] = top = total.max(axis=0)
+        ways[sets] = (ways[without] * np.exp(total - top)).sum(axis=0)
+    free = np.full(nodes, (1 << K) - 1)
+    bits = 1 << np.arange(K)[:, None]
+    channels = np.empty((cells, nodes), dtype=np.int64)
+    for a in reversed(range(cells)):
+        without = free & ~bits, np.arange(nodes)
+        total = np.where(free & bits, best[without] + scores[a], -np.inf)
+        cumulative = np.cumsum(ways[without] * np.exp(total - total.max(axis=0)), axis=0)
+        # 1 - draws is above 0 and at most 1: never a channel with probability 0, never past the last one
+        channels[a] = (cumulative < (1 - draws[a]) * cumulative[-1]).sum(axis=0)
+        free ^= 1 << channels[a]
+    return channels
+
+
+_NODES_PER_CHAIN_BATCH = 1024  # few enough that the scores of their cells stay in the processor's cache
+
+
+def _channel_pairs(K):
+    """Rounds of disjoint channel pairs that hold every pair once: in round ``r``, ``(a + b) % K == r``."""
+    channels = np.arange(K)
+    rounds = []
+    for r in range(K):
+        partner = (r - channels) % K
+        a = np.flatnonzero(channels < partner)
+        rounds.append((a, partner[a]))
+    return rounds
+
+
+_BOLTZMANN_INFO = PluginInfo(  # also the defaults of ReorientationSpec.parameters (lgca.study)
+    name="reorientation.boltzmann",
+    operator_kind="reorientation",
+    backend_families=("classical", "multispecies", "nove", "ib", "nove_ib"),
+    conservation_law=ConservationLaw(True, True, False, ("channel occupancy",)),
+    parameters={
+        "sweeps": {"default": 10, "description": (
+            "Length of the Markov chain for terms with a trait in identity-based models with volume "
+            "exclusion: how often every pair of a node's channels may swap its cells. Up to 8 channels, "
+            "the draw is exact and needs no chain.")},
+        "channels": {"default": "all", "description": (
+            "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells "
+            "in these channels move, and only among them.")},
+        "species": {"default": None, "description": (
+            "The species whose cells move, an index or a list; the others keep their channels. "
+            "Default: all.")}},
+    port_status="native",
+    description="Boltzmann sampler over channel configurations.",
+)
 
 
 class BoltzmannReorientationOperator(ReorientationOperator):
@@ -959,24 +1185,7 @@ class BoltzmannReorientationOperator(ReorientationOperator):
     """
 
     def __init__(self, spec: ReorientationSpec):
-        info = PluginInfo(
-            name="reorientation.boltzmann",
-            operator_kind="reorientation",
-            backend_families=("classical", "multispecies", "nove", "ib", "nove_ib"),
-            conservation_law=ConservationLaw(True, True, False, ("channel occupancy",)),
-            parameters={"sweeps": {"default": 10, "description": (
-                "Metropolis proposals per node, in units of the channel number, for terms with a trait "
-                "in identity-based models with volume exclusion.")},
-                        "channels": {"default": "all", "description": (
-                "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells "
-                "in these channels move, and only among them.")},
-                        "species": {"default": None, "description": (
-                "The species whose cells move, an index or a list; the others keep their channels. "
-                "Default: all.")}},
-            port_status="native",
-            description="Boltzmann sampler over channel configurations.",
-        )
-        super().__init__(info=info, parameters=spec.parameters)
+        super().__init__(info=_BOLTZMANN_INFO, parameters=spec.parameters)
         self.sampler = spec.sampler
         self.terms = self._compile_terms(spec.terms)
         self.sweeps = self.parameters.get("sweeps", 10)
@@ -999,11 +1208,15 @@ class BoltzmannReorientationOperator(ReorientationOperator):
                 _species_indices(self.species, context.spec.state.n_species)
             except ValueError as exc:
                 raise ValueError(f".parameters.{exc}") from exc
+        try:
+            channel_mask(self.channels, context.lgca.K, context.lgca.velocitychannels)
+        except ValueError as exc:
+            raise ValueError(f".parameters.channels: {exc}") from exc
         for index, term in enumerate(self.terms):
             try:
                 term.validate(context)
             except ValueError as exc:
-                raise ValueError(f"terms[{index}] {exc}") from exc
+                raise ValueError(f".terms[{index}] {exc}") from exc
 
     def setup(self, context) -> None:
         lgca = context.lgca
@@ -1016,11 +1229,12 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         from .nove_ib_base import NoVE_IBLGCA_base
 
         lgca = context.lgca
-        for term in self.terms:
-            term.step = step
-            term.prepare(lgca)
         mask = channel_mask(self.channels, lgca.K, lgca.velocitychannels)
         mask = None if mask.all() else mask
+        for term in self.terms:
+            term.step = step
+            term.taking_part = mask
+            term.prepare(lgca)
         # only these species move; with one species (identity-based models) that is all cells
         still = self._still_species(getattr(lgca, "n_species", 1))
         if any((term.trait is not None or term.cell_weights is not None) and term.beta != 0
@@ -1083,14 +1297,24 @@ class BoltzmannReorientationOperator(ReorientationOperator):
 
     @staticmethod
     def _compile_terms(term_specs: Sequence[ReorientationTermSpec]) -> list[_ReorientationTerm]:
+        from .rules import ReorientationCue
+
+        example = "ReorientationTermSpec('polar_alignment', beta=2.0)"
+        if isinstance(term_specs, (str, bytes, Mapping)) or not isinstance(term_specs, Iterable):
+            raise ValueError(f".terms must be a list of terms, e.g. [{example}], "  # noqa: TRY004
+                             f"got {term_specs!r}")
         terms = []
         for index, term_spec in enumerate(term_specs):
-            if term_spec.name == "alignment":
+            if isinstance(term_spec, ReorientationCue):
+                raise ValueError(f".terms[{index}] is the term {term_spec.name!r} itself; call it to "  # noqa: TRY004
+                                 f"get an entry: {term_spec.__name__}(beta=2.0)")
+            if not isinstance(term_spec, ReorientationTermSpec):
+                raise ValueError(f".terms[{index}] must be a term, e.g. {example}, "  # noqa: TRY004
+                                 f"got {term_spec!r}")
+            if term_spec.name == "alignment" and _TERM_ALIASES.get("alignment") == "nematic_alignment":
                 warn_user("The composed 'alignment' alias means nematic_alignment; "
                           "use 'nematic_alignment' or 'polar_alignment' explicitly", DeprecationWarning)
-            definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(term_spec.name, term_spec.name))
-            if definition is None and register_shipped(term_spec.name):  # a term of an example or zoo entry
-                definition = _REORIENTATION_TERMS.get(term_spec.name)
+            definition = _term_definition(term_spec.name)
             if definition is None:
                 matches = difflib.get_close_matches(term_spec.name, list_reorientation_terms(), n=1)
                 hint = _zoo_hint(term_spec.name) or (f" (did you mean {matches[0]!r}?)" if matches else "")
@@ -1147,13 +1371,21 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         draws[counts > 0] = lgca.rng.random(np.count_nonzero(counts))
         ndim = len(lgca.dims)
         multispecies = counts.ndim > ndim
-        for count in np.unique(counts[counts > 0]):
-            _check_candidate_size(nodes.shape[-1], comb(nodes.shape[-1], int(count)))
-            candidates = occupations(nodes.shape[-1], int(count)) if subset else lgca.get_permutations(int(count))
-            matrix = _candidate_matrix(candidates)
-            for indices in _candidate_batches(counts == count, len(candidates)):
+        channels = nodes.shape[-1]
+        for count in np.unique(counts[counts > 0]).tolist():
+            enumerates = _enumerates(channels, count)
+            if enumerates:
+                candidates = occupations(channels, count)
+                matrix, table_size = _candidate_matrix(candidates), len(candidates)
+            else:  # the table of _draw_occupations
+                table_size = (channels + 1) * (count + 1)
+            for indices in _candidate_batches(counts == count, table_size):
                 species = indices[-1] if multispecies else np.zeros(len(indices[0]), dtype=int)
-                scores = weights[indices[:ndim] + (species,)] @ matrix.T
+                site_weights = weights[indices[:ndim] + (species,)]
+                if not enumerates:
+                    sampled[indices] = _draw_occupations(site_weights, count, draws[indices], lgca.rng)
+                    continue
+                scores = site_weights @ matrix.T
                 probabilities = _softmax_last_axis(scores)
                 cumulative = np.cumsum(probabilities, axis=-1)
                 cumulative /= cumulative[:, -1:]
@@ -1199,10 +1431,13 @@ class BoltzmannReorientationOperator(ReorientationOperator):
                                      "must be finite for every cell")
                 strength = strength * values[:, None]
             scores += strength * weights
+        if not np.all(np.abs(scores) < 1e300):  # also NaN; sums over the cells of a node must stay finite
+            raise ValueError("the scores of the cells in the channels are too large (1e300 or more, or not a "
+                             "number): choose smaller beta or smaller traits for the terms")
         return scores
 
     def _apply_traits(self, lgca, step, volume_exclusion, mask=None):
-        """Reorientation with a weight per cell: exact without volume exclusion, Metropolis with it.
+        """Reorientation with a weight per cell; with volume exclusion, the cells of a node draw together.
 
         With a channel ``mask``, only the cells in these channels move, among them.
         """
@@ -1214,7 +1449,7 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         moving = np.ones(len(cells), dtype=bool) if mask is None else mask[cells.channel]
         scores = self._cell_scores(lgca, cells)[moving][:, channels]
         if volume_exclusion:
-            new = self._metropolis(cells.index[moving], scores, len(channels), lgca.rng)
+            new = self._arrange(cells.index[moving], scores, len(channels), lgca.rng)
         else:  # every cell draws its channel from its own weights
             cumulative = np.cumsum(_softmax_last_axis(scores), axis=-1)
             draws = lgca.rng.random(len(scores)) * cumulative[:, -1]
@@ -1225,13 +1460,26 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         state._cells_changed()
         state.commit()
 
-    def _metropolis(self, index, scores, K, rng):
-        """New channels of the cells: a Metropolis chain per node, all nodes at once.
+    def _arrange(self, index, scores, K, rng):
+        """New channels of the cells, all nodes at once: an exact draw, or a Markov chain for many channels.
 
-        The chain starts from a random arrangement of each node's cells and
-        proposes to swap the contents of a channel holding a cell (chosen
-        uniformly among the node's cells) with another channel. The number
-        of cells is fixed, so the proposal is symmetric.
+        Up to ``_EXACT_CHANNELS`` channels, :func:`_draw_arrangements` draws
+        the labelled state of every node. Its cost doubles with every channel,
+        so nodes with more channels get a Markov chain.
+
+        The chain starts from a random arrangement of each node's cells. In
+        every sweep each pair of channels swaps its contents (cells or
+        nothing) once with the heat-bath probability ``1 / (1 + exp(-delta))``,
+        with ``delta`` the change of the score. The pairs of a round
+        (:func:`_channel_pairs`) are disjoint and the score is a sum over
+        cells, so they swap independently. The number of swaps a cell is
+        offered does not depend on how many cells share its node. Every sweep
+        takes the rounds in a new random order: in the order of ``r``, two
+        rounds in a row move a cell by one channel, and channels with equal
+        scores mix slowly. Swaps of two channels leave some states only
+        through worse ones: with strong scores that rank the channels
+        differently for every cell, the chain needs more sweeps or stays
+        where the random start led it.
         """
         n = len(index)
         if n == 0 or K == 1:
@@ -1243,29 +1491,40 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         starts = np.r_[0, np.cumsum(per_row)[:-1]]
         rank = np.empty(n, dtype=np.int64)
         rank[order] = np.arange(n) - np.repeat(starts, per_row)
-        members = np.full((len(nodes), per_row.max()), -1, dtype=np.int64)
-        members[row, rank] = np.arange(n)
+        if K <= _EXACT_CHANNELS:
+            table = np.full((len(nodes), per_row.max()), n, dtype=np.int64)  # the node's cells, then n
+            table[row, rank] = np.arange(n)
+            padded = np.concatenate([scores, np.zeros((1, K))])
+            channel = np.empty(n + 1, dtype=np.int64)
+            size = max(_ARRANGEMENT_TABLE >> K, 1)
+            by_number = np.argsort(per_row, kind="stable")  # nodes with few cells need less work
+            for first in range(0, len(nodes), size):
+                batch = by_number[first:first + size]
+                cells = table[batch, :per_row[batch[-1]]].T
+                channel[cells] = _draw_arrangements(padded[cells].transpose(0, 2, 1), rng.random(cells.shape))
+            return channel[:-1]
         # random start: the node's cells on the first channels of a random permutation
         permutation = np.argsort(rng.random((len(nodes), K)), axis=-1)
-        channel = permutation[row, rank]
-        occupant = np.full((len(nodes), K), -1, dtype=np.int64)
-        occupant[row, channel] = np.arange(n)
-        # the score of a cell in a channel; row -1: an empty channel, score 0
-        padded = np.concatenate([scores, np.zeros((1, K))])
-        rows = np.arange(len(nodes))
-        for _ in range(int(self.sweeps) * K):
-            cell = members[rows, (rng.random(len(nodes)) * per_row).astype(np.int64)]
-            here = channel[cell]
-            there = (here + rng.integers(1, K, len(nodes))) % K
-            other = occupant[rows, there]
-            delta = (padded[cell, there] - padded[cell, here]) + (padded[other, here] - padded[other, there])
-            accept = rng.random(len(nodes)) < np.exp(np.minimum(delta, 0))
-            r, c, o, h, t = rows[accept], cell[accept], other[accept], here[accept], there[accept]
-            channel[c] = t
-            moved = o >= 0
-            channel[o[moved]] = h[moved]
-            occupant[r, t] = c
-            occupant[r, h] = o
+        occupant = np.full((len(nodes), K), n, dtype=np.int64)
+        occupant[row, permutation[row, rank]] = np.arange(n)
+        # the score of a cell in a channel; row n: an empty channel, score 0
+        padded = np.concatenate([scores, np.zeros((1, K))]).ravel()
+        rounds = [(a, b, a[:, None], b[:, None]) for a, b in _channel_pairs(K)]
+        for first in range(0, len(nodes), _NODES_PER_CHAIN_BATCH):
+            batch = slice(first, first + _NODES_PER_CHAIN_BATCH)
+            content = np.ascontiguousarray(occupant[batch].T) * K  # where the occupant's scores start
+            for _ in range(int(self.sweeps)):
+                for r in rng.permutation(K):
+                    a, b, to_a, to_b = rounds[r]
+                    in_a, in_b = content[a], content[b]
+                    loss = (padded[in_a + to_a] + padded[in_b + to_b]) - (padded[in_a + to_b] + padded[in_b + to_a])
+                    swap = rng.random(loss.shape) * (1 + np.exp(np.minimum(loss, 700))) < 1
+                    content[a] = np.where(swap, in_b, in_a)
+                    content[b] = np.where(swap, in_a, in_b)
+            occupant[batch] = content.T // K
+        channel = np.empty(n, dtype=np.int64)
+        held = np.nonzero(occupant < n)
+        channel[occupant[held]] = held[1]
         return channel
 
     def _apply_nove_identity(self, lgca, weights, mask=None):

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -31,9 +31,23 @@ import numpy as np
 
 from ._warnings import warn_user
 from .lattice_state import _WIDTH, ContractWarning, LatticeState
-from .operator_base import InteractionOperator, PluginInfo
+from .operator_base import (
+    InteractionOperator,
+    PluginInfo,
+    _named_fields,
+    accepted_defaults,
+    array_defaults,
+    read_only,
+)
 from .operator_registry import UnknownPluginError
-from .plugins import _law_for_kind, register_plugin, validate_plugin_parameters
+from .plugins import (
+    _law_for_kind,
+    default_registry,
+    describe_plugin,
+    register_plugin,
+    validate_plugin_parameters,
+)
+from .provenance import source_hash
 
 __all__ = ["CellWeights", "Interaction", "ReorientationCue", "Stack", "interaction", "register_single_cue",
            "reorientation_term", "stack"]
@@ -75,9 +89,12 @@ def interaction(
         (without volume exclusion), and the identity-based families ``"ib"``
         and ``"nove_ib"``, whose cells carry labels. Rules for ``"classical"``
         and ``"nove"`` work for any number of species. A model of another family is rejected when the
-        model is built. In identity-based models, rules can read the state and
-        use the operations that keep track of labels (so far
-        :meth:`~lgca.lattice_state.LatticeState.shuffle_cells`).
+        model is built. In identity-based models, rules change the state with
+        ``shuffle_cells``, ``remove_cells``, ``divide_cells`` and the operations
+        of ``state.cells``, which keep track of labels and traits; ``counts``
+        can be read but not assigned, and ``add_cells`` and
+        ``switch_phenotype`` are not available
+        (see :class:`~lgca.lattice_state.LatticeState`).
     geometries : str or sequence of str, optional
         Lattices the rule is written for, from ``"lin"``, ``"square"``,
         ``"hex"``, ``"cubic"`` and ``"moore"``. Default: all.
@@ -99,7 +116,8 @@ def interaction(
         replaces the earlier rule.
     replace : bool, default=False
         Replace a rule of the same name registered by another module, e.g. a
-        built-in one; without it, that name is refused.
+        built-in one, or take a name that is an alias of another rule, e.g.
+        ``birth``; without it, that name is refused.
 
     Returns
     -------
@@ -113,8 +131,10 @@ def interaction(
     Parameters are the keyword arguments after ``state``: a default makes a
     parameter optional, no default makes it required. The first paragraph of
     the docstring becomes the description, and a numpydoc ``Parameters``
-    section describes the parameters. Use only ``state.rng`` for random
-    numbers, so that runs are reproducible from their seed.
+    section describes the parameters. Array parameters are read-only, as an edit in
+    place would last for the rest of the run. Use only ``state.rng`` for random
+    numbers, so that runs are reproducible from their seed. The rule changes the
+    state; its return value is not used.
     """
 
     def decorate(function):
@@ -122,6 +142,7 @@ def interaction(
                            conserves=conserves, n_species=n_species, name=name, aliases=aliases)
         if register:
             register_plugin(rule.info, rule._factory, replace=replace)
+            rule.registered = True
         return rule
 
     return decorate if function is None else decorate(function)
@@ -140,6 +161,7 @@ class Interaction:
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
         self.function = function
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
         self.kind = kind
         self.families = _names("families", families, tuple(FAMILIES))
         self.geometries = GEOMETRIES if geometries is None else _names("geometries", geometries, GEOMETRIES)
@@ -149,8 +171,10 @@ class Interaction:
             raise ValueError(f"n_species must be a positive integer, got {n_species!r}")
         self.n_species = None if n_species is None else int(n_species)
         module = getattr(function, "__module__", None)
-        self.name = name or (function.__name__ if module in (None, "__main__")
+        # worker processes import the script that started them as __mp_main__
+        self.name = name or (function.__name__ if module in (None, "__main__", "__mp_main__")
                              else f"{module}.{function.__name__}")
+        self.registered = False  # set by the decorators
         self.parameters = _parameters(function)
         law = _law_for_kind(kind)
         if "momentum" in self.conserves:
@@ -178,6 +202,11 @@ class Interaction:
                 return self.function(*args, **parameters)
             raise TypeError(f"{self.name}() takes parameters by keyword, e.g. "
                             f"{self.name}({', '.join(f'{key}=...' for key in self.parameters)})")
+        # the entry holds the name only: a model would run the registered rule of that name
+        if not self.registered and _registered_factory(self.name) not in (None, self._factory):
+            raise ValueError(f"the rule {self.name!r} is not registered (register=False), and another rule has "
+                             "this name, which a model would run in its place; give it a name of its own, or "
+                             "register it with replace=True")
         validate_plugin_parameters(self.info, parameters)
         return {"name": self.name, "parameters": dict(parameters)}
 
@@ -205,18 +234,22 @@ class FunctionInteractionOperator(InteractionOperator):
 
     def __init__(self, rule: Interaction, parameters=None):
         info = rule.info
-        if (parameters or {}).get("new_family") is True:  # daughters found families: track them
+        default = rule.parameters.get("new_family", {}).get("default")
+        if (parameters or {}).get("new_family", default) is True:  # daughters found families: track them
             info = replace(info, mutates_families=True)
         super().__init__(info=info, parameters=parameters)
         self.rule = rule
+        self._array_defaults = array_defaults(rule.function)
         self.capacity = None  # state.capacity of the rule: StateSpec.capacity or the LatticeState default
         self._capacity = None  # StateSpec.capacity, None if the model sets none
 
     def setup(self, context) -> None:
         lgca = context.lgca
-        if self.info.mutates_families and "family" not in lgca.props:
+        # (models without identities have no families: the rule says so itself)
+        if self.info.mutates_families and context.spec.state.identity_based and "family" not in lgca.props:
             lgca.init_families(type="homogeneous", mutation=True)
-        self._contract_breaches = set()  # operations its kind does not allow, warned about once per model
+        # operations its kind does not allow and likely mistakes, warned about once per model
+        self._contract_breaches = set()
 
     def validate(self, context) -> None:
         state = context.spec.state
@@ -244,14 +277,32 @@ class FunctionInteractionOperator(InteractionOperator):
     def apply(self, context, step: int) -> None:
         state = LatticeState(context.lgca, step=step, capacity=self._capacity, kind=self.operator_kind)
         state._owner = self
-        before = state.flux if "momentum" in self.rule.conserves else None
-        self.rule.function(state, **self.parameters)
-        if before is not None:
-            changed = np.any(~np.isclose(state.flux, before), axis=-1)
+        before = state._counts  # operations and assignments put a new array in its place
+        result = self.rule.function(state, **read_only({**self._array_defaults, **self.parameters}))
+        if isinstance(result, np.ndarray) and state._counts is before and not state.fields_written:
+            self._refuse_lost_counts(result, state)
+        if "momentum" in self.rule.conserves:
+            # the velocities of the change in cells: the rounding errors of the flux grow with the cell numbers
+            change = (state._counts.astype(np.int64) - before)[..., :state.velocitychannels].sum(axis=-2)
+            changed = np.any(np.abs(change @ np.asarray(state.c).T) > 1e-6, axis=-1)
             if np.any(changed):
                 raise ValueError(f"{self.rule.name} declares that it conserves momentum, but the sum of "
                                  f"the cell velocities changed at {int(changed.sum())} nodes")
         state.commit()
+
+    def _refuse_lost_counts(self, result, state):
+        """A rule that changed nothing returned an array: refuse it if it holds other cell numbers."""
+        counts = state._counts
+        if state.n_species == 1 and result.ndim == counts.ndim - 1:  # dims + (K,), which state.counts = accepts
+            counts = counts[..., 0, :]
+        if result.shape == counts.shape and np.any(result != counts):
+            raise TypeError(f"{self.rule.name} returned an array of cell numbers, but the return value of a rule is "
+                            "not used and the rule did not change the state; assign the array, state.counts = "
+                            "counts, or use the operations of the state")
+
+    def dependencies(self) -> set[str]:
+        """The fields that the parameters name; those the rule reads in its code are not known."""
+        return _named_fields(self.parameters, self.info)
 
 
 def stack(
@@ -286,7 +337,9 @@ def stack(
     traits : str or sequence of str
         Parameters that also give the initial value of the cell trait of the
         same name, in identity-based models whose state does not set it
-        (``StateSpec.traits``).
+        (``StateSpec.traits``). All operators of the model can read the
+        trait, also those listed before the stack. If several stacks give
+        the same trait, the first one sets it.
     name : str, optional
         Name in model files. Default: as for :func:`interaction`.
     register : bool, default=True
@@ -311,6 +364,7 @@ def stack(
         rule = Stack(function, kind=kind, families=families, traits=traits, name=name)
         if register:
             register_plugin(rule.info, rule._factory, replace=replace)
+            rule.registered = True
         return rule
 
     return decorate if function is None else decorate(function)
@@ -321,12 +375,14 @@ class Stack(Interaction):
 
     def __init__(self, function, *, kind, families, traits=(), name=None):
         super().__init__(function, kind=kind, families=families, name=name)
+        self.species_numbers = None  # the numbers of species it works with, None for any (lgca.legacy_names)
         self.traits = _names("traits", traits, tuple(self.parameters), allow_empty=True)
 
         def factory(parameters=None):
             return StackOperator(self, parameters)
 
         factory.__module__ = self.__module__
+        factory.rule = self
         self._factory = factory
 
     def __call__(self, *args, **parameters):
@@ -342,7 +398,12 @@ class Stack(Interaction):
 
     def operators(self, state, **parameters) -> list:
         """The stacked operator entries for a model's state and these parameters."""
-        return list(self.function(state, **{**self.defaults(), **parameters}))
+        entries = self.function(state, **read_only({**accepted_defaults(self.function), **parameters}))
+        if entries is None or isinstance(entries, (str, Mapping)):
+            raise ValueError(f"the stack {self.name} must return a list of operator entries, e.g. "
+                             f"[{{'name': 'random_walk'}}], got {entries!r}"
+                             f"{'; is a return missing?' if entries is None else ''}")
+        return list(entries)
 
 
 class StackOperator(InteractionOperator):
@@ -352,10 +413,20 @@ class StackOperator(InteractionOperator):
         super().__init__(info=rule.info, parameters=parameters)
         self.rule = rule
         self.operators: list[InteractionOperator] = []
+        self._expanded = False
 
-    def validate(self, context) -> None:
+    def expand(self, context, traits) -> None:
+        """Compile the stacked operators, nested stacks included, and give the cells the traits of the stack.
+
+        ``traits`` collects the traits that stacks gave them, ``{trait: (stack, value)}``.
+        """
         from .model import _attach_traits
-        from .pipeline import _compile_operator, _field_updates, _template_memo
+        from .pipeline import (
+            _compile_operator,
+            _field_updates,
+            _located,
+            _template_memo,
+        )
 
         self.field_updates = _field_updates(context)
         state = context.spec.state
@@ -367,7 +438,14 @@ class StackOperator(InteractionOperator):
         lgca = context.lgca
         values = {**self.rule.defaults(), **self.parameters}
         if state.identity_based:  # parameters give the initial traits that the state does not set
-            _attach_traits(lgca, {name: values[name] for name in self.rule.traits if name not in lgca.props})
+            for name in self.rule.traits:
+                if name in traits and not np.array_equal(traits[name][1], values[name]):
+                    warn_user(f"{self.rule.name} gives the cell trait {name!r} the initial value {values[name]!r}, "
+                              f"but {traits[name][0]}, listed before it, set it to {traits[name][1]!r}, which the "
+                              "cells keep; set the trait in one place, e.g. StateSpec.traits")
+            given = {name: values[name] for name in self.rule.traits if name not in lgca.props}
+            _attach_traits(lgca, given)
+            traits.update({name: (self.rule.name, value) for name, value in given.items()})
         reading = LatticeState(lgca, capacity=state.capacity)
         reading._read_only = True  # the builder reads the model, e.g. its capacity, and changes nothing
         entries = self.rule.operators(reading, **self.parameters)
@@ -377,26 +455,49 @@ class StackOperator(InteractionOperator):
             try:
                 operator = _compile_operator(entry, memo)
                 operator.validate_parameter_contracts(context)
+                if isinstance(operator, StackOperator):
+                    operator.expand(context, traits)
+            except (UnknownPluginError, ValueError) as exc:
+                raise _located(f"{self.rule.name}: operators[{index}]", exc) from exc
+            self.operators.append(operator)
+        self._expanded = True
+
+    def validate(self, context) -> None:
+        from .pipeline import _located
+
+        if not self._expanded:  # not by the pipeline, e.g. in an operator that runs others
+            self.expand(context, {})
+        self._expanded = False  # validated again, it reads the model again
+        for index, operator in enumerate(self.operators):
+            try:
                 operator.validate(context)
             except (UnknownPluginError, ValueError) as exc:
-                raise ValueError(f"{self.rule.name}: operators[{index}] {exc}") from exc
+                raise _located(f"{self.rule.name}: operators[{index}]", exc) from exc
             if _WIDTH.get(operator.operator_kind, -1) > _WIDTH.get(self.operator_kind, 4):
                 # each operator still runs by its own kind; only what the model reports is wrong
                 warn_user(f"{self.rule.name} is a stack of kind {self.operator_kind!r}, but operators[{index}] "
                           f"({operator.name}) has kind {operator.operator_kind!r}: the model reports the "
                           f"stack's kind, e.g. in its metadata; declare the stack with "
                           f"kind={operator.operator_kind!r}", ContractWarning)
-            self.operators.append(operator)
+
+    def initial_traits(self) -> dict[str, Any]:
+        """The parameters that give the first cells their traits, with those of nested stacks."""
+        values = {}
+        for operator in self.operators:
+            if isinstance(operator, StackOperator):
+                values.update(operator.initial_traits())
+        given = {**self.rule.defaults(), **self.parameters}
+        return {**values, **{name: given[name] for name in self.rule.traits}}
 
     def setup(self, context) -> None:
         for operator in self.operators:
             operator.setup(context)
 
-    def attach_field(self, lgca) -> None:
+    def attach_field(self, lgca, step: int = 0) -> None:
         """Initialize fields of the stacked operators, including nested stacks."""
         from .pipeline import _attach_fields
 
-        _attach_fields(self.operators, lgca, self.field_updates)
+        _attach_fields(self.operators, lgca, self.field_updates, step)
 
     def apply(self, context, step: int) -> None:
         from .pipeline import _apply_operators
@@ -492,9 +593,13 @@ def reorientation_term(
         Further names.
     register : bool, default=True
         Make the term available by name in :class:`~lgca.pipeline.ReorientationTermSpec`.
+        Models find a term by its name, so a term that is not registered
+        cannot run, and calling it raises if its name is that of another term.
     replace : bool, default=False
         Replace a term of the same name registered by another module, e.g. a
-        built-in one; without it, that name is refused.
+        built-in one, or take a name that is an alias of another term, e.g.
+        ``nematic``; without it, that name is refused. The aliases of a
+        replaced term are dropped.
 
     Returns
     -------
@@ -539,10 +644,12 @@ class ReorientationCue:
         if coupling not in _COUPLINGS:
             raise ValueError(f"coupling must be one of {', '.join(_COUPLINGS)}, got {coupling!r}")
         self.function = function
+        source_hash(function)  # as for a rule
         self.coupling = coupling
         self.name = name or function.__name__
         self.aliases = (aliases,) if isinstance(aliases, str) else tuple(aliases)
         self.module = getattr(function, "__module__", None)
+        self.registered = False  # set by register_reorientation_term
         parameters = _parameters(function)
         reserved = {"beta", "species", "trait", "sensed_species"} & set(parameters)
         if reserved:
@@ -557,8 +664,13 @@ class ReorientationCue:
 
     def __call__(self, beta: float = 1.0, species: int | None = None, trait: str | None = None,
                  sensed_species: int | Iterable[int] | None = None, **parameters):
-        from .pipeline import ReorientationTermSpec
+        from .pipeline import ReorientationTermSpec, _term_definition
 
+        # the spec holds the name only: a model would run the registered term of that name
+        if not self.registered and _term_definition(self.name) is not None:
+            raise ValueError(f"the reorientation term {self.name!r} is not registered (register=False), and "
+                             "another term has this name, which a model would run in its place; give it a name "
+                             "of its own, or register it with replace=True")
         validate_plugin_parameters(self.info, parameters)
         return ReorientationTermSpec(name=self.name, beta=beta, parameters=dict(parameters), species=species,
                                      trait=trait, sensed_species=sensed_species)
@@ -597,8 +709,8 @@ def register_single_cue(cue: ReorientationCue, aliases: str | Iterable[str] = ()
         "trait": {"default": None, "description": (
             "Identity-based models: a cell trait that scales beta for every cell.")},
         "sweeps": {"default": 10, "description": (
-            "Metropolis proposals per node, in units of the channel number, for a trait with volume "
-            "exclusion.")},
+            "Length of the Markov chain for a trait with volume exclusion: how often every pair of a "
+            "node's channels may swap its cells. Up to 8 channels, the draw is exact and needs no chain.")},
         "channels": {"default": "all", "description": (
             "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells in "
             "these channels move, and only among them.")},
@@ -638,12 +750,22 @@ def register_single_cue(cue: ReorientationCue, aliases: str | Iterable[str] = ()
     register_plugin(info, factory)
 
 
+def _registered_factory(name):
+    """The factory of the interaction registered under ``name``, or None."""
+    try:
+        describe_plugin(name)  # registers the rule of an example or zoo entry
+    except UnknownPluginError:
+        return None
+    return default_registry.resolve(name)
+
+
 def _factory_for(rule, module):
     def factory(parameters=None):
         return FunctionInteractionOperator(rule, parameters)
 
     # the registry lets the defining module replace its own rule (re-run notebook cells)
     factory.__module__ = module
+    factory.rule = rule  # check_interaction finds what the rule of a name declares
     return factory
 
 
@@ -695,14 +817,16 @@ def _parameter_descriptions(doc: str) -> dict[str, str]:
                      if line.strip() == "Parameters" and set(lines[index + 1].strip()) == {"-"})
     except StopIteration:
         return {}
-    descriptions, current = {}, None
+    descriptions, current = {}, []  # current: the parameters of the entry, "r_b, r_d : float" has two
     for line in lines[start + 2:]:
         if line.strip() and set(line.strip()) == {"-"}:
-            descriptions.pop(current, None)  # that line was the title of the next section
+            for name in current:
+                descriptions.pop(name, None)  # that line was the title of the next section
             break
         if line and not line.startswith(" "):
-            current = re.split(r"\s*:", line, maxsplit=1)[0].strip()
-            descriptions[current] = ""
-        elif current and line.strip():
-            descriptions[current] = f"{descriptions[current]} {line.strip()}".strip()
+            current = [name.strip() for name in re.split(r"\s*:", line, maxsplit=1)[0].split(",")]
+            descriptions.update(dict.fromkeys(current, ""))
+        elif line.strip():
+            for name in current:
+                descriptions[name] = f"{descriptions[name]} {line.strip()}".strip()
     return {key: value for key, value in descriptions.items() if value}
