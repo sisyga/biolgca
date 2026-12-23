@@ -263,7 +263,8 @@ class PDESpec:
         the field (decay, uptake or a fixed value at the boundary).
     solver_options : mapping, default={}
         Implicit and steady: ``backend`` (``"auto"``, ``"direct"``,
-        ``"cg"``, ``"amg"``), ``rtol`` (1e-6, for the iterative solver and
+        ``"cg"``, ``"amg"``), ``rtol`` (1e-6, for the iterative solver,
+        relative to the change of the field in an implicit step, and for
         the iteration of saturating uptake and reactions), ``max_iterations``
         (20), ``nonlinear`` (``"newton"``; ``"picard"`` restores the
         iteration of earlier versions);
@@ -1112,7 +1113,23 @@ class PDEOperator(FieldOperator):
 
     def _iterate(self, matrix, right, start, rtol):
         """Solve with the iterative backend to the relative tolerance rtol (signed values): conjugate
-        gradients (BiCGSTAB with advection) preconditioned by multigrid, or else by Jacobi."""
+        gradients (BiCGSTAB with advection) preconditioned by multigrid, or else by Jacobi.
+
+        An implicit step solves for the change from ``start``, and rtol is relative to that change. Relative
+        to ``right``, which the old field dominates, a change of less than rtol times the norm of the field
+        over the lattice (slow uptake, few cells, many substeps) would be within the tolerance at every step
+        and never happen."""
+        if self.solver == "implicit":
+            residual = right - matrix @ start
+            size = _norm(residual)
+            if np.isfinite(size):  # (else the solution is not finite either, which the callers report)
+                if size <= 1e-14 * _norm(right):  # rounding
+                    return start
+                return start + self._iterate_from(matrix, residual, np.zeros_like(start), rtol)
+        return self._iterate_from(matrix, right, start, rtol)
+
+    def _iterate_from(self, matrix, right, start, rtol):
+        """Solve with the iterative backend from ``start`` to the tolerance rtol relative to ``right``."""
         self.statistics["backend"] = self._backend
         if self._backend == "amg":
             return self._solve_amg(matrix, right, start, rtol)
@@ -1168,8 +1185,14 @@ class PDEOperator(FieldOperator):
             count[0] += 1
 
         method = spla.cg if self._symmetric else spla.bicgstab
-        values, info = method(matrix, right, x0=start, rtol=self.options["rtol"] if rtol is None else rtol, atol=0.0,
+        # SciPy's BiCGSTAB takes scalar products below eps² for a breakdown, whatever the unit of the field:
+        # solve for a right side of norm near 1 (a power of 2 as the scale leaves the iterates as they are)
+        size = _norm(right)
+        unit = 2.0 ** np.clip(np.frexp(size)[1], -1000, 1000) if 0 < size < np.inf else 1.0
+        values, info = method(matrix, right / unit, x0=start / unit,
+                              rtol=self.options["rtol"] if rtol is None else rtol, atol=0.0,
                               M=preconditioner, callback=counted, maxiter=maxiter or 10 * len(right))
+        values = values * unit
         stats = self.statistics
         stats["max_linear_iterations"] = max(stats.get("max_linear_iterations", 0), count[0])
         if info != 0:
