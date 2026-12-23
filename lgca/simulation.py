@@ -306,13 +306,13 @@ class SimulationRunner:
         lgca.recording_start_step = self.start_step
         lgca.recording_end_step = self.end_step
         lgca.update_dynamic_fields()
+        self.completed_step = self.failed_step = None
         _forget_recordings(lgca)
         for observer in self.observers:
             setup = getattr(observer, "setup", None)
             if setup is not None:
                 setup(lgca, self)
 
-        self.completed_step = self.failed_step = None
         step = 0
         try:
             self._notify_observers(0)
@@ -717,10 +717,16 @@ TIMEEVO_HINT = "Record it with lgca.timeevo(..., record=True, recordN=True, reco
 
 
 def run_timeevo(lgca, timesteps: int, observers, showprogress: bool) -> None:
-    """Compatibility helper for existing ``timeevo`` methods; the recordings become ``lgca.data``."""
+    """Compatibility helper for existing ``timeevo`` methods; the recordings become ``lgca.data``, also those
+    of a run that failed or was interrupted."""
 
-    SimulationRunner(lgca, timesteps=timesteps, observers=observers, showprogress=showprogress).run()
-    lgca._run_data = RunData.from_run(lgca, observers, hint=TIMEEVO_HINT)
+    runner = SimulationRunner(lgca, timesteps=timesteps, observers=observers, showprogress=showprogress)
+    try:
+        runner.run()
+    finally:
+        if hasattr(runner, "completed_step"):  # else refused: the recordings of the run before are still there
+            recorded = observers if runner.completed_step is not None else ()
+            lgca._run_data = RunData.from_run(lgca, recorded, hint=TIMEEVO_HINT)
 
 
 class CSVSnapshotObserver(Observer):

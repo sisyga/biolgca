@@ -243,3 +243,35 @@ def test_a_density_dtype_that_fits_is_kept(dtype, recwarn):
     SimulationRunner(lgca, timesteps=1, observers=[DensityRecorder(dtype=dtype)], showprogress=False).run()
     assert lgca.dens_t.dtype == dtype and lgca.dens_t.tolist() == [[120] * 4] * 2
     assert not recwarn.list
+
+
+@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
+def test_lgca_data_is_that_of_the_last_run_also_if_it_failed(error):
+    """After a failed or interrupted run, lgca.data still held the run before it."""
+    calls = []
+
+    def breaks(lgca):
+        calls.append(1)
+        if len(calls) == 6:
+            raise error("broken")
+
+    lgca = get_lgca(geometry="lin", dims=6, density=1.0, interaction=breaks, seed=1)
+    lgca.timeevo(4, recordN=True, showprogress=False)
+    lgca.nodes[lgca.nonborder] = True
+    with pytest.raises(error, match="broken"):
+        lgca.timeevo(4, recordN=True, showprogress=False)
+    assert lgca.data["population"].tolist() == lgca.n_t.tolist() == [6 * lgca.K] * 2
+    assert lgca.data.steps("population").tolist() == [0, 1]
+
+
+def test_lgca_data_of_a_run_that_did_not_start():
+    lgca = get_lgca(geometry="lin", dims=6, density=1.0, interaction="random_walk", ib=True, seed=1)
+    lgca.timeevo(2, recordN=True, showprogress=False)
+    population = lgca.n_t
+    with pytest.raises(ValueError, match="Recording requires"):  # refused: the recordings are still there
+        lgca.timeevo(10 ** 12, showprogress=False)
+    assert lgca.n_t is population and lgca.data["population"] is population
+
+    with pytest.raises(RuntimeError, match="families"):  # an observer cannot start: they are gone
+        lgca.timeevo(2, recordN=True, recordfampop=True, showprogress=False)
+    assert list(lgca.data) == []
