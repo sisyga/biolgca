@@ -1,7 +1,11 @@
 """Regressions of the December 2026 bug hunt: the ``biolgca`` command and :func:`lgca.study.sweep`."""
 
+import importlib
 import json
 import os
+import sys
+import textwrap
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -29,7 +33,7 @@ from lgca.simulation import (
     ScalarTimeSeriesRecorder,
     Schedule,
 )
-from lgca.study import sweep, vary
+from lgca.study import final_population, sweep
 
 
 def _growth(observers=(), steps=5, operators=None, **state):
@@ -400,3 +404,112 @@ def test_a_damaged_npz_file_is_named_in_one_line(damage, tmp_path, capsys):
         main(["validate", str(model)])
         err = capsys.readouterr().err
         assert name in err and len(err.splitlines()) == 1
+
+
+@pytest.fixture
+def plugin(tmp_path, monkeypatch):
+    """Writes a module that worker processes can import, with rules or measures of the user."""
+    names = []
+
+    def write(name, source):
+        (tmp_path / f"{name}.py").write_text(textwrap.dedent(source), encoding="utf-8")
+        names.append(name)
+        return name
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    yield write
+    for name in names:
+        sys.modules.pop(name, None)
+
+
+@pytest.mark.parametrize("n_jobs", [1, pytest.param(2, marks=pytest.mark.needs_processes)])
+def test_an_error_in_the_users_rule_shows_its_traceback_from_a_worker_too(n_jobs, tmp_path, plugin, capsys):
+    plugin("sweep_mistake", '''
+        from lgca import interaction
+
+        @interaction(kind="birth_death", families="classical", name="sweep_mistake.rule")
+        def rule(state, level=1, rate=0.1):
+            if level > 2:
+                {}["a mistake in my rule"]
+            state.remove_cells(rate)
+    ''')
+    model = save_model_spec(_growth(), tmp_path / "model.json")
+    data = json.loads(model.read_text(encoding="utf-8"))
+    data["model"]["dynamics"]["operators"] = [{"name": "sweep_mistake.rule"}]
+    model.write_text(json.dumps(data), encoding="utf-8")
+    arguments = ["sweep", str(model), "--plugins", "sweep_mistake", "--n-jobs", str(n_jobs), "--output",
+                 str(tmp_path / "sweep")]
+    assert main([*arguments, "--vary", "level=1,3"]) == 2
+    err = capsys.readouterr().err
+    assert "level=3, seed=1 failed" in err and "Traceback" in err
+    assert "sweep_mistake.py" in err and '{}["a mistake in my rule"]' in err
+    # what lgca finds wrong stays one line
+    assert main([*arguments, "--vary", "rate=0.1,3.0"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: the run with rate=3.0, seed=1 failed") and "Traceback" not in err
+
+
+@pytest.mark.parametrize("long", [False, True])
+@pytest.mark.parametrize("rates", [[0.1, 1.5], [1.5, 0.1], [0.1], [1.5]])
+def test_tables_with_recorded_errors_have_all_columns_and_none_for_good_runs(rates, long):
+    measure = {"population": "population"} if long else {"population": final_population}
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".* runs failed")
+        table = sweep(_growth(steps=2), grid={"birth_rate": rates}, measure=measure, errors="record", long=long,
+                      showprogress=False)
+    assert table.columns.tolist() == ["birth_rate", "seed", "error", *(["step"] if long else []), "population"]
+    good = table.birth_rate == 0.1
+    assert good.any() == (0.1 in rates)
+    assert all(error is None for error in table.error[good])
+    assert all("birth_rate must be prob" in error for error in table.error[~good])
+    assert table.population.isna().tolist() == (~good).tolist()
+
+
+@pytest.mark.parametrize("errors, runs", [("raise", 1), ("record", 3)])
+def test_a_measure_that_does_not_fit_a_long_table_fails_with_its_run(errors, runs):
+    measured = []
+
+    def profile(result):
+        measured.append(result)
+        return np.zeros(3)
+
+    def table():
+        return sweep(_growth(steps=1), seeds=[1, 2, 3], measure={"profile": profile}, long=True, errors=errors,
+                     showprogress=False)
+
+    if errors == "raise":
+        with pytest.raises(RuntimeError, match="seed=1 failed: ValueError: measure 'profile' gave an array"):
+            table()
+    else:
+        with pytest.warns(UserWarning, match="3 of 3 runs failed"):
+            assert table().error.str.contains("measure 'profile' gave an array").all()
+    assert len(measured) == runs
+
+
+@pytest.mark.needs_processes
+@pytest.mark.parametrize("rates, errors", [([0.1, 0.2, 0.3, 0.9], "record"), ([0.9, 0.95], "record"),
+                                           ([0.1, 0.9], "raise")])
+def test_a_worker_that_was_killed_is_not_only_a_missing_main_guard(rates, errors, plugin):
+    module = importlib.import_module(plugin("sweep_killed_worker", '''
+        import os
+
+        def measure(result):
+            if result.spec.dynamics.operators[0]["parameters"]["birth_rate"] > 0.5:
+                os._exit(1)  # as if the system had killed the process
+            return 7
+    '''))
+
+    def table():
+        return sweep(_growth(steps=1), grid={"birth_rate": rates}, measure={"value": module.measure}, n_jobs=2,
+                     errors=errors, showprogress=False)
+
+    if errors == "raise" or min(rates) > 0.5:  # no run finished: perhaps the main guard is missing
+        with pytest.raises(RuntimeError, match="memory ran out .use a smaller n_jobs.*__main__"):
+            table()
+        return
+    with pytest.warns(UserWarning, match="of 4 runs failed"):
+        result = table()
+    finished = result.error.isna()
+    assert finished.any() and not finished.iloc[-1]  # the last run ends its worker; others had finished before
+    assert (result.value[finished] == 7).all()
+    assert result.error[~finished].str.contains("memory ran out").all()

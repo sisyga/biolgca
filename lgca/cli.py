@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ._warnings import is_user_code, warn_user
+from ._warnings import raised_in_user_code, warn_user
 from .examples import describe_example, example_names, save_example_spec
 from .model import build_model, load_model_spec, save_model_spec
 from .provenance import sha256, vcs_commit
@@ -42,7 +42,7 @@ def main(argv=None) -> int:
     try:
         return int(args.handler(args))
     except (OSError, ImportError, KeyError, RuntimeError, TypeError, ValueError) as exc:
-        if _raised_outside_lgca(exc):  # a bug in the user's own rule or plugin: show where it is
+        if raised_in_user_code(exc):  # a bug in the user's own rule or plugin: show where it is
             traceback.print_exception(exc, file=sys.stderr)
         else:  # lgca's own checks say what is wrong; the notes say which step was rolled back
             notes = "".join(f"\n  {note}" for note in getattr(exc, "__notes__", ()))
@@ -50,25 +50,6 @@ def main(argv=None) -> int:
         return 2
     finally:
         sys.path[:] = search_path
-
-
-def _raised_outside_lgca(exc) -> bool:
-    """Whether ``exc``, or an exception it was raised from, was raised by the user's own code.
-
-    That is the innermost frame of its traceback: the user's rule, or a module given with ``--plugins``;
-    lgca, the standard library and installed packages do not count (a missing module or a broken JSON
-    file is reported in one line).
-    """
-    seen = set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
-        tb = exc.__traceback__
-        while tb is not None and tb.tb_next is not None:
-            tb = tb.tb_next
-        if tb is not None and is_user_code(tb.tb_frame.f_code.co_filename):
-            return True
-        exc = exc.__cause__ or exc.__context__
-    return False
 
 
 def _build_parser() -> argparse.ArgumentParser:
