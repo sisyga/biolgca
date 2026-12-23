@@ -6,7 +6,8 @@ import warnings
 import numpy as np
 import pytest
 
-from lgca import get_lgca
+from lgca import get_lgca, stack
+from lgca.base import LGCA_base
 from lgca.model import (
     AnalysisSpec,
     ModelSpec,
@@ -241,3 +242,40 @@ def test_set_bc_of_an_odd_hexagonal_lattice_for_a_plot(family):
     for model in (lgca, untouched):
         model.timestep()
     assert np.array_equal(lgca.nodes[lgca.nonborder], untouched.nodes[untouched.nonborder])
+
+
+# ------------------------------------------------------------------------------------------ set_r_int
+
+def _guided(name, **parameters):
+    """A model of the rule that earlier versions named ``name``, on its own and within a stack."""
+    @stack(kind="reorientation", families=("classical",), name=f"mine.{name}")
+    def nested(state):
+        return [{"name": f"classical.{name}", "parameters": parameters}]
+
+    for operator in ({"name": f"classical.{name}", "parameters": parameters}, nested()):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)  # the old name
+            yield build_model(ModelSpec(
+                space=SpaceSpec("square", (8, 6)), state=StateSpec(density=1.0), time=TimeSpec(seed=1),
+                dynamics=InteractionPipelineSpec(operators=[operator])))
+
+
+@pytest.mark.parametrize(("name", "field"), [("chemotaxis", "gradient"), ("contact_guidance", "director")])
+def test_set_r_int_is_refused_for_a_padded_array_of_a_model_from_a_spec(name, field):
+    """Only the arrays given to get_lgca were found; the next step of the model raised an error."""
+    values = np.zeros((10, 8, 2))
+    values[..., 0] = 1.0
+    for model in _guided(name, **{field: values}):
+        with pytest.raises(ValueError, match=f"{field} is set up for 1; build a new model"):
+            model.lgca.set_r_int(2)
+        assert model.lgca.r_int == 1
+        model.step()
+    for model in _guided(name):  # the default field follows
+        model.lgca.set_r_int(2)
+        model.step()
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_documentation_of_set_r_int_is_that_of_the_base_class(family):
+    lgca = get_lgca(geometry="square", dims=(4, 4), interaction="only_propagation", **FAMILIES[family])
+    assert type(lgca).set_r_int.__doc__ == LGCA_base.set_r_int.__doc__

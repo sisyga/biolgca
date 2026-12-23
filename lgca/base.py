@@ -744,9 +744,17 @@ class LGCA_base(ABC):
     def _check_fields_follow(self, r):
         """Refuse ``r`` layers of ghost nodes if a field was set up for the present number."""
         fixed = set(self.__dict__.get("_field_sides", {}))
-        if self.__dict__.get("_compiled_model") is not None:  # a user's function may read any array it was given
+        model = self.__dict__.get("_compiled_model")
+        if model is not None:  # a user's function may read any array it was given
+            from .rules import StackOperator
+
+            given, operators = [self.interaction_params], list(model.pipeline.operators)
+            for operator in operators:  # those of the stacks are added on the way
+                if isinstance(operator, StackOperator):
+                    given.append(operator.parameters)
+                    operators += operator.operators
             padded = self.cell_density.shape
-            fixed |= {name for name, value in self.interaction_params.items()
+            fixed |= {name for parameters in given for name, value in parameters.items()
                       if np.shape(value)[:len(padded)] == padded}
         if fixed:
             raise ValueError(

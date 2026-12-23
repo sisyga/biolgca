@@ -143,13 +143,6 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         # the lookup tables of the cell table are those of one padded shape (set_r_int changes it)
         self.__dict__["_slot_maps"] = None
 
-    def set_r_int(self, r):
-        super().set_r_int(r)
-        self.apply_boundaries()  # init_nodes of these models leaves the ghost nodes empty
-        self.update_dynamic_fields()
-
-    set_r_int.__doc__ = NoVE_LGCA_base.set_r_int.__doc__
-
     def _use_boundaries(self, apply_boundaries):
         self.__dict__["_slot_maps"] = None
         self._list_boundaries = apply_boundaries
@@ -375,12 +368,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self._cells_replaced()
 
     def set_r_int(self, r):
-        """Change the interaction radius; see :meth:`lgca.base.LGCA_base.set_r_int`."""
         maxlabel = self.maxlabel
         super().set_r_int(r)
         self.maxlabel = maxlabel  # init_nodes counts living cells only, but no cell gets the label of a dead one
-        self.apply_boundaries()
+        self.apply_boundaries()  # init_nodes of these models leaves the ghost nodes empty
         self.update_dynamic_fields()
+
+    set_r_int.__doc__ = NoVE_LGCA_base.set_r_int.__doc__
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, recordchanneldens=False,
                 showprogress=True, recordfampop=False, recordpertype=False):
