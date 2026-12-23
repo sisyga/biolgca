@@ -763,6 +763,15 @@ class LGCA_base(ABC):
         interaction = kwargs.get('interaction')
         if not callable(interaction):
             return False
+        from .rules import Interaction, ReorientationCue
+
+        if isinstance(interaction, (Interaction, ReorientationCue)):  # they are called with parameters, not a model
+            entry = f"{interaction.__name__}(...)"
+            if isinstance(interaction, ReorientationCue):
+                entry = f"ReorientationSpec(terms=[{entry}])"
+            raise TypeError(f"interaction must be a name or a function f(lgca), not the {interaction!r}; run it in a "
+                            f"model built from a ModelSpec, with dynamics=InteractionPipelineSpec(operators=[{entry}])")
+        self.__dict__.pop("_compiled_model", None)
         self.interaction = interaction
         self.interaction_params.update({key: value for key, value in kwargs.items() if key != 'interaction'})
         return True
@@ -778,11 +787,26 @@ class LGCA_base(ABC):
         defaults. The model then runs a compiled pipeline, as a model built
         from a :class:`~lgca.model.ModelSpec` does.
 
+        In identity-based models some parameters are the initial value of a
+        cell trait, e.g. ``r_b`` of ``'birthdeath'``. A given one is set for all
+        cells and replaces the values they have. Without it, cells that have the
+        trait already, e.g. because the population has evolved, keep theirs, and
+        ``self.interaction_params`` shows the default, which only cells of a new
+        population (``random_reset``) get.
+
+        An entry of ``self.interaction_params`` can also be changed directly, e.g.
+        ``lgca.interaction_params['r_d'] = 0.1``; the next step uses it. This does
+        not reach the traits of living cells.
+
+        If the interaction cannot be set, e.g. because of a wrong value, the
+        error is raised and the model stays as it was.
+
         Parameters
         ----------
         kwargs['interaction'] : str or callable, optional
             Name of the interaction, by default ``'random_walk'`` (``'dd_alignment'``
-            without volume exclusion). Or a function ``f(lgca)`` that updates
+            for models of one species without volume exclusion and without
+            identities). Or a function ``f(lgca)`` that updates
             ``lgca.nodes`` in place of the interaction step; it reads its
             parameters from ``lgca.interaction_params``, which receives all
             other keyword arguments.
@@ -792,7 +816,6 @@ class LGCA_base(ABC):
         """
         from .legacy_names import compile_legacy_interaction
 
-        self.__dict__.pop("_compiled_model", None)
         if self._set_callable_interaction(kwargs):
             return
         interaction = kwargs.get("interaction")
@@ -962,7 +985,8 @@ class LGCA_base(ABC):
 
         from .nove_base import NoVE_LGCA_base
 
-        return legacy_names(legacy_family(self), len(self.dims), ve=not isinstance(self, NoVE_LGCA_base))
+        return legacy_names(legacy_family(self), len(self.dims), ve=not isinstance(self, NoVE_LGCA_base),
+                            n_species=getattr(self, "n_species", 1))
 
     def print_interactions(self):
         """Print the names of the interactions ``get_lgca`` accepts for this LGCA type."""
@@ -1017,6 +1041,11 @@ class LGCA_base(ABC):
         """
         self._validate_evolution()
         if hasattr(self, "_compiled_model"):
+            from .legacy_names import LegacyInteraction
+
+            interaction = self.interaction
+            if isinstance(interaction, LegacyInteraction) and interaction._compiled is self._compiled_model:
+                interaction.follow_parameters(self)  # lgca.interaction_params may have been changed
             self._compiled_model.step()
             return
         from .transaction import StepTransaction

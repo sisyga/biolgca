@@ -533,8 +533,7 @@ def test_the_error_of_a_missing_recording_names_keywords_of_the_model(family):
         with pytest.raises(KeyError, match="was not recorded") as error:
             lgca.data["entropy"]
         keywords = dict.fromkeys(re.findall(r"(record\w*)=True", str(error.value)), True)
-        assert {"record", "recordN"} <= set(keywords)
-        assert ("recordpertype" in keywords) != bool(family.get("ib"))
+        assert {"record", "recordN", "recordpertype"} <= set(keywords)
     if family.get("ib"):
         lgca.init_families()
     lgca.timeevo(1, showprogress=False, **keywords)
