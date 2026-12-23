@@ -6,8 +6,9 @@ cells per node (``StateSpec.capacity``, the number of channels) is shared:
 cells divide with probability ``rate * (1 - n / 5)``, where ``n`` counts the
 cells of both species. At first both grow, and after 100 steps the faster
 species has most of the cells (about 1500 of 1800). It then fills the nodes,
-where the slow one dies faster than it divides: after about 1000 steps species
-1 is extinct (competitive exclusion).
+where the slow one dies faster than it divides: after 1000 steps a few cells of
+species 1 are left (1 to 20 in ten runs with different seeds), and after about
+1100 to 2100 steps it is extinct (competitive exclusion).
 Change the rates to explore this: with equal rates both species persist for a
 long time. Without the capacity (``capacity=None``) the species do not compete,
 since each is limited only by its own channels, and they coexist.
