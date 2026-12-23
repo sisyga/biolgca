@@ -5,7 +5,7 @@ import importlib.util
 import numpy as np
 import pytest
 
-from lgca.fields import PDESpec
+from lgca.fields import FieldSolverError, PDESpec, reaction
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec
 
@@ -107,3 +107,33 @@ def test_advection_does_not_depend_on_the_unit_of_the_field(solver, backend):
         values.append(_u(model) / unit)
     np.testing.assert_allclose(values[1], values[0], rtol=1e-5)
     np.testing.assert_allclose(values[2], values[0], rtol=1e-5)
+
+
+# ---------------------------------------------------------------------- no diffusion: one equation per node
+
+@pytest.mark.parametrize("options", [{}, {"backend": "cg"}, {"backend": "direct"}, {"nonlinear": "picard"}], ids=str)
+def test_nodes_without_diffusion_reach_their_own_equilibrium(options):
+    """Small nodes were solved to a tolerance relative to the largest ones and ended at 0, for ever."""
+    @reaction
+    def growth_to_capacity(state, c):
+        return c, c
+
+    start = np.random.default_rng(3).uniform(0.01, 50, (20, 20))
+    model = _model(PDESpec(field="u", decay=0.05, reactions=[{"name": "growth_to_capacity"}], solver="steady",
+                           solver_options={"max_iterations": 200, **options}), dims=(20, 20), u0=start)
+    np.testing.assert_allclose(_u(model), 0.95, atol=1e-4)  # (rtol 1e-6 of the largest start value)
+
+
+@pytest.mark.parametrize("options", [{}, {"backend": "cg"}, {"nonlinear": "picard"}], ids=str)
+def test_a_steady_node_that_nothing_changes_keeps_its_value(options):
+    @reaction
+    def turnover_at_cells(state, c):
+        return 0.3 * state.density, 0.1 * state.density
+
+    cells, start = np.array([0, 0, 1, 2, 1, 0, 0, 0]), np.linspace(1, 2, 8)
+    pde = {"field": "u", "reactions": [{"name": "turnover_at_cells"}], "solver": "steady", "solver_options": options}
+    np.testing.assert_allclose(_u(_model(PDESpec(**pde), dims=8, cells=cells, u0=start)),
+                               np.where(cells, 3.0, start))
+    with pytest.raises(FieldSolverError, match="no unique solution") as error:  # produced, never removed
+        _model(PDESpec(**pde, production=0.1), dims=8, cells=cells, u0=start)
+    assert error.value.kind == "singular"

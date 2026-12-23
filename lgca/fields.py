@@ -1118,7 +1118,12 @@ class PDEOperator(FieldOperator):
         An implicit step solves for the change from ``start``, and rtol is relative to that change. Relative
         to ``right``, which the old field dominates, a change of less than rtol times the norm of the field
         over the lattice (slow uptake, few cells, many substeps) would be within the tolerance at every step
-        and never happen."""
+        and never happen.
+
+        Where every node has an equation of its own, the solution is exact: a tolerance relative to the largest
+        values would leave small ones wrong, down to 0, from where a reaction may not bring them back."""
+        if self._separable:
+            return self._divide(matrix.diagonal(), right, start)
         if self.solver == "implicit":
             residual = right - matrix @ start
             size = _norm(residual)
@@ -1127,6 +1132,16 @@ class PDEOperator(FieldOperator):
                     return start
                 return start + self._iterate_from(matrix, residual, np.zeros_like(start), rtol)
         return self._iterate_from(matrix, right, start, rtol)
+
+    def _divide(self, diagonal, right, start):
+        """Solve with a diagonal matrix. A node that nothing produces at and nothing removes from keeps its start."""
+        self.statistics["backend"] = "direct"
+        free = diagonal == 0
+        if free.any():
+            if np.any(right[free]):
+                raise self._no_unique_solution()
+            return np.where(free, start, right / np.where(free, 1.0, diagonal))
+        return right / diagonal
 
     def _iterate_from(self, matrix, right, start, rtol):
         """Solve with the iterative backend from ``start`` to the tolerance rtol relative to ``right``."""
