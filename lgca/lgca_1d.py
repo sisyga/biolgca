@@ -39,7 +39,7 @@ from lgca.base import (
     np,
     plt,
 )
-from lgca.list_utils import get_arr_of_empty_lists
+from lgca.list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 from lgca.plots import colorbar_axes, lattice_axes
 
 
@@ -681,7 +681,7 @@ class IBLGCA_1D(IBLGCA_base, LGCA_1D):
         implicit_history = nodes_t is None
         sample_steps = kwargs.pop("steps", None)
         if nodes_t is None:
-            nodes_t = self.nodes_t
+            nodes_t = self._recorded_nodes()
 
         if props is None:
             props = self.props
@@ -697,7 +697,7 @@ class IBLGCA_1D(IBLGCA_base, LGCA_1D):
         if cbar:
             cax = colorbar_axes(ax, size=0.3, pad=0.1)
             cbar = fig.colorbar(plot, use_gridspec=True, cax=cax)
-            cbar.set_label(r'Property ${}$'.format(propname) if cbarlabel is None else cbarlabel)
+            cbar.set_label('Property {}'.format(propname) if cbarlabel is None else cbarlabel)
         plt.sca(ax)
         times = history_steps(self, len(nodes_t), "nodes_steps", sample_steps, implicit=implicit_history)
         label_history_axis(ax, times)
@@ -857,7 +857,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
         newnodes[:-1, 1] = self.nodes[1:, 1]
 
         # resting cells stay
-        newnodes[:, -1] = self.nodes[:, -1]
+        newnodes[:, 2:] = self.nodes[:, 2:]
 
         self.nodes = newnodes
 
@@ -885,7 +885,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
 
         elif nodes.dtype == object:
             self._warn_nodes_shape(nodes)
-            self.nodes[self.nonborder] = nodes
+            self.nodes[self.nonborder] = _copy_arr_of_lists(nodes)
 
         else:
             self._warn_nodes_shape(nodes)
@@ -932,7 +932,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
         implicit_history = nodes_t is None
         sample_steps = kwargs.pop("steps", None)
         if nodes_t is None:
-            nodes_t = self.nodes_t
+            nodes_t = self._recorded_nodes()
         if props is None:
             props = self.props
         if propname is None:
@@ -947,7 +947,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
             cax = colorbar_axes(ax, size=0.2, pad=0.1)
             cbar = fig.colorbar(plot, use_gridspec=True, cax=cax)
             if cbarlabel is None:
-                cbar.set_label(r'Property ${}$'.format(propname))
+                cbar.set_label('Property {}'.format(propname))
             else:
                 cbar.set_label(cbarlabel)
         plt.sca(ax)

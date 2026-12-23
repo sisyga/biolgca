@@ -29,6 +29,7 @@ from .base import (
 
 from .ib_base import IBLGCA_base, _NO_FAMILIES
 from .nove_base import NoVE_LGCA_base
+from .plots import lattice_axes
 
 logger = logging.getLogger(__name__)
 
@@ -363,8 +364,17 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         numbers = self.rng.poisson(lam=lam, size=self.dims + (self.K,))
         tempnodes = self.convert_int_to_ib(numbers)
         self.nodes[self.nonborder] = tempnodes
-        self.maxlabel = int(numbers.sum())
+        self.apply_boundaries()
+        self.calc_max_label()
         self._cells_replaced()
+
+    def set_r_int(self, r):
+        """Change the interaction radius; see :meth:`lgca.base.LGCA_base.set_r_int`."""
+        maxlabel = self.maxlabel
+        super().set_r_int(r)
+        self.maxlabel = maxlabel  # init_nodes counts living cells only, but no cell gets the label of a dead one
+        self.apply_boundaries()
+        self.update_dynamic_fields()
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, recordchanneldens=False,
                 showprogress=True, recordfampop=False):
@@ -393,23 +403,12 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     def init_families(self, type='homogeneous', mutation=True):
         """Initialize family tracking; see :meth:`IBLGCA_base.init_families`.
 
-        Labels start at 0 in this model, so every label, including 0, is a
-        cell: family 0 stays the root of the tree, and cell ``i`` of a
-        heterogeneous population founds family ``i + 1``.
+        Labels start at 0 in this model, so label 0 is a cell like the others:
+        family 0 stays the root of the tree, and the first cell founds family 1.
         """
-        cells = int(self.maxlabel) + 1
+        super().init_families(type=type, mutation=mutation)
         if type == 'homogeneous':
-            self.props.update(family=[1] * cells)
-            self.maxfamily = 1
-            if mutation:
-                self.family_props = {'ancestor': [0, 0], 'descendants': [[1], []]}
-        elif type == 'heterogeneous':
-            families = list(range(1, cells + 1))
-            self.props.update(family=families)
-            self.maxfamily = cells
-            if mutation:
-                self.family_props = {'ancestor': [0] * (cells + 1),
-                                     'descendants': [families] + [[] for _ in range(cells)]}
+            self.props['family'][0] = 1
 
     def calc_max_label(self):
         cells = _flatten_ids(self.nodes)
@@ -449,7 +448,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         :return:
         """
         if nodes_t is None:
-            nodes_t = self.nodes_t
+            nodes_t = self._recorded_nodes()
         if props is None:
             props = self.props
         for key in props:
@@ -457,7 +456,8 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         return self.mean_prop_t
 
 
-    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, **kwargs):
+    def plot_prop_timecourse(self, nodes_t=None, props=None, propname=None, figindex=None, figsize=None, ax=None,
+                             **kwargs):
         """
         Plot the time course of the mean of the cell property `propname`, with its standard error as a band.
 
@@ -470,11 +470,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         propname : str, optional
             Name of the property. Default: the first one.
         figindex : int or str, optional
-            Identifier of the figure. Default: the current figure.
+            Identifier of the figure. Default: a new figure.
         figsize : tuple of float, optional
             Figure size in inches.
+        ax : :py:class:`matplotlib.axes.Axes`, optional
+            Axes to draw into, e.g. those of an earlier call to compare two curves. Default: a new figure.
         **kwargs
-            Passed to :py:func:`matplotlib.pyplot.plot`.
+            Passed to :py:meth:`matplotlib.axes.Axes.plot`; ``steps`` gives the time steps of `nodes_t`.
 
         Returns
         -------
@@ -487,38 +489,25 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         implicit = nodes_t is None
         steps = kwargs.pop("steps", None)
         if nodes_t is None:
-            nodes_t = self.nodes_t
-
-        if props is None:
-            props = self.props
-
-        if propname is None:
-            propname = next(iter(self.props))
+            nodes_t = self._recorded_nodes()
+        nodes_t, props, propname = self._prop_arguments(nodes_t, props, propname)
 
         proparray = np.array(props[propname])
         prop_t = [proparray[_flatten_ids(nodes)] for nodes in nodes_t]
         mean_prop_t = np.array([np.mean(prop) if len(prop) > 0 else np.nan for prop in prop_t])
         std_mean_prop_t = np.array \
             ([np.std(prop, ddof=1) / np.sqrt(len(prop)) if len(prop) > 0 else np.nan for prop in prop_t])
-        if figindex is None:
-            fig = plt.gcf()
-
-        else:
-            fig = plt.figure(num=figindex)
-
-        if figsize is not None:
-            fig.set_size_inches(figsize)
-
         tmax = nodes_t.shape[0]
         yerr = std_mean_prop_t
         x = history_steps(self, tmax, "nodes_steps", steps, implicit=implicit)
         y = mean_prop_t
 
-        plt.xlabel('$t$')
-        plt.ylabel('${}$'.format(propname))
-        plt.title('Time course of the cell property')
-        line = plt.plot(x, y, **kwargs)
-        errors = plt.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
+        _, ax = lattice_axes(figindex=figindex, figsize=figsize, ax=ax)
+        ax.set_xlabel('$t$')
+        ax.set_ylabel(str(propname))
+        ax.set_title('Time course of the cell property')
+        line = ax.plot(x, y, **kwargs)[0]
+        errors = ax.fill_between(x, y - yerr, y + yerr, alpha=0.5, antialiased=True, interpolate=True)
         return line, errors
 
     def plot_prop_hist(self, nodes=None, props=None, propname=None, figindex=None, figsize=None, **kwargs):

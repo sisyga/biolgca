@@ -1083,9 +1083,9 @@ class LGCA_base(ABC):
         ``recordN=True`` and the moving and resting cells with
         ``recordpertype=True``.
         """
-        from .simulation import TIMEEVO_HINT, RunData
+        from .simulation import RunData, timeevo_hint
 
-        return self.__dict__.get("_run_data") or RunData(hint=TIMEEVO_HINT)
+        return self.__dict__.get("_run_data") or RunData(hint=timeevo_hint(self))
 
     def calc_permutations(self):
         """

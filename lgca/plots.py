@@ -65,13 +65,13 @@ class IdentityColourMapper:
             #random.shuffle(cols)
             #self.cmap.colors = tuple(cols)
 
-        # cycler to iterate through colours
-        if type(self.cmap) == list:
-            self.col_cycler = cycle(self.cmap)
-            self.cycle_len = len(self.cmap)
-        elif isinstance(self.cmap, mplcolors.ListedColormap):
-            self.col_cycler = cycle(self.cmap.colors)
-            self.cycle_len = len(self.cmap.colors)
+        # cycler to iterate through colours (as tuples, because the colours of a list can be lists)
+        colours = self.cmap if type(self.cmap) == list else self.cmap.colors
+        colours = [colour if isinstance(colour, str) else tuple(colour) for colour in colours]
+        self.col_cycler = cycle(colours)
+        self.cycle_len = len(colours)
+        # random colours for families with more relatives than colours: the same ones in every plot
+        self.random = random.Random(0)
 
         # be able to navigate the family tree
         all_lists = True
@@ -94,30 +94,18 @@ class IdentityColourMapper:
         """
         # if it has not been requested before, get a new colour and save it
         if fam_ID not in self.fam_colour.keys():
-            # fetch parent's and siblings' colours
-            cols = []
+            # fetch the colours of the parent, the siblings and the children
             parent = self.parent_list[fam_ID]
-            for fam in self.children_nlist[parent] + [parent]:
-                if fam in self.fam_colour.keys():
-                    cols += [self.fam_colour[parent]]
+            relatives = [parent] + self.children_nlist[parent] + self.children_nlist[fam_ID]
+            used = {self.fam_colour[fam] for fam in relatives if fam in self.fam_colour}
 
-            # initialise loop, terminates if there is no match
-            trials = 0
-            eq_col = True
-            while eq_col:
-                # use a random colour if siblings and parent have already used the whole cycle
-                if trials >= self.cycle_len:
-                    col_candidate = tuple([random.uniform(0, 1), random.uniform(0, 1), random.uniform(0, 1)])
-                    break
-                # otherwise: fetch a new candidate
+            # take the next colour of the cycle that none of them has
+            for _ in range(self.cycle_len):
                 col_candidate = next(self.col_cycler)
-                trials += 1
-                # compare to parent's and siblings' colours
-                eq_col = False
-                for col in cols:
-                    if col_candidate == col:
-                        eq_col = True
-                        continue  # enters the next iteration as soon as the first match is detected
+                if col_candidate not in used:
+                    break
+            else:  # they have already used the whole cycle
+                col_candidate = tuple(self.random.uniform(0, 1) for _ in range(3))
 
             # save result
             self.fam_colour[fam_ID] = col_candidate
@@ -135,7 +123,8 @@ class PropertyColourMapper:
         Initialise an instance of a property colour mapper.
         :param prop_list: list with the family property, indexed by family ID
         :param cmap: string (name of a matplotlib colour) or matplotlib.colors.Colormap
-        :param norm: matplotlib.colors.Normalize that maps property values in prop_list to a range between 0 and 1
+        :param norm: matplotlib.colors.Normalize that maps property values in prop_list to a range between 0 and 1.
+                     Default: linear over the range of the values, extended to include 0
         """
         # property list for lookup
         if type(prop_list) != list:
@@ -161,7 +150,7 @@ class PropertyColourMapper:
                 raise ValueError("Provided 'norm' keyword must be an instance of matplotlib.colors.Normalize "
                                  "or its subclasses.")
         else:
-            self.norm = mplcolors.Normalize(vmin=0, vmax=max(self.proplist))
+            self.norm = mplcolors.Normalize(vmin=min(0, min(self.proplist)), vmax=max(0, max(self.proplist)))
 
     def get_colour(self, fam_ID):
         """
@@ -179,6 +168,11 @@ class PropertyColourMapper:
         Return how the instance translates between property values and colours.
         """
         return self.cmap, self.norm
+
+
+def _fraction(part, total):
+    """``part / total`` over time, 0 at the times without a cell."""
+    return np.divide(part, total, out=np.zeros(np.shape(part)), where=total > 0)
 
 
 def clip_frequencies(y):
@@ -248,7 +242,7 @@ def draw_wedges(ax, family, cum_pop_t, children_nlist, timeline, facecolour_map,
     if rel_freq is None or clipped_x is None:
         # relative frequencies
         abs_freq = cum_pop_t[:, family]  # population of family over time
-        rel_freq = np.divide(abs_freq, cum_pop_t[:, 0])
+        rel_freq = _fraction(abs_freq, cum_pop_t[:, 0])
 
         # define lower boundary of wedge to be filled
         if bottom is None:
@@ -288,7 +282,7 @@ def draw_wedges(ax, family, cum_pop_t, children_nlist, timeline, facecolour_map,
         # filter children (relevant if they have children or an own population)
         children_ids = np.array([ch for ch in children_nlist[family] if (children_nlist[ch] != [] or np.any(cum_pop_t[:, ch] > 0))])
         # calculate relative frequencies of children
-        child_rel_freqs = np.array([np.divide(cum_pop_t[:, ch], cum_pop_t[:, 0]) for ch in children_ids])
+        child_rel_freqs = np.array([_fraction(cum_pop_t[:, ch], cum_pop_t[:, 0]) for ch in children_ids])
 
         # calculate padding for drawing children wedges
         #paddings = np.sum(child_rel_freqs > 0, axis=0) + 1  # number of paddings = number of children + 1
@@ -358,7 +352,8 @@ def muller_plot(root_ID, cum_pop_t, children_nlist, parent_list, timeline, facec
     cmap : str or matplotlib.colors.Colormap, optional
         Colormap used for identity or property colouring.
     norm : matplotlib.colors.Normalize, optional
-        Normalization used for property colouring.
+        Normalization used for property colouring. Default: linear over the
+        range of the values, extended to include 0.
     edgecolour : str, optional
         Edge colour for wedges. ``'align'`` reuses each wedge face colour.
     xlabel, ylabel, title : str, optional

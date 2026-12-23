@@ -97,7 +97,9 @@ Built-in recorder observers include:
    * - ``OrderParameterRecorder``
      - ``"entropy"``, ``"normalized_entropy"``, ``"polar_alignment"``,
        ``"mean_alignment"``
-     - NoVE entropy and alignment time series
+     - NoVE entropy and alignment time series; the normalized entropy is
+       1 - entropy / log(number of nodes): 1 if every node has the same number
+       of cells, 0 if no two nodes do
    * - ``FamilyPopulationRecorder``
      - ``"family_population"``
      - ``lgca.fam_pop_t`` for supported family-tracking runs

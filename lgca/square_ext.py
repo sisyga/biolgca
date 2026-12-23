@@ -15,7 +15,7 @@ import logging
 import numpy as np
 from lgca.base import COUNT_DTYPE, normalize_dims, warn_user, plt
 from lgca.ib_base import IBLGCA_base
-from lgca.list_utils import get_arr_of_empty_lists
+from lgca.list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 from lgca.nove_base import NoVE_LGCA_base
 from lgca.nove_ib_base import NoVE_IBLGCA_base
 from lgca.lgca_square import LGCA_Square
@@ -71,6 +71,7 @@ class IBLGCA_Square(IBLGCA_base, LGCA_Square):
 
         empty = ~np.any(nodes, axis=-1)
         meanprop = self.calc_prop_mean(propname=propname, props=props, nodes=nodes)
+        kwargs.setdefault('cbarlabel', str(propname))
         fig, pc, cmap = self.plot_scalarfield(meanprop, mask=empty, **kwargs)
         return fig, pc, cmap
 
@@ -308,7 +309,7 @@ class NoVE_IBLGCA_Square(NoVE_IBLGCA_base, NoVE_LGCA_Square):
 
         elif nodes.dtype == object:
             self._warn_nodes_shape(nodes)
-            self.nodes[self.nonborder] = nodes
+            self.nodes[self.nonborder] = _copy_arr_of_lists(nodes)
 
         else:
             self._warn_nodes_shape(nodes)

@@ -136,13 +136,20 @@ def _region_initializer(lgca, parameters, **_) -> None:
                 node[channel] = []
     else:
         lgca.nodes[outside] = 0
-        if hasattr(lgca, "props"):  # identity-based: the cells of the region get the labels 1..n
-            interior = lgca.nodes[lgca.nonborder]
-            interior[interior > 0] = np.arange(1, np.count_nonzero(interior) + 1)
-            lgca.nodes[lgca.nonborder] = interior
-            lgca.calc_max_label()
-    lgca.apply_boundaries()
-    lgca.update_dynamic_fields()
+    if not hasattr(lgca, "props"):
+        lgca.apply_boundaries()
+        lgca.update_dynamic_fields()
+        return
+    # identity-based: the cells of the region get the first labels, along the lattice, and their own traits
+    interior = lgca.nodes[lgca.nonborder]
+    if interior.dtype == object:
+        interior = lgca.convert_int_to_ib(lgca.length_checker(interior).astype(int))
+    else:
+        interior = lgca.convert_bool_to_ib(interior > 0)
+    lgca.nodes[lgca.nonborder] = interior
+    lgca.apply_boundaries()  # before the labels are counted: the ghost nodes hold cells of the full lattice
+    lgca.calc_max_label()
+    lgca._cells_replaced()
 
 
 def _from_npz_initializer(

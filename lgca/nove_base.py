@@ -158,7 +158,7 @@ class NoVE_LGCA_base(LGCA_base, ABC):
 
     def calc_entropy(self, base=None):
         """
-        Calculate entropy of the lattice.
+        Calculate entropy of the lattice: that of the distribution of the numbers of cells per node.
         :param base: base of the logarithm, defaults to 2
         :return: entropy according to information theory as scalar
         """
@@ -172,9 +172,10 @@ class NoVE_LGCA_base(LGCA_base, ABC):
 
     def calc_normalized_entropy(self, base=None):
         """
-        Calculate entropy of the lattice normalized to maximal possible entropy.
-        :param base: base of the logarithm, defaults to 2
-        :return: normalized entropy as scalar
+        Calculate how ordered the lattice is: 1 - S/S_max, with the entropy S of :meth:`calc_entropy` and its largest
+        possible value S_max = log(number of nodes).
+        :param base: base of the logarithm, defaults to 2; it does not change the result
+        :return: 1 if every node has the same number of cells, 0 if no two nodes do
         """
         if base is None:
             base = 2
