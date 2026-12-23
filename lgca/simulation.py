@@ -771,11 +771,13 @@ class CSVSnapshotObserver(Observer):
         self.output_dir = Path("." if output_dir is None else output_dir)
         self.filename = filename
         self.paths: list[Path] = []
+        self._path_steps: list[int] = []  # the step of every path
         self._output_root = None
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
         self._check(lgca)
         self.paths = []
+        self._path_steps = []
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
     def _check(self, lgca) -> None:
@@ -792,8 +794,12 @@ class CSVSnapshotObserver(Observer):
         if self._output_root is not None and (_leaves_its_directory(filename)
                                               or not path.is_relative_to(self._output_root)):
             raise ValueError("Snapshot output path escapes the run directory")
+        self.paths.append(path)  # before it is written: truncate also deletes half a file
+        self._path_steps.append(step)
         _write_array_csv(path, values)
-        self.paths.append(path)
+
+    def truncate(self, lgca, step: int) -> None:
+        _delete_later_files(self, step)
 
 
 class ScalarTimeSeriesRecorder(Observer):
@@ -843,6 +849,9 @@ class ScalarTimeSeriesRecorder(Observer):
             row[name] = _scalar_value(metric(lgca))
         self.records.append(row)
 
+    def truncate(self, lgca, step: int) -> None:
+        self.records = [row for row in self.records if row["step"] <= step]
+
     def finalize(self, lgca, runner: SimulationRunner) -> None:
         if not self.records or self.output_path is None:
             return
@@ -850,6 +859,18 @@ class ScalarTimeSeriesRecorder(Observer):
             writer = csv.DictWriter(handle, fieldnames=list(self.records[0]))
             writer.writeheader()
             writer.writerows(self.records)
+
+
+def _delete_later_files(observer, step: int) -> None:
+    """Delete the files that an observer wrote after ``step``, the last completed step of a failed run.
+
+    A file name without the step stands for all steps: it stays if a completed step wrote it.
+    """
+    written = list(zip(observer.paths, observer._path_steps))
+    observer.paths = [path for path, at in written if at <= step]
+    observer._path_steps = [at for _, at in written if at <= step]
+    for path in {path for path, at in written if at > step} - set(observer.paths):
+        path.unlink(missing_ok=True)
 
 
 def _snapshot_reader(kind: str):

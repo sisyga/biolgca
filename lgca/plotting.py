@@ -10,7 +10,7 @@ import numpy as np
 
 from .list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 from .plot_data import resolve_animation_history
-from .simulation import Observer, Schedule, _recorded_density
+from .simulation import Observer, Schedule, _delete_later_files, _recorded_density
 
 __all__ = [
     "AnimationObserver",
@@ -98,6 +98,7 @@ class PlotSnapshotObserver(Observer):
         self.plot_kwargs = plot_kwargs
         self.results = []
         self.paths = []
+        self._path_steps = []  # the step of every path
 
     def setup(self, lgca, runner) -> None:
         if len(lgca.dims) == 1:
@@ -117,6 +118,7 @@ class PlotSnapshotObserver(Observer):
         self._check_files(runner)
         self.results = []
         self.paths = []
+        self._path_steps = []  # the step of every path
         if self.output_dir is not None:
             self.output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -154,11 +156,16 @@ class PlotSnapshotObserver(Observer):
 
             if self.output_dir is not None:
                 path = self.output_dir / self.filename.format(kind=self.kind, step=step)
+                self.paths.append(path)  # before it is written: truncate also deletes half a file
+                self._path_steps.append(step)
                 _save_figure(fig, path)
-                self.paths.append(path)
 
             if self.close:
                 _close_figure(fig)
+
+    def truncate(self, lgca, step: int) -> None:
+        self.results = [(at, result) for at, result in self.results if at <= step]
+        _delete_later_files(self, step)
 
 
 class AnimationObserver(Observer):
@@ -216,7 +223,13 @@ class AnimationObserver(Observer):
                                           field=self.field))
         self.frame_steps.append(step)
 
+    def truncate(self, lgca, step: int) -> None:
+        count = sum(at <= step for at in self.frame_steps)
+        self.frames, self.frame_steps = self.frames[:count], self.frame_steps[:count]
+
     def finalize(self, lgca, runner) -> None:
+        if not self.frames:  # the run failed before the first frame
+            return
         with _RENDER_LOCK:
             self._render(lgca)
 

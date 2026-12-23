@@ -16,7 +16,7 @@ from lgca.model import (
     run_model,
 )
 from lgca.pipeline import InteractionPipelineSpec
-from lgca.plotting import PlotSnapshotObserver
+from lgca.plotting import AnimationObserver, PlotSnapshotObserver
 from lgca.simulation import (
     ChannelDensityRecorder,
     CSVSnapshotObserver,
@@ -408,3 +408,58 @@ def test_csv_snapshots_that_a_model_does_not_have_fail_before_the_run(tmp_path, 
     assert not folder.exists()
     with pytest.raises(error, match=message):  # also biolgca validate and biolgca run
         _check_recorders(model)
+
+
+class _Breaks(Observer):
+    def __init__(self, at):
+        super().__init__()
+        self.at = at
+
+    def on_step(self, lgca, step):
+        if step == self.at:
+            raise ValueError("broken")
+
+
+@pytest.mark.parametrize("at", [0, 3])
+def test_files_hold_the_completed_steps_of_a_run_that_an_observer_stopped(tmp_path, at):
+    """The observers before the broken one kept what they had recorded in the failed step."""
+    series = ScalarTimeSeriesRecorder({"mean": lambda lgca: float(lgca.cell_density.mean()), "population": _cells},
+                                      output_path=tmp_path / "series.csv")
+    snapshots = CSVSnapshotObserver(output_dir=tmp_path)
+    last = CSVSnapshotObserver(output_dir=tmp_path, filename="last.csv")
+    plots = PlotSnapshotObserver(output_dir=tmp_path, cbar=False, retain_results=True)
+    movie = AnimationObserver(cbar=False)
+    observers = [series, snapshots, last, plots, movie, DensityRecorder(), _Breaks(at)]
+    model = build_model(_spec("classical", "random_walk", observers=observers))
+    with pytest.raises(ValueError, match="broken") as error:
+        model.run(showprogress=False)
+
+    assert not [note for note in error.value.__notes__ if "could not" in note]
+    done = list(range(at))
+    assert [row["step"] for row in series.records] == done
+    assert (tmp_path / "series.csv").exists() == bool(done)
+    if done:
+        with open(tmp_path / "series.csv", encoding="utf-8") as handle:
+            assert [int(row["step"]) for row in csv.DictReader(handle)] == done
+    assert sorted(path.name for path in tmp_path.glob("density_*.csv")) == [f"density_{step:05d}.csv" for step in done]
+    assert sorted(path.name for path in tmp_path.glob("*.png")) == [f"density_{step:05d}.png" for step in done]
+    assert len(snapshots.paths) == len(plots.paths) == len(last.paths) == len(done)
+    assert (tmp_path / "last.csv").exists() == bool(done)  # one file for all steps: that of a completed step stays
+    assert [step for step, _ in plots.results] == movie.frame_steps == done
+    assert len(model.lgca.dens_t) == len(done)
+
+
+def test_a_failed_rule_leaves_no_note_on_a_metric_of_ones_own():
+    calls = []
+
+    def breaks(lgca):
+        calls.append(1)
+        if len(calls) == 2:
+            raise ValueError("broken")
+
+    lgca = get_lgca(geometry="lin", dims=6, density=1.0, interaction=breaks, seed=1)
+    series = ScalarTimeSeriesRecorder({"mean": lambda lgca: float(lgca.cell_density.mean())})
+    with pytest.raises(ValueError, match="broken") as error:
+        SimulationRunner(lgca, timesteps=3, observers=[series], showprogress=False).run()
+    assert not [note for note in error.value.__notes__ if "could not drop" in note]
+    assert [row["step"] for row in series.records] == [0, 1]
