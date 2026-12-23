@@ -111,6 +111,7 @@ class NoVE_LGCA_base(LGCA_base, ABC):
         """
         _validate_density(density)
         self.nodes = _poisson_channel_populations(self, density, self.nodes.shape)
+        self.apply_abc()  # walls would reflect cells drawn in the ghost nodes back into the lattice
         self.apply_boundaries()
         self.update_dynamic_fields()
 

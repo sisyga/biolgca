@@ -2,7 +2,8 @@
 
 import numpy as np
 
-from lgca.examples import run_example
+from lgca.examples import alignment_spec, run_example
+from lgca.model import build_model
 
 
 def _polarization(lgca, nodes):
@@ -16,11 +17,18 @@ def _nematic_order(lgca, nodes):
     return float(abs((velocities * np.exp(2j * angles)).sum()) / velocities.sum())
 
 
-def test_alignment_orders_random_headings_into_streams():
-    lgca = run_example("alignment").lgca
+def _agreement_with_neighbours(lgca):
+    occupied = lgca.cell_density[lgca.nonborder] > 0
+    return lgca.calc_velocity_correlation()[lgca.nonborder][occupied].mean()
 
-    assert _polarization(lgca, lgca.nodes_t[0]) < 0.1
-    assert _polarization(lgca, lgca.nodes_t[-1]) > 0.3
+
+def test_alignment_orders_random_headings_into_streams():
+    start, final = build_model(alignment_spec()).lgca, run_example("alignment").lgca
+
+    # over 12 seeds: 0.00 +- 0.02 at the start and 0.85 +- 0.03 after 100 steps
+    assert abs(_agreement_with_neighbours(start)) < 0.1
+    assert _agreement_with_neighbours(final) > 0.7
+    assert _polarization(final, final.nodes_t[0]) < 0.1
 
 
 def test_nematic_alignment_orders_axes_but_not_directions():

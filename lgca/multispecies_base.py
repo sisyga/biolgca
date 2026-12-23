@@ -132,6 +132,7 @@ class MultiSpeciesLGCA_base(_MultiSpecies, LGCA_base):
         """Randomly initialize a total density distributed over all species."""
         _validate_density(density, max_density=self.n_species * self.K)
         self.nodes = self.rng.random(self.nodes.shape) < (density / (self.n_species * self.K))
+        self.apply_abc()  # walls would reflect cells drawn in the ghost nodes back into the lattice
         self.apply_boundaries()
         self.update_dynamic_fields()
 
@@ -160,6 +161,7 @@ class MultiSpeciesNoVE_LGCA_base(_MultiSpecies, NoVE_LGCA_base):
         """Populate a total density distributed over all species."""
         _validate_density(density)
         self.nodes = _poisson_channel_populations(self, density / self.n_species, self.nodes.shape)
+        self.apply_abc()  # walls would reflect cells drawn in the ghost nodes back into the lattice
         self.apply_boundaries()
         self.update_dynamic_fields()
 

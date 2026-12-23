@@ -128,8 +128,11 @@ Examples
                            interaction="excitable_medium_ms", seed=1)
 
 A user-defined interaction function receives the LGCA object and changes its
-channel state in place. Ghost nodes are overwritten by the boundary conditions
-afterwards, so the function may act on the whole ``lgca.nodes`` array:
+channel state in place. ``lgca.nodes`` includes the ghost nodes around the
+lattice. A function that only removes or rearranges cells may act on the whole
+array, as below. One that adds cells must write to
+``lgca.nodes[lgca.nonborder]`` only: reflecting walls would return cells that
+it puts in the ghost nodes to the lattice.
 
 .. code-block:: python
 

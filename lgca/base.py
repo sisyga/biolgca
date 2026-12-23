@@ -884,6 +884,7 @@ class LGCA_base(ABC):
         """
         _validate_density(density, max_density=self.K)
         self.nodes = self.rng.random(self.nodes.shape) < (density / self.K)
+        self.apply_abc()  # walls would reflect cells drawn in the ghost nodes back into the lattice
         self.apply_boundaries()
         self.update_dynamic_fields()
         # achieved density example
