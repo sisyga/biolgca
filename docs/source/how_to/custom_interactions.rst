@@ -325,6 +325,10 @@ daughters, found new families), ``set_trait``, ``move`` (to other channels of
 the node) and ``pick`` (at most a given number of cells per node, e.g. as many
 as there are free channels).
 
+They select cells by a boolean mask with one entry per cell, or by an array of
+cell positions; ``set_trait`` gives value ``i`` to position ``i``. A trait that
+marks cells with 0 and 1 is not a mask: write ``cells["infected"] == 1``.
+
 ``kill`` and ``divide`` change the cell table: ``kill`` removes the dead
 cells' entries, so the positions of the cells after them shift, and
 ``divide`` appends the daughters. Compute masks and positions after the last

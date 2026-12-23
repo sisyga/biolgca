@@ -174,7 +174,8 @@ class Cells:
     :class:`~lgca.lattice_state.LatticeState`).
 
     Masks select cells: a boolean array with one entry per cell, or an array
-    of cell positions. With volume exclusion, a cell can only enter a free
+    of cell positions (an integer 0/1 array is no mask: use ``which == 1``).
+    With volume exclusion, a cell can only enter a free
     channel; when more cells compete for a node's free channels than there
     are, the successful ones are chosen at random.
     """
@@ -246,12 +247,19 @@ class Cells:
     def set_trait(self, which, name: str, values) -> None:
         """Set the trait ``name`` of the selected cells to ``values`` (one value or one per selected cell).
 
+        Several values belong to the cells in the order of ``which``, as in ``cells[name][which]``:
+        value ``i`` to position ``which[i]``, or to the ``i``-th cell that a boolean mask selects.
         For ``phenotype_switch`` and ``birth_death`` rules.
         """
         self._state._allow("set traits", "phenotype_switch")
         trait = trait_array(self._lgca, name)
-        labels = self.label[self._mask(which)]
-        trait[labels] = values
+        chosen, which = self._mask(which), np.asarray(which)
+        if which.dtype != bool and which.size:  # positions, in their order, which the mask does not keep
+            if np.size(values) > 1 and np.count_nonzero(chosen) != which.size:
+                raise ValueError("cell positions repeat, so a cell would get several values; give every position "
+                                 "once, or one value for all")
+            chosen = np.atleast_1d(which.astype(np.int64))
+        trait[self.label[chosen]] = values
 
     def found_families(self, which) -> None:
         """The selected cells found new families, each descending from the cell's current family.
@@ -301,7 +309,9 @@ class Cells:
         whose daughters found one.
 
         Returns the positions of the daughters in the cell arrays, e.g. to
-        mutate their traits with :meth:`set_trait`. For ``birth_death`` rules.
+        mutate their traits with :meth:`set_trait`. They come in the order of
+        their mothers in the cell table, also if ``which`` gives positions in
+        another order. For ``birth_death`` rules.
         """
         self._state._allow("divide cells", "birth_death")
         dividing = self._mask(which)
@@ -354,8 +364,14 @@ class Cells:
             return mask
         if not np.issubdtype(which.dtype, np.integer):
             raise ValueError("cell positions must be integers or a boolean mask with one entry per cell")
-        if np.any(which >= len(self)) or np.any(which < -len(self)):
+        low, high = int(which.min()), int(which.max())
+        if high >= len(self) or low < -len(self):
             raise ValueError(f"cell positions must lie between {-len(self)} and {len(self) - 1}")
+        # one 0 or 1 per cell is a mask (and one -1 or -2 its ~); as positions it would select two cells
+        if which.size == len(self) > 2 and (low >= 0 and high <= 1 or low >= -2 and high <= -1):
+            raise ValueError("an integer array with one 0 or 1 per cell is not a mask of cells but would select "
+                             "the cells at positions 0 and 1; make it boolean, e.g. which == 1 or "
+                             "which.astype(bool)")
         mask[which.astype(np.int64)] = True
         return mask
 

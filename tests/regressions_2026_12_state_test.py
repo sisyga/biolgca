@@ -1,0 +1,89 @@
+"""Regression tests for the lattice state, the cell table, mutations and rules (December 2026)."""
+
+import numpy as np
+import pytest
+
+from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
+from lgca.pipeline import (
+    InteractionPipelineSpec,
+)
+from lgca.rules import interaction
+
+FAMILIES = {"classical": (True, False), "nove": (False, False), "ib": (True, True), "nove_ib": (False, True)}
+IDENTITY = ("ib", "nove_ib")
+DIMS = {"lin": (12,), "square": (6, 6), "hex": (6, 6), "cubic": (4, 4, 4), "moore": (3, 3, 3)}
+
+
+def _spec(operators, family="classical", geometry="square", *, dims=None, steps=1, seed=3, boundary="periodic",
+          **state):
+    volume_exclusion, identity_based = FAMILIES[family]
+    state = {"density": 1.5, "restchannels": 1, **state}
+    return ModelSpec(
+        space=SpaceSpec(geometry=geometry, dims=dims or DIMS[geometry], boundary=boundary),
+        state=StateSpec(volume_exclusion=volume_exclusion, identity_based=identity_based, **state),
+        time=TimeSpec(steps=steps, seed=seed),
+        dynamics=InteractionPipelineSpec(operators=operators))
+
+
+def _step(rule, family="classical", geometry="square", **options):
+    """Run one step of ``rule``; returns the compiled model."""
+    model = build_model(_spec([rule()], family, geometry, **options))
+    model.step()
+    return model
+
+
+# ------------------------------------------------------------------ cell table
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+@pytest.mark.parametrize("positions", [[7, 2, 5], [-1, 0], [3, -2, 0, 9], [4], [], "reversed", "mask"])
+def test_set_trait_gives_every_position_its_own_value(family, positions):
+    seen = {}
+
+    @interaction(kind="phenotype_switch", families=IDENTITY)
+    def write(state):
+        cells = state.cells
+        which = (np.arange(len(cells))[::-1] if positions == "reversed"
+                 else cells["x"] % 2 == 0 if positions == "mask" else positions)
+        expected = cells["x"].copy()
+        index = which if len(which) else np.zeros(0, dtype=int)
+        values = 100.0 + np.arange(len(expected[index]))
+        expected[index] = values
+        cells.set_trait(which, "x", values)
+        seen["got"], seen["expected"] = cells["x"], expected
+
+    model = build_model(_spec([write()], family, traits={"x": 0.0}))
+    model.lgca.props["x"][:] = np.arange(len(model.lgca.props["x"]), dtype=float)
+    model.step()
+    np.testing.assert_array_equal(seen["got"], seen["expected"])
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+def test_repeated_positions_take_one_value_but_not_several(family):
+    @interaction(kind="phenotype_switch", families=IDENTITY)
+    def repeat(state):
+        cells = state.cells
+        cells.set_trait([4, 4, 1], "x", 5.0)
+        assert np.flatnonzero(cells["x"] == 5.0).tolist() == [1, 4]
+        with pytest.raises(ValueError, match="cell positions repeat"):
+            cells.set_trait([4, 4, 1], "x", [1.0, 2.0, 3.0])
+
+    _step(repeat, family, traits={"x": 0.0})
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+@pytest.mark.parametrize("operation", ["kill", "divide", "move", "pick", "set_trait", "found_families"])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_an_integer_array_with_a_0_or_1_per_cell_is_refused_as_a_selection(family, operation, inverted):
+    arguments = {"move": ("all",), "pick": (1,), "set_trait": ("infected", 1)}.get(operation, ())
+
+    @interaction(kind="birth_death", families=IDENTITY)
+    def select(state):
+        cells = state.cells
+        infected = (np.arange(len(cells)) % 3 == 0).astype(int)
+        with pytest.raises(ValueError, match="which == 1"):
+            getattr(cells, operation)(~infected if inverted else infected, *arguments)
+        getattr(cells, operation)(infected == 1, *arguments)
+        getattr(cells, operation)([0, 1], *arguments)  # positions
+
+    _step(select, family, traits={"infected": 0})
