@@ -231,14 +231,13 @@ class LegacyInteraction:
 
         compiled = self._compiled
         transaction = StepTransaction.of(lgca)  # applied as a whole or not at all, like a step
-        transaction.begin()
         try:
+            transaction.begin()
             for operator in compiled.pipeline.operators:
                 operator.apply(compiled.context, compiled._step + 1)
                 lgca.update_dynamic_fields()
         except BaseException as exc:
-            transaction.rollback()
-            exc.add_note("the interaction was rolled back: the model is in the state before it")
+            transaction.undo(exc, "the interaction")
             raise
         transaction.commit()
 

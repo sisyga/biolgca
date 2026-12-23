@@ -1300,15 +1300,17 @@ class CompiledModel:
             raise RuntimeError(f"step {self._step + 1} of this model failed ({self._failed}) and may have "
                                "been applied in part; rebuild the model to go on, e.g. with "
                                "build_model(model.spec) (Reset in lgca.explore)")
+        before = self._step
         transaction = self._begin() if self.rollback else None
         try:
-            self.pipeline.execute_step(self.context, self._step + 1, **timing)
+            self.pipeline.execute_step(self.context, before + 1, **timing)
+            self._step = before + 1
         except BaseException as exc:
+            self._step = before
             self._undo(exc, transaction)
             raise
-        if transaction is not None:
+        if transaction is not None:  # an interrupt from here on finds the step applied and counted
             transaction.commit()
-        self._step += 1
 
     def _begin(self):
         from .transaction import StepTransaction
@@ -1321,16 +1323,8 @@ class CompiledModel:
 
     def _undo(self, exc, transaction):
         """Roll the failed step back, or refuse further steps if it cannot be."""
-        step = self._step + 1
-        if transaction is not None:
-            try:
-                transaction.rollback()
-            except Exception as error:  # noqa: BLE001 - the step's own error is the one raised
-                exc.add_note(f"step {step} could not be rolled back ({type(error).__name__}: {error})")
-            else:
-                exc.add_note(f"step {step} was rolled back: the model is in the state before it")
-                return
-        self._failed = f"{type(exc).__name__}: {exc}"
+        if transaction is None or not transaction.undo(exc, f"step {self._step + 1}"):
+            self._failed = f"{type(exc).__name__}: {exc}"
 
     def run(self, showprogress: bool = True, *, max_recording_bytes=DEFAULT_RECORDING_LIMIT_BYTES):
         """Run with an explicit fixed-buffer recording budget (None disables it)."""
