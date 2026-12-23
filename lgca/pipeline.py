@@ -1007,6 +1007,26 @@ def _candidate_matrix(candidates):
     return candidates.astype(float)
 
 
+_BOLTZMANN_INFO = PluginInfo(  # also the defaults of ReorientationSpec.parameters (lgca.study)
+    name="reorientation.boltzmann",
+    operator_kind="reorientation",
+    backend_families=("classical", "multispecies", "nove", "ib", "nove_ib"),
+    conservation_law=ConservationLaw(True, True, False, ("channel occupancy",)),
+    parameters={
+        "sweeps": {"default": 10, "description": (
+            "Metropolis proposals per node, in units of the channel number, for terms with a trait "
+            "in identity-based models with volume exclusion.")},
+        "channels": {"default": "all", "description": (
+            "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells "
+            "in these channels move, and only among them.")},
+        "species": {"default": None, "description": (
+            "The species whose cells move, an index or a list; the others keep their channels. "
+            "Default: all.")}},
+    port_status="native",
+    description="Boltzmann sampler over channel configurations.",
+)
+
+
 class BoltzmannReorientationOperator(ReorientationOperator):
     """Reorientation that combines the scores of several terms in one decision.
 
@@ -1021,24 +1041,7 @@ class BoltzmannReorientationOperator(ReorientationOperator):
     """
 
     def __init__(self, spec: ReorientationSpec):
-        info = PluginInfo(
-            name="reorientation.boltzmann",
-            operator_kind="reorientation",
-            backend_families=("classical", "multispecies", "nove", "ib", "nove_ib"),
-            conservation_law=ConservationLaw(True, True, False, ("channel occupancy",)),
-            parameters={"sweeps": {"default": 10, "description": (
-                "Metropolis proposals per node, in units of the channel number, for terms with a trait "
-                "in identity-based models with volume exclusion.")},
-                        "channels": {"default": "all", "description": (
-                "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells "
-                "in these channels move, and only among them.")},
-                        "species": {"default": None, "description": (
-                "The species whose cells move, an index or a list; the others keep their channels. "
-                "Default: all.")}},
-            port_status="native",
-            description="Boltzmann sampler over channel configurations.",
-        )
-        super().__init__(info=info, parameters=spec.parameters)
+        super().__init__(info=_BOLTZMANN_INFO, parameters=spec.parameters)
         self.sampler = spec.sampler
         self.terms = self._compile_terms(spec.terms)
         self.sweeps = self.parameters.get("sweeps", 10)

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from lgca import interaction, mutation_effect, reorientation_term, stack, switch_cue
+from lgca.explorer import _value_at
 from lgca.fields import _REACTIONS, reaction
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.mutations import _EFFECTS
@@ -321,3 +322,37 @@ print(describe_plugin("jamming.influx").name, create_plugin("jamming.influx").na
 thread.join()
 """)
     assert names == ["jamming.influx", "jamming.influx"]
+
+
+@pytest.mark.needs_processes
+def test_short_names_of_a_shipped_term_do_not_depend_on_an_earlier_import():
+    output = _in_a_new_process("""
+from lgca.model import ModelSpec
+from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
+from lgca.study import _get, _tokens, resolve_path, vary
+
+terms = [ReorientationTermSpec("jamming.pressure", parameters={"rho_0": 2.0}),
+         ReorientationTermSpec("jamming.adhesion")]
+spec = ModelSpec(dynamics=InteractionPipelineSpec(operators=[ReorientationSpec(terms=terms[1:])]))
+print(_get(spec, _tokens("dynamics.operators[0].terms[0].parameters.scale")))
+print(resolve_path(spec, "scale"))
+spec = ModelSpec(dynamics=InteractionPipelineSpec(operators=[ReorientationSpec(terms=terms)]))
+try:
+    vary(spec, {"rho_0": 1.0})
+except KeyError as exc:
+    print("several" if "several places" in str(exc) else exc)
+""")
+    assert output == ["1.0", "dynamics.operators[0].terms[0].parameters.scale", "several"]
+
+
+@pytest.mark.parametrize("name, value, default", [("sweeps", 5, 10), ("channels", "velocity", "all"),
+                                                  ("species", 0, None)])
+def test_defaults_of_a_reorientation_can_be_reconfigured_and_explored(name, value, default):
+    spec = _model(ReorientationSpec(terms=[ReorientationTermSpec("polar_alignment", beta=2.0)]))
+    model = build_model(spec)
+    path = f"dynamics.operators[0].parameters.{name}"
+    model.reconfigure({path: value})
+
+    assert model.metadata["reconfigurations"][0]["changes"] == {path: {"old": default, "new": value}}
+    assert getattr(model.pipeline.operators[0], name) == value
+    assert _value_at(spec, path) == default
