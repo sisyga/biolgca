@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import traceback
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
 from importlib import import_module
@@ -40,7 +41,7 @@ def main(argv=None) -> int:
     search_path = list(sys.path)  # --plugins adds folders for the command, e.g. for the workers of a sweep
     try:
         return int(args.handler(args))
-    except (FileNotFoundError, ImportError, KeyError, RuntimeError, TypeError, ValueError) as exc:
+    except (OSError, ImportError, KeyError, RuntimeError, TypeError, ValueError) as exc:
         if _raised_outside_lgca(exc):  # a bug in the user's own rule or plugin: show where it is
             traceback.print_exception(exc, file=sys.stderr)
         else:  # lgca's own checks say what is wrong; the notes say which step was rolled back
@@ -205,11 +206,7 @@ def _validate(args) -> int:
 def _run(args) -> int:
     _import_plugins(args)
     model_path = _existing_model_path(args.model)
-    output_dir = args.output.resolve()
-    if output_dir.exists() and not args.overwrite:
-        raise ValueError(
-            f"Output directory already exists: {output_dir}. Use --overwrite to reuse it."
-        )
+    output_dir = _output_directory(args)
 
     spec, model_hash = _load(model_path)
     portable_spec = deepcopy(spec)
@@ -416,15 +413,41 @@ def _existing_model_path(path: Path) -> Path:
     return resolved
 
 
+def _output_directory(args) -> Path:
+    output_dir = args.output.resolve()
+    if output_dir.exists() and not output_dir.is_dir():
+        raise ValueError(f"--output must be a directory, but {output_dir} is a file")
+    if output_dir.exists() and not args.overwrite:
+        raise ValueError(f"Output directory already exists: {output_dir}. Use --overwrite to reuse it.")
+    return output_dir
+
+
+@contextmanager
+def _writable_directory(path: Path):
+    """Create the directory and check that files can be written into it, before the work whose results go there;
+    if the work fails, the directories created here are removed again, unless it left files in them."""
+    created = [folder for folder in (path, *path.parents) if not folder.exists()]
+    path.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=path):
+        pass
+    try:
+        yield
+    except BaseException:
+        for folder in created:  # the innermost first
+            try:
+                folder.rmdir()
+            except OSError:  # it holds files of the runs (--keep-files)
+                break
+        raise
+
+
 def _sweep(args) -> int:
     from .model import _package_version, model_spec_to_dict
     from .study import final_population, sweep
 
     plugins = _import_plugins(args)
     model_path = _existing_model_path(args.model)
-    output_dir = args.output.resolve()
-    if output_dir.exists() and not args.overwrite:
-        raise ValueError(f"Output directory already exists: {output_dir}. Use --overwrite to reuse it.")
+    output_dir = _output_directory(args)
     spec, model_hash = _load(model_path)
     grid = {}
     for entry in args.vary:
@@ -446,11 +469,11 @@ def _sweep(args) -> int:
             _resolve_output_paths(running, output_dir, trusted_paths=args.trusted_paths)
             _preflight_output_namespace(_longest_run(running, grid), output_dir, trusted_paths=args.trusted_paths,
                                         reserved=())
-        table = sweep(running, grid=(portable_grid if copied else grid) or None, seeds=seeds, measure=measure,
-                      n_jobs=args.n_jobs, long=args.long, plugins=plugins, showprogress=args.show_progress,
-                      resource_base=staging if copied else model_path.parent, trusted_paths=args.trusted_paths,
-                      keep_files=args.keep_files, errors=args.errors)
-        output_dir.mkdir(parents=True, exist_ok=True)
+        with _writable_directory(output_dir):
+            table = sweep(running, grid=(portable_grid if copied else grid) or None, seeds=seeds, measure=measure,
+                          n_jobs=args.n_jobs, long=args.long, plugins=plugins, showprogress=args.show_progress,
+                          resource_base=staging if copied else model_path.parent, trusted_paths=args.trusted_paths,
+                          keep_files=args.keep_files, errors=args.errors)
         _remove_files(output_dir, _listed(output_dir / "sweep.json", "resources"))
         _move_resources(staging, output_dir)
     if copied:

@@ -1,6 +1,7 @@
 """Regressions of the December 2026 bug hunt: the ``biolgca`` command and :func:`lgca.study.sweep`."""
 
 import json
+import os
 
 import numpy as np
 import pandas as pd
@@ -283,3 +284,60 @@ def test_kept_files_may_have_the_names_of_the_files_of_a_run(tmp_path):
     code, output = _keep_files(_growth([ScalarTimeSeriesRecorder(output_path="measurements.npz")]), tmp_path)
     assert code == 0
     assert _files(output) == ["seed=1/measurements.npz", "sweep.json", "table.csv"]
+
+
+@pytest.fixture
+def no_runs(monkeypatch):
+    """Fails the test if the sweep starts."""
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the output directory must be checked before the runs")
+
+    monkeypatch.setattr("lgca.study._execute", forbidden)
+
+
+def _one_line_error(code, capsys):
+    err = capsys.readouterr().err
+    return code == 2 and err.startswith("error: ") and "Traceback" not in err
+
+
+@pytest.mark.parametrize("output, options", [
+    ("a_file", []), ("a_file", ["--overwrite"]), ("a_file/sweep", []), ("a_file/sweep", ["--overwrite"])])
+def test_a_sweep_checks_its_output_directory_before_the_runs(output, options, tmp_path, no_runs, capsys):
+    (tmp_path / "a_file").write_text("keep", encoding="utf-8")
+    model = save_model_spec(_growth(), tmp_path / "model.json")
+    assert _one_line_error(main(["sweep", str(model), "--output", str(tmp_path / output), *options]), capsys)
+    assert _one_line_error(main(["run", str(model), "--output", str(tmp_path / output), *options]), capsys)
+    assert (tmp_path / "a_file").read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="needs a directory that this user cannot write into")
+@pytest.mark.parametrize("output, options", [("read_only/new", []), ("read_only", ["--overwrite"])])
+def test_a_sweep_that_may_not_write_its_output_stops_before_the_runs(output, options, tmp_path, no_runs, capsys):
+    model = save_model_spec(_growth(), tmp_path / "model.json")
+    (tmp_path / "read_only").mkdir()
+    (tmp_path / "read_only").chmod(0o500)
+    try:
+        code = main(["sweep", str(model), "--output", str(tmp_path / output), *options])
+        assert _one_line_error(code, capsys)
+        code = main(["examples", "export", "random_walk", str(tmp_path / "read_only" / "model.json")])
+        assert _one_line_error(code, capsys)
+    finally:
+        (tmp_path / "read_only").chmod(0o700)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_a_sweep_that_fails_removes_only_the_directories_it_made(existing, tmp_path):
+    model = save_model_spec(_growth(), tmp_path / "model.json")
+    output = tmp_path / "results" / "sweep"
+    if existing:
+        output.mkdir(parents=True)
+    arguments = ["sweep", str(model), "--vary", "birth_rate=1.5", "--output", str(output)]
+    assert main([*arguments, "--overwrite"] if existing else arguments) == 2
+    assert output.exists() == existing == (tmp_path / "results").exists()
+
+
+def test_a_sweep_that_fails_keeps_the_files_of_its_finished_runs(tmp_path):
+    code, output = _keep_files(_growth([ScalarTimeSeriesRecorder()]), tmp_path, "--vary", "birth_rate=0.1,1.5")
+    assert code == 2
+    assert "birth_rate=0.1_seed=1/time_series.csv" in _files(output)
