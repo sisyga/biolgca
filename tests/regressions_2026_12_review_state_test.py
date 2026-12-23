@@ -227,3 +227,50 @@ def test_a_channel_per_cell_warns_once(family, operation):
         _step(aim, family, steps=3)
     messages = [str(warning.message) for warning in caught]
     assert len(messages) == 1 and "one set for all cells" in messages[0], messages
+
+
+# ---------------------------------------------------------- species of nested views
+
+
+def _crowds():
+    """Species 0 everywhere, species 1 crowds the left half, species 2 the right half (rest channel)."""
+    nodes = np.zeros((40, 3, 3), dtype=int)
+    nodes[:, 0, 0] = 1
+    nodes[:20, 1, 2] = 5
+    nodes[20:, 2, 2] = 5
+    return nodes
+
+
+def _resting_model(outer, inner):
+    cue = {"name": "density", "kappa": 200.0, "theta": 0.5, "sensed_species": inner}
+    term = ReorientationTermSpec("resting", parameters={"probability": {"cues": [cue]}}, sensed_species=outer)
+    return build_model(_spec([ReorientationSpec(terms=[term])], "nove", "lin", dims=(40,), nodes=_crowds(),
+                             density=None, n_species=3, capacity=5, propagation=False))
+
+
+@pytest.mark.parametrize("outer,inner,crowded", [
+    (None, [1], 1), ([1, 2], [1], 1), ([1, 2], [2], 2), ([1], [1], 1), (2, 2, 2), ([1, 2], [0, 2], 2)])
+def test_a_cue_inside_a_term_senses_the_species_it_names(outer, inner, crowded):
+    model = _resting_model(outer, inner)
+    model.step()
+    rests = LatticeState(model.lgca).counts[:, 0, 2] == 1
+    np.testing.assert_array_equal(rests, (np.arange(40) < 20) == (crowded == 1))
+
+
+def test_a_view_of_a_view_names_the_species_of_the_model():
+    lgca = build_model(_spec([], "nove", "lin", dims=(40,), nodes=_crowds(), density=None, n_species=3,
+                             capacity=5)).lgca
+    state = LatticeState(lgca)
+    for species in range(3):
+        np.testing.assert_array_equal(state.sensing([species, (species + 1) % 3]).sensing(species).counts,
+                                      state.sensing(species).counts)
+    np.testing.assert_array_equal(state.sensing([1, 2]).sensing([1, 2]).sensing(2).counts, state.sensing(2).counts)
+    with pytest.raises(ValueError, match=r"species 0 .*species \[1, 2\]"):
+        state.sensing([1, 2]).sensing(0)
+    with pytest.raises(ValueError, match="species 3 does not exist; the model has 3"):
+        state.sensing([1, 2]).sensing(3)
+
+
+def test_a_cue_that_senses_none_of_the_terms_species_is_refused_at_build():
+    with pytest.raises(ValueError, match=r"species \[0\] .*species \[1, 2\]"):
+        _resting_model([1, 2], [0])

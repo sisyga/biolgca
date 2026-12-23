@@ -159,6 +159,8 @@ class LatticeState:
         self._read_only = False  # states given to reorientation terms, reactions and stack builders
         self._taking_part = None  # for reorientation terms: mask of the channels the cells move among, None for all
         self._sensing_only = False  # states from sensing(), to read as well
+        self._model_species = n_species
+        self._shown = np.arange(n_species)  # the model's species that the rows of the counts stand for
         # what commit() compares with: counts may be assigned in classical models (identity-based cells
         # change only through operations, which check the kind before they change anything)
         self._initial = (None if self._identity or kind not in _KEPT
@@ -238,14 +240,30 @@ class LatticeState:
         their own species: ``counts``, ``density``, ``flux`` and the other
         views of the returned state count only these cells. Its operations
         raise ``TypeError``, and it cannot be committed: change the state itself.
+
+        ``species`` always names species of the model, also on a state that shows
+        some species only, e.g. that of a reorientation term with
+        ``sensed_species``: ``state.sensing([1, 2]).sensing(2)`` shows species 2.
+        Of the named species it shows those that the state shows; if there are
+        none, it raises ``ValueError``.
         """
-        chosen = _species_indices(species, self.n_species)
+        rows = np.flatnonzero(np.isin(self._shown, _species_indices(species, self._model_species)))
+        if not len(rows):
+            raise ValueError(f"species {species!r} cannot be sensed here: this state shows only the cells of species "
+                             f"{self._shown.tolist()}, e.g. the sensed_species of the term that a cue belongs to; name one "
+                             "of these, or let the term sense the others too")
+        view = self._copy()
+        view._counts = self._counts[..., rows, :]
+        view._shown = self._shown[rows]
+        view._sensing_only = True
+        return view
+
+    def _copy(self) -> LatticeState:
+        """A shallow copy for reading, with cells of its own, so that its flags hold for ``cells`` too."""
         view = copy.copy(self)
-        view._counts = self._counts[..., chosen, :]
-        if self._cells is not None:  # one species, so the same cells
+        if self._cells is not None:
             view._cells = copy.copy(self._cells)
             view._cells._state = view
-        view._sensing_only = True
         return view
 
     @property

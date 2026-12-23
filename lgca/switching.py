@@ -70,7 +70,8 @@ The cues are values of the lattice state at every node:
     velocities; ``scope="neighbourhood"`` includes the neighbouring nodes.
 
 Every cue takes ``sensed_species`` (the species whose cells it reads, e.g.
-``[1]``; default all). In identity-based models ``kappa`` and ``theta`` may
+``[1]``; default all). In a reorientation term with ``sensed_species`` of its
+own, a cue reads only cells that the term senses too. In identity-based models ``kappa`` and ``theta`` may
 name cell traits, so that every cell responds with its own sensitivity, and
 ``{"name": "trait", "trait": "age"}`` is a cue with a value per cell. Cues of
 your own are functions of the lattice state that return a value per node,
