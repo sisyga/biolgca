@@ -289,12 +289,14 @@ class Cells:
         Without volume exclusion every cell moves to a uniformly chosen channel
         of the set. With it, cells move to channels that were free before the
         call; the rest stay where they are. Returns the mask of moved cells.
+        ``channels`` is one set for all cells, not a channel per cell; to give
+        cells channels of their own, move the cells of one channel at a time,
+        ``for i in range(state.K): cells.move(target == i, [i])``.
         Not for ``field`` rules.
         """
         self._state._allow("move cells", "reorientation")
         moving = self._mask(which)
-        allowed = self._state._channel_mask(channels)
-        winners, new = self._place(moving, allowed)
+        winners, new = self._place(moving, self._channel_set(channels, moving))
         channel = self.channel.copy()
         channel[winners] = new
         self._set(channel=channel)
@@ -326,7 +328,7 @@ class Cells:
                                  "with it, the mother's channel is occupied")
             succeeded, channel = dividing, self.channel[dividing]
         else:
-            succeeded, channel = self._place(dividing, self._state._channel_mask(channels))
+            succeeded, channel = self._place(dividing, self._channel_set(channels, dividing))
         mothers = np.flatnonzero(succeeded)
         lgca = self._lgca
         first = int(lgca.maxlabel) + 1
@@ -381,6 +383,18 @@ class Cells:
                 "which == 1 or which.astype(bool)"))
         mask[which.astype(np.int64)] = True
         return mask
+
+    def _channel_set(self, channels, selected) -> np.ndarray:
+        """Mask of the channel set for the ``selected`` cells; warns where it looks like a channel per cell."""
+        allowed = self._state._channel_mask(channels)
+        # more entries than channels, so no set written by hand, but e.g. the channels of as many other cells
+        if np.size(channels) > self._state.K and np.size(channels) == np.count_nonzero(selected):
+            self._state._warn_once("channel per cell", (
+                "channels has as many entries as cells are selected, but it is one set for all cells, and each cell "
+                "gets a random channel of it. To send every cell to a channel of its own, move the cells of one "
+                "channel at a time, e.g. cells.move(target == i, [i]); if the set is meant, give every channel "
+                "once, e.g. np.unique(channels)"))
+        return allowed
 
     def _rank(self, selected) -> np.ndarray:
         """Rank of each selected cell among the selected cells of its node, in random order.

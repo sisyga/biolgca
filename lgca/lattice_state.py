@@ -508,7 +508,8 @@ class LatticeState:
         """Add ``n`` cells per node and species to free channels.
 
         ``channels`` is ``"all"``, ``"rest"``, ``"velocity"``, a sequence of
-        channel indices or a boolean mask of length ``K``, or a mapping from
+        channel indices (a repeated index counts once) or a boolean mask of
+        length ``K`` (one of integers is refused), or a mapping from
         species to one of these, e.g. ``{0: "velocity", 1: "rest"}`` (species
         left out use all channels); the new cells are spread uniformly over
         the free channels of this set. With volume
@@ -1065,7 +1066,10 @@ _INT64_LIMIT = 2 ** 63
 
 
 def channel_mask(channels, K, velocitychannels):
-    """Boolean mask of length ``K`` for ``"all"``, ``"rest"``, ``"velocity"``, channel indices or a mask."""
+    """Boolean mask of length ``K`` for ``"all"``, ``"rest"``, ``"velocity"``, channel indices or a mask.
+
+    A repeated index counts once.
+    """
     if isinstance(channels, str):
         masks = {"all": np.ones(K, dtype=bool),
                  "rest": np.arange(K) >= velocitychannels,
@@ -1088,12 +1092,13 @@ def channel_mask(channels, K, velocitychannels):
                                  f"boolean mask, got {indices!r}; write one channel as a list, e.g. [{K - 1}]")
             if not np.issubdtype(channels.dtype, np.integer) or np.any((channels < 0) | (channels >= K)):
                 raise ValueError(f"channel indices must be integers between 0 and {K - 1}, got {indices!r}")
+            # an index may repeat and counts once: in 1D both neighbours of a direction are the same channel
+            if channels.size == K > 2 and channels.max() <= 1:
+                raise ValueError(f"channels has one 0 or 1 for each of the {K} channels, a 0/1 mask of integers, but "
+                                 "integers are channel indices: make a mask boolean, e.g. channels.astype(bool), or "
+                                 "write a set of indices without repeats, e.g. np.unique(channels)")
             mask = np.zeros(K, dtype=bool)
             mask[channels.astype(np.int64)] = True
-            if np.count_nonzero(mask) != channels.size:
-                raise ValueError("channel indices repeat, but channels is one set for all cells. Make a 0/1 mask "
-                                 "boolean, e.g. channels.astype(bool); to send every cell to a channel of its own, "
-                                 "move the cells of one channel at a time, e.g. cells.move(target == i, [i])")
     if not mask.any():
         raise ValueError(f"the channel set {channels!r} is empty in this model")
     return mask

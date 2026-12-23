@@ -190,7 +190,7 @@ def test_a_term_with_a_trait_and_sensed_species_runs_in_identity_based_models(fa
 
 
 @pytest.mark.parametrize("family", FAMILIES)
-def test_repeated_channel_indices_are_refused(family):
+def test_a_channel_mask_of_integers_is_refused(family):
     @interaction(kind="birth_death", families=tuple(FAMILIES))
     def aim(state):
         operations = [lambda channels: state.shuffle_cells(channels),
@@ -201,9 +201,9 @@ def test_repeated_channel_indices_are_refused(family):
         else:
             operations += [lambda channels: state.add_cells(1, channels=channels)]
         for operation in operations:
-            for channels in ([0, 0, 0, 0, 1], np.arange(30) % state.K):  # a 0/1 mask, a channel per cell
-                with pytest.raises(ValueError, match="channel indices repeat.*one set for all cells"):
-                    operation(channels)
+            with pytest.raises(ValueError, match="0/1 mask of integers"):
+                operation([0, 0, 0, 0, 1])
+            operation([4, 0, 4])  # a repeated index counts once
             operation([4, 0])
 
     _step(aim, family)

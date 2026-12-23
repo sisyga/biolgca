@@ -158,3 +158,72 @@ def test_infecting_random_cells_of_a_small_population_never_stops(family):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _step(infect, family, dims=(6, 6), nodes=nodes, density=None, steps=100, traits={"x": 0.0})
+
+
+# ------------------------------------------------------------------ channel sets
+
+
+@pytest.mark.parametrize("geometry", ["lin", "hex"])
+@pytest.mark.parametrize("family", FAMILIES)
+def test_a_repeated_channel_index_counts_once(family, geometry):
+    """In 1D both neighbours of a direction are the channel opposite, so rules for any lattice repeat it."""
+
+    @interaction(kind="birth_death", families=tuple(FAMILIES))
+    def turn(state):
+        v = state.velocitychannels
+        around = [-1 % v, 1 % v, v]
+        inside = np.zeros(state.K, dtype=bool)
+        inside[around] = True
+        operations = [lambda channels: state.shuffle_cells(channels),
+                      lambda channels: state.divide_cells(0.5, channels=channels)]
+        if state.identity_based:
+            operations += [lambda channels: state.cells.move([0, 1], channels),
+                           lambda channels: state.cells.divide([0, 1], channels=channels)]
+        else:
+            operations += [lambda channels: state.add_cells(1, channels=channels)]
+        for operation in operations:
+            results = []
+            for channels in (around, inside):
+                start, stream = LatticeState(state._lgca), state.rng.bit_generator.state
+                operation(channels)
+                results.append(state.counts)
+                state._counts, state.rng.bit_generator.state = start._counts, stream
+                if state.identity_based:
+                    state.cells._set(label=start.cells.label, index=start.cells.index, channel=start.cells.channel)
+            np.testing.assert_array_equal(*results)
+
+    _step(turn, family, geometry, restchannels=2)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_a_0_1_mask_of_integers_is_refused_as_a_channel_set(family):
+    @interaction(kind="birth_death", families=tuple(FAMILIES))
+    def aim(state):
+        operations = [state.shuffle_cells, lambda channels: state.divide_cells(0.5, channels=channels)]
+        if state.identity_based:
+            operations += [lambda channels: state.cells.move([0, 1, 2], channels), state.cells.in_channels]
+        for operation in operations:
+            for mask in ([0, 0, 0, 0, 1], [1, 1, 1, 1, 0]):
+                with pytest.raises(ValueError, match=r"0/1 mask.*astype\(bool\)"):
+                    operation(mask)
+                operation(np.array(mask).astype(bool))
+
+    _step(aim, family)
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+@pytest.mark.parametrize("operation", ["move", "divide"])
+def test_a_channel_per_cell_warns_once(family, operation):
+    @interaction(kind="birth_death", families=IDENTITY)
+    def aim(state):
+        cells = state.cells
+        getattr(cells, operation)([0, 1, 2], channels=[3, 4, 3])                  # a set written by hand
+        getattr(cells, operation)(np.arange(12), channels=np.arange(11) % state.K)  # not one per cell
+        assert not caught or state.step > 1
+        getattr(cells, operation)(np.arange(12), channels=np.arange(12) % state.K)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _step(aim, family, steps=3)
+    messages = [str(warning.message) for warning in caught]
+    assert len(messages) == 1 and "one set for all cells" in messages[0], messages
