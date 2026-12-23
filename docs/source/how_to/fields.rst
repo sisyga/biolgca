@@ -193,7 +193,31 @@ says so. The linear systems are solved by SciPy; the steady solver uses an
 algebraic multigrid preconditioner (pyamg) and costs about as much as one
 go-or-grow step on lattices of 100² to 400² nodes (``benchmarks/fields.py``).
 ``solver_options`` sets tolerances and the method; see
-:class:`~lgca.fields.PDESpec`. The explicit solver's ``atol`` is an absolute
+:class:`~lgca.fields.PDESpec`.
+
+With uptake the implicit solver iterates at every step, and the number of its
+iterations rises with :math:`D`. Where :math:`D` is more than about 50, use
+``solver_options={"backend": "amg"}`` (multigrid, needs pyamg), or the steady
+solver if the field follows the cells at once. For cells that move and take up
+the field on a hexagonal lattice of 200 x 200 nodes, one update took
+
+.. list-table::
+   :header-rows: 1
+
+   * - :math:`D`
+     - default (``"cg"``)
+     - ``"amg"``
+   * - 1
+     - 17 iterations, 10 ms
+     - 4 iterations, 40 ms
+   * - 50
+     - 95 iterations, 55 ms
+     - 5 iterations, 47 ms
+   * - 1000
+     - 260 iterations, 110 ms
+     - 6 iterations, 40 ms
+
+The explicit solver's ``atol`` is an absolute
 error, in the units of the field: if you set it, make it small against the
 field's values (about 1e-6 of them). By default it is 1e-6 and smaller for a
 field of small values, so the unit of concentration does not matter. After a run, ``result.metadata["fields"]``

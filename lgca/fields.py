@@ -294,8 +294,9 @@ class PDESpec:
         Implicit and steady: ``backend`` (``"auto"``, ``"direct"``,
         ``"cg"``, ``"amg"``), ``rtol`` (1e-6, for the iterative solver,
         relative to the change of the field in an implicit step and at most
-        to the field itself, and for
-        the iteration of saturating uptake and reactions), ``max_iterations``
+        to the field itself, and for the iteration of saturating uptake and
+        reactions; with uptake and fast diffusion, ``D`` of more than about
+        50, ``"amg"`` is faster, see Notes), ``max_iterations``
         (50, with Picard iteration 20), ``nonlinear`` (``"newton"``;
         ``"picard"`` restores the iteration of earlier versions);
         implicit also ``substeps`` (1). Explicit: ``method`` (``"RK45"``;
@@ -337,9 +338,9 @@ class PDESpec:
     residual is as small as rounding makes it. (Without diffusion and
     advection, a node of a steady field with reactions that would still rise
     by more than ``rtol`` relative to its own value goes on to its
-    equilibrium.) Unlike a residual relative
-    to the source terms, the estimate does not loosen when a fixed boundary
-    value supplies most of the field.
+    equilibrium.) Unlike a residual relative to the source terms, the
+    estimate does not loosen when a fixed boundary value supplies most of
+    the field.
 
     Where the production of the reactions rises with the field, or their
     loss falls, they enter ``J`` with their loss rate, as in Picard
@@ -370,10 +371,14 @@ class PDESpec:
     2D and 6 000 in 3D (the steady solver in 3D up to 20 000), where the
     factorization stays cheap; larger lattices use the iterative backend.
     Otherwise the implicit solver uses conjugate gradients with a Jacobi
-    preconditioner, and the steady solver conjugate gradients preconditioned
-    by an algebraic multigrid hierarchy (pyamg) that is rebuilt only when the
-    number of iterations has doubled, and built with a fixed seed so that runs
-    repeat; without pyamg (Python 3.14) it factors 1D and 2D lattices of up to
+    preconditioner (its iterations rise with ``D`` per substep; from ``D`` of
+    about 50 set ``backend="amg"``, whose number hardly changes: with uptake
+    by moving cells on 200 x 200 hexagonal nodes 10 against 40 ms per step
+    at ``D = 1``, 55 against 47 at 50 and 110 against 40 at 1000), and the
+    steady solver conjugate gradients preconditioned by an algebraic
+    multigrid hierarchy (pyamg) that is rebuilt only when the number of
+    iterations has doubled, and built with a fixed seed so that runs repeat;
+    without pyamg (Python 3.14) it factors 1D and 2D lattices of up to
     20 000 nodes and uses the Jacobi preconditioner above and in 3D. With
     advection the matrix is not symmetric: BiCGSTAB replaces conjugate
     gradients, and the multigrid hierarchy is pyamg's approximate ideal
