@@ -49,6 +49,7 @@ from . import builtin_rules as _builtin_rules  # noqa: F401 - registers the deco
 from . import fields as _fields  # noqa: F401 - registers the pde operator
 from . import research_models as _research_models  # noqa: F401 - registers the research models as stacks
 from . import legacy_names as _legacy_names  # noqa: F401 - registers the legacy interaction names
+from . import blocks as _blocks  # noqa: F401 - registers the operators of rules made of blocks
 
 try:
     __version__ = importlib.metadata.version("biolgca")

@@ -1132,6 +1132,7 @@ def _operator_graph_info(operator) -> tuple[str, set[str]]:
             field = term.parameters.get("field")
             if field is not None:
                 dependencies.add(str(field))
+            dependencies |= _block_fields(term.name, term.parameters)
         return "reorientation.boltzmann", dependencies
     if isinstance(operator, Mapping):
         name = str(operator.get("name", "<missing>"))
@@ -1139,6 +1140,7 @@ def _operator_graph_info(operator) -> tuple[str, set[str]]:
         name = str(getattr(operator, "name", "<missing>"))
     parameters = _operator_parameters(operator)
     _cue_fields(parameters, dependencies)
+    dependencies |= _block_fields(name, parameters)
     if name == "pde":
         production = parameters.get("production")
         if isinstance(production, str):
@@ -1148,6 +1150,15 @@ def _operator_graph_info(operator) -> tuple[str, set[str]]:
     if field is not None:
         dependencies.add(str(field))
     return name, dependencies
+
+
+def _block_fields(name, parameters) -> set[str]:
+    """The fields that a rule or cue made of blocks uses."""
+    if not str(name).startswith("blocks."):
+        return set()
+    from .blocks import fields_read
+
+    return fields_read(parameters.get("program"))
 
 
 def _cue_fields(value, fields: set[str]) -> None:
