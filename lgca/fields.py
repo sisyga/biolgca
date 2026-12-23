@@ -1115,7 +1115,7 @@ class PDEOperator(FieldOperator):
             matrix = base
         else:
             matrix = (base + sp.diags(scale * d)).tocsr()
-        if self._backend == "direct":
+        if self._backend == "direct" and not self._separable:
             factors = self._factor(matrix)
             self.statistics["backend"] = "direct"
             return matrix, lambda right, start, rtol: factors.solve(right)
@@ -1155,7 +1155,7 @@ class PDEOperator(FieldOperator):
         return np.maximum(factors.solve(right), 0.0)
 
     def _solve(self, matrix, right, start):
-        if self._backend == "direct":
+        if self._backend == "direct" and not self._separable:
             self.statistics["backend"] = "direct"
             values = self._factor(matrix).solve(right)  # (spsolve warns of a singular matrix, this raises)
         else:

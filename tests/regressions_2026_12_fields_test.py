@@ -131,7 +131,7 @@ def test_nodes_without_diffusion_reach_their_own_equilibrium(options):
     np.testing.assert_allclose(_u(model), 0.95, atol=1e-4)  # (rtol 1e-6 of the largest start value)
 
 
-@pytest.mark.parametrize("options", [{}, {"backend": "cg"}, {"nonlinear": "picard"}], ids=str)
+@pytest.mark.parametrize("options", [{}, {"backend": "cg"}, {"backend": "direct"}, {"nonlinear": "picard"}], ids=str)
 def test_a_steady_node_that_nothing_changes_keeps_its_value(options):
     @reaction
     def turnover_at_cells(state, c):
