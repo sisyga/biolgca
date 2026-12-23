@@ -175,7 +175,7 @@ def test_alignment_is_zero_for_all_directions_and_one_for_one(geometry):
     for channels, expected in ((slice(None), 0.0), (0, 1.0), (-1, 1.0)):
         model.lgca.nodes[...] = False
         model.lgca.nodes[(*model.lgca.nonborder, channels)] = True
-        assert measure(model.lgca)["alignment"] == pytest.approx(expected, abs=1e-12)
+        assert measure(model.lgca)["alignment"] == (pytest.approx(expected, abs=1e-12) if expected else 0)
 
 
 def test_measurements_of_an_empty_lattice_are_null_in_json(browser):

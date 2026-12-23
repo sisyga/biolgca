@@ -51,6 +51,8 @@ export const stage = {
     const [wx, wy] = plane.toWorld(x, y);
     return layout.d === 1 ? (Math.round(wx) >= 0 && Math.round(wx) < layout.lx ? Math.round(wx) : null) : nodeAtWorld(layout, wx, wy);
   },
+  /** The node in the middle of a flat view; null outside the lattice, and in 3D. */
+  middle() { return layout?.d === 2 ? nodeAtWorld(layout, ...plane.toWorld(plane.width / 2, plane.height / 2)) : null; },
   /** Centre and size of a node in CSS pixels, from the upper left corner of `element`. */
   nodeCenter(index) {
     if (!layout || index === null || index < 0 || index >= layout.N) return null;

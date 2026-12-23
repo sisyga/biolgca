@@ -6,6 +6,7 @@ Needs Playwright and its Chromium, which are not dependencies of the project; sk
     uv run --with playwright python -m pytest tests/studio_browser_test.py
 
 ``STUDIO_BROWSER=firefox`` takes another browser of Playwright; Firefox needs a display, or one that Xvfb makes.
+``STUDIO_BROWSER=msedge`` or ``chrome`` takes the browser that is installed on the computer.
 """
 
 import json
@@ -32,8 +33,11 @@ def studio():
 @pytest.fixture(scope="module")
 def browser():
     name = os.environ.get("STUDIO_BROWSER", "chromium")
-    options = ({"args": ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]} if name == "chromium"
-               else {"headless": not os.environ.get("DISPLAY")})
+    options = {"headless": not os.environ.get("DISPLAY")} if name == "firefox" else {}
+    if name in ("chromium", "chrome", "msedge"):
+        options["args"] = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+    if name in ("chrome", "msedge"):
+        name, options["channel"] = "chromium", name
     with sync_api.sync_playwright() as playwright:
         try:
             browser = getattr(playwright, name).launch(**options)
@@ -131,6 +135,42 @@ def test_the_knob_of_the_time_line_can_be_grabbed_at_its_edge(page):
     page.mouse.move(box["x"] + box["width"] / 3, y, steps=6)
     page.mouse.up()
     page.wait_for_selector("text=Continue from here")
+
+
+def test_the_measurements_follow_the_time_line(page):
+    page.click('[data-tour="play"]')
+    until(page, "s.status.value.step > 12")
+    page.click('[data-tour="play"]')
+    until(page, "!s.status.value.playing")
+    page.locator(".history-bar .track").focus()
+    page.keyboard.press("Home")
+    page.get_by_text("at step 0", exact=True).first.wait_for()
+    chart = page.locator(".plot[aria-label=Alignment]")
+    assert float(chart.locator(".now").inner_text()) == pytest.approx(state(page, "s.series.values.alignment[0]"), abs=1e-3)
+    page.keyboard.press("End")
+    page.wait_for_function("document.querySelector('.plot[aria-label=Alignment] .plot-at').textContent === ''")
+    assert float(chart.locator(".now").inner_text()) == pytest.approx(state(page, "s.series.values.alignment.at(-1)"), abs=1e-3)
+
+
+def test_a_pressed_suggestion_names_its_change(page):
+    page.get_by_role("button", name="Strength β = 0.2").click()
+    page.get_by_role("button", name="Undo: Set").wait_for()
+    page.locator(".history-bar .change[aria-label*='= 0.2, step']").wait_for(state="attached")
+    page.click('[data-tour="play"]')
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_a_number_can_be_read_while_it_is_typed_into_a_block(page, theme):
+    page.evaluate(f"async () => {{ {STORE} s.setUi({{ theme: '{theme}' }}); }}")
+    page.click('[data-tour="add-rule"]')
+    page.click("text=Logistic growth")
+    page.wait_for_selector("text=In the model")
+    page.locator(".blocklyBlockCanvas .blocklyEditableField", has_text="1").last.click()
+    field = page.locator(".blocklyWidgetDiv input")
+    field.fill("max share")
+    ink, wanted = field.evaluate("(e) => { const probe = document.createElement('i'); probe.style.color = 'var(--ink)'; e.parentElement.append(probe); return [getComputedStyle(e).color, getComputedStyle(probe).color]; }")
+    assert ink == wanted
+    page.keyboard.press("Escape")
 
 
 def test_a_slider_keeps_its_scale_while_it_is_dragged_back(page):

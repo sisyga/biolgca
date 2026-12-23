@@ -41,7 +41,8 @@ function Key({ shown }) {
     const up = now.d === 3 ? ' Up is lighter, down is darker.' : '';
     const tip = shown.range ? `The colour is the direction of the net movement; ${paper.value ? 'strong colours mean' : 'bright means'} that more cells move the same way (up to ${formatNumber(shown.range[1], 3)}). Grey: cells, but no net movement.` : 'The colour is the direction in which a cell will move. Resting cells are light grey.';
     return html`<div class="legend" data-tip=${tip + up}>
-      <${Wheel} /><span class="words">${shown.range ? 'direction of the net flux' : 'direction of the cell'}</span></div>`;
+      <${Wheel} /><span class="words">${shown.range ? 'direction of the net flux' : 'direction of the cell'}</span>
+      ${shown.range && html`<span class="key"><i style=${{ background: paper.value ? '#ccd4d9' : '#2b373e' }}></i>no net flux</span>`}</div>`;
   }
   const { key, colours, range } = shown, fixed = !!view.value.ranges?.[key];
   return html`<${Popover} align="end" button=${({ open, toggle }) => html`<button type="button" class="legend bar" aria-expanded=${open} onClick=${toggle} data-tip=${open ? null : 'Set the range of the colours'}>

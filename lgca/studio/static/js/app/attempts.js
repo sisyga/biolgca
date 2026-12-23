@@ -27,8 +27,9 @@ export function Attempt({ variable, value, words }) {
   const on = variable.value === value, back = before.get(variable.path);
   const press = () => {
     const axis = [{ path: variable.path, label: variable.label }];
-    if (on) { if (back !== undefined) useValues(axis, [back]); return; }
-    before.set(variable.path, variable.value); useValues(axis, [value]);
+    const use = (number) => useValues(axis, [number], `Set ${variable.label} = ${formatNumber(number)}`);
+    if (on) { if (back !== undefined) use(back); return; }
+    before.set(variable.path, variable.value); use(value);
     if (!status.value.playing) play();
   };
   return html`<button type="button" class="attempt" aria-pressed=${on} onClick=${press}

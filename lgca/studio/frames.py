@@ -169,8 +169,11 @@ def measure(lgca, fields=(), look=None) -> dict[str, float]:
     values["occupied"] = float(np.count_nonzero(flat.any(axis=1)) / len(flat))
     if K > velocitychannels:
         values["moving"] = float(moving.sum() / number) if number else math.nan
-    values["alignment"] = (float(np.linalg.norm(moving @ _directions(lgca)) / moving.sum()) if moving.any()
-                           else math.nan)
+    if moving.any():
+        order = float(np.linalg.norm(moving @ _directions(lgca)) / moving.sum())
+        values["alignment"] = order if order > 1e-12 else 0.0  # rounding errors of directions that cancel
+    else:
+        values["alignment"] = math.nan
     for name in fields:
         if not look.is_vector(name):
             values[f"field:{name}"] = float(look.field(name).mean())

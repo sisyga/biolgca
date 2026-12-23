@@ -2,6 +2,7 @@
 import uPlot from 'uplot';
 import { html, useRef, useEffect, effect } from '../lib.js';
 import { series, ui } from '../store.js';
+import { lookingBack } from '../view/tools/lookback.js';
 import { formatNumber } from '../ui.js';
 import { css } from './colour.js';
 
@@ -47,7 +48,7 @@ export function Timeline({ lines, spread, last, log, whole, unit, onCursor }) {
       bands: spread ? [{ series: [2, 1], fill: spread.fill }] : [],
       hooks: {
         setCursor: [(u) => props.current.onCursor?.(u.cursor.idx === null || u.cursor.idx === undefined ? null : { step: u.data[0][u.cursor.idx], values: lines.map((_, i) => u.data[i + first][u.cursor.idx]) })],
-        draw: [(u) => drawChanges(u, ink)],
+        draw: [(u) => { drawChanges(u, ink); drawPast(u, css('--warn')); }],
       },
     };
     const data = () => {
@@ -59,7 +60,7 @@ export function Timeline({ lines, spread, last, log, whole, unit, onCursor }) {
     const chart = plot.current = new uPlot(options, data(), element);
     let timer = 0, drawn = 0;
     const redraw = () => { timer = 0; drawn = performance.now(); chart.setData(data()); };
-    const stop = effect(() => { void series.version.value; if (!timer) timer = setTimeout(redraw, Math.max(0, INTERVAL - (performance.now() - drawn))); });
+    const stop = effect(() => { void series.version.value; void lookingBack.value; if (!timer) timer = setTimeout(redraw, Math.max(0, INTERVAL - (performance.now() - drawn))); });
     const resize = new ResizeObserver(() => { if (element.clientWidth > 40) chart.setSize({ width: element.clientWidth, height: element.clientHeight }); });
     resize.observe(element);
     chart.refresh = redraw;
@@ -76,6 +77,15 @@ function limits(low, high, unit) {
   if (unit === 'fraction') return [0, 1];
   const bottom = low >= 0 && low < 0.5 * high ? 0 : low, room = (high - bottom || Math.abs(high) || 1) * 0.08;
   return [bottom === 0 ? 0 : bottom - room, high + room];
+}
+
+/** A line at the past step that the lattice shows. */
+function drawPast(u, colour) {
+  const step = lookingBack.peek();
+  if (step === null || step < u.scales.x.min || step > u.scales.x.max) return;
+  const { ctx, bbox } = u, x = Math.round(u.valToPos(step, 'x', true));
+  ctx.save(); ctx.strokeStyle = colour; ctx.lineWidth = 1.5 * devicePixelRatio;
+  ctx.beginPath(); ctx.moveTo(x, bbox.top); ctx.lineTo(x, bbox.top + bbox.height); ctx.stroke(); ctx.restore();
 }
 
 /** Dashed lines where the model was changed while it ran. */

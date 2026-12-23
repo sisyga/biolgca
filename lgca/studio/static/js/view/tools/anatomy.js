@@ -134,16 +134,19 @@ export function onFilmKey(event) {
 }
 const go = (index) => { const { stages } = anatomy.value; anatomy.value = { ...anatomy.value, index: Math.max(0, Math.min(stages.length - 1, index)), playing: false }; };
 
-/** The node where most happens in this step: a good one to follow. */
+/** A node where most happens in this step, the one nearest to the middle of the view: a good one to follow. */
 function interesting(stages, lattice) {
   const nodes = nodeCount(lattice.dims), score = new Float32Array(nodes), size = lattice.n_species * lattice.K;
   for (const item of stages.slice(1)) for (const node of item.changed) score[node] += 1;
   const first = stages[0].frame.counts;
+  const [w, h = 1, depth = 1] = lattice.dims, place = (node) => [Math.floor(node / (h * depth)), Math.floor(node / depth) % h, node % depth];
+  const middle = stage.middle(), centre = middle === null ? [w / 2, h / 2, depth / 2] : place(middle);
+  const away = (node) => { const at = place(node); return Math.hypot(at[0] - centre[0], at[1] - centre[1], at[2] - centre[2]); };
   let best = 0;
   for (let node = 0; node < nodes; node += 1) {
     let n = 0; for (let i = node * size; i < (node + 1) * size; i += 1) n += first[i];
     score[node] += n ? 0.6 + 0.3 * Math.min(n, 4) / 4 : 0;
-    if (score[node] > score[best]) best = node;
+    if (score[node] > score[best] || (score[node] === score[best] && away(node) < away(best))) best = node;
   }
   return best;
 }

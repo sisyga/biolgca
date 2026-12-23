@@ -59,7 +59,7 @@ function place(model, path) {
 }
 export const canUse = (axes) => Boolean(doc.value) && axes.every(({ path }) => place(doc.value.model, path));
 
-/** Put the values of one point of the diagram into the model on the stage. */
-export function useValues(axes, values) {
-  edit('Use compared values', (draft) => { axes.forEach(({ path }, i) => { const [node, key] = place(draft.model, path); node[key] = values[i]; }); });
+/** Put the values of one point of the diagram into the model on the stage; `label` names the change in the time line. */
+export function useValues(axes, values, label = 'Use compared values') {
+  edit(label, (draft) => { axes.forEach(({ path }, i) => { const [node, key] = place(draft.model, path); node[key] = values[i]; }); });
 }

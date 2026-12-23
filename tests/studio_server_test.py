@@ -208,7 +208,8 @@ def test_static_files_are_answered_with_their_version(studio):
                                   "/api/operators/describe", "/api/sweep", "/api/open?name=a.json"])
 @pytest.mark.parametrize("body", [b"[" * 100_000, b'{"a":' * 100_000 + b"1" + b"}" * 100_000, b"null", b"[1]", b'{"model": 3}',
                                   b'{"model": {"space": null}}', b'{"document": "x"}',
-                                  b'{"model": {"dynamics": {"operators": [1]}}, "document": {"model": {"dynamics": {"operators": 7}}}}'])
+                                  b'{"model": {"dynamics": {"operators": [1]}}, "document": {"model": {"dynamics": {"operators": 7}}}}'],
+                         ids=lambda body: body[:12].decode())  # pytest puts the name into the environment: Windows limits its length
 def test_nonsense_is_refused_with_a_message(studio, path, body):
     status, _, answer = ask(studio, path, body)
     assert status in (200, 400) and (status == 200 or answer["error"]["message"])

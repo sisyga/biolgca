@@ -59,8 +59,9 @@ The welcome page offers a tour, lessons and the examples. On your own:
 3. Turn the mouse wheel over the lattice to come closer, until you see the
    channels of a node. The footprints in the tool bar (*One step, slowly*)
    take a time step apart: what each rule changes, and then the movement.
-4. Drag the time line back to an earlier step. *Continue from here* goes on
-   from there, for example with another parameter.
+4. Drag the time line back to an earlier step. The curves mark that step and show
+   its values. *Continue from here* goes on from there, for example with another
+   parameter.
 5. **Add a rule** opens the library. Rules act one after the other in each
    time step; drag their cards to change the order, or switch one off.
 

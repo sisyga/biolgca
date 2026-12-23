@@ -9,6 +9,7 @@ import { Histogram } from './histogram.js';
 import { lineColour, css } from './colour.js';
 import { SweepDialog } from './sweep.js';
 import { job } from './sweepjob.js';
+import { lookingBack } from '../view/tools/lookback.js';
 
 const range = signal(0);  // 0: the whole run, else the last so many steps
 
@@ -45,8 +46,10 @@ function usual(list, model, operators) {
 
 function Chart({ chart, onHide }) {
   const [at, setAt] = useState(null), [log, setLog] = useState(false);
-  void (at === null && series.version.value);  // the numbers follow the run, unless the pointer reads the past
-  const value = (line, i) => (at ? at.values[i] : series.values[line.name]?.at(-1));
+  const past = lookingBack.value;              // the step that the lattice shows, if it is not the present one
+  void (at === null && past === null && series.version.value);  // the numbers follow the run, unless the pointer or the time line reads the past
+  const row = past === null ? -1 : series.steps.indexOf(past), step = at ? at.step : row < 0 ? null : past;
+  const value = (line, i) => (at ? at.values[i] : series.values[line.name]?.at(row));
   const single = chart.lines?.length === 1;
   return html`<section class="plot" aria-label=${chart.title}>
     <div class="plot-head"><h3>${chart.title}</h3><${Help} text=${chart.help} />
@@ -58,7 +61,7 @@ function Chart({ chart, onHide }) {
     ${chart.histogram ? html`<${Histogram} trait=${chart.trait} />` : html`
       ${!single && html`<div class="plot-legend">${chart.lines.map((line, i) => html`<span><i style=${{ background: line.colour }}></i>${line.label} <b>${formatNumber(value(line, i), 7)}</b></span>`)}</div>`}
       <${Timeline} lines=${chart.lines} spread=${chart.spread} whole=${chart.whole} unit=${chart.unit} last=${range.value} log=${log} onCursor=${(next) => setAt(next)} />
-      <div class="plot-at">${at ? `at step ${at.step}` : ''}</div>`}</section>`;
+      <div class="plot-at">${step === null ? '' : `at step ${step}`}</div>`}</section>`;
 }
 
 export function PlotsPanel() {

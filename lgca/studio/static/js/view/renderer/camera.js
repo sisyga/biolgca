@@ -58,8 +58,8 @@ export class OrbitCamera {
   zoom(factor) { this.goalZoom = Math.max(0.35, Math.min(12, this.goalZoom * factor)); this.fitted = false; }
   rotate(dx, dy) { this.yaw -= dx * 0.008; this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch + dy * 0.008)); this.goal = null; this.fitted = false; }
   pan(dx, dy) { this.shift[0] += dx; this.shift[1] += dy; this.fitted = false; }
-  /** Keeps turning after a flick. */
-  fling(vx, vy) { this.spin = [vx, vy]; }
+  /** Keeps turning after a flick, by a third of a turn at most. */
+  fling(vx, vy) { const slower = Math.min(1, 1.5 / Math.hypot(vx, vy)); this.spin = [vx * slower, vy * slower]; }
   advance(dt, rotating = false) {
     let moving = false;
     if (this.inset !== this.goalInset) { const gap = this.goalInset - this.inset; this.inset = Math.abs(gap) < 0.5 ? this.goalInset : this.inset + gap * (1 - Math.exp(-dt / 90)); moving = true; }

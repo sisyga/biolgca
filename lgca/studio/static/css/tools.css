@@ -140,8 +140,8 @@ body:has(.tool-panel.film) .toasts { top: 104px; bottom: auto; }
 .history-bar .kept .icon { fill: currentColor; }
 .history-bar .peek { position: absolute; left: var(--at); bottom: 26px; padding: 2px 7px; border-radius: var(--r1); background: #0d161c; color: #e6edf1; font-size: var(--text-xs); white-space: nowrap; transform: translateX(-50%); opacity: 0; pointer-events: none; transition: opacity .1s; box-shadow: 0 0 0 1px rgba(160, 195, 212, .2); }
 .history-bar .track.aimed .peek { opacity: 1; }
-.history-bar .invite { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; overflow: hidden; color: var(--ink-3); font-size: var(--text-s); white-space: nowrap; pointer-events: none; }
-.history-bar.empty-run .invite { display: flex; } .history-bar.empty-run :is(.rail, .done, .thumb, .peek, .change, .kept) { display: none; } .history-bar.empty-run .track { cursor: default; } .history-bar.empty-run .end { visibility: hidden; }
+.history-bar .invite { display: none; position: absolute; inset: 0; align-content: center; overflow: hidden; text-align: center; text-overflow: ellipsis; color: var(--ink-3); font-size: var(--text-s); white-space: nowrap; pointer-events: none; }
+.history-bar.empty-run .invite { display: block; } .history-bar.empty-run :is(.rail, .done, .thumb, .peek, .change, .kept) { display: none; } .history-bar.empty-run .track { cursor: default; } .history-bar.empty-run .end { visibility: hidden; }
 .history-bar .live { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-weight: 500; } .history-bar .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .history-bar .where { color: #f3c05c; white-space: nowrap; } .history-bar .where b { font-weight: 600; }
 /* in a narrow view the way back has to stay in reach: "Continue from here" keeps its icon and its tip */
