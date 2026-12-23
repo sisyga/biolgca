@@ -462,7 +462,10 @@ def _values(state, cue):
         inspect.signature(function).bind(view, **cue.parameters)
     except TypeError as exc:
         raise ValueError(f"cue {cue.name!r}: {exc}") from exc
-    values = np.asarray(function(view, **read_only({**array_defaults(function), **cue.parameters})), dtype=float)
+    values = function(view, **read_only({**array_defaults(function), **cue.parameters}))
+    if values is None:
+        raise ValueError(f"the cue {cue.name!r} returned nothing; is a return missing?")
+    values = np.asarray(values, dtype=float)
     if values.shape != state.dims:
         raise ValueError(f"the cue {cue.name!r} must give one value per node, shape {state.dims}, "
                          f"got {values.shape}")

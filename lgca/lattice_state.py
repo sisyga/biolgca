@@ -1,7 +1,7 @@
 """The lattice as an interaction sees it, and the operations it may apply.
 
 A :class:`LatticeState` hides ghost nodes, dtypes and the differences between
-the model families without identities. Its channel states always have a species axis,
+the model families. Its channel states always have a species axis,
 ``dims + (n_species, K)``, so a rule written for one species works unchanged
 for several, with or without volume exclusion.
 
@@ -48,14 +48,17 @@ class ContractWarning(UserWarning):
 
 
 class LatticeState:
-    """Interior channel states of an LGCA without identities, with a species axis.
+    """Interior channel states of an LGCA, with a species axis.
 
     Parameters
     ----------
     lgca : LGCA object
-        A model without identities, with or without volume exclusion and with one or
-        several species. The state of an identity-based model can be read
-        (``counts`` are its cells per channel) but not changed.
+        A model with or without volume exclusion, and with one or several species or
+        identity-based. The state of an identity-based model changes with
+        :meth:`remove_cells`, :meth:`divide_cells`, :meth:`shuffle_cells` and the
+        operations of :attr:`cells`; ``counts`` (its cells per channel) can be read but
+        not assigned, and :meth:`add_cells` and :meth:`switch_phenotype` are not
+        available.
     step : int, default=0
         Current time step, available as :attr:`step`.
     capacity : int, optional

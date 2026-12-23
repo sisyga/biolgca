@@ -837,6 +837,8 @@ class _FieldTerm(_ReorientationTerm):
             self._prepare_cells(field, state)
             return
         self.cell_weights = None
+        if field is None:
+            raise ValueError(f"{self.name} returned nothing; is a return missing?")
         field = np.asarray(field, dtype=float)
         shapes = {"flux": [dims + (d,)], "nematic": [dims + (d, d)], "rest": [dims],
                   "channels": [dims + (velocity,), dims + (state.K,)]}[self.coupling]

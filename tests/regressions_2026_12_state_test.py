@@ -14,6 +14,7 @@ from lgca.pipeline import (
 )
 from lgca.rules import interaction, reorientation_term, stack
 from lgca.switching import switch_cue
+from lgca.testing import InteractionCheckError, check_interaction
 
 FAMILIES = {"classical": (True, False), "nove": (False, False), "ib": (True, True), "nove_ib": (False, True)}
 IDENTITY = ("ib", "nove_ib")
@@ -375,3 +376,96 @@ def test_an_event_without_traits_is_not_read_as_a_dict_of_traits(key, value):
     with pytest.raises(ValueError, match=f"mutation has .'{key}'. but no 'traits'"):
         parse_mutation({key: value, "r_b": {"value": 0.1}})
     assert list(parse_mutation({"traits": {key: 0.1}})[0].traits) == [key]  # a trait of that name
+
+
+# --------------------------------------------------- rules: results and checks
+
+
+@pytest.mark.parametrize("family,n_species,species_axis", [
+    ("classical", 1, True), ("classical", 1, False), ("nove", 2, True), ("ib", 1, True), ("nove_ib", 1, False)])
+def test_new_counts_that_a_rule_returns_are_not_lost_in_silence(family, n_species, species_axis):
+    @interaction(kind="birth_death", families=tuple(FAMILIES))
+    def everyone_dies(state):
+        counts = np.zeros_like(state.counts)
+        return counts if species_axis else counts[..., 0, :]
+
+    with pytest.raises(TypeError, match="everyone_dies returned an array of cell numbers.*state.counts = counts"):
+        _step(everyone_dies, family, n_species=n_species)
+
+
+def test_other_return_values_of_a_rule_are_ignored():
+    @interaction(kind="birth_death", families=("classical", "nove"))
+    def returns_the_result_of_an_operation(state, last):
+        if last == "switch":  # shape dims + (2, 2), as the counts of two species in two channels
+            return state.switch_phenotype([[0, 0.5], [0.5, 0]])
+        if last == "remove":
+            return state.remove_cells(0.5)
+        if last == "field":
+            state.set_field("signal", np.ones(state.dims))
+            return 2 * state.counts
+        return state.counts  # as they were
+
+    for last in ("switch", "remove", "field", "counts"):
+        for family in ("classical", "nove"):
+            operator = returns_the_result_of_an_operation(last=last)
+            build_model(_spec([operator], family, "lin", n_species=2, restchannels=0, density=1,
+                              fields={"signal": 0.0})).step()
+
+
+@pytest.mark.parametrize("geometry", ["square", "hex"])
+@pytest.mark.parametrize("cells", [10, 1_000_000, 10**15])
+def test_momentum_is_checked_to_the_last_cell(cells, geometry):
+    @interaction(kind="reorientation", families="nove", conserves="momentum")
+    def collide(state, turn_one_back):
+        counts = state.counts.copy()
+        half = state.velocitychannels // 2
+        counts[..., [0, half]] -= 1  # a head-on collision of two cells keeps the momentum
+        counts[..., [1, 1 + half]] += 1
+        if turn_one_back:
+            counts[..., 0] -= 1
+            counts[..., half] += 1
+        state.counts = counts
+
+    nodes = np.zeros(DIMS[geometry] + ({"square": 4, "hex": 6}[geometry],), dtype=np.int64)
+    nodes[..., 0], nodes[..., 1], nodes[..., nodes.shape[-1] // 2] = cells, cells // 3, 5
+    for turn_one_back in (False, True):
+        model = build_model(_spec([collide(turn_one_back=turn_one_back)], "nove", geometry, restchannels=0,
+                                  density=None, nodes=nodes))
+        if turn_one_back:
+            with pytest.raises(ValueError, match="conserves momentum"):
+                model.step()
+        else:
+            model.step()
+
+
+def _returns_nothing(state):
+    """A function whose author forgot the return."""
+
+
+@pytest.mark.parametrize("kind", ["term", "cue", "stack", "stack of one entry"])
+def test_a_missing_return_is_named(kind):
+    if kind == "term":
+        operator = ReorientationSpec(terms=[reorientation_term(_returns_nothing, coupling="rest")()])
+    elif kind == "cue":
+        switch_cue(_returns_nothing)
+        operator = {"name": "birth_death", "parameters": {"birth_rate": {"max": 1, "cues": [
+            {"name": "_returns_nothing"}]}}}
+    else:
+        function = _returns_nothing if kind == "stack" else lambda state: {"name": "random_walk"}
+        operator = stack(function, kind="reorientation", families=tuple(FAMILIES), name="_returns_nothing")()
+    message = "must return a list of operator entries.*random_walk" if kind == "stack of one entry" else \
+        "is a return missing"
+    with pytest.raises(ValueError, match=f"_returns_nothing.*{message}"):
+        build_model(_spec([operator])).step()
+
+
+def test_check_interaction_says_how_to_pass_the_parameters_of_an_entry():
+    @interaction(kind="birth_death", families="classical", name="decay")
+    def decay(state, rate=0.1):
+        state.remove_cells(rate)
+
+    with pytest.raises(TypeError, match=r"separately, e.g. check_interaction\('decay', {'rate': 0.2}\)"):
+        check_interaction(decay(rate=0.2))
+    with pytest.raises(InteractionCheckError, match="returned an array of cell numbers"):
+        check_interaction(interaction(lambda state: state.counts + 1, kind="birth_death", families="nove",
+                                      name="lost"), geometries=("lin",))
