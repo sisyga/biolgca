@@ -1,10 +1,13 @@
 """Regression tests for the bugs of the pde operator found in December 2026."""
 
 import importlib.util
+import threading
+import warnings
 
 import numpy as np
 import pytest
 from scipy.optimize import brentq
+from threadpoolctl import threadpool_info, threadpool_limits
 
 import lgca.fields
 from lgca.fields import FieldSolverError, PDESpec, laplacian, reaction
@@ -303,3 +306,66 @@ def test_a_field_operator_class_of_the_user_may_take_the_lattice_only():
     operator = Operator()
     _attach_fields([operator], "lattice", "simultaneous", step=5)
     assert operator.lattice == "lattice"
+
+
+# -------------------------------------------------------------------- settings of the process, runs in threads
+
+def _overlapping(monkeypatch, owner, name, run):
+    """Two threads call ``run`` so that the first leaves ``owner.name`` while the second is still in it (if the
+    code lets it in)."""
+    first_inside, second_inside, first_done = threading.Event(), threading.Event(), threading.Event()
+    original, errors = getattr(owner, name), []
+
+    def waiting(*args, **kwargs):
+        if not first_inside.is_set():
+            first_inside.set()
+            second_inside.wait(0.5)
+        else:
+            second_inside.set()
+            first_done.wait(0.5)
+        return original(*args, **kwargs)
+
+    def thread():
+        try:
+            run()
+        except Exception as error:  # reported by the test, not by the thread
+            errors.append(error)
+
+    monkeypatch.setattr(owner, name, waiting)
+    first, second = threading.Thread(target=thread), threading.Thread(target=thread)
+    first.start()
+    assert first_inside.wait(10)
+    second.start()
+    first.join(10)
+    first_done.set()
+    second.join(10)
+    assert not errors
+
+
+@pytest.mark.needs_threads
+def test_steady_solves_in_threads_leave_the_settings_of_the_process(monkeypatch):
+    """The first run to finish restored the warning filters and BLAS threads that the other had set, for good."""
+    def run():
+        _model(PDESpec(field="u", diffusion=1.0, decay=0.1, production=0.1, cells=[{"uptake": 0.2}], solver="steady"),
+               dims=(8, 8), cells=np.ones((8, 8), dtype=int))
+
+    with threadpool_limits(2, user_api="blas"):
+        def settings():
+            return list(warnings.filters), [library["num_threads"] for library in threadpool_info()
+                                            if library["user_api"] == "blas"]
+
+        run()  # (loads every library)
+        before = settings()
+        _overlapping(monkeypatch, lgca.fields.PDEOperator, "_solve_system", run)
+        assert settings() == before
+
+
+@pytest.mark.needs_threads
+def test_identity_based_models_built_in_threads_leave_the_warning_filters(monkeypatch):
+    from lgca.cells import slot_maps
+
+    lattice = lgca.get_lgca(geometry="lin", dims=5, density=1, restchannels=1, ib=True, ve=False,
+                            interaction="only_propagation")
+    before = list(warnings.filters)
+    _overlapping(monkeypatch, lgca, "get_lgca", lambda: slot_maps(lattice))
+    assert list(warnings.filters) == before

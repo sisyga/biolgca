@@ -37,11 +37,11 @@ Cells that secrete a signal, which diffuses and decays:
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import inspect
 import threading
-import warnings
 from collections.abc import Mapping, Sequence
 from math import isfinite, prod
 from numbers import Integral, Real
@@ -785,14 +785,7 @@ class PDEOperator(FieldOperator):
                         f"step in total, and the cells take up at most {capacity:.4g} (the sum of their "
                         "saturating uptake rates); add decay or a fixed value at the boundary, or lower the "
                         "production", "no_steady_state")
-        # SuperLU finds the matrix singular where nothing removes the field; other non-finite values (an
-        # overflowing solution) are reported as such
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", spla.MatrixRankWarning)
-            try:
-                return self._solve_system(self._steady_base, 1.0, production, c, loss, nonlinear)
-            except spla.MatrixRankWarning:
-                raise self._no_unique_solution() from None
+        return self._solve_system(self._steady_base, 1.0, production, c, loss, nonlinear)
 
     def _no_unique_solution(self):
         return FieldSolverError(f"pde {self.field!r}: the steady problem has no unique solution; something must "
@@ -1155,7 +1148,7 @@ class PDEOperator(FieldOperator):
     def _solve(self, matrix, right, start):
         if self._backend == "direct":
             self.statistics["backend"] = "direct"
-            values = spla.spsolve(matrix.tocsc(), right)
+            values = self._factor(matrix).solve(right)  # (spsolve warns of a singular matrix, this raises)
         else:
             values = self._iterate(matrix, right, start, self.options["rtol"])
         # the exact solution is non-negative; rounding may leave tiny negative values where c is nearly zero
@@ -1638,14 +1631,34 @@ _TINY = np.finfo(float).tiny  # the smallest normal number
 
 
 
+_BLAS_LOCK = threading.Lock()
+_BLAS_USERS = [0, None]  # the threads in _single_threaded_blas, and the limit that the first of them set
+
+
+@contextlib.contextmanager
 def _single_threaded_blas():
     """Limit NumPy's and SciPy's BLAS to one thread while a field is updated.
 
     The solvers spend their time in vector operations (dot products, norms) of lattice size, for
     which waking the BLAS threads costs more than the arithmetic: with 16 threads, a steady solve
     at 200² took 75 ms instead of 21 ms, an implicit step 18 ms instead of 3.6 ms.
+
+    The limit holds for the process: of runs in several threads (a sweep with ``backend="threads"``) the first
+    sets it and the last restores it, else one would restore the limit of another for good.
     """
-    return _blas_controller().limit(limits=1, user_api="blas")
+    controller = _blas_controller()
+    with _BLAS_LOCK:
+        if _BLAS_USERS[0] == 0:
+            _BLAS_USERS[1] = controller.limit(limits=1, user_api="blas")
+        _BLAS_USERS[0] += 1
+    try:
+        yield
+    finally:
+        with _BLAS_LOCK:
+            _BLAS_USERS[0] -= 1
+            if _BLAS_USERS[0] == 0:
+                _BLAS_USERS[1].restore_original_limits()
+                _BLAS_USERS[1] = None
 
 
 @functools.cache

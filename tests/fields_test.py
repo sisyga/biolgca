@@ -518,9 +518,9 @@ def test_steady_without_pyamg_does_not_factor_the_matrices_of_3d_cells_in_every_
     import lgca.fields
     monkeypatch.setattr(lgca.fields, "_pyamg", lambda: None)
     factorizations = []
-    spsolve = lgca.fields.spla.spsolve
-    monkeypatch.setattr(lgca.fields.spla, "spsolve",
-                        lambda matrix, right: factorizations.append(matrix.shape) or spsolve(matrix, right))
+    splu = lgca.fields.spla.splu
+    monkeypatch.setattr(lgca.fields.spla, "splu",
+                        lambda matrix: factorizations.append(matrix.shape) or splu(matrix))
     pde = dict(field="u", diffusion=1.0, cells=[{"uptake": 0.2}], boundary={"value": 1.0}, solver="steady")
     turnover = {"name": "birth_death", "parameters": {"birth_rate": 0.2, "death_rate": 0.2}}
     auto, direct = (_build([turnover, PDESpec(**pde, solver_options=options)], geometry="cubic", dims=(8, 8, 8),
