@@ -290,8 +290,16 @@ class CompiledPipeline:
         return names
 
     def setup(self, context) -> None:
+        from .rules import StackOperator
+
+        # first the operators of every stack and the traits they give the cells: an operator may read a trait
+        # of a stack that is listed after it
+        traits = {}
         for operator in self.operators:
             operator.validate_parameter_contracts(context)
+            if isinstance(operator, StackOperator):
+                operator.expand(context, traits)
+        for operator in self.operators:
             operator.validate(context)
             operator.setup(context)
 

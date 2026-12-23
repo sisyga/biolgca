@@ -3,6 +3,7 @@
 import subprocess
 import sys
 import types
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +11,7 @@ import pytest
 
 from lgca import interaction, mutation_effect, reorientation_term, stack, switch_cue
 from lgca.explorer import _value_at
-from lgca.fields import _REACTIONS, reaction
+from lgca.fields import _REACTIONS, PDESpec, reaction
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.mutations import _EFFECTS
 from lgca.pipeline import (
@@ -19,6 +20,7 @@ from lgca.pipeline import (
     ReorientationTermSpec,
 )
 from lgca.plugins import create_plugin, default_registry, describe_plugin
+from lgca.rules import CellWeights
 from lgca.switching import _CUES, parse_probability
 
 
@@ -381,3 +383,73 @@ def test_a_term_is_tried_with_a_step_that_it_will_see():
     model.step()
     with pytest.raises(KeyError, match="4"):
         model.step()
+
+
+# Traits that stacks give the cells
+
+
+def _kappa_stacks():
+    @stack(kind="reorientation", families=("ib", "nove_ib"), traits="kappa", name="test_inner")
+    def inner(state, kappa=1.0):
+        """Give the cells a kappa."""
+        return [{"name": "random_walk"}]
+
+    @stack(kind="reorientation", families=("ib", "nove_ib"), name="test_outer")
+    def outer(state, kappa=1.0):
+        """A stack around a stack that gives the cells a kappa."""
+        return [inner(kappa=kappa)]
+
+    return inner, outer
+
+
+def _reader(kind):
+    @reorientation_term(coupling="rest", name="test_lazy")
+    def lazy(state):
+        """Cells with a large kappa rest."""
+        return CellWeights(state.cells.label, state.cells["kappa"])
+
+    @stack(kind="reorientation", families=("ib", "nove_ib"), name="test_reader")
+    def reading(state):
+        return [ReorientationSpec(terms=[lazy()])]
+
+    return {"term": ReorientationSpec(terms=[lazy()]),
+            "trait": ReorientationSpec(terms=[ReorientationTermSpec("polar_alignment", trait="kappa")]),
+            "pde": PDESpec(field="signal", diffusion=1.0, decay=0.1, cells=[{"production": "kappa"}]),
+            "stack": reading()}[kind]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("kind", ["term", "trait", "pde", "stack"])
+@pytest.mark.parametrize("state", [{}, {"volume_exclusion": False, "capacity": 8}])
+def test_an_operator_may_read_a_trait_of_a_stack_listed_after_it(kind, nested, state):
+    giver = _kappa_stacks()[nested](kappa=3.0)
+    reader = _reader(kind)
+    for operators in ([giver, reader], [reader, giver]):
+        model = build_model(_model(*operators, identity_based=True, fields={"signal": 0.0}, **state))
+        assert np.all(model.lgca.props["kappa"][:] == 3.0)
+        assert model.pipeline.operator_names == [
+            "test_outer" if operator is giver and nested else "test_inner" if operator is giver else
+            {"pde": "pde", "stack": "test_reader"}.get(kind, "reorientation.boltzmann") for operator in operators]
+        model.step()
+
+
+def test_two_stacks_that_set_a_trait_to_different_values_warn():
+    inner, outer = _kappa_stacks()
+    with pytest.warns(UserWarning, match="test_inner gives the cell trait 'kappa' the initial value 5.0, but "
+                                         "test_inner, listed before it, set it to 3.0"):
+        model = build_model(_model(inner(kappa=3.0), outer(kappa=5.0), identity_based=True))
+    assert np.all(model.lgca.props["kappa"][:] == 3.0)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        build_model(_model(inner(kappa=3.0), outer(kappa=3.0), identity_based=True))
+        model = build_model(_model(inner(kappa=3.0), outer(kappa=5.0), identity_based=True, traits={"kappa": 1.0}))
+        model.step()
+        model.reconfigure({"dynamics.operators[0].parameters.kappa": 4.0})
+    assert np.all(model.lgca.props["kappa"][:] == 1.0)
+
+
+def test_a_stack_of_another_family_adds_no_traits():
+    inner, _ = _kappa_stacks()
+    with pytest.raises(ValueError, match="test_inner is written for models identity-based"):
+        build_model(_model(inner()))

@@ -18,7 +18,8 @@ Using a research model
 
 A research model is one operator with its own parameters. Parameters that
 name a cell trait, such as ``r_b`` and ``kappa`` below, give the initial
-value of that trait unless ``StateSpec.traits`` sets it:
+value of that trait unless ``StateSpec.traits`` sets it. Other operators can
+read the trait whether they are listed before or after the research model:
 
 .. code-block:: python
 

@@ -300,7 +300,9 @@ def stack(
     traits : str or sequence of str
         Parameters that also give the initial value of the cell trait of the
         same name, in identity-based models whose state does not set it
-        (``StateSpec.traits``).
+        (``StateSpec.traits``). All operators of the model can read the
+        trait, also those listed before the stack. If several stacks give
+        the same trait, the first one sets it.
     name : str, optional
         Name in model files. Default: as for :func:`interaction`.
     register : bool, default=True
@@ -367,8 +369,13 @@ class StackOperator(InteractionOperator):
         super().__init__(info=rule.info, parameters=parameters)
         self.rule = rule
         self.operators: list[InteractionOperator] = []
+        self._expanded = False
 
-    def validate(self, context) -> None:
+    def expand(self, context, traits) -> None:
+        """Compile the stacked operators, nested stacks included, and give the cells the traits of the stack.
+
+        ``traits`` collects the traits that stacks gave them, ``{trait: (stack, value)}``.
+        """
         from .model import _attach_traits
         from .pipeline import _compile_operator, _field_updates, _template_memo
 
@@ -382,7 +389,14 @@ class StackOperator(InteractionOperator):
         lgca = context.lgca
         values = {**self.rule.defaults(), **self.parameters}
         if state.identity_based:  # parameters give the initial traits that the state does not set
-            _attach_traits(lgca, {name: values[name] for name in self.rule.traits if name not in lgca.props})
+            for name in self.rule.traits:
+                if name in traits and not np.array_equal(traits[name][1], values[name]):
+                    warn_user(f"{self.rule.name} gives the cell trait {name!r} the initial value {values[name]!r}, "
+                              f"but {traits[name][0]}, listed before it, set it to {traits[name][1]!r}, which the "
+                              "cells keep; set the trait in one place, e.g. StateSpec.traits")
+            given = {name: values[name] for name in self.rule.traits if name not in lgca.props}
+            _attach_traits(lgca, given)
+            traits.update({name: (self.rule.name, value) for name, value in given.items()})
         reading = LatticeState(lgca, capacity=state.capacity)
         reading._read_only = True  # the builder reads the model, e.g. its capacity, and changes nothing
         entries = self.rule.operators(reading, **self.parameters)
@@ -392,6 +406,19 @@ class StackOperator(InteractionOperator):
             try:
                 operator = _compile_operator(entry, memo)
                 operator.validate_parameter_contracts(context)
+                if isinstance(operator, StackOperator):
+                    operator.expand(context, traits)
+            except (UnknownPluginError, ValueError) as exc:
+                raise ValueError(f"{self.rule.name}: operators[{index}] {exc}") from exc
+            self.operators.append(operator)
+        self._expanded = True
+
+    def validate(self, context) -> None:
+        if not self._expanded:  # not by the pipeline, e.g. in an operator that runs others
+            self.expand(context, {})
+        self._expanded = False  # validated again, it reads the model again
+        for index, operator in enumerate(self.operators):
+            try:
                 operator.validate(context)
             except (UnknownPluginError, ValueError) as exc:
                 raise ValueError(f"{self.rule.name}: operators[{index}] {exc}") from exc
@@ -401,7 +428,6 @@ class StackOperator(InteractionOperator):
                           f"({operator.name}) has kind {operator.operator_kind!r}: the model reports the "
                           f"stack's kind, e.g. in its metadata; declare the stack with "
                           f"kind={operator.operator_kind!r}", ContractWarning)
-            self.operators.append(operator)
 
     def setup(self, context) -> None:
         for operator in self.operators:
