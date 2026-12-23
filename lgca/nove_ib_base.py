@@ -352,12 +352,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self._cells_replaced()
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, recordchanneldens=False,
-                showprogress=True, recordfampop=False):
+                showprogress=True, recordfampop=False, recordpertype=False):
         from .simulation import (
             ChannelDensityRecorder,
             DensityRecorder,
             FamilyPopulationRecorder,
             NodeRecorder,
+            PerTypeRecorder,
             PopulationRecorder,
             run_timeevo,
         )
@@ -373,6 +374,8 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
             observers.append(ChannelDensityRecorder())
         if recordfampop:
             observers.append(FamilyPopulationRecorder())
+        if recordpertype:
+            observers.append(PerTypeRecorder())
         run_timeevo(self, timesteps=timesteps, observers=observers, showprogress=showprogress)
 
     def init_families(self, type='homogeneous', mutation=True):

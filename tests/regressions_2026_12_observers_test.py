@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-
 from lgca import get_lgca, interaction
 from lgca.model import (
     AnalysisSpec,
@@ -31,6 +30,7 @@ from lgca.simulation import (
 FAMILIES = {  # volume exclusion, identities
     "classical": (True, False), "nove": (False, False), "ib": (True, True), "nove_ib": (False, True)}
 IDENTITY = ("ib", "nove_ib")
+GEOMETRIES = {"lin": 6, "square": (4, 4), "hex": (4, 4), "cubic": (3, 3, 3), "moore": (3, 3, 3)}
 
 
 def _spec(family, *operators, observers=(), steps=6, geometry="square", dims=(6, 6), boundary="periodic", seed=3,
@@ -340,3 +340,34 @@ def test_plot_snapshots_share_a_folder_if_their_files_differ(tmp_path):
     run_model(_spec("classical", "random_walk", steps=2, observers=observers), showprogress=False)
     paths = [path for observer in observers for path in observer.paths]
     assert len(paths) == len(set(paths)) == 5 and all(path.is_file() for path in paths)
+
+
+@pytest.mark.parametrize("geometry", GEOMETRIES)
+def test_timeevo_records_order_parameters_and_cell_types_of_several_species(geometry):
+    """The method of the models with several species did not know recordorderparams."""
+    dims = GEOMETRIES[geometry]
+    lgca = get_lgca(geometry=geometry, dims=dims, density=2.0, ve=False, n_species=2, restchannels=1, seed=1,
+                    interaction="only_propagation")
+    nodes = lgca.nodes[lgca.nonborder]
+    single = get_lgca(geometry=geometry, nodes=nodes.sum(axis=-2), ve=False, interaction="only_propagation")
+    for model in (lgca, single):
+        model.timeevo(2, record=True, recordN=True, recordorderparams=True, recordpertype=True, showprogress=False)
+    for name in ("population", "polar_alignment", "mean_alignment"):
+        np.testing.assert_allclose(lgca.data[name], single.data[name], err_msg=name)
+    for name in ("moving", "resting"):
+        np.testing.assert_array_equal(lgca.data[name].sum(axis=-1), single.data[name], err_msg=name)
+    assert np.isfinite(lgca.data["entropy"]).all()
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_timeevo_records_moving_and_resting_cells_of_every_family(family):
+    """The hint of lgca.data named recordpertype, which identity-based models did not take."""
+    volume_exclusion, identity = FAMILIES[family]
+    lgca = get_lgca(geometry="square", dims=(5, 5), density=1.5, ib=identity, ve=volume_exclusion, restchannels=1,
+                    interaction="random_walk", seed=1)
+    lgca.timeevo(3, showprogress=False)
+    with pytest.raises(KeyError, match="recordpertype=True"):
+        lgca.data["moving"]
+    lgca.timeevo(3, record=True, recordN=True, recordpertype=True, showprogress=False)
+    np.testing.assert_array_equal(lgca.data["moving"] + lgca.data["resting"], lgca.data["density"])
+    assert lgca.data["moving"].sum() > 0 < lgca.data["resting"].sum()

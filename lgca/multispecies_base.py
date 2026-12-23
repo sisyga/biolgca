@@ -167,31 +167,3 @@ class MultiSpeciesNoVE_LGCA_base(_MultiSpecies, NoVE_LGCA_base):
         self.channel_pop = self.nodes
         self.species_density = channel_sum(self.channel_pop)
         self.cell_density = channel_sum(self.species_density)
-
-    def timeevo(
-        self,
-        timesteps: int = 100,
-        record: bool = False,
-        recordN: bool = False,
-        recorddens: bool = True,
-        showprogress: bool = True,
-        recordpertype: bool = False,
-    ) -> None:
-        from .simulation import (
-            DensityRecorder,
-            NodeRecorder,
-            PerTypeRecorder,
-            PopulationRecorder,
-            run_timeevo,
-        )
-
-        observers = []
-        if record:
-            observers.append(NodeRecorder())
-        if recordN:
-            observers.append(PopulationRecorder())
-        if recorddens:
-            observers.append(DensityRecorder())
-        if recordpertype:
-            observers.append(PerTypeRecorder())
-        run_timeevo(self, timesteps=timesteps, observers=observers, showprogress=showprogress)

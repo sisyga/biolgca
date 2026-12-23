@@ -296,7 +296,7 @@ class IBLGCA_base(LGCA_base, ABC):
             self.set_interaction(interaction=self.interaction.__name__, **self.interaction_params)
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, showprogress=True,
-                recordfampop=False):
+                recordfampop=False, recordpertype=False):
         """
         Perform a simulation of the LGCA for `timesteps` timesteps.
 
@@ -315,6 +315,9 @@ class IBLGCA_base(LGCA_base, ABC):
             Record the population of all families for each timestep in :py:attr:`self.fam_pop_t`.
         recordN : bool, default=False
             Record the total number of particles in the lattice for each timestep in :py:attr:`self.n_t`.
+        recordpertype : bool, default=False
+            Record the number of particles in velocity channels/resting channels at each lattice site for
+            each timestep in :py:attr:`self.velcells_t` and :py:attr:`self.restcells_t`, respectively.
         showprogress : bool, default=True
             Show a simple progress bar with a percentage of performed timesteps in the standard output.
 
@@ -323,6 +326,7 @@ class IBLGCA_base(LGCA_base, ABC):
             DensityRecorder,
             FamilyPopulationRecorder,
             NodeRecorder,
+            PerTypeRecorder,
             PopulationRecorder,
             run_timeevo,
         )
@@ -336,6 +340,8 @@ class IBLGCA_base(LGCA_base, ABC):
             observers.append(DensityRecorder())
         if recordfampop:
             observers.append(FamilyPopulationRecorder())
+        if recordpertype:
+            observers.append(PerTypeRecorder())
         run_timeevo(self, timesteps=timesteps, observers=observers, showprogress=showprogress)
 
     def calc_flux(self, nodes):
