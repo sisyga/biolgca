@@ -154,6 +154,7 @@ class LatticeState:
         self._law = kind  # the contract the state keeps: the kind, or a wider one after a ContractWarning
         self._owner = None  # the operator whose rule changes the state: warnings name it, once per operator
         self._read_only = False  # states given to reorientation terms, reactions and stack builders
+        self._sensing_only = False  # states from sensing(), to read as well
         # what commit() compares with: counts may be assigned in classical models (identity-based cells
         # change only through operations, which check the kind before they change anything)
         self._initial = (None if self._identity or kind not in _KEPT
@@ -231,13 +232,15 @@ class LatticeState:
 
         For cues that sense some species only, e.g. cells that align with
         their own species: ``counts``, ``density``, ``flux`` and the other
-        views of the returned state count only these cells. It cannot be
-        committed.
+        views of the returned state count only these cells. Its operations
+        raise ``TypeError``, and it cannot be committed: change the state itself.
         """
         chosen = _species_indices(species, self.n_species)
         view = copy.copy(self)
         view._counts = self._counts[..., chosen, :]
-        view._cells = None
+        if self._cells is not None:  # one species, so the same cells
+            view._cells = copy.copy(self._cells)
+            view._cells._state = view
         view._sensing_only = True
         return view
 
@@ -593,7 +596,7 @@ class LatticeState:
         warns with :class:`ContractWarning` (see the class notes). Ghost
         nodes are left to the model's boundary conditions.
         """
-        if getattr(self, "_sensing_only", False):
+        if self._sensing_only:
             raise TypeError("a state from sensing() shows some species only and cannot be committed")
         self._allow("be committed", "field")
         if self._initial is not None:
@@ -629,6 +632,10 @@ class LatticeState:
         if self._read_only:
             raise TypeError(f"this state is for reading only and cannot {operation}: reorientation terms, "
                             "reactions and stack builders read the model; interactions change it")
+        if self._sensing_only:
+            raise TypeError(f"a state from sensing() is for reading only and cannot {operation}: change the state "
+                            "itself, some species with a value per species, e.g. state.remove_cells([0, 0.1]), or "
+                            "with species= of shuffle_cells")
         if _WIDTH[kind] > _WIDTH[self._law]:
             self._breach(operation, kind)
 

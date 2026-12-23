@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
-from lgca.pipeline import InteractionPipelineSpec
+from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
 from lgca.rules import interaction
 
 FAMILIES = {"classical": (True, False), "nove": (False, False), "ib": (True, True), "nove_ib": (False, True)}
@@ -139,3 +139,41 @@ def test_the_velocities_shared_by_all_models_are_read_only(geometry, family):
         for name, value in shared.items():
             if value.flags.writeable:
                 value[...] = before[name]
+
+
+@pytest.mark.parametrize("family,n_species", [("classical", 2), ("nove", 2), ("ib", 1), ("nove_ib", 1)])
+def test_a_sensing_state_refuses_every_operation(family, n_species):
+    @interaction(kind="birth_death", families=tuple(FAMILIES))
+    def change_the_view(state):
+        view, before = state.sensing(state.n_species - 1), state.counts
+        operations = [lambda: view.remove_cells(1.0), lambda: view.divide_cells(1.0), view.shuffle_cells,
+                      lambda: view.set_field("signal", np.zeros(state.dims))]
+        if state.identity_based:
+            everyone = np.ones(len(view.cells), dtype=bool)
+            np.testing.assert_array_equal(view.cells.label, state.cells.label)
+            operations += [lambda: view.cells.kill(everyone), lambda: view.cells.set_trait(everyone, "x", 1.0)]
+        else:
+            operations += [lambda: view.add_cells(1), lambda: setattr(view, "counts", 0 * view.counts)]
+        for operation in operations:
+            with pytest.raises(TypeError, match="sensing.. is for reading only and cannot .*change the state itself"):
+                operation()
+        with pytest.raises(TypeError, match="cannot be committed"):
+            view.commit()
+        np.testing.assert_array_equal(state.counts, before)
+        assert np.all(state.field("signal") == 1)
+
+    traits = {"traits": {"x": 0.0}} if family in IDENTITY else {}
+    _step(change_the_view, family, n_species=n_species, fields={"signal": 1.0}, **traits)
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+def test_a_term_with_a_trait_and_sensed_species_runs_in_identity_based_models(family):
+    def run(**sensed):
+        term = ReorientationTermSpec("resting", parameters={"probability": {"max": "p_rest"}}, **sensed)
+        model = build_model(_spec([ReorientationSpec(terms=[term])], family, traits={"p_rest": 0.7}))
+        model.step()
+        return model.lgca.cell_density.copy(), model.lgca.rng.random()
+
+    (density, draw), (sensed_density, sensed_draw) = run(), run(sensed_species=0)  # the only species
+    np.testing.assert_array_equal(sensed_density, density)
+    assert sensed_draw == draw
