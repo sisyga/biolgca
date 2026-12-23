@@ -33,6 +33,7 @@ from .simulation import DEFAULT_RECORDING_LIMIT_BYTES, RunData, SimulationRunner
 
 MODEL_SPEC_SCHEMA_VERSION = 1
 ARRAY_FILE_SUFFIX = ".arrays.npz"
+MODEL_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml"})
 DEFAULT_MAX_INLINE_ARRAY = 100  # arrays with more elements go to the array file of save_model_spec
 MODEL_SPEC_INITIALIZER_NAMES = frozenset({"region", "from_npz"})
 
@@ -448,21 +449,30 @@ def model_spec_to_yaml(spec: ModelSpec, path: str | Path | None = None) -> str:
 def model_spec_from_yaml(source: str | Path) -> ModelSpec:
     """Read a :class:`ModelSpec` from YAML text or a YAML file path."""
 
-    text = _read_text_source(source)
+    data = _parse_yaml(_read_text_source(source))
+    with _array_files(source):
+        return model_spec_from_dict(data)
+
+
+def _parse_yaml(text: str):
+    """The data of YAML text, or of JSON text (also without PyYAML); ``ValueError`` if it is neither."""
     try:
         import yaml
     except ImportError:
         try:
-            data = json.loads(text)
+            return json.loads(text)
         except json.JSONDecodeError as exc:
             raise RuntimeError(
                 "Reading YAML model specs requires PyYAML. Install biolgca[yaml] "
                 "or use a .json model spec."
             ) from exc
-    else:
-        data = yaml.safe_load(text)
-    with _array_files(source):
-        return model_spec_from_dict(data)
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:  # not a ValueError, and a text of several lines
+        mark = getattr(exc, "problem_mark", None)
+        where = "" if mark is None else f", line {mark.line + 1} column {mark.column + 1}"
+        problem = getattr(exc, "problem", None) or str(exc).splitlines()[0]
+        raise ValueError(f"not valid YAML: {problem}{where}") from exc
 
 
 def save_model_spec(
@@ -484,6 +494,8 @@ def save_model_spec(
     from there and warns if an array changed since. Keep the two files
     together. ``max_inline_array=None`` writes every array into the model file.
     Arrays of Python objects (lists of labels) always stay in the model file.
+    A model file that is saved again without large arrays removes its old array
+    file, unless another model file of the folder refers to it.
     """
 
     target = Path(path)
@@ -491,6 +503,7 @@ def save_model_spec(
     if selected not in ("json", "yaml"):
         raise ValueError("Use a .json, .yaml, or .yml file for model specs.")
     array_file = target.with_name(target.stem + ARRAY_FILE_SUFFIX)
+    owned = array_file.exists() and _refers_to_array_file(target, array_file.name, unknown=False)
     arrays: dict[str, np.ndarray] = {}
     token = _ARRAY_SINK.set((array_file.name, max_inline_array, arrays))
     try:
@@ -502,9 +515,38 @@ def save_model_spec(
         _ARRAY_SINK.reset(token)
     if arrays:
         np.savez_compressed(array_file, **arrays)
-    elif array_file.exists():
-        array_file.unlink()  # left from an earlier save of this model
+    elif owned and not any(_refers_to_array_file(path, array_file.name, unknown=True)
+                           for path in _model_files_beside(target)):
+        array_file.unlink()  # left from an earlier save of this model, and no other model file needs it
     return target
+
+
+def _model_files_beside(target: Path) -> list[Path]:
+    """The files in the folder of ``target`` that may be model files, also ``model`` beside ``model.json``."""
+    return [path for path in target.parent.iterdir() if path.is_file()
+            and (path.suffix.lower() in MODEL_FILE_SUFFIXES or path.name == target.stem)]
+
+
+def _refers_to_array_file(path: Path, name: str, *, unknown: bool) -> bool:
+    """Whether the model file ``path`` refers to the array file ``name``; ``unknown`` if it cannot be read."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = _parse_yaml(text) if "__ndarray_file__" in text else None
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, RuntimeError):
+        return unknown
+    pending = [data]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, Mapping):
+            # without regard to case, as the file systems of Windows and macOS find files
+            if str(value.get("__ndarray_file__")).casefold() == name.casefold():
+                return True
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    return False
 
 
 def load_model_spec(

@@ -123,8 +123,9 @@ an array file next to the model file: ``save_model_spec(spec, "model.json")``
 also writes ``model.arrays.npz``, and the model file refers to its arrays by
 name. Keep the two files together; ``load_model_spec("model.json")`` reads the
 arrays from the file next to it. ``save_model_spec(...,
-max_inline_array=None)`` writes every array into the model file. Tuples are
-written as lists.
+max_inline_array=None)`` writes every array into the model file. Saving
+``model.json`` again without large arrays removes its old array file, unless
+another model file of the folder refers to it. Tuples are written as lists.
 
 Model files that use your own rules run from the command line with
 ``--plugins``, which imports trusted modules before the model is built:
