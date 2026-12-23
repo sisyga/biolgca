@@ -12,6 +12,7 @@ from typing import Any, Iterable, Mapping
 import numpy as np
 from tqdm.auto import tqdm
 
+from ._warnings import warn_user
 from .base import COUNT_DTYPE
 from .list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 
@@ -433,7 +434,10 @@ class DensityRecorder(Observer):
     By default densities are stored as signed integers: ``int16`` for models
     with volume exclusion, whose nodes hold at most ``K`` particles per species,
     and ``int32`` without volume exclusion, widened to ``int64`` if a node ever
-    exceeds that range. Pass ``dtype=float`` to record floating-point values.
+    exceeds that range. A smaller integer ``dtype``, e.g. ``np.uint8``, saves
+    memory; if a node ever holds more cells than it can store, the recording
+    goes on with a wider one and a warning says so. Pass ``dtype=float`` to
+    record floating-point values (``np.float16`` is exact up to 2048 cells).
     """
 
     def __init__(self, schedule: Schedule | None = None, dtype=None):
@@ -452,14 +456,19 @@ class DensityRecorder(Observer):
         value = self._density(lgca)
         length = _setup_sample_indices(self, lgca, runner, "dens_steps")
         dtype = self.resolve_dtype(lgca)
-        self._widen_on_overflow = self.dtype is None and _has_unbounded_counts(lgca)
         lgca.dens_t = np.zeros((length,) + value.shape, dtype=dtype)
 
     def on_step(self, lgca, step: int) -> None:
         value = self._density(lgca)
-        if (self._widen_on_overflow and value.size
-                and value.max() > np.iinfo(lgca.dens_t.dtype).max):
-            lgca.dens_t = lgca.dens_t.astype(np.int64)
+        dtype = lgca.dens_t.dtype
+        if dtype.kind in "iu" and value.size and value.max() > np.iinfo(dtype).max:
+            largest = int(value.max())
+            wide = np.promote_types(dtype, np.min_scalar_type(-largest - 1))  # signed
+            if self.dtype is not None:
+                warn_user(f"a node holds {largest} cells at step {step}, more than DensityRecorder(dtype={dtype}) "
+                          f"can store: the densities are recorded as {wide}, which takes "
+                          f"{wide.itemsize // dtype.itemsize} times the memory")
+            lgca.dens_t = lgca.dens_t.astype(wide)
         lgca.dens_t[self._sample_indices[step], ...] = value
 
     @staticmethod

@@ -467,8 +467,9 @@ estimates the memory the recordings need (their numeric buffers and arrays
 of sample times) before any of it is allocated. A run whose estimate exceeds
 512 MiB is rejected before its observers are set up. To fit, shorten the run,
 record less often (``Schedule(every=...)`` or explicit sample steps), choose a
-smaller dtype for densities, or write snapshots to files with
-``CSVSnapshotObserver``; no sample is dropped silently. To allow more
+smaller dtype for densities (a recording goes on with a wider one, and a
+warning, if a node holds more cells than it can store), or write snapshots to
+files with ``CSVSnapshotObserver``; no sample is dropped silently. To allow more
 memory on purpose, pass ``compiled.run(max_recording_bytes=your_budget)`` or
 the same keyword to ``SimulationRunner``; ``None`` turns the check off.
 

@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-
 from lgca import get_lgca, interaction
 from lgca.model import (
     AnalysisSpec,
@@ -22,6 +21,7 @@ from lgca.simulation import (
     PopulationRecorder,
     ScalarTimeSeriesRecorder,
     Schedule,
+    SimulationRunner,
 )
 
 FAMILIES = {  # volume exclusion, identities
@@ -214,3 +214,32 @@ def test_the_number_of_families_of_a_failed_run(clone_rules, family, rule):
     total = model.lgca.num_families_total_t()
     assert len(total) == len(model.lgca.fam_pop_t) == 3
     assert total[-1] == model.lgca.num_families_total()
+
+
+@pytest.mark.parametrize("dtype, wide", [(np.uint8, np.int32), (np.int8, np.int32), (np.int16, np.int32)])
+def test_a_small_density_dtype_is_widened_before_it_overflows(dtype, wide):
+    """300 cells were recorded as 44 with uint8, without a message."""
+    nodes = np.zeros((4, 3), dtype=int)
+    nodes[:, 2] = [100, 200, 300, 40000]
+    lgca = get_lgca(geometry="lin", nodes=nodes, ve=False, interaction="only_propagation")
+    with pytest.warns(UserWarning, match=f"40000 cells.*{np.dtype(dtype)}") as caught:
+        SimulationRunner(lgca, timesteps=2, observers=[DensityRecorder(dtype=dtype)], showprogress=False).run()
+    assert len(caught) == 1
+    assert lgca.dens_t.tolist() == [[100, 200, 300, 40000]] * 3
+    assert lgca.dens_t.dtype == wide
+
+
+def test_the_density_of_many_channels_does_not_overflow_with_volume_exclusion():
+    lgca = get_lgca(geometry="lin", nodes=np.ones((3, 200), dtype=bool), interaction="only_propagation")
+    with pytest.warns(UserWarning, match="200 cells.*int8"):
+        SimulationRunner(lgca, timesteps=1, observers=[DensityRecorder(dtype=np.int8)], showprogress=False).run()
+    assert lgca.dens_t.tolist() == [[200] * 3] * 2
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.int16, float])
+def test_a_density_dtype_that_fits_is_kept(dtype, recwarn):
+    nodes = np.full((4, 3), 40)
+    lgca = get_lgca(geometry="lin", nodes=nodes, ve=False, interaction="only_propagation")
+    SimulationRunner(lgca, timesteps=1, observers=[DensityRecorder(dtype=dtype)], showprogress=False).run()
+    assert lgca.dens_t.dtype == dtype and lgca.dens_t.tolist() == [[120] * 4] * 2
+    assert not recwarn.list
