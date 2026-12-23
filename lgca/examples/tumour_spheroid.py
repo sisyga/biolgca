@@ -13,11 +13,12 @@ they consume, and necrotic material that stays in place. It differs where
 later measurements allow a closer model: the nutrient is oxygen, with its
 measured diffusion, consumption and thresholds; quiescent cells are a class
 of their own, which consumes less oxygen; and there is no chemotaxis up a
-signal from necrotic cells, which Dormann & Deutsch needed for their growth
-plateau. McElwain & Pettet (1993) had argued that pressure gradients from cell
-division and death carry cells towards the core, and that chemotaxis acts
-against this movement. The physical parameters, with their sources, are those
-of :class:`Parameters`.
+signal from necrotic cells. Dormann & Deutsch needed it for their growth
+plateau: it draws living cells towards the necrotic core, against the
+expansion. McElwain & Pettet (1993) had explained this inward flow of cells
+by pressure instead, and Freyer (1988) the plateau by factors from necrotic
+tissue that inhibit growth. The physical parameters, with their sources, are
+those of :class:`Parameters`.
 
 The three classes are species 0 (proliferating), 1 (quiescent) and 2
 (necrotic) of a model without volume exclusion: a node is a voxel of tissue
@@ -46,9 +47,15 @@ References
 Dormann S, Deutsch A (2002) Modeling of self-organized avascular tumor growth
 with a hybrid cellular automaton. In Silico Biology 2:393-406.
 
+Freyer JP (1988) Role of necrosis in regulating the growth saturation of
+multicellular spheroids. Cancer Research 48:2432-2439.
+
 Klank RL, Rosenfeld SS, Odde DJ (2018) A Brownian dynamics tumor progression
 simulator with application to glioblastoma. Convergent Science Physical
 Oncology 4:015001. https://doi.org/10.1088/2057-1739/aa9e6e
+
+McElwain DLS, Pettet GJ (1993) Cell migration in multicell spheroids:
+swimming against the tide. Bulletin of Mathematical Biology 55:655-674.
 
 The notebook *Tumour spheroid* lists the other sources with their DOIs.
 """
