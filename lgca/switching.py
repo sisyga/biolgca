@@ -63,10 +63,11 @@ The cues are values of the lattice state at every node:
 ``"gradient"``
     the length of the gradient of such a field.
 ``"flux"``
-    the length of the flux of the node's cells, the sum of their
-    velocities, divided by their number (``normalize=False``: not divided),
-    so 1 where all move in the same direction; ``scope="neighbourhood"``
-    includes the neighbouring nodes.
+    the length of the mean velocity of the node's cells, resting cells
+    included: 1 where all move in the same direction, up to ``sqrt(3)`` on
+    the 3D Moore lattice, whose diagonal velocities are longer than 1.
+    ``normalize=False`` gives the length of the flux, the sum of the
+    velocities; ``scope="neighbourhood"`` includes the neighbouring nodes.
 
 Every cue takes ``sensed_species`` (the species whose cells it reads, e.g.
 ``[1]``; default all). In identity-based models ``kappa`` and ``theta`` may
@@ -88,6 +89,7 @@ from typing import Any
 import numpy as np
 
 from .operator_base import array_defaults, read_only
+from .operator_registry import register_function, reserved_parameters
 
 __all__ = ["Probability", "list_switch_cues", "parse_probability", "switch_cue"]
 
@@ -99,11 +101,26 @@ _FORMS = ("a probability uses one form: 'cues' with 'max' (tanh), 'cues' with 'r
           "'hill'")
 
 
-def switch_cue(function: Callable | None = None, *, name: str | None = None):
+def switch_cue(function: Callable | None = None, *, name: str | None = None, replace: bool = False):
     """Register ``function(state, **parameters)``, a value per node, as a cue of switching probabilities.
 
     The function returns an array of shape ``state.dims``. Model files refer
     to it by name, ``{"name": "crowding", "kappa": 4.0, "theta": 0.5}``.
+
+    The keys of the response are not passed on to the cue, so its parameters
+    cannot be called ``name``, ``kappa``, ``theta``, ``beta`` or
+    ``sensed_species``, nor ``K`` or ``n`` if it is used in the Hill form.
+
+    Parameters
+    ----------
+    function : callable
+        The cue.
+    name : str, optional
+        Name in model files, but not ``"trait"``. Default: the function name.
+    replace : bool, default=False
+        Replace a cue of the same name registered by another module, e.g. the
+        built-in ``density``, for every rule that uses it; without it, that
+        name is refused.
 
     Examples
     --------
@@ -116,7 +133,14 @@ def switch_cue(function: Callable | None = None, *, name: str | None = None):
     """
 
     def register(function):
-        _CUES[name or function.__name__] = function
+        cue = name or function.__name__
+        if cue == "trait":
+            raise ValueError("the cue 'trait' reads a cell trait and cannot be replaced; choose another name")
+        reserved = reserved_parameters(function, _RESPONSE, 1)
+        if reserved:
+            raise TypeError(f"{cue}: {', '.join(reserved)} are set on the response to the cue and never reach "
+                            "the function; rename the parameter")
+        register_function(_CUES, cue, function, replace, "switch cue")
         return function
 
     return register if function is None else register(function)
@@ -405,6 +429,10 @@ def _hill_cue(spec, where) -> _Cue:
     if wrong:
         raise ValueError(f"{where} has {wrong}: the Hill form ('hill') has 'K', the cue value of half the "
                          f"maximum, and 'n', the steepness")
+    own = reserved_parameters(_CUES[name], _HILL, 1) if name in _CUES else []
+    if own:  # they reach the cue in the other forms
+        raise ValueError(f"{where}: the cue {name!r} has parameters called {', '.join(own)}, which are the 'K' and "
+                         "'n' of the Hill form and would not reach it; rename them")
     if "K" not in spec:
         raise ValueError(f"{where} needs 'K', the value of the cue at which the response is half its maximum")
     K, n = spec["K"], spec.get("n", 1.0)

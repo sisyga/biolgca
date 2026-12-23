@@ -33,7 +33,13 @@ from ._warnings import warn_user
 from .lattice_state import _WIDTH, ContractWarning, LatticeState
 from .operator_base import InteractionOperator, PluginInfo, array_defaults, read_only
 from .operator_registry import UnknownPluginError
-from .plugins import _law_for_kind, register_plugin, validate_plugin_parameters
+from .plugins import (
+    _law_for_kind,
+    default_registry,
+    describe_plugin,
+    register_plugin,
+    validate_plugin_parameters,
+)
 
 __all__ = ["CellWeights", "Interaction", "ReorientationCue", "Stack", "interaction", "register_single_cue",
            "reorientation_term", "stack"]
@@ -102,7 +108,8 @@ def interaction(
         replaces the earlier rule.
     replace : bool, default=False
         Replace a rule of the same name registered by another module, e.g. a
-        built-in one; without it, that name is refused.
+        built-in one, or take a name that is an alias of another rule, e.g.
+        ``birth``; without it, that name is refused.
 
     Returns
     -------
@@ -127,6 +134,7 @@ def interaction(
                            conserves=conserves, n_species=n_species, name=name, aliases=aliases)
         if register:
             register_plugin(rule.info, rule._factory, replace=replace)
+            rule.registered = True
         return rule
 
     return decorate if function is None else decorate(function)
@@ -156,6 +164,7 @@ class Interaction:
         module = getattr(function, "__module__", None)
         self.name = name or (function.__name__ if module in (None, "__main__")
                              else f"{module}.{function.__name__}")
+        self.registered = False  # set by the decorators
         self.parameters = _parameters(function)
         law = _law_for_kind(kind)
         if "momentum" in self.conserves:
@@ -183,6 +192,11 @@ class Interaction:
                 return self.function(*args, **parameters)
             raise TypeError(f"{self.name}() takes parameters by keyword, e.g. "
                             f"{self.name}({', '.join(f'{key}=...' for key in self.parameters)})")
+        # the entry holds the name only: a model would run the registered rule of that name
+        if not self.registered and _registered_factory(self.name) not in (None, self._factory):
+            raise ValueError(f"the rule {self.name!r} is not registered (register=False), and another rule has "
+                             "this name, which a model would run in its place; give it a name of its own, or "
+                             "register it with replace=True")
         validate_plugin_parameters(self.info, parameters)
         return {"name": self.name, "parameters": dict(parameters)}
 
@@ -306,7 +320,9 @@ def stack(
     traits : str or sequence of str
         Parameters that also give the initial value of the cell trait of the
         same name, in identity-based models whose state does not set it
-        (``StateSpec.traits``).
+        (``StateSpec.traits``). All operators of the model can read the
+        trait, also those listed before the stack. If several stacks give
+        the same trait, the first one sets it.
     name : str, optional
         Name in model files. Default: as for :func:`interaction`.
     register : bool, default=True
@@ -331,6 +347,7 @@ def stack(
         rule = Stack(function, kind=kind, families=families, traits=traits, name=name)
         if register:
             register_plugin(rule.info, rule._factory, replace=replace)
+            rule.registered = True
         return rule
 
     return decorate if function is None else decorate(function)
@@ -377,8 +394,13 @@ class StackOperator(InteractionOperator):
         super().__init__(info=rule.info, parameters=parameters)
         self.rule = rule
         self.operators: list[InteractionOperator] = []
+        self._expanded = False
 
-    def validate(self, context) -> None:
+    def expand(self, context, traits) -> None:
+        """Compile the stacked operators, nested stacks included, and give the cells the traits of the stack.
+
+        ``traits`` collects the traits that stacks gave them, ``{trait: (stack, value)}``.
+        """
         from .model import _attach_traits
         from .pipeline import _compile_operator, _field_updates, _template_memo
 
@@ -392,7 +414,14 @@ class StackOperator(InteractionOperator):
         lgca = context.lgca
         values = {**self.rule.defaults(), **self.parameters}
         if state.identity_based:  # parameters give the initial traits that the state does not set
-            _attach_traits(lgca, {name: values[name] for name in self.rule.traits if name not in lgca.props})
+            for name in self.rule.traits:
+                if name in traits and not np.array_equal(traits[name][1], values[name]):
+                    warn_user(f"{self.rule.name} gives the cell trait {name!r} the initial value {values[name]!r}, "
+                              f"but {traits[name][0]}, listed before it, set it to {traits[name][1]!r}, which the "
+                              "cells keep; set the trait in one place, e.g. StateSpec.traits")
+            given = {name: values[name] for name in self.rule.traits if name not in lgca.props}
+            _attach_traits(lgca, given)
+            traits.update({name: (self.rule.name, value) for name, value in given.items()})
         reading = LatticeState(lgca, capacity=state.capacity)
         reading._read_only = True  # the builder reads the model, e.g. its capacity, and changes nothing
         entries = self.rule.operators(reading, **self.parameters)
@@ -402,6 +431,19 @@ class StackOperator(InteractionOperator):
             try:
                 operator = _compile_operator(entry, memo)
                 operator.validate_parameter_contracts(context)
+                if isinstance(operator, StackOperator):
+                    operator.expand(context, traits)
+            except (UnknownPluginError, ValueError) as exc:
+                raise ValueError(f"{self.rule.name}: operators[{index}] {exc}") from exc
+            self.operators.append(operator)
+        self._expanded = True
+
+    def validate(self, context) -> None:
+        if not self._expanded:  # not by the pipeline, e.g. in an operator that runs others
+            self.expand(context, {})
+        self._expanded = False  # validated again, it reads the model again
+        for index, operator in enumerate(self.operators):
+            try:
                 operator.validate(context)
             except (UnknownPluginError, ValueError) as exc:
                 raise ValueError(f"{self.rule.name}: operators[{index}] {exc}") from exc
@@ -411,7 +453,6 @@ class StackOperator(InteractionOperator):
                           f"({operator.name}) has kind {operator.operator_kind!r}: the model reports the "
                           f"stack's kind, e.g. in its metadata; declare the stack with "
                           f"kind={operator.operator_kind!r}", ContractWarning)
-            self.operators.append(operator)
 
     def setup(self, context) -> None:
         for operator in self.operators:
@@ -517,9 +558,13 @@ def reorientation_term(
         Further names.
     register : bool, default=True
         Make the term available by name in :class:`~lgca.pipeline.ReorientationTermSpec`.
+        Models find a term by its name, so a term that is not registered
+        cannot run, and calling it raises if its name is that of another term.
     replace : bool, default=False
         Replace a term of the same name registered by another module, e.g. a
-        built-in one; without it, that name is refused.
+        built-in one, or take a name that is an alias of another term, e.g.
+        ``nematic``; without it, that name is refused. The aliases of a
+        replaced term are dropped.
 
     Returns
     -------
@@ -568,6 +613,7 @@ class ReorientationCue:
         self.name = name or function.__name__
         self.aliases = (aliases,) if isinstance(aliases, str) else tuple(aliases)
         self.module = getattr(function, "__module__", None)
+        self.registered = False  # set by register_reorientation_term
         parameters = _parameters(function)
         reserved = {"beta", "species", "trait", "sensed_species"} & set(parameters)
         if reserved:
@@ -582,8 +628,13 @@ class ReorientationCue:
 
     def __call__(self, beta: float = 1.0, species: int | None = None, trait: str | None = None,
                  sensed_species: int | Iterable[int] | None = None, **parameters):
-        from .pipeline import ReorientationTermSpec
+        from .pipeline import ReorientationTermSpec, _term_definition
 
+        # the spec holds the name only: a model would run the registered term of that name
+        if not self.registered and _term_definition(self.name) is not None:
+            raise ValueError(f"the reorientation term {self.name!r} is not registered (register=False), and "
+                             "another term has this name, which a model would run in its place; give it a name "
+                             "of its own, or register it with replace=True")
         validate_plugin_parameters(self.info, parameters)
         return ReorientationTermSpec(name=self.name, beta=beta, parameters=dict(parameters), species=species,
                                      trait=trait, sensed_species=sensed_species)
@@ -663,6 +714,15 @@ def register_single_cue(cue: ReorientationCue, aliases: str | Iterable[str] = ()
     register_plugin(info, factory)
 
 
+def _registered_factory(name):
+    """The factory of the interaction registered under ``name``, or None."""
+    try:
+        describe_plugin(name)  # registers the rule of an example or zoo entry
+    except UnknownPluginError:
+        return None
+    return default_registry.resolve(name)
+
+
 def _factory_for(rule, module):
     def factory(parameters=None):
         return FunctionInteractionOperator(rule, parameters)
@@ -720,14 +780,16 @@ def _parameter_descriptions(doc: str) -> dict[str, str]:
                      if line.strip() == "Parameters" and set(lines[index + 1].strip()) == {"-"})
     except StopIteration:
         return {}
-    descriptions, current = {}, None
+    descriptions, current = {}, []  # current: the parameters of the entry, "r_b, r_d : float" has two
     for line in lines[start + 2:]:
         if line.strip() and set(line.strip()) == {"-"}:
-            descriptions.pop(current, None)  # that line was the title of the next section
+            for name in current:
+                descriptions.pop(name, None)  # that line was the title of the next section
             break
         if line and not line.startswith(" "):
-            current = re.split(r"\s*:", line, maxsplit=1)[0].strip()
-            descriptions[current] = ""
-        elif current and line.strip():
-            descriptions[current] = f"{descriptions[current]} {line.strip()}".strip()
+            current = [name.strip() for name in re.split(r"\s*:", line, maxsplit=1)[0].split(",")]
+            descriptions.update(dict.fromkeys(current, ""))
+        elif line.strip():
+            for name in current:
+                descriptions[name] = f"{descriptions[name]} {line.strip()}".strip()
     return {key: value for key, value in descriptions.items() if value}

@@ -8,7 +8,7 @@ import functools
 import sys
 import time
 import types
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import comb
 from typing import Any
@@ -294,8 +294,16 @@ class CompiledPipeline:
         return names
 
     def setup(self, context) -> None:
+        from .rules import StackOperator
+
+        # first the operators of every stack and the traits they give the cells: an operator may read a trait
+        # of a stack that is listed after it
+        traits = {}
         for operator in self.operators:
             operator.validate_parameter_contracts(context)
+            if isinstance(operator, StackOperator):
+                operator.expand(context, traits)
+        for operator in self.operators:
             operator.validate(context)
             operator.setup(context)
 
@@ -527,12 +535,49 @@ def _compile_operator(spec, memo=None) -> InteractionOperator:
     if isinstance(spec, Mapping):
         if "name" not in spec:
             raise ValueError(f"requires a 'name', got {dict(spec)!r}")
+        _reject_unknown_keys(spec)
         return create_plugin(spec["name"], spec.get("parameters"))
+    _reject_uncalled(spec)
     name = getattr(spec, "name", None)
     parameters = getattr(spec, "parameters", None)
     if name is None:
         raise ValueError(f"requires a 'name': write {_as_entry(spec)}, got {spec!r}")
     return create_plugin(name, parameters)
+
+
+def _reject_unknown_keys(entry: Mapping) -> None:
+    """Refuse keys of an operator entry other than 'name' and 'parameters': they would have no effect."""
+    unknown = sorted((key for key in entry if key not in ("name", "parameters")), key=str)
+    if not unknown:
+        return
+    accepted = describe_plugin(entry["name"]).parameter_specs
+    misplaced = [key for key in unknown if key in accepted]
+    if misplaced:
+        values = ", ".join(f"{key!r}: ..." for key in misplaced)
+        hint = f"parameters go into 'parameters': {{'name': {entry['name']!r}, 'parameters': {{{values}}}}}"
+    elif difflib.get_close_matches(str(unknown[0]).lower(), ["parameters"], n=1):
+        hint = "did you mean 'parameters'?"
+    else:
+        hint = "an entry has a 'name' and 'parameters'"
+    raise ValueError(f"({entry['name']!r}) has unknown keys {unknown}; {hint}")
+
+
+def _reject_uncalled(spec) -> None:
+    """Refuse a rule, term or description of a rule given in place of an entry.
+
+    They have a name and parameters too, but these describe the parameters and are not their values.
+    """
+    from .rules import Interaction, ReorientationCue
+
+    if isinstance(spec, Interaction):
+        raise ValueError(f"is the rule {spec.name!r} itself; call it to get an entry: "  # noqa: TRY004
+                         f"{spec.__name__}()")
+    if isinstance(spec, ReorientationCue):
+        raise ValueError(f"is the reorientation term {spec.name!r} itself; call it and put it in "  # noqa: TRY004
+                         f"ReorientationSpec(terms=[{spec.__name__}(beta=2.0)])")
+    if isinstance(spec, PluginInfo):
+        raise ValueError(f"is the description of the rule {spec.name!r}; give the rule as "  # noqa: TRY004
+                         f"{{'name': {spec.name!r}, 'parameters': {{...}}}}")
 
 
 def _as_entry(value) -> str:
@@ -808,12 +853,13 @@ class _FieldTerm(_ReorientationTerm):
         self.field = None
         self.weights = None
         self.cell_weights = None  # (labels, values of shape (cells, K)) for terms with a weight per cell
-        self.step = 0
+        self.step = 1
         self.taking_part = None  # mask of the channels the cells move among, None for all
         self.fields_read: set[str] = set()
 
     def validate(self, context) -> None:
         super().validate(context)
+        self.step = getattr(context, "first_step", 1)  # the trial passes a step that the term will see
         rng = context.lgca.rng  # a term that draws random numbers must not move the model's stream at build
         state = rng.bit_generator.state
         try:
@@ -917,18 +963,43 @@ def register_reorientation_term(definition, replace: bool = False) -> None:
     """Register a term definition under its name and aliases.
 
     Registering a name again from the module that registered it replaces the
-    entry (re-running a notebook cell); other modules need ``replace=True``.
+    entry and its aliases (re-running a notebook cell); other modules need
+    ``replace=True``. A name or alias that is an alias of another term also
+    needs ``replace=True``, which takes it from that term. An alias cannot be
+    the name of another term. A rejected registration changes nothing.
     """
-    names = (definition.name,) + tuple(definition.aliases)
-    for name in names:
-        canonical = _TERM_ALIASES.get(name, name)
-        previous = _REORIENTATION_TERMS.get(canonical)
-        if previous is not None and not replace and previous.module != definition.module:
-            raise ValueError(f"Reorientation term {name!r} is already registered by module "
-                             f"{previous.module!r}. Choose another name or pass replace=True.")
-    _REORIENTATION_TERMS[definition.name] = definition
-    for alias in definition.aliases:
-        _TERM_ALIASES[alias] = definition.name
+    name, aliases = definition.name, tuple(definition.aliases)
+    previous = _REORIENTATION_TERMS.get(name)
+    if previous is not None and not replace and previous.module != definition.module:
+        raise ValueError(f"Reorientation term {name!r} is already registered by module "
+                         f"{previous.module!r}. Choose another name or pass replace=True.")
+    for taken in (name, *aliases):
+        owner = _TERM_ALIASES.get(taken, name)
+        if owner != name and not replace:
+            raise ValueError(f"Reorientation term {taken!r} is already registered by module "
+                             f"{_REORIENTATION_TERMS[owner].module!r}, as an alias of {owner!r}. "
+                             "Choose another name or pass replace=True.")
+        if taken != name and taken in _REORIENTATION_TERMS:
+            raise ValueError(f"The alias {taken!r} of the reorientation term {name!r} is already registered "
+                             "as the name of another term. Choose another alias.")
+    for alias in [alias for alias, owner in _TERM_ALIASES.items() if owner == name]:
+        del _TERM_ALIASES[alias]
+    _TERM_ALIASES.pop(name, None)  # lookups try aliases first: they would find the term it was an alias of
+    _REORIENTATION_TERMS[name] = definition
+    for alias in aliases:
+        _TERM_ALIASES[alias] = name
+    definition.registered = True
+
+
+def _term_definition(name):
+    """The definition registered under a term's name or alias, or None.
+
+    A term of an example or zoo entry is registered on demand.
+    """
+    definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(name, name))
+    if definition is None and register_shipped(name):
+        definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(name, name))
+    return definition
 
 
 def list_reorientation_terms() -> tuple[str, ...]:
@@ -999,6 +1070,26 @@ def _channel_pairs(K):
     return rounds
 
 
+_BOLTZMANN_INFO = PluginInfo(  # also the defaults of ReorientationSpec.parameters (lgca.study)
+    name="reorientation.boltzmann",
+    operator_kind="reorientation",
+    backend_families=("classical", "multispecies", "nove", "ib", "nove_ib"),
+    conservation_law=ConservationLaw(True, True, False, ("channel occupancy",)),
+    parameters={
+        "sweeps": {"default": 10, "description": (
+            "Length of the Markov chain for terms with a trait in identity-based models with volume "
+            "exclusion: how often every pair of a node's channels may swap its cells.")},
+        "channels": {"default": "all", "description": (
+            "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells "
+            "in these channels move, and only among them.")},
+        "species": {"default": None, "description": (
+            "The species whose cells move, an index or a list; the others keep their channels. "
+            "Default: all.")}},
+    port_status="native",
+    description="Boltzmann sampler over channel configurations.",
+)
+
+
 class BoltzmannReorientationOperator(ReorientationOperator):
     """Reorientation that combines the scores of several terms in one decision.
 
@@ -1013,24 +1104,7 @@ class BoltzmannReorientationOperator(ReorientationOperator):
     """
 
     def __init__(self, spec: ReorientationSpec):
-        info = PluginInfo(
-            name="reorientation.boltzmann",
-            operator_kind="reorientation",
-            backend_families=("classical", "multispecies", "nove", "ib", "nove_ib"),
-            conservation_law=ConservationLaw(True, True, False, ("channel occupancy",)),
-            parameters={"sweeps": {"default": 10, "description": (
-                "Length of the Markov chain for terms with a trait in identity-based models with volume "
-                "exclusion: how often every pair of a node's channels may swap its cells.")},
-                        "channels": {"default": "all", "description": (
-                "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells "
-                "in these channels move, and only among them.")},
-                        "species": {"default": None, "description": (
-                "The species whose cells move, an index or a list; the others keep their channels. "
-                "Default: all.")}},
-            port_status="native",
-            description="Boltzmann sampler over channel configurations.",
-        )
-        super().__init__(info=info, parameters=spec.parameters)
+        super().__init__(info=_BOLTZMANN_INFO, parameters=spec.parameters)
         self.sampler = spec.sampler
         self.terms = self._compile_terms(spec.terms)
         self.sweeps = self.parameters.get("sweeps", 10)
@@ -1142,14 +1216,24 @@ class BoltzmannReorientationOperator(ReorientationOperator):
 
     @staticmethod
     def _compile_terms(term_specs: Sequence[ReorientationTermSpec]) -> list[_ReorientationTerm]:
+        from .rules import ReorientationCue
+
+        example = "ReorientationTermSpec('polar_alignment', beta=2.0)"
+        if isinstance(term_specs, (str, bytes, Mapping)) or not isinstance(term_specs, Iterable):
+            raise ValueError(f".terms must be a list of terms, e.g. [{example}], "  # noqa: TRY004
+                             f"got {term_specs!r}")
         terms = []
         for index, term_spec in enumerate(term_specs):
-            if term_spec.name == "alignment":
+            if isinstance(term_spec, ReorientationCue):
+                raise ValueError(f".terms[{index}] is the term {term_spec.name!r} itself; call it to "  # noqa: TRY004
+                                 f"get an entry: {term_spec.__name__}(beta=2.0)")
+            if not isinstance(term_spec, ReorientationTermSpec):
+                raise ValueError(f".terms[{index}] must be a term, e.g. {example}, "  # noqa: TRY004
+                                 f"got {term_spec!r}")
+            if term_spec.name == "alignment" and _TERM_ALIASES.get("alignment") == "nematic_alignment":
                 warn_user("The composed 'alignment' alias means nematic_alignment; "
                           "use 'nematic_alignment' or 'polar_alignment' explicitly", DeprecationWarning)
-            definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(term_spec.name, term_spec.name))
-            if definition is None and register_shipped(term_spec.name):  # a term of an example or zoo entry
-                definition = _REORIENTATION_TERMS.get(term_spec.name)
+            definition = _term_definition(term_spec.name)
             if definition is None:
                 matches = difflib.get_close_matches(term_spec.name, list_reorientation_terms(), n=1)
                 hint = _zoo_hint(term_spec.name) or (f" (did you mean {matches[0]!r}?)" if matches else "")

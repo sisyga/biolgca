@@ -1191,6 +1191,7 @@ class ModelContext:
     spec: ModelSpec
     fields: dict[str, Any]
     metadata: dict[str, Any]
+    first_step: int = 1  # the first step that the operators compiled with this context run
 
 
 @dataclass
@@ -1271,7 +1272,8 @@ class CompiledModel:
         metadata["reconfigurations"] = [*metadata.get("reconfigurations", []), {
             "from_step": self._step + 1,
             "changes": {path: {"old": old[path], "new": deepcopy(value)} for path, value in paths.items()}}]
-        context = replace(self.context, spec=spec, metadata=metadata)  # earlier results keep their context
+        # earlier results keep their context
+        context = replace(self.context, spec=spec, metadata=metadata, first_step=self._step + 1)
         pipeline = _compile_running(context)
         _pipeline_metadata(metadata, spec, pipeline, self.lgca)
         if self._initial_spec is None:
@@ -1534,8 +1536,9 @@ def _try_step(compiled, spec):
         warn_user(f"the change could not be tried on a copy of the model ({exc}); it is applied unchecked",
                   UncheckedChangeWarning)
         return
-    context = ModelContext(lgca=lattice, spec=spec, fields=dict(compiled.context.fields), metadata=metadata)
-    _compile_running(context).execute_step(context, compiled._step + 1)
+    context = ModelContext(lgca=lattice, spec=spec, fields=dict(compiled.context.fields), metadata=metadata,
+                           first_step=compiled._step + 1)
+    _compile_running(context).execute_step(context, context.first_step)
 
 
 def _draw_seed() -> int:

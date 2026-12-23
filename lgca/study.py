@@ -441,15 +441,17 @@ def _parameter(entry, parameters, tokens, where, parent):
     (_, key), rest = tokens[0], tokens[1:]
     if key in parameters:
         return _get(parameters[key], rest, f"{where}.parameters.{key}", key)
-    from .pipeline import _REORIENTATION_TERMS, _TERM_ALIASES
+    from .pipeline import _BOLTZMANN_INFO, ReorientationSpec, _term_definition
     from .plugins import describe_plugin
 
-    name = _name_of(entry)
     try:
         if parent == "terms":
-            specs = _REORIENTATION_TERMS[_TERM_ALIASES.get(name, name)].info.parameter_specs
+            definition = _term_definition(_name_of(entry))
+            specs = {} if definition is None else definition.info.parameter_specs
+        elif isinstance(entry, ReorientationSpec):  # which has no name
+            specs = _BOLTZMANN_INFO.parameter_specs
         else:
-            specs = describe_plugin(name).parameter_specs
+            specs = describe_plugin(_name_of(entry)).parameter_specs
     except (KeyError, ValueError, TypeError):
         specs = {}
     if key not in specs or rest:
@@ -485,7 +487,7 @@ def _places(spec, name):
 def _short_names(spec):
     """(short name, full path) of every place of the model that a short name can select."""
     from .operator_base import InteractionOperator
-    from .pipeline import ReorientationSpec
+    from .pipeline import _BOLTZMANN_INFO, ReorientationSpec
 
     for part in ("space", "state", "time"):
         for item in fields(getattr(spec, part)):
@@ -495,7 +497,7 @@ def _short_names(spec):
             continue
         where = f"dynamics.operators[{index}]"
         if isinstance(operator, ReorientationSpec):
-            for name in dict.fromkeys([*(operator.parameters or {}), "sweeps", "channels", "species"]):
+            for name in dict.fromkeys([*(operator.parameters or {}), *_BOLTZMANN_INFO.parameter_specs]):
                 yield name, f"{where}.parameters.{name}"
             for position, term in enumerate(operator.terms):
                 term_where = f"{where}.terms[{position}]"
@@ -522,9 +524,9 @@ def _operator_parameters(name):
 
 
 def _term_parameters(name):
-    from .pipeline import _REORIENTATION_TERMS, _TERM_ALIASES
+    from .pipeline import _term_definition
 
-    definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(name, name))
+    definition = _term_definition(name)
     return set(definition.info.parameter_specs) if definition is not None else set()
 
 
