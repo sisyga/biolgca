@@ -1,1 +1,35 @@
-/* plots */
+/* Measurements beside the lattice (js/plots). */
+.plots { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; background: var(--panel); }
+.plots > header { display: flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 0 var(--s3) 0 var(--s4); border-bottom: 1px solid var(--line); }
+.plots > header h2 { flex: 1; font-weight: 600; }
+.plot-list { padding: 0 0 var(--s4); }
+.plot { padding: var(--s3) var(--s4) var(--s2); border-bottom: 1px solid var(--line); }
+.plot-head { display: flex; align-items: baseline; gap: var(--s2); min-height: 24px; }
+.plot-head h3 { font-weight: 600; font-size: var(--text-s); color: var(--ink-2); }
+.plot-head .now { margin-left: auto; font-size: var(--text-l); font-weight: 600; font-variant-numeric: tabular-nums; }
+.plot-head .btn { align-self: center; margin-right: -6px; opacity: 0; }
+.plot:hover .plot-head .btn, .plot-head .btn:focus-visible, .plot-head .btn[aria-expanded="true"] { opacity: 1; }
+.plot-body { height: 112px; margin: 0 -4px 0 -6px; }
+.plot-body.tall { height: 128px; }
+.plot-legend { display: flex; flex-wrap: wrap; gap: 2px var(--s3); font-size: var(--text-s); color: var(--ink-2); }
+.plot-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.plot-legend i { width: 12px; height: 3px; border-radius: 2px; }
+.plot-legend b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.plot-at { height: 16px; color: var(--ink-3); font-size: var(--text-xs); text-align: right; font-variant-numeric: tabular-nums; }
+.plot .uplot { font-family: var(--font); }
+.plot .u-cursor-x { border-right: 1px solid var(--ink-3); }
+.plot .u-select { background: var(--accent-soft); opacity: .6; }
+.histogram { display: block; width: 100%; height: 100%; }
+.plots-foot { display: grid; gap: var(--s2); padding: var(--s4); }
+.plots-foot .btn { justify-content: flex-start; }
+
+.sweep-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: var(--s5); padding-top: var(--s1); }
+.sweep-form { display: grid; align-content: start; gap: var(--s3); }
+.sweep-result { display: grid; grid-template-rows: auto minmax(260px, 1fr) auto; gap: var(--s2); min-width: 0; min-height: 340px; }
+.sweep-result svg text { font: 11px var(--font); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.sweep-result svg .title { fill: var(--ink-2); font-weight: 500; }
+.progress { height: 4px; border-radius: 2px; overflow: hidden; background: var(--panel-3); }
+.progress > i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+@media (max-width: 760px) { .sweep-grid { grid-template-columns: 1fr; } }
+a.btn { text-decoration: none; color: inherit; }
+.sweep-result > .empty { align-content: center; }
