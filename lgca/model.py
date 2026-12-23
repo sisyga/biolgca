@@ -105,7 +105,9 @@ class SpaceSpec:
     boundary : str, default="periodic"
         ``"periodic"`` (opposite edges connected), ``"reflecting"`` (no-flux
         walls; cells bounce back) or ``"absorbing"`` (cells leaving the domain
-        are lost). Aliases such as ``"pbc"`` or ``"refl"`` are accepted.
+        are lost). ``"inflow"`` (cells enter at the left edge) exists on square
+        and hexagonal lattices, in models without identities. Aliases such as
+        ``"pbc"`` or ``"refl"`` are accepted.
     """
 
     geometry: str = "hex"
@@ -1584,6 +1586,11 @@ def _validate_spec(spec: ModelSpec) -> None:
         raise ValueError("model.state.volume_exclusion must be a boolean")
     if not isinstance(spec.state.identity_based, bool):
         raise ValueError("model.state.identity_based must be a boolean")
+    if spec.space.boundary == "inflow" and spec.state.identity_based:
+        raise NotImplementedError(
+            "model.space.boundary 'inflow' is not implemented for identity-based models: the cells that enter "
+            "would need labels, traits and families of their own; use 'periodic', 'reflecting' or 'absorbing', "
+            "or a model without identities")
     if spec.state.density is not None:
         density = np.asarray(spec.state.density)
         if (

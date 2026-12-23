@@ -85,7 +85,7 @@ class StepTransaction:
         lgca = self.lgca
         self._nodes = self._lists = None
         if isinstance(lgca, NoVE_IBLGCA_base):
-            if lgca._cell_table() is None:  # e.g. inflow boundaries: the lists of labels are the state
+            if lgca._cell_table() is None:  # a boundary without lookup table: the lists of labels are the state
                 nodes = lgca.__dict__["_nodes_array"]
                 flat = nodes.reshape(-1)
                 lengths = np.fromiter(map(len, flat), dtype=np.int64, count=flat.size)

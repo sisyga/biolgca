@@ -335,7 +335,7 @@ class LGCA_base(ABC):
     ----------
     bc : {'absorbing', 'reflecting', 'periodic', 'inflow'}, default='periodic'
         Boundary conditions; :py:meth:`set_bc` lists the aliases. ``'inflow'`` exists on square and hexagonal
-        lattices only.
+        lattices only, in models without identities.
 
         Aliases: absorbing: ``'absorb', 'abs', 'abc'``; reflecting: ``'reflect', 'refl', 'rbc'``;
         periodic: ``'pbc'``.
@@ -794,31 +794,91 @@ class LGCA_base(ABC):
         The methods to select from are implemented in the derived classes. The chosen one is assigned to
         :py:meth:`self.apply_boundaries`.
 
+        On a model that holds cells already, the ghost nodes of the cells and of the named fields are filled
+        anew, as in a model built with this boundary; ``'inflow'`` fills the first column at once. A model
+        built from a :class:`~lgca.model.ModelSpec` keeps the boundary it was built with in its ``spec``:
+        change ``SpaceSpec.boundary`` and build a new model if you want to save or rerun it.
+
         Parameters
         ----------
         bc : {'absorbing', 'reflecting', 'periodic', 'inflow'}
-            Boundary conditions. ``'inflow'`` exists on square and hexagonal lattices only.
+            Boundary conditions. ``'inflow'`` exists on square and hexagonal lattices only, in models without
+            identities.
 
             Aliases: absorbing: ``'absorb', 'abs', 'abc', 'fixed'``; reflecting: ``'reflect', 'refl', 'rbc',
             'no_flux', 'noflux'``; periodic: ``'pbc'``.
 
+        Raises
+        ------
+        NotImplementedError
+            If the model has no inflow boundary.
+        ValueError
+            If the name is unknown, or if a ``pde`` operator has set up its field for the boundary the model
+            was built with. The model is then unchanged.
+
         """
         if bc in ['absorbing', 'absorb', 'abs', 'abc', 'fixed']:
-            self.apply_boundaries = self.apply_abc
-            self.bc = 'absorbing'
+            name, apply_boundaries = 'absorbing', self.apply_abc
         elif bc in ['reflecting', 'reflect', 'refl', 'rbc', 'no_flux', 'noflux']:
-            self.apply_boundaries = self.apply_rbc
-            self.bc = 'reflecting'
+            name, apply_boundaries = 'reflecting', self.apply_rbc
         elif bc in ['periodic', 'pbc']:
-            self.apply_boundaries = self.apply_pbc
-            self.bc = 'periodic'
+            name, apply_boundaries = 'periodic', self.apply_pbc
         elif bc in ['inflow']:
-            self.apply_boundaries = self.apply_inflowbc
-            self.bc = 'inflow'
+            self._check_inflow()
+            name, apply_boundaries = 'inflow', self.apply_inflowbc
         else:
             raise ValueError(
                 "Unknown boundary condition {!r}. Use one of: absorbing, reflecting, periodic, inflow.".format(bc)
             )
+        # the constructors set the boundary before there are cells
+        changed = "cell_density" in self.__dict__ and name != self.bc
+        if changed:
+            fields = self._fields_for_boundary(name)
+            self._clear_ghosts()  # walls take cells in the ghost nodes for cells that cross them
+        self.bc = name
+        self._use_boundaries(apply_boundaries)
+        if changed:
+            self.apply_boundaries()
+            self.update_dynamic_fields()
+            self._pad_fields(fields)
+
+    def _use_boundaries(self, apply_boundaries):
+        """Enforce the boundary conditions with the method ``apply_boundaries`` from now on."""
+        self.apply_boundaries = apply_boundaries
+
+    def _check_inflow(self):
+        """Refuse the inflow boundary where it is not implemented, before anything changes."""
+        if type(self).apply_inflowbc is LGCA_base.apply_inflowbc:
+            self.apply_inflowbc()  # raises
+
+    def _clear_ghosts(self):
+        """Empty the ghost nodes."""
+        self.apply_abc()
+
+    def _named_fields(self):
+        """The values on the lattice of the fields of ``StateSpec.fields`` that are stored with ghost nodes."""
+        model = self.__dict__.get("_compiled_model")
+        padded = self.cell_density.shape
+        fields = {name: np.asarray(getattr(self, name)) for name in (model.context.fields if model else ())}
+        return {name: values[self.nonborder] for name, values in fields.items()
+                if values.shape[:len(padded)] == padded}
+
+    def _pad_fields(self, fields):
+        from .lattice_state import _pad_field
+
+        for name, values in fields.items():
+            setattr(self, name, _pad_field(self, name, values))
+
+    def _fields_for_boundary(self, bc):
+        """The fields to pad again if the boundary changes to ``bc``; raises if a field cannot follow."""
+        if not {bc, self.bc} & {"periodic", "inflow"}:
+            return {}  # walls before and after: the ghost nodes of the fields stay as they are
+        owned = sorted(self.__dict__.get("_field_sides", {}))
+        if owned:
+            raise ValueError(f"the boundary cannot change from {self.bc!r} to {bc!r} in this model: its pde "
+                             f"operators have set up {', '.join(owned)} for a {self.bc} lattice; build a new "
+                             f"model with SpaceSpec(boundary={bc!r})")
+        return self._named_fields()
 
     def calc_flux(self, nodes):
         """

@@ -5,7 +5,7 @@ import pytest
 
 from lgca import get_lgca
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
-from lgca.pipeline import InteractionPipelineSpec
+from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
 
 GEOMETRIES = [("lin", (10,)), ("square", (6, 8)), ("hex", (6, 8)), ("cubic", (4, 5, 6)), ("moore", (4, 5, 3))]
 FAMILIES = {"ve": {}, "nove": {"ve": False}, "ms": {"n_species": 2}, "ms_nove": {"n_species": 2, "ve": False},
@@ -71,3 +71,109 @@ def test_region_initializer_at_a_wall_has_the_density_asked_for(volume_exclusion
         return lgca.nodes[lgca.nonborder]
 
     np.testing.assert_array_equal(interior("reflecting"), interior("periodic"))
+
+
+# ----------------------------------------------------------------- inflow in identity-based models
+
+INFLOW_ROUTES = {
+    "get_lgca": lambda geometry, dims, family: _lgca(geometry, dims, family, bc="inflow"),
+    "ModelSpec": lambda geometry, dims, family: build_model(ModelSpec(
+        space=SpaceSpec(geometry=geometry, dims=dims, boundary="inflow"),
+        state=StateSpec(identity_based=True, volume_exclusion=family == "ib", restchannels=1))),
+}
+
+
+@pytest.mark.parametrize("route", INFLOW_ROUTES)
+@pytest.mark.parametrize("family", IDENTITIES)
+@all_geometries
+def test_inflow_is_refused_in_identity_based_models(geometry, dims, family, route):
+    """Every cell that entered had the label 1; without volume exclusion the build failed with a TypeError."""
+    with pytest.raises(NotImplementedError, match="identity-based"):
+        INFLOW_ROUTES[route](geometry, dims, family)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@all_geometries
+def test_a_refused_boundary_leaves_the_model_as_it_was(geometry, dims, family):
+    if geometry in ("square", "hex") and family in WITHOUT_IDENTITIES:
+        refused = [(ValueError, "cylinder")]
+    else:
+        refused = [(ValueError, "cylinder"), (NotImplementedError, "inflow")]
+    lgca, untouched = (_lgca(geometry, dims, family, interaction="random_walk") for _ in range(2))
+    for error, bc in refused:
+        with pytest.raises(error):
+            lgca.set_bc(bc)
+    assert lgca.bc == "periodic"
+    for _ in range(2):
+        lgca.timestep()
+        untouched.timestep()
+    np.testing.assert_array_equal(_counts(lgca), _counts(untouched))
+
+
+# ------------------------------------------------------------------- another boundary for a live model
+
+
+@pytest.mark.parametrize("read_nodes", [False, True])
+@all_families
+@all_geometries
+def test_set_bc_gives_the_state_of_a_model_built_with_that_boundary(geometry, dims, family, read_nodes):
+    """Reflecting walls added the periodic copies in the ghost nodes to the lattice, labels included."""
+    boundaries = ["periodic", "reflecting", "absorbing"]
+    if geometry in ("square", "hex") and family in WITHOUT_IDENTITIES:
+        boundaries.append("inflow")
+    for old in boundaries:
+        for new in boundaries:
+            lgca = _lgca(geometry, dims, family, bc=old)
+            lgca.timeevo(2, showprogress=False)
+            if read_nodes:  # the lists of labels are the state then, not the table of cells
+                lgca.nodes
+            labels = _labels(lgca) if family in IDENTITIES else None
+            counts = _counts(lgca)
+
+            lgca.set_bc(new)
+
+            assert lgca.bc == new
+            rebuilt = _lgca(geometry, dims, family, bc=new, nodes=counts.astype(bool) if family == "ib" else counts)
+            first = 1 if new == "inflow" and old != "inflow" else 0  # the first column is drawn or filled
+            np.testing.assert_array_equal(_counts(lgca)[first:], counts[first:])
+            np.testing.assert_array_equal(lgca.cell_density, rebuilt.cell_density)
+            if labels is not None:
+                assert _labels(lgca) == labels
+            for _ in range(2):
+                lgca.timestep()
+                rebuilt.timestep()
+                np.testing.assert_array_equal(lgca.cell_density, rebuilt.cell_density)
+            if labels is not None:
+                kept = _labels(lgca)
+                assert len(set(kept)) == len(kept) and set(kept) <= set(labels)
+
+
+def _model_with_field(boundary="periodic", r_int=1, dims=(8, 6), operators=()):
+    signal = np.random.default_rng(0).random(dims)
+    return build_model(ModelSpec(
+        space=SpaceSpec(geometry="square", dims=dims, boundary=boundary),
+        state=StateSpec(density=0.5, fields={"signal": signal}, parameters={"r_int": r_int}),
+        time=TimeSpec(seed=1),
+        dynamics=InteractionPipelineSpec(operators=[*operators, ReorientationSpec(terms=[
+            ReorientationTermSpec(name="chemotaxis", beta=5.0, parameters={"field": "signal"})])])))
+
+
+def test_set_bc_gives_fields_the_ghost_nodes_of_the_new_boundary():
+    """A gradient at the wall still read the value at the opposite edge."""
+    model = _model_with_field()
+    model.lgca.set_bc("reflecting")
+    np.testing.assert_array_equal(model.lgca.signal, _model_with_field("reflecting").lgca.signal)
+    model.step()
+
+
+def test_set_bc_is_refused_where_a_pde_has_fixed_the_boundary_of_its_field():
+    pde = {"name": "pde", "parameters": {"field": "signal", "diffusion": 0.2, "decay": 0.01}}
+    model = _model_with_field(operators=[pde])
+    before = model.lgca.nodes.copy()
+    with pytest.raises(ValueError, match="signal.*build a new model"):
+        model.lgca.set_bc("reflecting")
+    assert model.lgca.bc == "periodic"
+    np.testing.assert_array_equal(model.lgca.nodes, before)
+    walls = _model_with_field("reflecting", operators=[pde])
+    walls.lgca.set_bc("absorbing")  # the field has the same no-flux walls
+    walls.step()

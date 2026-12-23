@@ -140,11 +140,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         # the lookup tables of the cell table are those of one padded shape (set_r_int changes it)
         self.__dict__["_slot_maps"] = None
 
-    def set_bc(self, bc):
-        super().set_bc(bc)
+    def _use_boundaries(self, apply_boundaries):
         self.__dict__["_slot_maps"] = None
-        self._list_boundaries = self.apply_boundaries
+        self._list_boundaries = apply_boundaries
         self.apply_boundaries = self._apply_boundaries
+
+    def _clear_ghosts(self):
+        self._set_cell_table(*self._cell_table())  # the table leaves out the copies in periodic ghost nodes
 
     def _apply_boundaries(self):
         if self.__dict__.get("_store") is not None:

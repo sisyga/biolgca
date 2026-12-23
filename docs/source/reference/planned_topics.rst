@@ -26,8 +26,10 @@ Boundary conditions
 
 Periodic, reflecting and absorbing boundaries work on every lattice and in
 every model family. The ``inflow`` boundary, where cells enter at the left
-edge, exists on square and hexagonal lattices only; 1D and 3D lattices raise
-``NotImplementedError``.
+edge, exists on square and hexagonal lattices only, in models without
+identities; 1D and 3D lattices and identity-based models raise
+``NotImplementedError``. In an identity-based model the cells that enter would
+need labels, traits and families of their own.
 
 Plots
 -----

@@ -44,8 +44,9 @@ class IBLGCA_base(LGCA_base, ABC):
 
     Parameters
     ----------
-    bc : {'absorbing', 'reflecting', 'periodic', 'inflow'}, default='periodic'
-        Boundary conditions. Not all bc are supported in all geometries (yet).
+    bc : {'absorbing', 'reflecting', 'periodic'}, default='periodic'
+        Boundary conditions. The ``'inflow'`` boundary is not available: cells that enter would need labels,
+        traits and families of their own.
 
         Aliases: absorbing: ``'absorb', 'abs', 'abc'``; reflecting: ``'reflect', 'refl', 'rbc'``;
         periodic: ``'pbc'``.
@@ -206,6 +207,11 @@ class IBLGCA_base(LGCA_base, ABC):
         self.interaction_params = {}
         # define self.interaction and potentially self.permutations, self.j, self.cij, self.si
         self.set_interaction(**kwargs)
+
+    def _check_inflow(self):
+        raise NotImplementedError("boundary 'inflow' is not implemented for identity-based models: the cells that "
+                                  "enter would need labels, traits and families of their own; use 'periodic', "
+                                  "'reflecting' or 'absorbing', or a model without identities")
 
     def update_dynamic_fields(self):
         """
