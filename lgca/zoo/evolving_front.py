@@ -49,7 +49,8 @@ CARD = ZooEntry(
                "against the Fisher-KPP predictions, and the mean proliferation rate over time",
     mechanisms=("evolving trait", "mutation", "logistic division", "death", "random walk with resting"),
     lattice="square strip, 4 velocity channels and 1 rest channel, identity-based without volume exclusion",
-    fidelity="same rules; K = 100 and 1000 steps, as in the paper's code (not given in its text)",
+    fidelity="same rules; K = 100 and 1000 steps, as in the paper's code (not given in its text); the predicted "
+             "front speeds are corrected with the constant π²/2 of Brunet and Derrida instead of 4",
 )
 
 B = 4  # velocity channels of the square lattice
@@ -182,17 +183,17 @@ def wave_speed(alpha, D: float = 0.14, delta: float = 0.01):
 
 
 def discreteness(capacity: float) -> float:
-    """Factor ``1 - 4 / ln(K)²`` by which a front of discrete cells is slower than the continuum front.
+    """Factor ``1 - π² / (2 ln(K)²)`` by which a front of discrete cells is slower than the continuum front.
 
     At the leading edge there are only a few cells, and a node holds at most about ``K`` of them;
-    the continuum speed assumes arbitrarily small densities ahead of the front. The form
-    ``1 - c / ln(K)²`` goes back to Brunet and Derrida (1997,
-    https://doi.org/10.1103/PhysRevE.56.2597), who derived c = π²/2 ≈ 4.9 for the Fisher-KPP
-    equation in the limit of large K. At the capacities of an LGCA, c can be fitted to simulations,
-    as Hatzikirou et al. (2010, Eq 36, https://doi.org/10.1016/j.camwa.2009.08.041) did for a model
-    of tumour invasion. The paper's code uses c = 4, i.e. a factor of 0.81 for K = 100.
+    the continuum speed assumes arbitrarily small densities ahead of the front. Brunet and Derrida
+    (1997, Eq 8, https://doi.org/10.1103/PhysRevE.56.2597) derived the factor for the Fisher-KPP
+    equation, cut off at the density 1/K, in the limit of large K; for K = 100 it is 0.77. At the
+    capacities of an LGCA the slow-down can differ: Hatzikirou et al. (2010, Eq 36,
+    https://doi.org/10.1016/j.camwa.2009.08.041) keep the form ``1 - c / ln(K)²`` and fit c to their
+    simulations. The code of Syga et al. (2026) has c = 4 instead of π²/2 ≈ 4.9, i.e. 0.81.
     """
-    return 1 - 4 / np.log(capacity) ** 2
+    return 1 - np.pi ** 2 / (2 * np.log(capacity) ** 2)
 
 
 def predicted_front(steps, alpha, x_0: float, D: float = 0.14, delta: float = 0.01,
@@ -201,7 +202,7 @@ def predicted_front(steps, alpha, x_0: float, D: float = 0.14, delta: float = 0.
 
     ``alpha`` is a number or one value per entry of ``steps``; the speed is integrated with the
     trapezoidal rule from ``x_0`` at ``steps[0]``. With ``capacity``, the speed is corrected for the
-    discreteness of the front (:func:`discreteness`), as in the paper.
+    discreteness of the front (:func:`discreteness`).
     """
     steps = np.asarray(steps, dtype=float)
     speed = wave_speed(np.broadcast_to(alpha, steps.shape), D, delta)
