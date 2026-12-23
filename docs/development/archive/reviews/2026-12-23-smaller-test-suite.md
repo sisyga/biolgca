@@ -3,14 +3,15 @@
 The maintainer asked to trim the tests to the essential end-to-end tests, with the
 public repository of [Morpheus](https://gitlab.com/morpheus.lab/morpheus) as a model.
 This file says what was cut, what was kept and why, and what the smaller suite misses.
-The full suite is in the history: `git show 50fa384:tests/<file>`.
+The full suite is in the history: `git show v2.2.0:tests/<file>`; version 2.2.0 was
+released with it.
 
 | | before | after |
 |---|---|---|
 | test files | 121 | 15 |
-| test cases | 7,636 | 860 |
+| test cases | 7,642 | 877 |
 | lines | 37,000 | 5,600 |
-| `pytest -q --run-slow -n 14` on the same computer | 100 s | 42 s |
+| `pytest -q --run-slow -n 14` on the same computer | about 105 s | about 40 s |
 
 ## What Morpheus tests
 
