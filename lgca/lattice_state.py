@@ -171,7 +171,9 @@ class LatticeState:
         """Cells per channel, shape ``dims + (n_species, K)`` (read-only).
 
         Integers: ``int8`` with volume exclusion (0 or 1), else ``int64``;
-        sums and products with other arrays give the wider type. Assign a new
+        sums and products with other arrays give the wider type. The array
+        does not change with later operations, so ``before - state.counts``
+        gives the cells lost since ``before = state.counts``. Assign a new
         array to replace the whole state; the assignment is checked
         (non-negative integers, one cell per channel and species with volume
         exclusion).
@@ -451,7 +453,7 @@ class LatticeState:
             removed = self._counts * (self.rng.random(self._counts.shape) < p)
         else:
             removed = occupied_binomial(self.rng, self._counts, p)
-        self._counts -= removed
+        self._counts = self._counts - removed  # a new array: one that a rule read before keeps its values
         return removed.sum(axis=-1)
 
     def divide_cells(self, p, channels: Any = "all") -> np.ndarray:
@@ -480,7 +482,7 @@ class LatticeState:
                 raise ValueError("channels='same' needs a model without volume exclusion: "
                                  "with it, the mother's channel is occupied")
             _check_room(self.density, daughters.sum(axis=(-2, -1)))
-            self._counts += daughters
+            self._counts = self._counts + daughters
             return daughters.sum(axis=-1)
         return self.add_cells(daughters.sum(axis=-1), channels=channels)
 
@@ -507,11 +509,11 @@ class LatticeState:
         if not self._ve:
             _check_room(self.density, wanted.sum(axis=-1))
             added = self._spread(wanted, allowed)
-            self._counts += added
+            self._counts = self._counts + added
             return wanted
         free = (self._counts == 0) & allowed
         granted = np.minimum(wanted, free.sum(axis=-1))
-        self._counts += self._choose(free, granted)
+        self._counts = self._counts + self._choose(free, granted).astype(self._dtype)
         return granted
 
     def switch_phenotype(self, rates, channels: Any = "same") -> np.ndarray:

@@ -4,9 +4,7 @@ import numpy as np
 import pytest
 
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
-from lgca.pipeline import (
-    InteractionPipelineSpec,
-)
+from lgca.pipeline import InteractionPipelineSpec
 from lgca.rules import interaction
 
 FAMILIES = {"classical": (True, False), "nove": (False, False), "ib": (True, True), "nove_ib": (False, True)}
@@ -87,3 +85,32 @@ def test_an_integer_array_with_a_0_or_1_per_cell_is_refused_as_a_selection(famil
         getattr(cells, operation)([0, 1], *arguments)  # positions
 
     _step(select, family, traits={"infected": 0})
+
+
+# --------------------------------------------------------------- lattice state
+
+
+@pytest.mark.parametrize("family,n_species", [("classical", 1), ("classical", 2), ("nove", 1), ("nove", 2),
+                                              ("ib", 1), ("nove_ib", 1)])
+def test_counts_read_before_an_operation_keep_their_values(family, n_species):
+    @interaction(kind="birth_death", families=tuple(FAMILIES))
+    def grow_and_die(state):
+        operations = {"remove": lambda: state.remove_cells(0.5), "divide": lambda: state.divide_cells(0.5),
+                      "shuffle": state.shuffle_cells}
+        if not state.volume_exclusion:
+            operations["divide into the same channel"] = lambda: state.divide_cells(0.5, channels="same")
+        if not state.identity_based:
+            operations["add"] = lambda: state.add_cells(1)
+        if state.n_species == 2:
+            operations["switch"] = lambda: state.switch_phenotype([[0, 0.5], [0.5, 0]])
+        for name, operation in operations.items():
+            before, copy, dtype = state.counts, state.counts.copy(), state.counts.dtype
+            change = operation()
+            np.testing.assert_array_equal(before, copy, err_msg=name)
+            assert np.any(state.counts != before), name
+            if name in ("remove", "divide", "add"):
+                np.testing.assert_array_equal(np.abs(state.counts.astype(int) - before).sum(axis=-1), change)
+            if not state.identity_based:
+                assert state.counts.dtype == dtype, name  # small integers with volume exclusion
+
+    _step(grow_and_die, family, n_species=n_species)
