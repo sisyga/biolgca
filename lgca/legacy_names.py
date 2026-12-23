@@ -58,6 +58,7 @@ class _Legacy:
 
     stack: Stack
     capacity: float | None = None  # the legacy default capacity of identity-based models without VE
+    species: tuple[int, ...] | None = None  # the numbers of species it works with, None for any
 
 
 # family -> get_lgca name -> translation
@@ -69,12 +70,14 @@ _FAMILIES = {"classical": ("classical",), "nove": ("nove",), "ib": ("ib",), "nov
 
 
 def _legacy(prefix, name, *, kind, replacement, families=None, traits=(), aliases=(), names=(),
-            capacity=None):
+            capacity=None, species=None, rest=False):
     """Register ``function(state, **legacy parameters)`` under ``prefix.name`` and as a get_lgca name.
 
     ``replacement`` completes the deprecation warning of the prefixed name,
     ``aliases`` are further deprecated model-file names, ``names`` further
-    get_lgca names.
+    get_lgca names. ``species`` lists the numbers of species the stack works
+    with, ``rest=True`` says that it needs a rest channel; other models are
+    refused when they are built.
     """
 
     def decorate(function):
@@ -82,13 +85,19 @@ def _legacy(prefix, name, *, kind, replacement, families=None, traits=(), aliase
 
         @functools.wraps(function)
         def checked(state, **values):
+            if species is not None and state.n_species not in species:
+                raise ValueError(f"{name} works with {' or '.join(map(str, species))} species"
+                                 f"{' with volume exclusion' if state.volume_exclusion else ''}, but this model "
+                                 f"has {state.n_species}")
+            if rest and state.restchannels < 1:
+                raise ValueError(f"{name} requires at least one rest channel.")
             _check_probabilities(values)
             return function(state, **values)
 
         rule = Stack(checked, kind=kind, families=families or _FAMILIES[prefix], traits=traits, name=full)
         info = _with_parameter_meanings(replace(rule.info, aliases=tuple(aliases), deprecated=replacement))
         register_plugin(info, rule._factory)
-        entry = _Legacy(rule, capacity)
+        entry = _Legacy(rule, capacity, species)
         for key in (name, *names):
             _NAMES[prefix][key] = entry
         return rule
@@ -109,14 +118,14 @@ def legacy_family(lgca) -> str:
     return "classical" if ve else "nove"
 
 
-def legacy_names(family: str, ndim: int | None = None, ve: bool = True) -> list[str]:
-    """The interaction names get_lgca accepts for a family, with or without volume exclusion (several
-    species), and a lattice of ``ndim`` dimensions."""
+def legacy_names(family: str, ndim: int | None = None, ve: bool = True, n_species: int = 2) -> list[str]:
+    """The interaction names get_lgca accepts for a family and a lattice of ``ndim`` dimensions; for models
+    with several species, with or without volume exclusion and with ``n_species`` species."""
     names = set(_NAMES[family])
     if family == "multispecies":  # as legacy_interaction: its own and the rules that work for several species
         written_for = "classical" if ve else "nove"
         names = {name for table in (_NAMES[family], _NAMES[written_for]) for name, entry in table.items()
-                 if written_for in entry.stack.families}
+                 if written_for in entry.stack.families and (entry.species is None or n_species in entry.species)}
     if ndim == 1:
         names.discard("contact_guidance")
     return sorted(names)
@@ -140,8 +149,13 @@ def legacy_names_table() -> dict[str, dict[str, bool]]:
     return {name: {column: name in accepted for column, accepted in columns.items()} for name in names}
 
 
-def legacy_interaction(family: str, name: str | None, ve: bool = True):
-    """The translation of a get_lgca interaction name, its stack and legacy defaults."""
+def legacy_interaction(family: str, name: str | None, ve: bool = True, ndim: int | None = None,
+                       n_species: int = 2):
+    """The translation of a get_lgca interaction name, its stack and legacy defaults.
+
+    The error for an unknown name lists those that a model with ``ndim`` dimensions and ``n_species``
+    species accepts; a known name that does not fit them is refused by its stack, which says why.
+    """
     name = _DEFAULTS[family] if name is None else str(name).replace(" ", "_")
     tables = [_NAMES[family]]
     if family == "multispecies":  # the rules without prefix work for several species
@@ -151,7 +165,7 @@ def legacy_interaction(family: str, name: str | None, ve: bool = True):
         if name in table and (family != "multispecies" or written_for in table[name].stack.families):
             return table[name]
     raise ValueError(f"Unknown interaction {name!r}. Implemented interactions: "
-                     f"{', '.join(legacy_names(family, ve=ve))}")
+                     f"{', '.join(legacy_names(family, ndim, ve=ve, n_species=n_species))}")
 
 
 def compile_legacy_interaction(lgca, name, parameters) -> None:
@@ -170,7 +184,7 @@ def compile_legacy_interaction(lgca, name, parameters) -> None:
     family = legacy_family(lgca)
     ve = not isinstance(lgca, NoVE_LGCA_base)
     name = _DEFAULTS[family] if name is None else str(name).replace(" ", "_")
-    legacy = legacy_interaction(family, name, ve=ve)
+    legacy = legacy_interaction(family, name, ve=ve, ndim=len(lgca.dims), n_species=getattr(lgca, "n_species", 1))
     # the capacity is the model's (StateSpec.capacity below), not a parameter of the stack
     given = {key: value for key, value in parameters.items()
              if key in legacy.stack.parameters and key != "capacity"}
@@ -520,14 +534,14 @@ def _contact_guidance(state, beta=2.0, director=None):
     return [{"name": "contact_guidance", "parameters": {"beta": beta, "field": "director"}}]
 
 
-@_legacy("classical", "go_or_rest", kind="reorientation", replacement="use 'go_or_rest'")
+@_legacy("classical", "go_or_rest", kind="reorientation", rest=True, replacement="use 'go_or_rest'")
 def _classical_go_or_rest(state, kappa=5.0, theta=0.75):
     """Moving cells start resting on crowded nodes, resting cells start moving on sparse ones."""
     return [{"name": "go_or_rest", "parameters": {"kappa": kappa, "theta": theta}},
             {"name": "random_walk", "parameters": {"channels": "velocity"}}]
 
 
-@_legacy("classical", "go_or_grow", kind="birth_death",
+@_legacy("classical", "go_or_grow", kind="birth_death", species=(1,), rest=True,
          replacement="list 'go_or_rest', 'go_or_grow.growth' and 'random_walk' (channels='velocity')")
 def _classical_go_or_grow(state, r_b=0.2, r_d=0.01, kappa=5.0, theta=0.75):
     """Cells switch between moving and resting, die, and resting cells divide."""
@@ -552,7 +566,8 @@ def _classical_birthdeath(state, r_b=0.2, r_d=0.05):
             {"name": "random_walk"}]
 
 
-@_legacy("classical", "excitable_medium", kind="birth_death", replacement="use 'excitable_medium'")
+@_legacy("classical", "excitable_medium", kind="birth_death", species=(1, 2), rest=True,
+         replacement="use 'excitable_medium'")
 def _excitable_medium(state, beta=0.05, alpha=1.0, N=50):
     """Excitable medium after Barkley."""
     return [{"name": "excitable_medium", "parameters": {"alpha": alpha, "beta": beta, "N": N}}]
@@ -579,14 +594,14 @@ def _di_alignment(state, beta=2.0, include_center=False):
                                                        "normalize": True}}]
 
 
-@_legacy("nove", "go_or_rest", kind="reorientation", replacement="use 'go_or_rest'")
+@_legacy("nove", "go_or_rest", kind="reorientation", rest=True, replacement="use 'go_or_rest'")
 def _nove_go_or_rest(state, kappa=5.0, theta=0.75):
     """Moving cells start resting on crowded nodes, resting cells start moving on sparse ones."""
     return [{"name": "go_or_rest", "parameters": {"kappa": kappa, "theta": theta}},
             {"name": "random_walk", "parameters": {"channels": "velocity"}}]
 
 
-@_legacy("nove", "go_or_grow", kind="birth_death",
+@_legacy("nove", "go_or_grow", kind="birth_death", species=(1,), rest=True,
          replacement="list 'go_or_rest', 'go_or_grow.growth' and 'random_walk' (channels='velocity')")
 def _nove_go_or_grow(state, r_b=0.2, r_d=0.01, kappa=5.0, theta=0.75):
     """Cells switch between moving and resting, die, and resting cells divide."""
@@ -616,7 +631,7 @@ def _multispecies_birthdeath(state, r_b=0.2, r_d=0.02, gamma=0.0, mutation_matri
                                                    "mutation_matrix": matrix}}, _walk(gamma)]
 
 
-@_legacy("multispecies", "go_or_grow", kind="birth_death", families=("nove",),
+@_legacy("multispecies", "go_or_grow", kind="birth_death", families=("nove",), rest=True,
          replacement="list 'birth_death', 'go_or_rest', 'birth_death' (channels='rest') and 'random_walk'")
 def _multispecies_go_or_grow(state, r_b=0.2, r_d=0.01, kappa=5.0, theta=0.5, kappa_std=None,
                              mutation_matrix=None, capacity=None):
@@ -634,7 +649,8 @@ def _multispecies_go_or_grow(state, r_b=0.2, r_d=0.01, kappa=5.0, theta=0.5, kap
             {"name": "random_walk", "parameters": {"channels": "velocity"}}]
 
 
-@_legacy("multispecies", "excitable_medium_ms", kind="birth_death", families=("classical",),
+@_legacy("multispecies", "excitable_medium_ms", kind="birth_death", families=("classical",), species=(2,),
+         rest=True,
          replacement="use 'excitable_medium'")
 def _excitable_medium_ms(state, beta=0.05, alpha=1.0, N=50):
     """Excitable medium after Barkley: activators (species 0) move, inhibitors (species 1) rest."""
@@ -673,7 +689,7 @@ def _ib_birthdeath(state, r_b=0.2, r_d=0.02, std=0.01, a_max=1.0, track_inherita
             {"name": "random_walk"}]
 
 
-@_legacy("ib", "go_or_grow", kind="birth_death", traits=("kappa", "theta"),
+@_legacy("ib", "go_or_grow", kind="birth_death", traits=("kappa", "theta"), rest=True,
          replacement="list 'go_or_rest', 'go_or_grow.growth' and 'random_walk' with traits")
 def _ib_go_or_grow(state, r_b=0.2, r_d=0.01, kappa=5.0, theta=0.75, kappa_std=0.2, theta_std=0.05):
     """Go-or-grow with a switch ``kappa`` and ``theta`` per cell, which daughters inherit with normal changes."""

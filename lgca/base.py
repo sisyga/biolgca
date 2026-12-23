@@ -883,7 +883,8 @@ class LGCA_base(ABC):
 
         from .nove_base import NoVE_LGCA_base
 
-        return legacy_names(legacy_family(self), len(self.dims), ve=not isinstance(self, NoVE_LGCA_base))
+        return legacy_names(legacy_family(self), len(self.dims), ve=not isinstance(self, NoVE_LGCA_base),
+                            n_species=getattr(self, "n_species", 1))
 
     def print_interactions(self):
         """Print the names of the interactions ``get_lgca`` accepts for this LGCA type."""

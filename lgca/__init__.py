@@ -390,8 +390,6 @@ def get_lgca(geometry: str = 'hex', ib: bool = False, ve: bool = True, n_species
             raise ValueError("excitable_medium_ms requires volume exclusion.")
         if n_species != 2:
             raise ValueError("excitable_medium_ms requires a multi-species LGCA with exactly two species.")
-        if kwargs.get("restchannels", 0) < 1:
-            raise ValueError("excitable_medium_ms requires at least one rest channel.")
 
     if n_species > 1:
         kwargs["n_species"] = n_species

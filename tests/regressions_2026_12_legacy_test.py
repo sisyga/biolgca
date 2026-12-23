@@ -364,3 +364,63 @@ def test_functions_and_callable_objects_are_still_interactions():
         lgca = _model(interaction)
         lgca.timestep()
         assert not lgca.nodes.any()
+
+
+# ----------------------------------------------------------------- the names a model accepts, and those that run
+
+MODELS = [(family, 1 if "species" not in family else n) for family in FAMILIES
+          for n in ((1,) if "species" not in family else (2, 3))]
+
+
+@pytest.mark.filterwarnings("ignore:Not enough rest channels", "ignore:identity-based models without volume exclusion")
+@pytest.mark.parametrize("geometry, dims", [("lin", 12), ("square", (6, 6)), ("cubic", (3, 3, 3))])
+@pytest.mark.parametrize("family, n_species", MODELS)
+def test_every_listed_interaction_runs(family, n_species, geometry, dims):
+    """go_or_grow with volume exclusion and several species, and excitable_medium with three, failed at every step."""
+    keywords = {**FAMILIES[family], **(dict(n_species=n_species) if n_species > 1 else {})}
+    model = dict(geometry=geometry, dims=dims, density=1.0, restchannels=1 if family == "nove_ib" else 2, seed=1)
+    names = get_lgca(interaction="only_propagation", **model, **keywords).interactions
+    for name in names:
+        get_lgca(interaction=name, **model, **keywords).timeevo(2, showprogress=False)
+    with pytest.raises(ValueError, match="Unknown interaction 'alignmnet'") as error:
+        get_lgca(interaction="alignmnet", **model, **keywords)
+    assert str(error.value).split("Implemented interactions: ")[1].split(", ") == names
+
+
+@pytest.mark.parametrize("name, n_species, refused", [("go_or_grow", 2, True), ("go_or_grow", 3, True),
+                                                      ("excitable_medium", 2, False), ("excitable_medium", 3, True),
+                                                      ("excitable_medium_ms", 2, False),
+                                                      ("excitable_medium_ms", 3, True)])
+def test_a_name_that_does_not_fit_the_number_of_species_is_refused_when_the_model_is_built(name, n_species, refused):
+    lgca = get_lgca(geometry="square", dims=(5, 5), n_species=n_species, restchannels=2, interaction="random_walk")
+    assert (name in lgca.interactions) is not refused
+    if refused:
+        with pytest.raises(ValueError, match=f"{name} works with .* species.* but this model has {n_species}"):
+            lgca.set_interaction(interaction=name)
+        assert lgca.interaction.__name__ == "random_walk"
+    else:
+        lgca.set_interaction(interaction=name)
+    lgca.timestep()
+
+
+@pytest.mark.parametrize("family, name", [
+    ("classical", "go_or_rest"), ("classical", "go_or_grow"), ("classical", "excitable_medium"),
+    ("nove", "go_or_rest"), ("nove", "go_or_grow"), ("ib", "go_or_grow"), ("species", "go_or_rest"),
+    ("species", "excitable_medium"), ("species", "excitable_medium_ms"), ("nove species", "go_or_rest"),
+    ("nove species", "go_or_grow")])
+def test_an_interaction_that_needs_a_rest_channel_is_refused_when_the_model_is_built(family, name):
+    with pytest.raises(ValueError, match=f"{name} requires at least one rest channel"):
+        _model(name, family, restchannels=0)
+
+
+def test_excitable_medium_ms_takes_the_rest_channels_of_the_nodes():
+    """It asked for restchannels=4 although the nodes have them."""
+    nodes = np.random.default_rng(1).random((6, 6, 2, 8)) < 0.4
+    models = [get_lgca(geometry="square", n_species=2, nodes=nodes, interaction="excitable_medium_ms", seed=1, **rest)
+              for rest in ({}, dict(restchannels=4))]
+    for lgca in models:
+        assert lgca.restchannels == 4
+        lgca.timeevo(2, showprogress=False)
+    np.testing.assert_array_equal(models[0].nodes, models[1].nodes)
+    with pytest.raises(ValueError, match="restchannels must be a non-negative integer"):
+        get_lgca(geometry="square", n_species=2, dims=(6, 6), interaction="excitable_medium_ms", restchannels=None)
