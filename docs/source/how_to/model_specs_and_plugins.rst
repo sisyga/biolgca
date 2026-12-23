@@ -425,7 +425,9 @@ the run directory as a whole; its model can then be validated or rerun into a
 new output directory without ``--trusted-paths``.
 
 With ``--overwrite`` a run may write into an existing directory. Files with the
-names that the run writes are replaced. The other files of an earlier run
+names that the run writes are replaced; if the model, one of its inputs or
+``measurements.npz`` is a link there, the link is replaced and the file it
+leads to stays as it is. The other files of an earlier run
 there, also those of its observers, are removed first, so that they do not mix
 with the new results: ``metadata.json`` lists the files that a run wrote in its
 directory, with their hashes, under ``written_files``. Everything else stays:

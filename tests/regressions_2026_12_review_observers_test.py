@@ -261,25 +261,29 @@ def test_overwrite_cleans_a_run_directory_that_was_moved(move, models, tmp_path)
     assert _files(first) == (before if move is shutil.copytree else [])
 
 
-def _link(link, target):
+def _link(link, target, hard=False):
     link.parent.mkdir(parents=True, exist_ok=True)
     try:
-        link.symlink_to(target, target_is_directory=target.is_dir())
+        if hard:
+            link.hardlink_to(target)
+        else:
+            link.symlink_to(target, target_is_directory=target.is_dir())
     except (OSError, NotImplementedError):
-        pytest.skip("this system or user cannot make symbolic links")
+        pytest.skip("this system or user cannot make such links")
 
 
+@pytest.mark.parametrize("hard", [False, True])
 @pytest.mark.parametrize("command, names", [
     ("run", ["model.resolved.json", "metadata.json", "measurements.npz", "resources/initial_state.npz"]),
     ("sweep", ["table.csv", "sweep.json", "resources/initial_state.npz"])])
-def test_overwrite_does_not_write_through_links_to_files(command, names, models, tmp_path):
+def test_overwrite_does_not_write_through_links_to_files(command, names, hard, models, tmp_path):
     output = tmp_path / "out"
     _nodes(models / "a.npz", 3)
     for number, name in enumerate(names):
         mine = tmp_path / "mine" / str(number)
         mine.parent.mkdir(exist_ok=True)
         mine.write_text("mine", encoding="utf-8")
-        _link(output / name, mine)
+        _link(output / name, mine, hard)
     assert _command(command, _from_npz("a.npz", PopulationRecorder()), output, "--overwrite") == 0
     assert {path.read_text(encoding="utf-8") for path in (tmp_path / "mine").iterdir()} == {"mine"}
     assert _files(output) == sorted(names) and not any((output / name).is_symlink() for name in names)

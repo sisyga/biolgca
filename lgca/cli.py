@@ -439,8 +439,9 @@ def _move_files(staging: Path, output_dir: Path) -> list[Path]:
 
 
 def _without_link(path: Path) -> Path:
-    """The path of a file to write; a link there is removed, or its target, a file of the user, were replaced."""
-    if path.is_symlink():
+    """The path of a file to write; a link there, also a hard one, is removed, or the file of the user that it
+    leads to were replaced."""
+    if path.is_symlink() or (path.is_file() and path.stat().st_nlink > 1):
         path.unlink()
     return path
 
