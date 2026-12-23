@@ -510,7 +510,7 @@ def colorbar_index(ncolors: int, cmap, use_gridspec: bool=False, cax=None):
     use_gridspec : bool, optional
         Passed on to :py:func:`matplotlib.pyplot.colorbar`.
     cax : :py:class:`matplotlib.axes.Axes` object, optional
-        Axis into which the colorbar will be drawn.
+        Axis into which the colorbar will be drawn. By default, it takes space from the current axes.
 
     Returns
     -------
@@ -529,7 +529,7 @@ def colorbar_index(ncolors: int, cmap, use_gridspec: bool=False, cax=None):
     # create colorbar with discrete boundaries
     boundaries = np.arange(-0.5, ncolors, 1)
     colorbar = plt.colorbar(
-        mappable, use_gridspec=use_gridspec, cax=cax, boundaries=boundaries
+        mappable, use_gridspec=use_gridspec, cax=cax, ax=plt.gca() if cax is None else None, boundaries=boundaries
     )
 
     # integer ticks at the centres of the colour bins; set through the colorbar,
@@ -613,11 +613,12 @@ class LatticeAnimation(FuncAnimation):
 
 
 def freeze_layout(fig):
-    """Keep the layout of the first draw of `fig` for all following draws.
+    """Keep the layout of the first draw of `fig` for all following draws; return the figure, also of a subfigure.
 
     Animations redraw the figure for every frame; recomputing the layout each
     time is slow and lets the axes shift as the time label changes.
     """
+    fig = fig.figure  # the figure that holds a subfigure, its layout and its canvas; a figure is its own
     if isinstance(fig.get_layout_engine(), ConstrainedLayoutEngine):
         def keep_first_layout(event):
             fig.set_layout_engine("none")
@@ -647,8 +648,7 @@ def make_animation(fig, update, frames, interval=100, save_path=None, save_kwarg
     **kwargs
         Passed on to :py:class:`matplotlib.animation.FuncAnimation`.
     """
-    freeze_layout(fig)
-    anim = LatticeAnimation(fig, update, frames=frames, interval=interval, **kwargs)
+    anim = LatticeAnimation(freeze_layout(fig), update, frames=frames, interval=interval, **kwargs)
     if save_path is not None:
         anim.save(save_path, **dict(save_kwargs or {}))
     return anim
@@ -673,9 +673,9 @@ def colorbar_axes(ax, size="5%", pad=0.1):
     clear of neighbouring panels. Otherwise it is appended with
     :py:func:`mpl_toolkits.axes_grid1.make_axes_locatable`.
     """
-    fig = ax.figure
+    fig = ax.figure  # or a subfigure
     if isinstance(fig.get_layout_engine(), ConstrainedLayoutEngine):
-        width = ax.get_position().width * fig.get_figwidth()
+        width = ax.get_position().width * fig.bbox.width / fig.dpi
         fraction = float(size.rstrip("%")) / 100 if isinstance(size, str) else size / width
         return ax.inset_axes([1 + pad / width, 0, fraction, 1])
     return make_axes_locatable(ax).append_axes("right", size=size, pad=pad)
@@ -690,7 +690,7 @@ def _nice_steps():
         scale *= 10
 
 
-def lattice_axes(figindex=None, figsize=None, tight_layout=True, ax=None):
+def lattice_axes(figindex=None, figsize=None, tight_layout=True, ax=None, default_figsize=None):
     """Return the figure and axes a lattice plot draws into.
 
     Parameters
@@ -699,11 +699,14 @@ def lattice_axes(figindex=None, figsize=None, tight_layout=True, ax=None):
         Identifier of a figure to draw into, passed to
         :py:func:`matplotlib.pyplot.figure`.
     figsize : tuple of float, optional
-        Figure size in inches. Ignored when `ax` is given.
+        Figure size in inches. Ignored when `ax` is given. By default, a figure
+        that exists already keeps its size.
     tight_layout : bool, default=True
         Use Matplotlib's tight layout engine. Ignored when `ax` is given.
     ax : :py:class:`matplotlib.axes.Axes`, optional
         Axes to draw into, e.g. one panel of :py:func:`matplotlib.pyplot.subplots`.
+    default_figsize : tuple of float, optional
+        Size of a new figure if `figsize` is not given.
 
     Returns
     -------
@@ -713,12 +716,15 @@ def lattice_axes(figindex=None, figsize=None, tight_layout=True, ax=None):
         The returned axes are made the current axes.
     """
     if ax is None:
+        existing = plt.get_fignums()
         if figindex is not None:
             fig = plt.figure(num=figindex)
-        elif plt.get_fignums() and not plt.gcf().axes:
+        elif existing and not plt.gcf().axes:
             fig = plt.gcf()
         else:
             fig = plt.figure()
+        if figsize is None and fig.number not in existing:
+            figsize = default_figsize
         if figsize is not None:
             fig.set_size_inches(figsize)
         # Constrained layout keeps colour bars (inset axes, see colorbar_axes) and labels inside the figure.
@@ -764,6 +770,66 @@ def estimate_figsize(array, x: float=8., cbar: bool=False, dy: float=1.):
     return x, min(max(y, 2.5), 10.)
 
 
+def count_norm(top, ncolors: int=256):
+    """
+    Colour norm for numbers of cells: 1 to `top` span the colour map, 0 lies below it.
+
+    Every number has its own colour. If there are more numbers than colours,
+    neighbouring ones share a colour, in bins of equal width.
+
+    Parameters
+    ----------
+    top : float
+        Largest number of cells of the scale, rounded up to an integer.
+    ncolors : int, default=256
+        Number of colours of the colour map (``cmap.N``).
+
+    Returns
+    -------
+    :py:class:`matplotlib.colors.Normalize`
+    """
+    top = int(np.ceil(top))
+    if top <= 1:  # one colour, the last of the colour map
+        return mplcolors.Normalize(vmin=1e-6, vmax=1)
+    edges = 1 + np.arange(top + 1) if top <= ncolors else np.linspace(1, top + 1, ncolors + 1)
+    return mplcolors.BoundaryNorm(edges, ncolors)
+
+
+def count_colorbar(mappable, cax, top, label="", extend="min"):
+    """Draw the colour bar of a `mappable` with the norm ``count_norm(top)``, labelled with numbers of cells.
+
+    Returns
+    -------
+    :py:class:`matplotlib.colorbar.Colorbar`
+    """
+    top = int(np.ceil(top))
+    options = {"cax": cax, "extend": extend, "use_gridspec": True}
+    if top <= 1:
+        # requires extra treatment because there is only one colour, from 0.5 to 1 between the ends
+        above = extend == "both"
+        colorbar = cax.figure.colorbar(mappable, boundaries=[0, 0.5, 1] + [1.5] * above, values=[0, 1] + [1] * above,
+                                       **options)
+        ticks, numbers = [0.75], [1]
+    else:
+        colorbar = cax.figure.colorbar(mappable, **options)
+        # set a numbering interval for high densities (e.g. 1-6-11-16)
+        if top <= 101:
+            stride = 1 if top <= 31 else 2 if top <= 51 else 5
+        else:
+            stride = next(step for step in _nice_steps() if step >= 10 and top <= 26 * step)
+        # from 257 cells on at round numbers
+        numbers = np.maximum(np.arange(1 if top <= 256 else 0, top + 1, stride), 1)
+        if numbers[-1] != top:  # always label the top, not too close to the number before
+            numbers = np.append(numbers[:-1] if top - numbers[-1] < stride / 2 else numbers, top)
+        # at the centre of the colour of each number
+        edges = mappable.norm.boundaries
+        colours = np.searchsorted(edges, numbers, side="right") - 1
+        ticks = (edges[colours] + edges[colours + 1]) / 2
+    colorbar.set_ticks(ticks, labels=numbers)
+    colorbar.set_label(label)
+    return colorbar
+
+
 def get_cmap(
     density,
     ax=None,
@@ -774,24 +840,9 @@ def get_cmap(
     colorbarwidth="5%",
     pad=0.1,
 ):
-    if vmax is None:
-        K = int(density.max())
-    else:
-        K = vmax
-
+    top = int(np.ceil(np.max(density) if vmax is None else vmax))
     cmap = plt.get_cmap(cmap).with_extremes(under=(0, 0, 0, 0))
-    cmap_scaled = False
-
-    if 1 < K <= cmap.N:
-        cmap = plt.cm.ScalarMappable(cmap=cmap, norm=mplcolors.BoundaryNorm(1 + np.arange(K + 1), cmap.N))
-    elif K > 1:
-        cmap_scaled = True
-        scaling_factor = K / cmap.N
-        nbins = cmap.N
-        density = density / scaling_factor
-        cmap = plt.cm.ScalarMappable(cmap=cmap, norm=mplcolors.BoundaryNorm(1 + np.arange(cmap.N + 1), cmap.N))
-    else:
-        cmap = plt.cm.ScalarMappable(cmap=cmap, norm=mplcolors.Normalize(vmin=1e-6, vmax=1))
+    cmap = plt.cm.ScalarMappable(cmap=cmap, norm=count_norm(top, cmap.N))
     cmap.set_array(density)
 
     if not cbar:
@@ -800,57 +851,7 @@ def get_cmap(
     if ax is None:
         ax = plt.gca()
     cax = colorbar_axes(ax, size=colorbarwidth, pad=pad)
-
-    if K <= 1:
-        # requires extra treatment because there is only one colour
-        cbar = plt.colorbar(
-            cmap,
-            cax=cax,
-            extend="min",
-            use_gridspec=True,
-            boundaries=[0, 0.5, 1],
-            values=[0, 1],
-        )
-    else:
-        cbar = plt.colorbar(cmap, cax=cax, extend="min", use_gridspec=True)
-    cbar.set_label(cbarlabel)
-    if cmap_scaled:
-        ncolors = nbins
-    else:
-        ncolors = max(1, K)
-    # set a numbering interval for high densities (e.g. 5-10-15-20)
-    if ncolors > 101:
-        stride = 10
-    elif ncolors > 51:
-        stride = 5
-    elif ncolors > 31:
-        stride = 2
-    else:
-        stride = 1
-    if K <= 1:
-        # requires extra treatment because there is only one colour
-        ticks = np.array([0.75])
-    else:
-        ticks = np.arange(1, ncolors + 1, 1) + 0.5
-    if cmap_scaled:
-        indices = np.arange(1, nbins + 2)
-        low_label = np.ceil(indices * scaling_factor - 1e-6)
-        low_label = np.roll(low_label, 1)
-        low_label = np.delete(low_label, 0).astype(int)
-        labels = list(low_label)
-    else:
-        labels = list(np.arange(1, ncolors + 1, 1, dtype=int))
-    # if max label comes up automatically, leave it as it is
-    if ticks[-1] == ticks[0::stride][-1]:
-        cbar.set_ticks(ticks[0::stride])
-        cbar.set_ticklabels(labels[0::stride])
-    # if max label is too close to last strided label, leave the latter out
-    elif stride > 1 and ticks[-1] != ticks[0::stride][-1] and ticks[-1] - ticks[0::stride][-1] < stride / 2:
-        cbar.set_ticks(list(ticks[0::stride][:-1]) + [ticks[-1]])
-        cbar.set_ticklabels(labels[0::stride][:-1] + [labels[-1]])
-    # if there is enough space, just add the max label
-    else:
-        cbar.set_ticks(list(ticks[0::stride]) + [ticks[-1]])
-        cbar.set_ticklabels(labels[0::stride] + [labels[-1]])
+    # values above the colour bar are drawn in its top colour: say so with an arrow
+    count_colorbar(cmap, cax, top, label=cbarlabel, extend="both" if np.max(density) > top else "min")
     plt.sca(ax)
     return cmap

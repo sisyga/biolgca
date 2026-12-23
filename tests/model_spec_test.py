@@ -64,7 +64,7 @@ def test_live_animation_uses_compiled_death_operator():
         "name": "birth_death", "parameters": {"death_rate": 1}
     }], timesteps=0))
     animation = compiled.lgca.live_animate_flux()
-    animation._func(0)
+    animation._func(1)  # frame 0 is the initial state
     assert compiled.lgca.total_population() == 0
     animation._draw_was_started = True
     plt.close(animation._fig)

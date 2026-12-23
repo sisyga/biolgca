@@ -237,8 +237,9 @@ Figures, panels and animations
 
 Each 1D and 2D plot opens a new figure, so consecutive plot calls in a script
 do not draw over each other. An empty current figure is used instead, so
-``plt.figure(figsize=...)`` followed by a plot call still works. To combine
-plots in one figure, pass the target axes with ``ax=``:
+``plt.figure(figsize=...)`` followed by a plot call still works; the figure
+keeps its size unless the plot is given ``figsize=``. To combine plots in one
+figure, pass the target axes with ``ax=``:
 
 .. code-block:: python
 
@@ -376,8 +377,9 @@ movie directly:
 The 3D plots are ``plot_density`` (nested translucent isosurfaces at
 ``contours=`` levels), ``plot_density_cubes`` (one coloured cube per occupied
 node), ``plot_flux``, ``plot_config``, ``plot_scalarfield`` and, for
-identity-based models, ``plot_prop_spatial``. Each has an ``animate_*``
-counterpart for a recorded run (``animate_scalarfield(result.data["oxygen"],
+identity-based models, ``plot_prop_spatial``. Each except
+``plot_prop_spatial`` has an ``animate_*`` counterpart for a recorded run
+(``animate_scalarfield(result.data["oxygen"],
 steps=result.data.steps("oxygen"))`` for a field), and density, flux and
 configuration also a ``live_animate_*`` one that simulates while it draws.
 Isosurface levels and colour scales stay fixed for a whole animation. A field
