@@ -650,6 +650,16 @@ class LatticeState:
         if _WIDTH[kind] > _WIDTH[self._law]:
             self._breach(operation, kind)
 
+    def _warn_once(self, topic, message):
+        """Warn about ``topic`` once per operator and model (every time for a state used outside a step)."""
+        from ._warnings import warn_user
+
+        shown = None if self._owner is None else self._owner.__dict__.setdefault("_contract_breaches", set())
+        if shown is None or topic not in shown:
+            warn_user(message)
+            if shown is not None:
+                shown.add(topic)
+
     def _breach(self, operation, kind):
         """Warn that the rule did what its kind does not allow (once per operator, but every time where the warning
         is an error); keep the law of ``kind``."""

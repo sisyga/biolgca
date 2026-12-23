@@ -114,3 +114,47 @@ def test_the_default_chemotaxis_does_not_push_cells_off_the_walls(geometry, dims
                  fields={"concentration": np.asarray(lgca.concentration)})
     np.testing.assert_allclose(LatticeState(lgca).gradient("concentration"),
                                LatticeState(build_model(spec).lgca).gradient("concentration"), atol=1e-12)
+
+
+# ---------------------------------------------------- positions that look like a mask
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+@pytest.mark.parametrize("n_cells", [3, 4, 5, 19, 20, 60])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_positions_that_look_like_a_mask_are_positions(family, n_cells, inverted):
+    """Positions drawn with replacement are all 0 or 1 now and then: a run stopped at a random step."""
+
+    @interaction(kind="birth_death", families=IDENTITY)
+    def select(state):
+        cells = state.cells
+        assert len(cells) == n_cells
+        positions = np.arange(n_cells) % 2
+        cells.set_trait(~positions if inverted else positions, "x", 1.0)
+        expected = [n_cells - 2, n_cells - 1] if inverted else [0, 1]
+        assert np.flatnonzero(cells["x"]).tolist() == expected
+        cells.set_trait(expected, "x", 0.0)
+
+    nodes = np.zeros((20, 20, 5), dtype=bool if family == "ib" else int)
+    nodes.reshape(-1)[:n_cells] = 1
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _step(select, family, dims=(20, 20), nodes=nodes, density=None, steps=4, traits={"x": 0.0})
+    messages = [str(warning.message) for warning in caught]
+    assert len(messages) == (n_cells >= 20), messages  # once per model, not every step
+    assert all("which == 1" in message for message in messages)
+    assert all(warning.category is UserWarning for warning in caught)
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+def test_infecting_random_cells_of_a_small_population_never_stops(family):
+    @interaction(kind="phenotype_switch", families=IDENTITY)
+    def infect(state):
+        cells = state.cells
+        cells.set_trait(state.rng.integers(0, len(cells), len(cells)), "x", 1.0)
+
+    nodes = np.zeros((6, 6, 5), dtype=bool if family == "ib" else int)
+    nodes[0, 0, :3] = 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _step(infect, family, dims=(6, 6), nodes=nodes, density=None, steps=100, traits={"x": 0.0})

@@ -240,7 +240,8 @@ class FunctionInteractionOperator(InteractionOperator):
         # (models without identities have no families: the rule says so itself)
         if self.info.mutates_families and context.spec.state.identity_based and "family" not in lgca.props:
             lgca.init_families(type="homogeneous", mutation=True)
-        self._contract_breaches = set()  # operations its kind does not allow, warned about once per model
+        # operations its kind does not allow and likely mistakes, warned about once per model
+        self._contract_breaches = set()
 
     def validate(self, context) -> None:
         state = context.spec.state

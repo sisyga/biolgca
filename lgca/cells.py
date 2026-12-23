@@ -178,7 +178,8 @@ class Cells:
     :class:`~lgca.lattice_state.LatticeState`).
 
     Masks select cells: a boolean array with one entry per cell, or an array
-    of cell positions (an integer 0/1 array is no mask: use ``which == 1``).
+    of cell positions, which may repeat (an integer 0/1 array is no mask: it
+    selects the cells at positions 0 and 1; use ``which == 1``).
     With volume exclusion, a cell can only enter a free
     channel; when more cells compete for a node's free channels than there
     are, the successful ones are chosen at random.
@@ -371,11 +372,13 @@ class Cells:
         low, high = int(which.min()), int(which.max())
         if high >= len(self) or low < -len(self):
             raise ValueError(f"cell positions must lie between {-len(self)} and {len(self) - 1}")
-        # one 0 or 1 per cell is a mask (and one -1 or -2 its ~); as positions it would select two cells
-        if which.size == len(self) > 2 and (low >= 0 and high <= 1 or low >= -2 and high <= -1):
-            raise ValueError("an integer array with one 0 or 1 per cell is not a mask of cells but would select "
-                             "the cells at positions 0 and 1; make it boolean, e.g. which == 1 or "
-                             "which.astype(bool)")
+        # one 0 or 1 per cell looks like a mask (and one -1 or -2 like its ~), but positions with repeats may look
+        # the same, in a small population by chance: such a rule is right and must not stop
+        if which.size == len(self) >= 20 and (low >= 0 and high <= 1 or low >= -2 and high <= -1):
+            self._state._warn_once("mask of integers", (
+                "an integer array with one 0 or 1 per cell selects cells by position, here only the first two cells "
+                "(or, with -1 and -2, the last two); if it is meant as a mask of cells, make it boolean, e.g. "
+                "which == 1 or which.astype(bool)"))
         mask[which.astype(np.int64)] = True
         return mask
 
