@@ -15,7 +15,11 @@ import pytest
 
 import lgca
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
-from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
+from lgca.pipeline import (
+    InteractionPipelineSpec,
+    ReorientationSpec,
+    ReorientationTermSpec,
+)
 from lgca.study import sweep
 
 pytestmark = pytest.mark.needs_processes
@@ -208,8 +212,142 @@ def test_worker_processes_know_the_rules_of_the_script_by_their_names(tmp_path):
                                  time=TimeSpec(steps=2), dynamics=InteractionPipelineSpec(operators=[rule()]))
                 for n_jobs in (1, 2):
                     table = sweep(spec, seeds=[1, 2], n_jobs=n_jobs, showprogress=False)
-                    print(table.population.tolist(), sorted(table.attrs["provenance"]["rules"]))
+                    print(table.population.tolist(), table.attrs["provenance"]["rules"])
     ''')
     assert len(lines) == 4, errors
     assert lines[0] == lines[1] and lines[2] == lines[3]
     assert "version" not in errors  # the same code, although its module has two names
+
+
+VERSIONED = '''
+    import numpy as np
+    from lgca import interaction, mutation_effect, reorientation_term, stack, switch_cue
+    from lgca.fields import reaction
+
+    @interaction(kind="birth_death", families="classical")
+    def die(state, p=0.5):
+        """Cells die."""
+        state.remove_cells({value} * p)
+
+    @interaction(kind="birth_death", families="classical", register=False)
+    def die_unregistered(state, p=0.5):
+        """Cells die."""
+        state.remove_cells({value} * p)
+
+    @stack(kind="birth_death", families="classical")
+    def die_stacked(state, p=0.5):
+        """Cells die."""
+        return [die(p={value} * p)]
+
+    @reorientation_term(coupling="rest", name="versioned_rest")
+    def rest(state):
+        """Cells rest."""
+        return {value}
+
+    @reaction(name="versioned_reaction")
+    def make(state, c):
+        """The field grows."""
+        return {value} + 0 * c, 0.0
+
+    @switch_cue(name="versioned_cue")
+    def cue(state):
+        """The same everywhere."""
+        return np.full(state.density.shape, {value})
+'''
+
+
+def _versioned(kind, module):
+    """A model that runs one kind of code of the module, and the name of this code."""
+    if kind == "rule":
+        return _model(module.die()), "sweep_versioned.die"
+    if kind == "unregistered":
+        from lgca.rules import FunctionInteractionOperator
+
+        return _model(FunctionInteractionOperator(module.die_unregistered)), "sweep_versioned.die_unregistered"
+    if kind == "stack":
+        return _model(module.die_stacked()), "sweep_versioned.die_stacked"
+    if kind == "term":
+        return _model(ReorientationSpec(terms=[ReorientationTermSpec(name="versioned_rest")])), "versioned_rest"
+    if kind == "reaction":
+        return _model({"name": "pde", "parameters": {
+            "field": "oxygen", "decay": 1.0, "reactions": [{"name": "versioned_reaction"}]}},
+            fields={"oxygen": 1.0}), "versioned_reaction"
+    return _model({"name": "birth_death", "parameters": {"birth_rate": {
+        "max": 0.1, "cues": [{"name": "versioned_cue", "kappa": 1.0, "theta": 0.5}]}}}), "switch_cue.versioned_cue"
+
+
+def _sweep_versioned(spec, **options):
+    """The messages of the warnings of a sweep of four runs."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        sweep(spec, seeds=range(4), plugins=["sweep_versioned"], showprogress=False, **options)
+    return [str(warning.message) for warning in caught if "version" in str(warning.message)]
+
+
+@pytest.mark.parametrize("kind", ["rule", "unregistered", "stack", "term", "reaction", "cue"])
+def test_a_sweep_warns_once_if_its_workers_run_other_code(kind, write):
+    module = importlib.import_module(write("sweep_versioned", VERSIONED.format(value="0.0")))
+    spec, name = _versioned(kind, module)
+    assert _sweep_versioned(spec, n_jobs=2) == []
+    write("sweep_versioned", VERSIONED.format(value="1.0 * 1.0"))  # edited, and not imported again here
+    assert _sweep_versioned(spec) == _sweep_versioned(spec, n_jobs=2, backend="threads") == []
+    (message,) = _sweep_versioned(spec, n_jobs=2)
+    assert repr(name) in message and "estart Python" in message
+    importlib.reload(module)
+    assert _sweep_versioned(_versioned(kind, module)[0], n_jobs=2) == []
+
+
+def test_a_sweep_warns_if_the_session_replaced_a_rule_of_the_module(write):
+    module = importlib.import_module(write("sweep_versioned", VERSIONED.format(value="0.0")))
+
+    @lgca.interaction(kind="birth_death", families="classical", name="sweep_versioned.die", replace=True)
+    def die(state, p=0.5):
+        """Another version, as defined in a cell of a notebook."""
+        state.remove_cells(p)
+
+    (message,) = _sweep_versioned(_model(module.die()), n_jobs=2)
+    assert "'sweep_versioned.die'" in message
+
+
+def test_workers_that_keep_the_code_from_before_a_reload_are_reported(tmp_path):
+    """The fork server imports the main script with its modules once, at the first sweep."""
+    if "forkserver" not in multiprocessing.get_all_start_methods():
+        pytest.skip("workers import the files anew")
+    rule = '''
+        from lgca import interaction
+
+        @interaction(kind="birth_death", families="classical")
+        def die(state, p=0.5):
+            """Cells die."""
+            state.remove_cells({value} * p)
+    '''
+    (tmp_path / "sweep_reloaded.py").write_text(textwrap.dedent(rule.format(value="0")), encoding="utf-8")
+    lines, errors = _run_script(tmp_path, '''
+        import importlib
+        import textwrap
+        import warnings
+        from pathlib import Path
+
+        import sweep_reloaded
+        from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
+        from lgca.pipeline import InteractionPipelineSpec
+        from lgca.study import sweep
+
+
+        def versions():
+            spec = ModelSpec(space=SpaceSpec(geometry="lin", dims=50), state=StateSpec(density=1.0),
+                             time=TimeSpec(steps=1), dynamics=InteractionPipelineSpec(operators=[sweep_reloaded.die()]))
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                sweep(spec, seeds=[1, 2, 3], n_jobs=2, plugins=["sweep_reloaded"], showprogress=False)
+            return sum("another version" in str(warning.message) for warning in caught)
+
+
+        if __name__ == "__main__":
+            print(versions())
+            path = Path("sweep_reloaded.py")
+            path.write_text(path.read_text().replace("0 * p", "2.0 * p"))
+            importlib.reload(sweep_reloaded)
+            print(versions())
+    ''')
+    assert lines == ["0", "1"], errors

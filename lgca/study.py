@@ -51,6 +51,7 @@ import numpy as np
 from ._warnings import is_error, raised_in_user_code, warn_user
 from .lattice_state import ContractWarning
 from .model import _draw_seed
+from .provenance import session_hashes
 
 __all__ = ["final_population", "resolve_path", "sweep", "vary"]
 
@@ -161,6 +162,8 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         Number of runs at the same time. With more than one, runs go to worker processes (or
         threads, see ``backend``); the results do not depend on ``n_jobs``. Python in the
         browser (Pyodide) starts neither: there the runs go one after another, with a warning.
+        Worker processes import the rules themselves: if the file of a rule changed after Python
+        had imported it, they can run another version than this session, which gives a warning.
     backend : {"processes", "threads"}, default="processes"
         Worker processes run in parallel; they need functions that can be sent to them (defined
         with ``def`` in a module, not lambdas) and rules they can import (``plugins``). Threads
@@ -746,10 +749,12 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
                                    "backend='threads' here, or start it with "
                                    "concurrent.futures.ProcessPoolExecutor")
             _check_picklable(spec, measures)
+            session = session_hashes([spec.dynamics, *{id(job[0]): job[0] for job in jobs}.values()])
             context = _start_method()
             stopped = context.RawValue("b", 0)  # shared with the workers: whether the sweep ended early
             pool = ProcessPoolExecutor(n_jobs, mp_context=context, initializer=_start_worker, initargs=(stopped,))
         else:
+            session = None  # threads run the rules of this session
             pool = ThreadPoolExecutor(n_jobs)
         run = _guarded_strictly if processes and is_error(ContractWarning) else _guarded
         try:
@@ -767,6 +772,8 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
                             raise
                         broken = exc
                     progress.update()
+                    if session and _warn_of_other_code(session, results[futures[future]]):
+                        session = None  # one warning per sweep
                 if broken is not None:
                     if all(result is None for result in results):
                         raise broken  # perhaps the script has no main guard
@@ -795,6 +802,22 @@ _WORKER_ENDED = ("a worker process ended abruptly: it crashed or the system kill
 _MAIN_GUARD = ("Worker processes import the script that runs the sweep; in a script, put the code that "
                "calls sweep under  if __name__ == \"__main__\":  so that it runs only once. In a notebook, "
                "define measures and rules in a module, or use backend=\"threads\".")
+
+
+def _warn_of_other_code(session, outcome) -> bool:
+    """Warn if a run in a worker process ran other code than this session has (``session_hashes``)."""
+    if outcome is None or isinstance(outcome, _RunError):
+        return False
+    # a hash is None for code without a source file: nothing to compare
+    other = [name for name, source in outcome[1]["rules"].items()
+             if source["sha256"] is not None and None not in session.get(name, {None})
+             and source["sha256"] not in session[name]]
+    if other:
+        warn_user(f"the worker processes run another version of {', '.join(map(repr, sorted(other)))} than this "
+                  "session, so the results can differ from those with n_jobs=1: a file changed after Python had "
+                  "imported it, or a rule was defined again here. Save the rules in their module, restart Python "
+                  "(in a notebook, the kernel) and repeat the sweep")
+    return bool(other)
 
 
 _stopped = None  # in a worker process: the flag of its sweep (see _start_worker)

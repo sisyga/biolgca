@@ -128,6 +128,14 @@ run the sweep under a main guard, or every worker would start the sweep again:
        table = sweep(spec, grid={"kappa": [-4, 0, 4]}, seeds=range(10), n_jobs=4)
        table.to_csv("runs.csv")
 
+If you edit the module of a rule while Python runs, the workers can run another
+version of the rule than your session: in a notebook the workers read the new
+file, while the session keeps the old rule until you reload the module; in a
+script the workers can keep the version from the first sweep, even after a
+reload. The sweep compares the source of the rules, terms, reactions, switch
+cues and mutation effects (not of the measures) and warns if it differs. Then
+restart Python and repeat the sweep.
+
 A sweep in a process that you started yourself starts its own workers. A
 daemonic process, such as a worker of :class:`multiprocessing.pool.Pool`, may
 not start any: use ``n_jobs=1`` or ``backend="threads"`` there.
