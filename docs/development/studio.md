@@ -320,7 +320,7 @@ A guided lesson is a file `lgca/studio/lessons/<id>.json`. `GET /api/lessons` li
 ```
 
 Only `title` and `text` are required; texts are written like notes (`**bold**`, `` `code` ``, `- ` lists). A step with a
-`check` also has `where`, `hint` and `do` (`tests/studio_lessons_test.py`). `brief` is the task in one line, shown while a
+`check` also has `where`, `hint` and `do`; `tests/studio_test.py` runs what the lessons claim. `brief` is the task in one line, shown while a
 dialog hides the panel. The page (`js/lessons/`) marks the document with `studio.lesson: "<id>"`, so that the lesson pauses
 while another model is open. The place in the lesson and the finished lessons are in `localStorage` (`studio.lesson`,
 `studio.lessons`; the step at which a lesson was left in `studio.lesson.left`).
@@ -449,7 +449,7 @@ How programs run (`lgca/blocks/compiler.py`):
   out (`if oxygen > 0` protects the logarithm of the oxygen). Powers of cell numbers are calculated with decimal
   numbers where NumPy's integers would overflow.
 
-What blocks mean, where one could think otherwise (tests: `tests/blocks_semantics_test.py`):
+What blocks mean, where one could think otherwise (tests: `tests/blocks_test.py`):
 
 - Statements act **one after the other**. In `divide`, then `die`, daughters can die in the step of their birth; in two
   `divide` blocks they divide again; a cell that was infected can recover in the next statement (put the recovery first
@@ -525,8 +525,8 @@ pixels wide and high.
 names the design of the lattice view where a light design keeps it on dark ground, `field` is the ground of the lattice
 for WebGL (the same as `--st-field`), `paper` a view that is bright by design: cells are then drawn as on white, darker
 where there are more. The two painted ones add grain, washes and a serif for headings in `painted.css`. Use tokens in
-style sheets, never a colour of your own; `tests/studio_themes_test.py` checks that every design has them all and that
-text on every ground has a contrast of at least 4.5 (WCAG AA). The choice is kept in the browser (`studio.theme`), not
+style sheets, never a colour of your own. Every design needs them all, and text on every ground a contrast of at least
+4.5 (WCAG AA); no test checks this. The choice is kept in the browser (`studio.theme`), not
 in the document. In a document, `view.background` is `'dark'` for the ground of the design, whatever its colour, and
 `'bright'` for white.
 

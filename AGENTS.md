@@ -37,9 +37,9 @@ committed `uv.lock`. Run everything from the repository root:
 ```bash
 uv sync                                    # install locked dependencies
 uv run pytest -q tests/x_test.py           # one test file while you work
-uv run pytest -q                           # full suite without the slow tests: about 3 minutes
-uv run pytest -q --run-slow                # also the zoo's paper reproductions and the 3D explorer
-                                           # views (marked slow; CI runs them)
+uv run pytest -q                           # full suite without the slow tests: about 2 minutes
+uv run pytest -q --run-slow                # also the zoo's paper reproductions (marked slow; CI
+                                           # runs them): about 3 minutes
 uv run ruff check <files>                  # lint the files you changed
 uv run python docs/build.py --no-notebooks # strict docs build, notebooks not run (under a minute)
 uv run python docs/build.py                # docs build: runs the tutorials, renders the saved
@@ -66,8 +66,8 @@ Python 3.11 to 3.14, on Windows and macOS, with the minimum dependency
 versions, once in random order and once under Pyodide (Python in the browser,
 32-bit; `tests/pyodide/run_tests.mjs`); executes the tutorial, zoo and example
 notebooks; smoke-tests the installed wheel and the CLI; and builds the docs.
-pyamg has no wheels for Python 3.14 yet: code paths without it are tested by
-monkeypatching `lgca.fields._pyamg`.
+pyamg has no wheels for Python 3.14 yet: the CI job with Python 3.14 tests the
+code paths without it.
 
 Practical notes:
 
@@ -126,7 +126,8 @@ Practical notes:
 
 Elsewhere:
 
-- `tests/`: pytest files named `*_test.py`; pytest collects only `tests/`.
+- `tests/`: pytest files named `*_test.py`, one per topic; pytest collects only
+  `tests/`.
   `tests/legacy/` keeps the interaction functions of earlier versions,
   frozen, as a reference for comparison tests; the package never imports it.
 - `docs/source/`: Sphinx user docs (`tutorials/` notebooks run in the docs
@@ -212,8 +213,15 @@ are in `docs/development/archive/reviews/2026-09-30-architecture-proposals.md`.
 
 ## Tests and documentation
 
-- Every change comes with tests; a fix with a test that fails without it.
-  Parametrize across geometries and model families where behaviour should be
+- The suite is small on purpose: end-to-end tests that build and run a model as
+  a user would and compare the result with an analytic value, an enumeration,
+  the frozen legacy functions, a conservation law or a published result. It has
+  no tests of error messages, single helper functions or details of the plots.
+- A new feature comes with one or two such tests in the file of its topic. Check
+  every fix with a script or test that fails without it; commit a test, or
+  better a new case of an existing one, if the bug gave wrong results of a model
+  without an error.
+- Parametrize across geometries and model families where behaviour should be
   the same. Tests use fixed seeds; statistical tests compare with tolerances
   derived from standard errors and fail for a wrong model. Mark a test
   `@pytest.mark.slow` only if it reproduces a published result over many
@@ -231,7 +239,7 @@ are in `docs/development/archive/reviews/2026-09-30-architecture-proposals.md`.
   integer is int32: give `np.repeat` counts of dtype `np.intp`, not int64.
 - Code in the README and in the how-to pages `custom_interactions`,
   `research_models`, `fields` and `exploring` is executed by
-  `tests/readme_test.py` and `tests/docs_snippets_test.py`; keep it runnable
+  `tests/docs_test.py`; keep it runnable
   (a new code block in these pages changes the block count in the test).
   Regenerate the README images with
   `uv run python docs/images/readme/make_readme_images.py` when their code or
