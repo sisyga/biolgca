@@ -185,10 +185,12 @@ def discreteness(capacity: float) -> float:
     """Factor ``1 - 4 / ln(K)²`` by which a front of discrete cells is slower than the continuum front.
 
     At the leading edge there are only a few cells, and a node holds at most about ``K`` of them;
-    the continuum speed assumes arbitrarily small densities ahead of the front (Brunet and Derrida
-    1997, https://doi.org/10.1103/PhysRevE.56.2597). The paper's code multiplies its predictions by
-    this factor, 0.81 for K = 100; the constant of Brunet and Derrida for the Fisher-KPP equation
-    is π²/2 ≈ 4.9 instead of 4, which gives 0.77.
+    the continuum speed assumes arbitrarily small densities ahead of the front. The form
+    ``1 - c / ln(K)²`` goes back to Brunet and Derrida (1997,
+    https://doi.org/10.1103/PhysRevE.56.2597), who derived c = π²/2 ≈ 4.9 for the Fisher-KPP
+    equation in the limit of large K. At the capacities of an LGCA, c can be fitted to simulations,
+    as Hatzikirou (2009, thesis, TU Dresden, https://nbn-resolving.org/urn:nbn:de:bsz:14-qucosa-21387, section 6.3.2.3) did
+    for a model of tumour invasion. The paper's code uses c = 4, i.e. a factor of 0.81 for K = 100.
     """
     return 1 - 4 / np.log(capacity) ** 2
 
