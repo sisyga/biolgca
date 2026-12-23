@@ -43,6 +43,7 @@ def _store_aware(list_method):
 
     def propagation(self, *args, **kwargs):
         if self.__dict__.get("_store") is not None:
+            self._validate_evolution()  # as the list propagation does
             return self._store_move("propagation")
         return list_method(self, *args, **kwargs)
 

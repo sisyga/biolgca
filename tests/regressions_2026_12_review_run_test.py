@@ -204,3 +204,40 @@ def test_random_reset_of_cells_without_traits_runs_with_a_function():
     lgca = get_lgca(geometry="square", dims=(8, 8), density=1.0, seed=1, ib=True, interaction=lambda lattice: None)
     lgca.random_reset(2.0)
     assert _cells(lgca) == lgca.maxlabel > 64
+
+
+# ------------------------------------------------------------ hexagonal lattices with an odd number of rows
+
+@pytest.mark.parametrize("r_int", [1, 2])
+@pytest.mark.parametrize("dims", [(6, 5), (5, 3), (4, 1), (1, 1)])
+def test_an_odd_periodic_hexagonal_lattice_of_labels_can_be_built_and_read(dims, r_int):
+    """The tables of the cells refused it, although the message and the docs allow it for static plots."""
+    counts = np.random.default_rng(1).poisson(0.5, dims + (7,))
+    built = {family: get_lgca(geometry="hex", nodes=counts, interaction="only_propagation", r_int=r_int,
+                              **FAMILIES[family]) for family in ("nove", "nove_ib")}
+    lgca = built["nove_ib"]
+    np.testing.assert_array_equal(lgca._channel_counts(lgca.nodes), built["nove"].nodes)
+    np.testing.assert_array_equal(lgca.cell_density, built["nove"].cell_density)
+    before = copy.deepcopy(lgca.nodes)
+    for move in (lgca.timestep, lgca.propagation, lambda: lgca._cell_table() and lgca.propagation()):
+        with pytest.raises(ValueError, match="need an even number of rows to evolve"):
+            move()
+        assert np.array_equal(lgca.nodes, before)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_set_bc_of_an_odd_hexagonal_lattice_for_a_plot(family):
+    """Without volume exclusion the labels could no longer be read after a set_bc that failed halfway."""
+    lgca, untouched = (get_lgca(geometry="hex", dims=(6, 5), density=2.0, seed=1, bc="reflecting",
+                                interaction="random_walk", **FAMILIES[family]) for _ in range(2))
+    for model in (lgca, untouched):
+        model.timestep()
+    lgca.set_bc("periodic")
+    assert lgca.bc == "periodic"
+    inside = lgca._channel_counts(untouched.nodes)[untouched.nonborder]
+    np.testing.assert_array_equal(lgca._channel_counts(lgca.nodes)[lgca.nonborder], inside)
+    lgca.plot_density()
+    lgca.set_bc("reflecting")  # which can evolve
+    for model in (lgca, untouched):
+        model.timestep()
+    assert np.array_equal(lgca.nodes[lgca.nonborder], untouched.nodes[untouched.nonborder])

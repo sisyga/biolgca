@@ -498,6 +498,7 @@ def slot_maps(lgca):
         warnings.simplefilter("ignore")
         clone = get_lgca(geometry=lgca.geometry, dims=lgca.dims, restchannels=lgca.restchannels, bc=lgca.bc,
                          ve=False, density=0, interaction="only_propagation", r_int=lgca.r_int)
+    clone._validate_evolution = lambda: None  # a lattice that cannot evolve is plotted, with the other tables
     shape = clone.nodes.shape
     n = int(np.prod(shape))
     spatial = np.zeros(shape[:-1], dtype=bool)
