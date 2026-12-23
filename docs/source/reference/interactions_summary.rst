@@ -128,7 +128,8 @@ distribution (``tests/legacy_names_test.py``):
        default: the first axis; not on 1D lattices, which have one axis)
    * - ``chemotaxis``
      - ``chemotaxis`` up a concentration peaked in the middle of the
-       lattice, or ``directed_motion`` along a given ``gradient``
+       lattice (on 1D lattices ``beta`` multiplies its gradient divided by the
+       largest value), or ``directed_motion`` along a given ``gradient``
    * - ``go_or_rest``
      - ``go_or_rest``, then ``random_walk`` over the velocity channels
    * - ``go_or_grow``

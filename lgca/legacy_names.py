@@ -24,7 +24,8 @@ apply:
 - ``nematic`` and ``contact_guidance`` score with traceless tensors, which
   equal the legacy tensors in 2D (see ``nematic_alignment``);
 - the default concentration field of ``chemotaxis`` takes its gradient with
-  the model's ghost nodes, not with values mirrored at the edge;
+  the model's ghost nodes, not with values mirrored at the edge; on 1D
+  lattices it is divided by its largest value, as before;
 - the research models of :mod:`lgca.research_models` list their own
   differences.
 """
@@ -478,7 +479,9 @@ def _nematic(state, beta=2.0):
 def _chemotaxis(state, beta=2.0, gradient=None):
     """Cells move up a gradient: the given one, or by default that of a concentration peaked in the middle.
 
-    ``gradient`` has the shape of the lattice with ghost nodes, ``lgca.nodes.shape[:-1] + (d,)``.
+    ``gradient`` has the shape of the lattice with ghost nodes, ``lgca.nodes.shape[:-1] + (d,)``. On 1D
+    lattices the default gradient is divided by its largest value, so that ``beta`` has the same effect on
+    lattices of any length.
     """
     if gradient is not None:
         _attach_field(state, "gradient_field", np.asarray(gradient, dtype=float))
@@ -491,7 +494,11 @@ def _chemotaxis(state, beta=2.0, gradient=None):
     r = np.sqrt(sum((values - values.mean()) ** 2 for values in coordinates))
     length = lgca.l if len(state.dims) == 1 else lgca.ly
     concentration = np.exp(-2 * r / length)
-    _attach_default_field(state, "concentration", concentration)
+    is_default = _attach_default_field(state, "concentration", concentration)
+    if is_default and len(state.dims) == 1 and np.ndim(beta) == 0 and not isinstance(beta, (bool, str)):
+        # dividing beta by the largest gradient leaves lgca.concentration with a peak of 1
+        steepest = np.abs(np.gradient(np.pad(concentration, 1, "edge"))[1:-1]).max()
+        beta = beta / steepest if steepest > 0 else beta  # a lattice of one or two nodes is flat
     return [{"name": "chemotaxis", "parameters": {"beta": beta, "field": "concentration"}}]
 
 

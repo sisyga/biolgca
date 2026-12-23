@@ -191,6 +191,59 @@ def test_a_function_still_reads_its_live_parameters():
 # -------------------------------------------------------- fields and families that an interaction brings
 
 
+def _flux_to_the_centre(lgca):
+    """The flux of every node in the direction of the middle of the lattice, after one interaction step."""
+    lgca.interaction(lgca)
+    axes = np.meshgrid(*[np.arange(length) - (length - 1) / 2 for length in lgca.dims], indexing="ij")
+    towards = -np.stack(axes, axis=-1)
+    towards /= np.maximum(np.linalg.norm(towards, axis=-1, keepdims=True), 1e-9)
+    return (lgca.calc_flux(lgca.nodes[lgca.nonborder].astype(float)) * towards).sum(-1).ravel()
+
+
+@pytest.mark.parametrize("geometry, dims, beta", [("lin", (10000,), 2.0), ("lin", (10000,), -1.0),
+                                                  ("square", (100, 100), 50.0)])
+def test_default_chemotaxis_is_as_strong_as_in_version_1(geometry, dims, beta):
+    """In 1D, beta multiplied the raw gradient, about 2 / l, instead of the gradient divided by its largest value."""
+    from tests.legacy import legacy_lgca
+
+    nodes = np.random.default_rng(1).random(dims + (2 * len(dims),)) < 0.5
+    new, legacy = (_flux_to_the_centre(factory(geometry=geometry, nodes=nodes, interaction="chemotaxis", beta=beta,
+                                               seed=seed)) for seed, factory in enumerate((get_lgca, legacy_lgca)))
+    error = np.sqrt((new.var() + legacy.var()) / len(new))
+    assert abs(legacy.mean()) > 20 * error
+    assert abs(new.mean() - legacy.mean()) < 4 * error
+
+
+def test_the_strength_of_1d_chemotaxis_does_not_depend_on_the_length_of_the_lattice():
+    short = np.concatenate([_flux_to_the_centre(_model("chemotaxis", dims=100, density=1.0, restchannels=0, seed=seed))
+                            for seed in range(100)])
+    long = _flux_to_the_centre(_model("chemotaxis", dims=10000, density=1.0, restchannels=0))
+    error = np.sqrt((short.var() + long.var()) / len(long))
+    assert long.mean() > 20 * error
+    assert abs(short.mean() - long.mean()) < 4 * error
+
+
+@pytest.mark.parametrize("dims", [1, 2, 3])
+def test_1d_chemotaxis_runs_on_the_shortest_lattices(dims):
+    lgca = _model("chemotaxis", dims=dims, density=1.0)
+    lgca.timeevo(3, showprogress=False)
+    assert np.isfinite(lgca.concentration).all() and lgca.concentration.max() <= 1
+
+
+def test_a_changed_beta_keeps_the_scale_of_1d_chemotaxis_and_a_field_of_the_user():
+    changed, new = _model("chemotaxis", dims=300, beta=0.0), _model("chemotaxis", dims=300, beta=3.0)
+    changed.interaction_params["beta"] = 3.0
+    for lgca in (changed, new):
+        lgca.timeevo(5, showprogress=False)
+    np.testing.assert_array_equal(changed.nodes, new.nodes)
+    changed.concentration = own = np.linspace(0, 1, 300)
+    changed.interaction_params["beta"] = 4.0
+    changed.timestep()
+    assert changed.concentration is own
+    changed.set_interaction(interaction="chemotaxis")  # starts with its own field
+    np.testing.assert_array_equal(changed.concentration, new.concentration)
+
+
 @pytest.mark.parametrize("family", ["classical", "species"])
 def test_a_given_gradient_leaves_the_methods_of_the_model(family):
     """The field was stored as lgca.gradient, in place of the method."""
@@ -221,6 +274,16 @@ def test_reconfigure_keeps_the_field_of_the_spec(name, field, shape):
     model.reconfigure({"beta": 3.0})
     np.testing.assert_array_equal(getattr(model.lgca, field), before)
     np.testing.assert_array_equal(before[model.lgca.nonborder], values)
+
+
+@pytest.mark.filterwarnings("ignore::FutureWarning")
+def test_a_1d_concentration_of_the_spec_is_not_scaled():
+    values = np.random.default_rng(1).random(50)
+    legacy, rule = (build_model(_spec(name, {"concentration": values}, "lin", (50,), beta=2.0, **parameters))
+                    for name, parameters in (("classical.chemotaxis", {}), ("chemotaxis", {"field": "concentration"})))
+    for model in (legacy, rule):
+        model.run(False)
+    np.testing.assert_array_equal(legacy.lgca.nodes, rule.lgca.nodes)
 
 
 def test_contact_guidance_returns_to_its_default_director():
