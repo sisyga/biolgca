@@ -567,7 +567,7 @@ class FamilyPopulationRecorder(Observer):
         if self.is_mutating:
             lgca.fam_pop_t = []
         else:
-            lgca.fam_pop_t = np.zeros((length, lgca.maxfamily + 1))
+            lgca.fam_pop_t = np.zeros((length, lgca.maxfamily + 1), dtype=int)
 
     def on_step(self, lgca, step: int) -> None:
         if self.is_mutating:

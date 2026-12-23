@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 import pytest
 
-from lgca import get_lgca
+from lgca import get_lgca, interaction
 from lgca.ib_base import IBLGCA_base
 from lgca.initializers import apply_initializer
 from lgca.model import (
@@ -23,6 +23,7 @@ from lgca.simulation import (
     FamilyPopulationRecorder,
     OrderParameterRecorder,
     PerTypeRecorder,
+    Schedule,
     SimulationRunner,
 )
 
@@ -165,6 +166,27 @@ def test_negative_family_properties_have_colours_of_their_own(values, limits):
     _, norm = mapper.get_colour_scale()
     assert (norm.vmin, norm.vmax) == limits
     assert len({mapper.get_colour(family) for family in range(len(values))}) == len(set(values))
+
+
+def test_family_analyses_of_a_rule_that_founds_families_in_its_body():
+    """Its record was padded only up to the last recorded time, and its floats did not add to integers."""
+    @interaction(kind="birth_death", families="ib")
+    def clones(state):
+        state.cells.divide(state.rng.random(len(state.cells)) < 0.3, new_family=True)
+
+    model = build_model(ModelSpec(
+        space=SpaceSpec(geometry="lin", dims=20), time=TimeSpec(steps=5, seed=1),
+        state=StateSpec(density=1, restchannels=1, identity_based=True),
+        dynamics=InteractionPipelineSpec(operators=[clones(), {"name": "random_walk"}]),
+        analysis=AnalysisSpec(observers=[FamilyPopulationRecorder(Schedule(every=3))])))
+    model.lgca.init_families()
+    model.run(showprogress=False)
+    lgca = model.lgca
+    assert lgca.fam_pop_t.shape[1] < lgca.maxfamily + 1  # families were founded after step 3
+    total = lgca.fam_pop_t.sum(1)
+    np.testing.assert_array_equal(lgca.calc_init_families_pop_t()[0].sum(1), total)
+    np.testing.assert_array_equal(lgca.calc_generation_pop_t().sum(1), total)
+    lgca.muller_plot()
 
 
 # labels, ghost nodes and traits of a new population
