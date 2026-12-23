@@ -83,8 +83,9 @@ with these parameters:
      - ``"implicit"``
 
 The Laplacian uses the neighbourhood of the cells, the velocity channels of
-the lattice, and is exact for quadratic functions on every lattice; it is
-available as :func:`lgca.fields.laplacian`. The operator changes no cells, and
+the lattice, and is exact for quadratic functions on every lattice (away from
+no-flux walls, see `Boundaries`_); it is available as
+:func:`lgca.fields.laplacian`. The operator changes no cells, and
 the operators after it read the new values. Several fields need one operator
 each.
 
@@ -133,6 +134,18 @@ Boundaries
 - One condition per side on 1D, square and cubic lattices, e.g. a gradient
   from left to right: ``{"x-": {"value": 1.0}, "x+": {"value": 0.0},
   "default": "no_flux"}``.
+
+A no-flux wall drops the exchange with every neighbour beyond it, which
+conserves the field on every lattice. On the 3D Moore lattice and the
+hexagonal lattice some of these are diagonal neighbours, which also carry
+the field along the wall, so diffusion parallel to a wall is slower in the
+layer of nodes next to it: on the Moore lattice 2/3 of :math:`D` at a wall and
+4/9 along an edge. The effect on the whole lattice falls with its width: for a
+gradient along a channel, the effective :math:`D` is 0.75 of the given one in
+a Moore channel of 5 × 5 nodes, 0.87 at 10 × 10 and 0.93 at 20 × 20, and 0.95
+to 0.97 on a hexagonal lattice 10 nodes wide. On 1D, square and cubic lattices
+there is no such effect; use a cubic lattice where diffusion in a narrow 3D
+domain has to be right.
 
 The boundary of the field is independent of that of the cells, except that a
 periodic lattice needs a periodic field. The model stores the field with its

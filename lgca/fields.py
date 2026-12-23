@@ -263,7 +263,9 @@ class PDESpec:
         lattices), ``"no_flux"`` (the default otherwise), ``{"value": c_b}``
         (fixed value beyond the edge) or, on 1D, square and cubic lattices,
         one condition per side, e.g. ``{"x-": {"value": 1.0}, "x+":
-        {"value": 0.0}, "default": "no_flux"}``.
+        {"value": 0.0}, "default": "no_flux"}``. On hexagonal and Moore
+        lattices, no-flux walls slow diffusion along the wall in the layer of
+        nodes next to it (to 2/3 of ``D`` on the Moore lattice).
     solver : {"implicit", "explicit", "steady"}, default="implicit"
         ``"implicit"``: backward Euler, stable for any ``D`` and keeping
         ``c ≥ 0``; first order in time (use substeps for accuracy).
@@ -400,7 +402,8 @@ def laplacian(lgca, boundary=None) -> tuple[sp.csr_matrix, np.ndarray]:
     Returns the sparse matrix ``A`` and the vector ``s`` with ``Δc ≈ A c + s``
     for the interior values ``c`` flattened in C order; ``s`` holds the
     contributions of fixed values beyond the edge. ``boundary`` as in
-    :class:`PDESpec`.
+    :class:`PDESpec`. No flux drops the neighbours beyond the edge, so ``A``
+    is symmetric and conserves the total on every lattice.
 
     Examples
     --------
