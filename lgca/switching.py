@@ -63,10 +63,11 @@ The cues are values of the lattice state at every node:
 ``"gradient"``
     the length of the gradient of such a field.
 ``"flux"``
-    the length of the flux of the node's cells, the sum of their
-    velocities, divided by their number (``normalize=False``: not divided),
-    so 1 where all move in the same direction; ``scope="neighbourhood"``
-    includes the neighbouring nodes.
+    the length of the mean velocity of the node's cells, resting cells
+    included: 1 where all move in the same direction, up to ``sqrt(3)`` on
+    the 3D Moore lattice, whose diagonal velocities are longer than 1.
+    ``normalize=False`` gives the length of the flux, the sum of the
+    velocities; ``scope="neighbourhood"`` includes the neighbouring nodes.
 
 Every cue takes ``sensed_species`` (the species whose cells it reads, e.g.
 ``[1]``; default all). In identity-based models ``kappa`` and ``theta`` may
