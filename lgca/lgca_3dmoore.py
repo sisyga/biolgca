@@ -30,6 +30,8 @@ class LGCA_Moore(LGCA_Cubic):
     ciy = np.array([v[1] for v in velocities], dtype=float)
     ciz = np.array([v[2] for v in velocities], dtype=float)
     c = np.array([cix, ciy, ciz])
+    # shared by all models
+    c.flags.writeable = cix.flags.writeable = ciy.flags.writeable = ciz.flags.writeable = False
 
     _vels = velocities
     _ref_x = {}

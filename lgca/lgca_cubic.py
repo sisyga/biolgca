@@ -57,6 +57,8 @@ class LGCA_Cubic(LGCA_base):
     ciy = np.array([0, 0, 1, -1, 0, 0], dtype=float)
     ciz = np.array([0, 0, 0, 0, 1, -1], dtype=float)
     c = np.array([cix, ciy, ciz])
+    # shared by all models
+    c.flags.writeable = cix.flags.writeable = ciy.flags.writeable = ciz.flags.writeable = False
 
     def set_dims(self, dims=None, nodes=None, restchannels=0):
         """

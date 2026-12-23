@@ -211,7 +211,7 @@ coupling needs (or one that broadcasts to it):
        away from them.
 
 ``d`` is the spatial dimension and ``state.c`` (shape ``(d,
-velocitychannels)``) holds the velocity of every channel. The velocity
+velocitychannels)``, read-only) holds the velocity of every channel. The velocity
 channels come first and the rest channels after them. On the square lattice
 channel 0 points along the first array axis (``+x``), then ``+y``, ``-x``
 and ``-y``; on the hexagonal lattice the six channels go round

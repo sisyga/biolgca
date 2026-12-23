@@ -411,7 +411,11 @@ class LatticeState:
 
     @property
     def c(self) -> np.ndarray:
-        """Velocity vectors of the velocity channels, shape ``(d, velocitychannels)``."""
+        """Velocity vectors of the velocity channels, shape ``(d, velocitychannels)`` (read-only).
+
+        All models of a geometry share the array; scale a copy, e.g.
+        ``state.c / np.linalg.norm(state.c, axis=0)``.
+        """
         return np.asarray(self._lgca.c)
 
     @property

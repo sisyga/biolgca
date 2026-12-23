@@ -114,3 +114,28 @@ def test_counts_read_before_an_operation_keep_their_values(family, n_species):
                 assert state.counts.dtype == dtype, name  # small integers with volume exclusion
 
     _step(grow_and_die, family, n_species=n_species)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("geometry", DIMS)
+def test_the_velocities_shared_by_all_models_are_read_only(geometry, family):
+    @interaction(kind="reorientation", families=tuple(FAMILIES))
+    def unit_velocities(state):
+        c = state.c
+        c /= 2 * np.linalg.norm(c, axis=0)
+
+    model = build_model(_spec([unit_velocities()], family, geometry))
+    shared = {name: value for base in type(model.lgca).__mro__ for name, value in vars(base).items()
+              if isinstance(value, np.ndarray)}
+    before = {name: value.copy() for name, value in shared.items()}
+    assert "c" in shared
+    try:
+        with pytest.raises(ValueError, match="read-only"):
+            model.step()
+        for name, value in shared.items():
+            assert not value.flags.writeable, name
+            np.testing.assert_array_equal(value, before[name])
+    finally:  # do not spoil the other tests where the write succeeds
+        for name, value in shared.items():
+            if value.flags.writeable:
+                value[...] = before[name]

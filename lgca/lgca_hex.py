@@ -61,6 +61,7 @@ class LGCA_Hex(LGCA_Square):
     cix = np.cos(np.arange(velocitychannels) * pi2 / velocitychannels)
     ciy = np.sin(np.arange(velocitychannels) * pi2 / velocitychannels)
     c = np.array([cix, ciy])
+    c.flags.writeable = cix.flags.writeable = ciy.flags.writeable = False  # shared by all models
     # attributes to draw polygons representing the nodes
     r_poly = 0.5 / np.cos(np.pi / velocitychannels)
     dy = np.sin(2 * np.pi / velocitychannels)
