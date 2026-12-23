@@ -160,7 +160,7 @@ version and the copied files):
          --measure population --long --n-jobs 4 --output runs/
 
 ``--vary`` takes a path or a short name and comma-separated values (numbers,
-``true``/``false``, or words); ``--seeds`` a range ``0:10`` or a list
+``true``/``false`` or, as in Python, ``True``/``False``, or words); ``--seeds`` a range ``0:10`` or a list
 ``1,2,3``; ``--measure`` names recordings, and without it the table has the
 population at the end of every run. ``--keep-files`` keeps the files of the
 model's observers in a folder per run inside the output directory, and

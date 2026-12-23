@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -108,7 +109,8 @@ def _build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--output", type=Path, required=True, help="directory for table.csv and sweep.json")
     sweep.add_argument("--vary", action="append", default=[], metavar="PATH=VALUES",
                        help="values of a parameter, e.g. kappa=-4,0,4 or dynamics.operators[0].parameters.r_b=0.1,0.2;"
-                            " every combination runs (repeat for several parameters)")
+                            " every combination runs (repeat for several parameters); a value is a number, "
+                            "true/false (or True/False) or a word")
     sweep.add_argument("--seeds", default=None, help="seeds, e.g. 0:10 (0 to 9) or 1,2,3; default: the model's")
     sweep.add_argument("--measure", action="append", default=[], metavar="NAME",
                        help="a recording to measure as a time series, e.g. population (repeatable); "
@@ -441,12 +443,23 @@ def _parse_vary(entry):
     return path.strip(), [_parse_value(value) for value in values.split(",")]
 
 
+_PYTHON_WORDS = {"True": True, "False": False, "None": None}
+
+
 def _parse_value(text):
+    """A value of ``--vary``: as JSON or as Python writes it (``True``, ``.5``, ``1.``), else a word."""
     text = text.strip()
     try:
         return json.loads(text)
     except json.JSONDecodeError:
-        return text  # a word, e.g. a channel set such as velocity
+        pass
+    if text in _PYTHON_WORDS:  # not left as text: "False" would switch a flag on
+        return _PYTHON_WORDS[text]
+    if re.fullmatch(r"[+-]?[0-9]+", text):
+        return int(text)
+    if re.fullmatch(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?", text):
+        return float(text)
+    return text  # a word, e.g. a channel set such as velocity
 
 
 def _parse_seeds(text):
