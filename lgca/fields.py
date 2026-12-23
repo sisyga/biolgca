@@ -354,9 +354,13 @@ class PDESpec:
     has a steady state only if the cells can take up more than is produced
     in total; the solver checks this, and starts from the current values
     shifted uniformly until uptake and production balance. With reactions
-    it does neither,
-    as a reaction may balance the production at several uniform fields
-    (logistic growth at 0 and at its capacity).
+    it does neither, as a reaction may balance the production at several
+    uniform fields (logistic growth at 0 and at its capacity), except where
+    nothing that removes the field responds to it, as a loss ``k c²`` at
+    ``c = 0``, and ``J`` is singular: from there it raises the field
+    uniformly (or lowers it in proportion) to the first balance, or at every
+    node on its own without diffusion and advection. Picard iteration does
+    not, and needs a start above 0.
 
     The ``"auto"`` backend factors a matrix that does not depend on the cells
     once (no uptake) on lattices of up to 1 000 000 nodes in 1D, 100 000 in
@@ -829,7 +833,8 @@ class PDEOperator(FieldOperator):
     def _no_unique_solution(self):
         return FieldSolverError(f"pde {self.field!r}: the steady problem has no unique solution; something must "
                                 "remove the field (decay, uptake, a reaction's loss rate or a fixed boundary "
-                                "value)", "singular")
+                                "value), also at the values that it starts from (a loss k c² is 0 at c = 0)",
+                                "singular")
 
     def _solve_system(self, base, scale, right, start, loss, nonlinear):
         """Solve ``base c + scale (L + L_c(c)) c = right + scale P_c(c)`` for c, starting from ``start``.
@@ -941,6 +946,7 @@ class PDEOperator(FieldOperator):
         history = []  # per iteration, the estimated error relative to the tolerance: at most 1 is converged
         iteration = backtracks = floored = 0
         eta, estimate, relative_error = _ETA_MAX, None, np.inf
+        previous = c  # the iterate before c
         norms = [norm]  # the residual before every iteration and after the last
         converged = equation.at_rounding(c, current)
         while not converged:
@@ -956,6 +962,16 @@ class PDEOperator(FieldOperator):
                 break
             iteration += 1
             d, anti = equation.derivative(c, current)
+            if self._singular and equation.reactions:
+                stuck = (d == 0) & (F != 0) if self._separable else np.full(len(c), not np.any(d))
+                if np.any(stuck):  # Newton's matrix is singular: go on from where loss and production balance
+                    c = self._balance_reactions(equation, c, previous, stuck)
+                    current = equation.evaluate(c)
+                    F = current.residual
+                    norm = _norm(F)
+                    if equation.at_rounding(c, current):
+                        break
+                    d, anti = equation.derivative(c, current)
             floored += anti is not None
             matrix, solve = self._newton_solver(base, scale, d)
             if iteration == 1:  # for the new iterate, from c
@@ -984,13 +1000,16 @@ class PDEOperator(FieldOperator):
                 if not np.isfinite(error):
                     raise self._non_finite()
                 converged = full_step and error <= rtol * largest
+                # the estimate is worth nothing where the matrix at c is far from that at c_new (a long step to 0)
+                if converged and self._singular and equation.reactions:
+                    converged = not np.sum(F_new) < -0.5 * np.sum(new.source)
             relative_error = error / largest if largest > 0 else np.inf
             history.append(relative_error / rtol)
             # the next correction: as accurate as the residual falls, and half the tolerance suffices
             eta = min(_ETA_MAX, max(0.9 * (norm_new / norm) ** 2 if 0 < norm < np.inf else 0.0,
                                     0.5 * rtol * largest / error if error > 0 else _ETA_MAX))
             norms.append(norm_new)
-            c, F, norm, current = c_new, F_new, norm_new, new
+            previous, c, F, norm, current = c, c_new, F_new, norm_new, new
         stats["max_iterations_used"] = max(stats.get("max_iterations_used", 0), iteration)
         if backtracks:
             stats["backtracks"] = stats.get("backtracks", 0) + backtracks
@@ -1086,6 +1105,54 @@ class PDEOperator(FieldOperator):
                                        "production and uptake", "no_steady_state")
         shift = brentq(excess, low, high, xtol=1e-14 * max(abs(low), abs(high), _TINY), rtol=1e-12)
         return np.maximum(c + shift, 0.0)
+
+    def _balance_reactions(self, equation, c, previous, stuck):
+        """An iterate of Newton's method for a steady problem with reactions in place of ``c``, where its matrix is
+        singular: nothing but cells and reactions removes the field, and their loss does not respond to it at
+        ``c`` (0 for a loss ``k c²`` at c = 0).
+
+        The nodes ``stuck`` go from ``previous``, the iterate before (c at the start), the way that the field's own
+        dynamics go: up where it is produced faster than lost, shifted uniformly, down where it is lost
+        faster, in proportion, until loss and production first balance: in total, as ``1ᵀ base = 0``, or at
+        every node on its own where the nodes are independent. The way is searched in factors of 2, so of
+        several equilibria this finds the first unless two lie closer together.
+        """
+        def excess(values):
+            evaluation = equation.evaluate(values)
+            if self._separable:
+                return evaluation.residual
+            return np.full(len(values), np.sum(equation.scale * evaluation.lost * values - evaluation.source))
+
+        def at(t):
+            return np.where(stuck, np.where(down, previous * t, previous + t), c)
+
+        with np.errstate(over="ignore", invalid="ignore"):
+            balance = excess(np.where(stuck, previous, c))
+            down = balance > 0
+            size = np.abs(balance) if self._separable else np.abs(balance) / len(c)
+            near = np.where(down, 1.0, 0.0)  # the end of the interval on the side of previous, and the other
+            far = np.where(down, 0.5, 1e-12 * size)
+            searching = stuck & (balance != 0)
+            for _ in range(100):
+                try:
+                    beyond = excess(at(far))
+                except ValueError:  # a reaction that overflows
+                    raise self._no_unique_solution() from None
+                if np.any(searching & np.isnan(beyond)):
+                    raise self._no_unique_solution()
+                searching &= np.where(down, beyond > 0, beyond < 0)
+                if not searching.any():
+                    break
+                near = np.where(searching, far, near)
+                far = np.where(searching, far * np.where(down, 0.5, 2.0), far)
+            if np.any(searching & ~down):  # nothing removes what is produced
+                raise self._no_unique_solution()
+            for _ in range(40):
+                middle = 0.5 * (near + far)
+                balance = excess(at(middle))
+                before = np.where(down, balance > 0, balance < 0)
+                near, far = np.where(before, middle, near), np.where(before, far, middle)
+        return at(far)
 
     def _not_converged(self, history, state, cause, approaching=False):
         """The end of an iteration that did not converge in ``max_iterations``: warn and use the last

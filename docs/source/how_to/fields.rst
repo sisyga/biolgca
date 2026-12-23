@@ -207,7 +207,9 @@ below the field) can take 20 to 30 where cells enter or leave a node.
 Where a reaction enhances itself, the solver is more careful and slower (see
 `Reactions of your own`_). A steady field that only the cells remove (no
 decay, no fixed boundary value) has a steady state only if the cells can take
-up more than is produced; otherwise the operator says so.
+up more than is produced; otherwise the operator says so. Such a field may
+start at 0, also where only a reaction with a loss like :math:`k c^2` removes it
+(with Picard iteration, below, it must start above 0).
 
 ``solver_options={"nonlinear": "picard"}`` uses Picard iteration instead, as
 earlier versions did: the terms are evaluated at the last iterate and the
