@@ -46,6 +46,10 @@ def apply_initializer(
         raise ValueError(
             f"model.state.initializer.name must be one of: {valid}"
         ) from exc
+    unknown = sorted((key for key in declaration if key not in ("name", "parameters")), key=str)
+    if unknown:
+        raise ValueError(f"model.state.initializer has unknown keys {unknown}; it has a 'name' and "
+                         f"'parameters', and the parameters of {name!r} go into 'parameters'")
     parameters = declaration.get("parameters", {})
     if not isinstance(parameters, Mapping):
         raise ValueError("model.state.initializer.parameters must be a mapping")

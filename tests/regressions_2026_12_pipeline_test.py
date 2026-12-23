@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from lgca import interaction, reorientation_term
+from lgca import interaction, reorientation_term, stack
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import (
     InteractionPipelineSpec,
@@ -115,3 +115,79 @@ def test_a_rule_replaces_an_alias_only_with_replace():
     assert create_plugin("birth").rule is mine
     assert "birth" not in describe_plugin("classical.birth").aliases  # which keeps its own name
     assert default_registry.resolve("classical.birth") is not mine._factory
+
+
+# Entries of the pipeline
+
+
+@pytest.mark.parametrize("entry, message", [
+    ({"name": "polar_alignment", "beta": 3.0},
+     r"has unknown keys \['beta'\]; .*'parameters': \{'beta': \.\.\.\}"),
+    ({"name": "polar_alignment", "beta": 3.0, "parameters": {"include_center": True}}, r"unknown keys \['beta'\]"),
+    ({"name": "birth_death", "params": {"birth_rate": 0.2}}, "unknown keys .*did you mean 'parameters'"),
+    ({"name": "birth_death", "Parameters": {"birth_rate": 0.2}}, "unknown keys .*did you mean 'parameters'"),
+    ({"name": "birth_death", 1: 2, "comment": "growth"}, r"unknown keys \[1, 'comment'\]"),
+    ({"name": "no_such_rule", "beta": 3.0}, "unknown operator 'no_such_rule'"),
+])
+def test_unknown_keys_of_an_operator_entry_are_refused(entry, message):
+    with pytest.raises(ValueError, match=r"dynamics.operators\[0\].*" + message):
+        build_model(_model(entry))
+
+    @stack(kind="birth_death", families="classical")
+    def stacked(state):
+        return [{"name": "random_walk"}, entry]
+
+    message = message.replace("unknown operator", "Unknown plugin")
+    with pytest.raises(ValueError, match=r"operators\[1\].*" + message):
+        build_model(_model(stacked()))
+
+
+def test_unknown_keys_of_an_initializer_are_refused():
+    initializer = {"name": "region", "parameters": {"extent": 5}, "density": 0.5}
+    with pytest.raises(ValueError, match=r"model.state.initializer has unknown keys \['density'\].*'parameters'"):
+        build_model(_model(initializer=initializer, density=None))
+
+
+def _uncalled():
+    @interaction(kind="reorientation", families="classical", name="test_stir")
+    def stir(state, only_moving=False):
+        """Do nothing."""
+
+    @stack(kind="reorientation", families="classical", name="test_stack")
+    def stacked(state, beta=1.0):
+        return []
+
+    @reorientation_term(coupling="rest", name="test_rest")
+    def rest(state):
+        """Cells rest."""
+        return 1.0
+
+    return stir, stacked, rest
+
+
+@pytest.mark.parametrize("index, message", [
+    (0, r"is the rule 'test_stir' itself; call it to get an entry: stir\(\)"),
+    (1, r"is the rule 'test_stack' itself; call it to get an entry: stacked\(\)"),
+    (2, r"is the reorientation term 'test_rest' itself; .*ReorientationSpec\(terms=\[rest\(beta=2.0\)\]\)"),
+])
+def test_an_uncalled_rule_is_refused(index, message):
+    with pytest.raises(ValueError, match=r"dynamics.operators\[0\] " + message):
+        build_model(_model(_uncalled()[index]))
+
+
+def test_a_rule_description_is_not_an_entry():
+    with pytest.raises(ValueError, match=r"operators\[0\] is the description of the rule 'birth_death'"):
+        build_model(_model(describe_plugin("birth_death")))
+
+
+@pytest.mark.parametrize("terms, message", [
+    (lambda rest: [rest], r"\.terms\[0\] is the term 'test_rest' itself; call it to get an entry: rest\(beta="),
+    (lambda rest: [rest(), "polar_alignment"], r"\.terms\[1\] must be a term, .* got 'polar_alignment'"),
+    (lambda rest: [{"name": "polar_alignment"}], r"\.terms\[0\] must be a term, .* got \{'name'"),
+    (lambda rest: rest(), r"\.terms must be a list of terms, .* got ReorientationTermSpec"),
+    (lambda rest: "polar_alignment", r"\.terms must be a list of terms, .* got 'polar_alignment'"),
+    (lambda rest: None, r"\.terms must be a list of terms, .* got None"),
+])
+def test_entries_that_are_no_reorientation_terms_are_refused(terms, message):
+    with pytest.raises(ValueError, match=r"dynamics.operators\[0\]" + message):
+        build_model(_model(ReorientationSpec(terms=terms(_uncalled()[2]))))

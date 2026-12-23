@@ -8,7 +8,7 @@ import functools
 import sys
 import time
 import types
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import comb
 from typing import Any
@@ -523,12 +523,49 @@ def _compile_operator(spec, memo=None) -> InteractionOperator:
     if isinstance(spec, Mapping):
         if "name" not in spec:
             raise ValueError(f"requires a 'name', got {dict(spec)!r}")
+        _reject_unknown_keys(spec)
         return create_plugin(spec["name"], spec.get("parameters"))
+    _reject_uncalled(spec)
     name = getattr(spec, "name", None)
     parameters = getattr(spec, "parameters", None)
     if name is None:
         raise ValueError(f"requires a 'name': write {_as_entry(spec)}, got {spec!r}")
     return create_plugin(name, parameters)
+
+
+def _reject_unknown_keys(entry: Mapping) -> None:
+    """Refuse keys of an operator entry other than 'name' and 'parameters': they would have no effect."""
+    unknown = sorted((key for key in entry if key not in ("name", "parameters")), key=str)
+    if not unknown:
+        return
+    accepted = describe_plugin(entry["name"]).parameter_specs
+    misplaced = [key for key in unknown if key in accepted]
+    if misplaced:
+        values = ", ".join(f"{key!r}: ..." for key in misplaced)
+        hint = f"parameters go into 'parameters': {{'name': {entry['name']!r}, 'parameters': {{{values}}}}}"
+    elif difflib.get_close_matches(str(unknown[0]).lower(), ["parameters"], n=1):
+        hint = "did you mean 'parameters'?"
+    else:
+        hint = "an entry has a 'name' and 'parameters'"
+    raise ValueError(f"({entry['name']!r}) has unknown keys {unknown}; {hint}")
+
+
+def _reject_uncalled(spec) -> None:
+    """Refuse a rule, term or description of a rule given in place of an entry.
+
+    They have a name and parameters too, but these describe the parameters and are not their values.
+    """
+    from .rules import Interaction, ReorientationCue
+
+    if isinstance(spec, Interaction):
+        raise ValueError(f"is the rule {spec.name!r} itself; call it to get an entry: "  # noqa: TRY004
+                         f"{spec.__name__}()")
+    if isinstance(spec, ReorientationCue):
+        raise ValueError(f"is the reorientation term {spec.name!r} itself; call it and put it in "  # noqa: TRY004
+                         f"ReorientationSpec(terms=[{spec.__name__}(beta=2.0)])")
+    if isinstance(spec, PluginInfo):
+        raise ValueError(f"is the description of the rule {spec.name!r}; give the rule as "  # noqa: TRY004
+                         f"{{'name': {spec.name!r}, 'parameters': {{...}}}}")
 
 
 def _as_entry(value) -> str:
@@ -1108,8 +1145,20 @@ class BoltzmannReorientationOperator(ReorientationOperator):
 
     @staticmethod
     def _compile_terms(term_specs: Sequence[ReorientationTermSpec]) -> list[_ReorientationTerm]:
+        from .rules import ReorientationCue
+
+        example = "ReorientationTermSpec('polar_alignment', beta=2.0)"
+        if isinstance(term_specs, (str, bytes, Mapping)) or not isinstance(term_specs, Iterable):
+            raise ValueError(f".terms must be a list of terms, e.g. [{example}], "  # noqa: TRY004
+                             f"got {term_specs!r}")
         terms = []
         for index, term_spec in enumerate(term_specs):
+            if isinstance(term_spec, ReorientationCue):
+                raise ValueError(f".terms[{index}] is the term {term_spec.name!r} itself; call it to "  # noqa: TRY004
+                                 f"get an entry: {term_spec.__name__}(beta=2.0)")
+            if not isinstance(term_spec, ReorientationTermSpec):
+                raise ValueError(f".terms[{index}] must be a term, e.g. {example}, "  # noqa: TRY004
+                                 f"got {term_spec!r}")
             if term_spec.name == "alignment" and _TERM_ALIASES.get("alignment") == "nematic_alignment":
                 warn_user("The composed 'alignment' alias means nematic_alignment; "
                           "use 'nematic_alignment' or 'polar_alignment' explicitly", DeprecationWarning)
