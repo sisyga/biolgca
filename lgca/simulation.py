@@ -501,6 +501,11 @@ def _has_unbounded_counts(lgca) -> bool:
 class ChannelDensityRecorder(Observer):
     """Record channel populations in ``lgca.channel_pop_t``."""
 
+    def _check(self, lgca) -> None:
+        """Raise if the model has no channel populations (also ``biolgca validate`` and ``run``, before they
+        write a file)."""
+        self._cells_per_channel(lgca)
+
     def setup(self, lgca, runner: SimulationRunner) -> None:
         value = self._cells_per_channel(lgca)
         length = _setup_sample_indices(self, lgca, runner, "channel_pop_steps")
@@ -557,11 +562,16 @@ class OrderParameterRecorder(Observer):
     The normalized entropy measures order: it is 1 - entropy / log(number of nodes), 1 if every node has the
     same number of cells and 0 if no two nodes do."""
 
-    def setup(self, lgca, runner: SimulationRunner) -> None:
+    def _check(self, lgca) -> None:
+        """Raise if the model has no order parameters (also ``biolgca validate`` and ``run``, before they write
+        a file)."""
         if not _has_unbounded_counts(lgca):
             raise RuntimeError("OrderParameterRecorder records the entropy and the alignment of models without "
                                "volume exclusion (StateSpec(volume_exclusion=False), get_lgca(ve=False)); they "
                                "are not defined for this model, which has volume exclusion")
+
+    def setup(self, lgca, runner: SimulationRunner) -> None:
+        self._check(lgca)
         length = _setup_sample_indices(self, lgca, runner, "order_parameter_steps")
         lgca.ent_t = np.zeros(length, dtype=float)
         lgca.normEnt_t = np.zeros(length, dtype=float)
@@ -584,17 +594,22 @@ class FamilyPopulationRecorder(Observer):
     If the model tracks no families yet, all cells belong to family 1 when the run starts.
     """
 
-    def setup(self, lgca, runner: SimulationRunner) -> None:
+    def _check(self, lgca, model=None) -> None:
+        """Raise if the model has no families (also ``biolgca validate`` and ``run``, before they write a file)."""
         if not hasattr(lgca, "props"):
             raise RuntimeError("FamilyPopulationRecorder needs an identity-based model that tracks families "
                                "(StateSpec(identity_based=True) and a rule that founds families)")
         if "family" not in lgca.props:
-            if not self._may_found_families(runner):
+            if not self._may_found_families(getattr(lgca, "_compiled_model", None) if model is None else model):
                 raise RuntimeError("FamilyPopulationRecorder: the model tracks no families, and none of its rules "
                                    "is known to found any. Families are founded by rules with new_family=True, "
                                    "e.g. birth_death, and by cells.divide(..., new_family=True) or "
                                    "cells.found_families(...) in a rule of your own; lgca.init_families() starts "
                                    "the tracking by hand, e.g. for a function passed as the interaction")
+
+    def setup(self, lgca, runner: SimulationRunner) -> None:
+        self._check(lgca, runner.context)
+        if "family" not in lgca.props:
             # the state that the first founded family would start from (cells.divide, cells.found_families)
             lgca.init_families(type="homogeneous", mutation=True)
         length = _setup_sample_indices(self, lgca, runner, "fam_pop_steps")
@@ -632,14 +647,14 @@ class FamilyPopulationRecorder(Observer):
 
         A function passed as the interaction may do anything, so it counts as founding them.
         """
-        operators = _pipeline_operators(runner)
+        operators = _pipeline_operators(runner.context)
         return operators is None or any(operator.info.mutates_families for operator in operators)
 
     @staticmethod
-    def _may_found_families(runner) -> bool:
+    def _may_found_families(model) -> bool:
         """Whether an operator may found families in its body: one that changes cells and is not the library's,
         whose rules start the tracking themselves if they found families."""
-        for operator in _pipeline_operators(runner) or ():
+        for operator in _pipeline_operators(model) or ():
             module = str(getattr(operator, "rule", operator).__module__)
             if (operator.operator_kind in ("phenotype_switch", "birth_death")
                     and not getattr(operator, "operators", ()) and module.split(".")[0] != __package__):
@@ -647,9 +662,9 @@ class FamilyPopulationRecorder(Observer):
         return False
 
 
-def _pipeline_operators(runner):
-    """The operators of a run and those stacked in them, or None if the interaction is a function."""
-    pipeline = getattr(getattr(runner, "context", None), "pipeline", None)
+def _pipeline_operators(model):
+    """The operators of a CompiledModel and those stacked in them, or None if the interaction is a function."""
+    pipeline = getattr(model, "pipeline", None)
     if pipeline is None:
         return None
     operators = list(pipeline.operators)

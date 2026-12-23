@@ -148,6 +148,9 @@ def polar_alignment(state, include_center=False, normalize=False):
         cue measures the mean direction rather than the number of neighbours
         (density-independent alignment).
     """
+    for name, flag in (("include_center", include_center), ("normalize", normalize)):
+        if not isinstance(flag, (bool, np.bool_, int, np.integer)) or flag not in (0, 1):
+            raise TypeError(f"{name} must be True or False, got {flag!r}")  # e.g. the text "False" is true
     flux = state.neighbor_sum(state.flux)
     cells = state.neighbor_sum(state.density)
     if include_center:

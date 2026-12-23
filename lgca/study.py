@@ -47,7 +47,7 @@ from typing import Any
 
 import numpy as np
 
-from ._warnings import is_error, warn_user
+from ._warnings import is_error, raised_in_user_code, warn_user
 from .lattice_state import ContractWarning
 from .model import _draw_seed
 
@@ -188,17 +188,20 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         What a run that fails does. ``"raise"`` stops the sweep with the run's error, naming its
         values and seed; runs that have not started are cancelled. ``"record"`` goes on: the
         failed run gets a row with its values, its seed and the error (type and message) in a
-        column ``error``, without measures, and a warning counts the failed runs; the other
-        rows have ``None`` there. Interrupting the sweep (Ctrl-C) always stops it.
+        column ``error``, without measures (NaN), and a warning counts the failed runs; the other
+        rows have ``None`` there (``table[table.error.isna()]`` selects them). If a worker process
+        ends abruptly, e.g. because memory ran out, the runs that had not finished count as failed.
+        Interrupting the sweep (Ctrl-C) always stops it.
 
     Returns
     -------
     pandas.DataFrame
         A column per varied value (named by its last name, e.g. ``beta``, or by the shortest end of
         its path that tells it from the others, e.g. ``chemotaxis.beta``),
-        ``seed`` and a column per measure; with ``long=True`` also ``step``. ``table.attrs`` holds
-        the biolgca version, the paths of the varied values and the provenance of the runs (see
-        Notes).
+        ``seed`` and a column per measure; with ``long=True`` also ``step``. A value that a
+        combination in a list does not name is empty (NaN): that run has the model's own value.
+        ``table.attrs`` holds the biolgca version, the paths of the varied values and the
+        provenance of the runs (see Notes).
 
     Notes
     -----
@@ -278,7 +281,7 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         jobs = [(combination, seed, None) for combination, seed in jobs]
     preloaded, inputs = _read_inputs(spec, jobs, resources)
     results = _execute(spec, jobs, measures, n_jobs, backend, tuple(plugins), showprogress, columns, resources,
-                       errors, preloaded)
+                       errors, preloaded, long)
     rows, rules = [], {}
     for (combination, seed, _), outcome in zip(jobs, results):
         base = {columns[path]: value for path, value in combination.items()}
@@ -297,6 +300,10 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
     from .provenance import environment
 
     table = pd.DataFrame(rows)
+    if errors == "record":  # as given: next to texts, pandas stores None as NaN
+        table["error"] = pd.Series([row["error"] for row in rows], index=table.index, dtype=object)
+        if failed == len(results):  # no run gave the columns of the measures
+            table = table.reindex(columns=[*table.columns, *(["step"] if long else []), *measures])
     table.attrs["biolgca_version"] = _package_version()
     table.attrs["paths"] = {columns[path]: path for path in paths}
     table.attrs["provenance"] = {**environment(), "plugins": list(plugins), "rules": rules, "inputs": inputs}
@@ -706,7 +713,7 @@ def _with_recorders(spec, measures):
 
 
 def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, columns, resources, errors="raise",
-             preloaded=None):
+             preloaded=None, long=False):
     from tqdm.auto import tqdm
 
     if isinstance(n_jobs, bool) or not isinstance(n_jobs, (int, np.integer)) or n_jobs < 1:
@@ -722,7 +729,7 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
         if n_jobs == 1 or len(jobs) == 1:
             for index, job in enumerate(jobs):
                 results[index] = _guarded(spec, job, measures, (), columns, None, resources, errors,
-                                          preloaded[index] if preloaded else None)
+                                          preloaded[index] if preloaded else None, long)
                 progress.update()
             return results
         processes = backend == "processes"
@@ -738,21 +745,39 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
         try:
             with pool:
                 futures = {pool.submit(run, spec, job, measures, plugins if processes else (), columns,
-                                       backend, resources, errors, preloaded[index] if preloaded else None): index
+                                       backend, resources, errors, preloaded[index] if preloaded else None,
+                                       long): index
                            for index, job in enumerate(jobs)}
+                broken = None
                 try:
                     for future in as_completed(futures):
-                        results[futures[future]] = future.result()
+                        try:
+                            results[futures[future]] = future.result()
+                        except BrokenProcessPool as exc:  # the error of every run that has not finished
+                            if errors == "raise":
+                                raise
+                            broken = exc
                         progress.update()
+                    if broken is not None:
+                        if all(result is None for result in results):
+                            raise broken  # perhaps the script has no main guard
+                        results = [_RunError(f"the run did not finish: {_WORKER_ENDED}.") if result is None
+                                   else result for result in results]
                 except BaseException:
                     pool.shutdown(wait=False, cancel_futures=True)  # the runs that have not started do not
                     raise
-        except (BrokenProcessPool, EOFError) as exc:
+        except BrokenProcessPool as exc:
+            raise RuntimeError(f"{_WORKER_ENDED}, or the script that runs the sweep has no main guard. "
+                               f"{_MAIN_GUARD}") from exc
+        except EOFError as exc:
             raise RuntimeError(f"the worker processes stopped ({type(exc).__name__}). {_MAIN_GUARD}") from exc
     finally:
         progress.close()
     return results
 
+
+_WORKER_ENDED = ("a worker process ended abruptly: it crashed or the system killed it, often because memory ran "
+                 "out (use a smaller n_jobs)")
 
 _MAIN_GUARD = ("Worker processes import the script that runs the sweep; in a script, put the code that "
                "calls sweep under  if __name__ == \"__main__\":  so that it runs only once. In a notebook, "
@@ -786,7 +811,8 @@ class _RunError:
     message: str
 
 
-def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="raise", preloaded=None):
+def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="raise", preloaded=None,
+             long=False):
     """One run, with the run named in errors; with ``errors="record"`` a failure gives a :class:`_RunError`."""
     combination, seed, folder = job
     try:
@@ -796,7 +822,7 @@ def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="
 
         token = _PRELOADED.set(preloaded or None)  # the files as the sweep read them before the first run
         try:
-            return _run_one(spec, combination, seed, measures, resources, folder)
+            return _run_one(spec, combination, seed, measures, resources, folder, long)
         finally:
             _PRELOADED.reset(token)
     except Exception as exc:
@@ -809,7 +835,9 @@ def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="
                     "module and pass plugins=['my_module'], or use backend='threads'.")
         if errors == "record":
             return _RunError(f"{type(exc).__name__}: {exc}.{hint}")
-        raise RuntimeError(f"the run with {label} failed: {type(exc).__name__}: {exc}.{hint}") from exc
+        error = RuntimeError(f"the run with {label} failed: {type(exc).__name__}: {exc}.{hint}")
+        error._in_user_code = raised_in_user_code(exc)  # a worker process sends back no frames
+        raise error from exc
 
 
 def _guarded_strictly(*args):
@@ -820,7 +848,7 @@ def _guarded_strictly(*args):
         return _guarded(*args)
 
 
-def _run_one(spec, combination, seed, measures, resources, folder=None):
+def _run_one(spec, combination, seed, measures, resources, folder=None, long=False):
     from .model import AnalysisSpec, run_model
 
     # the run's model copies the operator objects of the model and of the grid, so runs in threads do not
@@ -837,8 +865,10 @@ def _run_one(spec, combination, seed, measures, resources, folder=None):
         if isinstance(what, str):
             measured[name] = _Series(result.data.steps(what), result.data[what])
         else:
-            value = what(result)
-            measured[name] = _as_series(value)
+            value = measured[name] = _as_series(what(result))
+            if long and not isinstance(value, (_Series, str)) and np.ndim(value) > 0:
+                raise ValueError(f"measure {name!r} gave an array; for long=True give time series as the name of "
+                                 f"a recording or as a pandas.Series indexed by step")
     return measured, {"rules": result.metadata.get("provenance", {}).get("rules", {})}
 
 
@@ -920,10 +950,6 @@ def _rows(base, measured, long):
         return [row]
     series = {name: value for name, value in measured.items() if isinstance(value, _Series)}
     constants = {name: value for name, value in measured.items() if not isinstance(value, _Series)}
-    for name, value in constants.items():
-        if np.ndim(value) > 0 and not isinstance(value, str):
-            raise ValueError(f"measure {name!r} gave an array; for long=True give time series as the name of "
-                             f"a recording or as a pandas.Series indexed by step")
     if not series:
         return [{**base, **constants}]
     steps = sorted(set().union(*[value.steps.tolist() for value in series.values()]))

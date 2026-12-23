@@ -265,7 +265,7 @@ def test_functions_may_return_series_indexed_by_step():
                  long=True, showprogress=False)
     assert long.step.tolist() == [0, 1, 2, 3, 4]
     assert long.thinned.isna().tolist() == [False, True, False, True, False]
-    with pytest.raises(ValueError, match="gave an array"):
+    with pytest.raises(RuntimeError, match="ValueError: measure 'raw' gave an array"):
         sweep(_growth(steps=4), seeds=[1], measure={"population": "population",
                                                     "raw": lambda result: result.data["population"]},
               long=True, showprogress=False)

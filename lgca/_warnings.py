@@ -16,6 +16,28 @@ _LIBRARY_DIRS = tuple({os.path.abspath(path) for path in (
     if path})
 
 
+def raised_in_user_code(exc) -> bool:
+    """Whether ``exc``, or an exception it was raised from, was raised by the user's own code.
+
+    That is the innermost frame of its traceback: the user's rule, or a module given with ``--plugins``;
+    lgca, the standard library and installed packages do not count (a missing module or a broken JSON
+    file is reported in one line). Exceptions of a worker process arrive without their frames: a sweep
+    marks them there (``_in_user_code``).
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if getattr(exc, "_in_user_code", False):
+            return True
+        tb = exc.__traceback__
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+        if tb is not None and is_user_code(tb.tb_frame.f_code.co_filename):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def is_user_code(filename) -> bool:
     """Whether ``filename`` (of a frame) is the user's code: not lgca, the standard library or a package."""
     if filename.startswith("<"):  # <frozen importlib._bootstrap>, <string>

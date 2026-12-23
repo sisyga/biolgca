@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import tempfile
 import traceback
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
 from importlib import import_module
@@ -15,17 +17,19 @@ from pathlib import Path
 
 import numpy as np
 
-from ._warnings import is_user_code, warn_user
+from ._warnings import raised_in_user_code, warn_user
 from .examples import describe_example, example_names, save_example_spec
 from .model import ARRAY_FILE_SUFFIX, build_model, load_model_spec, save_model_spec
 from .provenance import sha256, vcs_commit
 from .simulation import (
+    DEFAULT_RECORDING_LIMIT_BYTES,
     RECORDED,
     CSVSnapshotObserver,
     FieldRecorder,
     ScalarTimeSeriesRecorder,
     _leaves_its_directory,
     check_observers,
+    estimate_recording_bytes,
 )
 
 
@@ -37,8 +41,8 @@ def main(argv=None) -> int:
     search_path = list(sys.path)  # --plugins adds folders for the command, e.g. for the workers of a sweep
     try:
         return int(args.handler(args))
-    except (FileNotFoundError, ImportError, KeyError, RuntimeError, TypeError, ValueError) as exc:
-        if _raised_outside_lgca(exc):  # a bug in the user's own rule or plugin: show where it is
+    except (OSError, ImportError, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        if raised_in_user_code(exc):  # a bug in the user's own rule or plugin: show where it is
             traceback.print_exception(exc, file=sys.stderr)
         else:  # lgca's own checks say what is wrong; the notes say which step was rolled back
             notes = "".join(f"\n  {note}" for note in getattr(exc, "__notes__", ()))
@@ -46,25 +50,6 @@ def main(argv=None) -> int:
         return 2
     finally:
         sys.path[:] = search_path
-
-
-def _raised_outside_lgca(exc) -> bool:
-    """Whether ``exc``, or an exception it was raised from, was raised by the user's own code.
-
-    That is the innermost frame of its traceback: the user's rule, or a module given with ``--plugins``;
-    lgca, the standard library and installed packages do not count (a missing module or a broken JSON
-    file is reported in one line).
-    """
-    seen = set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
-        tb = exc.__traceback__
-        while tb is not None and tb.tb_next is not None:
-            tb = tb.tb_next
-        if tb is not None and is_user_code(tb.tb_frame.f_code.co_filename):
-            return True
-        exc = exc.__cause__ or exc.__context__
-    return False
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -88,7 +73,7 @@ def _build_parser() -> argparse.ArgumentParser:
     plugins_help = ("import these trusted modules first, e.g. the module that registers your own rules "
                     "(comma-separated or repeated)")
 
-    validate = commands.add_parser("validate", help="validate and compile a model")
+    validate = commands.add_parser("validate", help="build a model and try its first step, without writing files")
     validate.add_argument("model", type=Path, help="the model file (.json, .yaml or .yml)")
     validate.add_argument("--trusted-paths", action="store_true")
     validate.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
@@ -97,7 +82,9 @@ def _build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run a model into an explicit directory")
     run.add_argument("model", type=Path, help="the model file (.json, .yaml or .yml)")
     run.add_argument("--output", type=Path, required=True)
-    run.add_argument("--overwrite", action="store_true")
+    run.add_argument("--overwrite", action="store_true",
+                     help="write into an existing directory: the files of an earlier run in it, also those of its "
+                          "observers, are removed, other files stay")
     run.add_argument("--trusted-paths", action="store_true")
     run.add_argument("--show-progress", action="store_true")
     run.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
@@ -108,7 +95,8 @@ def _build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--output", type=Path, required=True, help="directory for table.csv and sweep.json")
     sweep.add_argument("--vary", action="append", default=[], metavar="PATH=VALUES",
                        help="values of a parameter, e.g. kappa=-4,0,4 or dynamics.operators[0].parameters.r_b=0.1,0.2;"
-                            " every combination runs (repeat for several parameters)")
+                            " every combination runs (repeat for several parameters); a value is a number, "
+                            "true/false (or True/False) or a word")
     sweep.add_argument("--seeds", default=None, help="seeds, e.g. 0:10 (0 to 9) or 1,2,3; default: the model's")
     sweep.add_argument("--measure", action="append", default=[], metavar="NAME",
                        help="a recording to measure as a time series, e.g. population (repeatable); "
@@ -119,7 +107,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--n-jobs", type=int, default=1, help="number of runs at the same time")
     sweep.add_argument("--errors", choices=("raise", "record"), default="raise",
                        help="a run that fails stops the sweep (raise), or gets a row with its error (record)")
-    sweep.add_argument("--overwrite", action="store_true")
+    sweep.add_argument("--overwrite", action="store_true",
+                       help="write into an existing directory: table.csv, sweep.json and the copied inputs of an "
+                            "earlier sweep are replaced, other files stay, also the folders of --keep-files")
     sweep.add_argument("--trusted-paths", action="store_true")
     sweep.add_argument("--show-progress", action="store_true")
     sweep.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
@@ -190,6 +180,8 @@ def _validate(args) -> int:
         trusted_paths=args.trusted_paths,
     )
     _check_recorders(compiled)
+    if compiled.spec.time.steps > 0:  # some values are checked only when the model steps, e.g. rates
+        compiled.step()
     print(f"Valid biolgca model: {model_path}")
     return 0
 
@@ -197,11 +189,7 @@ def _validate(args) -> int:
 def _run(args) -> int:
     _import_plugins(args)
     model_path = _existing_model_path(args.model)
-    output_dir = args.output.resolve()
-    if output_dir.exists() and not args.overwrite:
-        raise ValueError(
-            f"Output directory already exists: {output_dir}. Use --overwrite to reuse it."
-        )
+    output_dir = _output_directory(args)
 
     spec, model_hash = _load(model_path)
     portable_spec = deepcopy(spec)
@@ -223,6 +211,8 @@ def _run(args) -> int:
         )
         _check_recorders(compiled)
         output_dir.mkdir(parents=True, exist_ok=True)
+        # the model and its inputs are read: they may be the files of the earlier run
+        _remove_files(output_dir, [*_RUN_FILES, *_listed(output_dir / "metadata.json", "output_paths")])
         _move_resources(staging, output_dir)
     portable_spec = copied
 
@@ -257,6 +247,15 @@ def _run(args) -> int:
     return 0
 
 
+def _npz_source(parameters, model_path: Path, trusted_paths: bool) -> Path:
+    """The file that a ``from_npz`` initializer with these parameters reads."""
+    from .initializers import resolve_resource_path
+
+    if parameters.get("path") is None:
+        raise ValueError("from_npz path is required")
+    return resolve_resource_path(parameters["path"], resource_base=model_path.parent, trusted_paths=trusted_paths)
+
+
 def _with_copied_resources(spec, model_path: Path, output_dir: Path, trusted_paths: bool):
     """The model with the file of its ``from_npz`` initializer copied to the output directory.
 
@@ -265,11 +264,8 @@ def _with_copied_resources(spec, model_path: Path, output_dir: Path, trusted_pat
     initializer = spec.state.initializer
     if initializer is None or initializer["name"] != "from_npz":
         return spec
-    from .initializers import resolve_resource_path
-
-    parameters = dict(initializer.get("parameters", {}))
-    source = resolve_resource_path(parameters["path"], resource_base=model_path.parent,
-                                   trusted_paths=trusted_paths)
+    parameters = dict(initializer.get("parameters") or {})
+    source = _npz_source(parameters, model_path, trusted_paths)
     target = output_dir / "resources" / "initial_state.npz"
     target.parent.mkdir(parents=True, exist_ok=True)
     if source != target.resolve():
@@ -283,9 +279,8 @@ def _with_copied_sweep_resources(spec, grid, model_path, output_dir, trusted_pat
 
     Returns the model and the grid, which refer to the copies, and archived path -> path as given.
     If the grid sets the initializer of every run, no run reads the model's own file: it is copied
-    only if it exists (it may be a placeholder).
+    only if it exists (it may be a placeholder, or missing).
     """
-    from .initializers import resolve_resource_path
     from .study import _canonical_path, vary
 
     initializers = {"state.initializer", "state.initializer.parameters", "state.initializer.parameters.path"}
@@ -300,16 +295,15 @@ def _with_copied_sweep_resources(spec, grid, model_path, output_dir, trusted_pat
             initializer = vary(spec, {path: value}).state.initializer
             if initializer is None or initializer.get("name") != "from_npz":
                 continue
-            parameters = dict(initializer.get("parameters", {}))
-            source = resolve_resource_path(parameters["path"], resource_base=model_path.parent,
-                                           trusted_paths=trusted_paths)
+            parameters = dict(initializer.get("parameters") or {})
+            source = _npz_source(parameters, model_path, trusted_paths)
             staged.append((path, index, canonical, parameters, source.read_bytes()))
     portable_spec, sources = spec, {}
     base = spec.state.initializer
     if base is not None and base["name"] == "from_npz":
-        given = base.get("parameters", {})["path"]
-        if not varied or resolve_resource_path(given, resource_base=model_path.parent,
-                                               trusted_paths=trusted_paths).is_file():
+        parameters = base.get("parameters") or {}
+        given = parameters.get("path")
+        if not varied or (given is not None and _npz_source(parameters, model_path, trusted_paths).is_file()):
             portable_spec = _with_copied_resources(spec, model_path, output_dir, trusted_paths)
             sources["resources/initial_state.npz"] = given
     portable_grid = deepcopy(grid)
@@ -339,6 +333,28 @@ def _show_given_values(table, spec, grid, portable_grid) -> None:
         if column is None or archived == values:
             continue
         table[column] = [values[archived.index(value)] if value in archived else value for value in table[column]]
+
+
+# what `biolgca run` writes into its directory itself; metadata.json lists the files of the observers
+_RUN_FILES = ("model.resolved.json", "model.resolved.arrays.npz", "metadata.json", "measurements.npz",
+              "resources/initial_state.npz")
+
+
+def _listed(archive: Path, key: str) -> list[str]:
+    """The files that an earlier run or sweep wrote, as its JSON file lists them; none if it cannot be read."""
+    try:
+        return [name for name in json.loads(archive.read_text(encoding="utf-8"))[key] if isinstance(name, str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _remove_files(output_dir: Path, names) -> None:
+    """Remove these files of an earlier run (``--overwrite``): a run that does not write them again would
+    leave them next to its own model. Files outside the directory stay."""
+    for name in names:
+        path = output_dir / name
+        if path.parent.resolve().is_relative_to(output_dir) and path.is_file():
+            path.unlink()
 
 
 def _move_resources(staging: Path, output_dir: Path) -> None:
@@ -384,15 +400,41 @@ def _existing_model_path(path: Path) -> Path:
     return resolved
 
 
+def _output_directory(args) -> Path:
+    output_dir = args.output.resolve()
+    if output_dir.exists() and not output_dir.is_dir():
+        raise ValueError(f"--output must be a directory, but {output_dir} is a file")
+    if output_dir.exists() and not args.overwrite:
+        raise ValueError(f"Output directory already exists: {output_dir}. Use --overwrite to reuse it.")
+    return output_dir
+
+
+@contextmanager
+def _writable_directory(path: Path):
+    """Create the directory and check that files can be written into it, before the work whose results go there;
+    if the work fails, the directories created here are removed again, unless it left files in them."""
+    created = [folder for folder in (path, *path.parents) if not folder.exists()]
+    path.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=path):
+        pass
+    try:
+        yield
+    except BaseException:
+        for folder in created:  # the innermost first
+            try:
+                folder.rmdir()
+            except OSError:  # it holds files of the runs (--keep-files)
+                break
+        raise
+
+
 def _sweep(args) -> int:
     from .model import _package_version, model_spec_to_dict
     from .study import final_population, sweep
 
     plugins = _import_plugins(args)
     model_path = _existing_model_path(args.model)
-    output_dir = args.output.resolve()
-    if output_dir.exists() and not args.overwrite:
-        raise ValueError(f"Output directory already exists: {output_dir}. Use --overwrite to reuse it.")
+    output_dir = _output_directory(args)
     spec, model_hash = _load(model_path)
     grid = {}
     for entry in args.vary:
@@ -412,11 +454,14 @@ def _sweep(args) -> int:
         running = deepcopy(portable_spec if copied else spec)
         if args.keep_files:  # the files of every run in a folder of its own in the output directory
             _resolve_output_paths(running, output_dir, trusted_paths=args.trusted_paths)
-        table = sweep(running, grid=(portable_grid if copied else grid) or None, seeds=seeds, measure=measure,
-                      n_jobs=args.n_jobs, long=args.long, plugins=plugins, showprogress=args.show_progress,
-                      resource_base=staging if copied else model_path.parent, trusted_paths=args.trusted_paths,
-                      keep_files=args.keep_files, errors=args.errors)
-        output_dir.mkdir(parents=True, exist_ok=True)
+            _preflight_output_namespace(_longest_run(running, grid), output_dir, trusted_paths=args.trusted_paths,
+                                        reserved=())
+        with _writable_directory(output_dir):
+            table = sweep(running, grid=(portable_grid if copied else grid) or None, seeds=seeds, measure=measure,
+                          n_jobs=args.n_jobs, long=args.long, plugins=plugins, showprogress=args.show_progress,
+                          resource_base=staging if copied else model_path.parent, trusted_paths=args.trusted_paths,
+                          keep_files=args.keep_files, errors=args.errors)
+        _remove_files(output_dir, _listed(output_dir / "sweep.json", "resources"))
         _move_resources(staging, output_dir)
     if copied:
         _show_given_values(table, spec, grid, portable_grid)
@@ -436,6 +481,17 @@ def _sweep(args) -> int:
     return 0
 
 
+def _longest_run(spec, grid):
+    """The model with the largest number of steps of the grid: that run writes the most files."""
+    from .study import _canonical_path
+
+    for path, values in grid.items():
+        if _canonical_path(spec, path) == "time.steps":
+            steps = [int(value) for value in values if isinstance(value, (int, float)) and np.isfinite(value)]
+            spec = replace(spec, time=replace(spec.time, steps=max(steps, default=0)))
+    return spec
+
+
 def _parse_vary(entry):
     path, separator, values = entry.partition("=")
     if not separator or not path.strip() or not values.strip():
@@ -443,12 +499,23 @@ def _parse_vary(entry):
     return path.strip(), [_parse_value(value) for value in values.split(",")]
 
 
+_PYTHON_WORDS = {"True": True, "False": False, "None": None}
+
+
 def _parse_value(text):
+    """A value of ``--vary``: as JSON or as Python writes it (``True``, ``.5``, ``1.``), else a word."""
     text = text.strip()
     try:
         return json.loads(text)
     except json.JSONDecodeError:
-        return text  # a word, e.g. a channel set such as velocity
+        pass
+    if text in _PYTHON_WORDS:  # not left as text: "False" would switch a flag on
+        return _PYTHON_WORDS[text]
+    if re.fullmatch(r"[+-]?[0-9]+", text):
+        return int(text)
+    if re.fullmatch(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?", text):
+        return float(text)
+    return text  # a word, e.g. a channel set such as velocity
 
 
 def _parse_seeds(text):
@@ -484,10 +551,17 @@ def _validate_output_declarations(spec, *, trusted_paths: bool) -> None:
 
 
 def _check_recorders(compiled) -> None:
-    """What the recorders check when the run starts, before anything is written."""
-    for observer in compiled.spec.analysis.observers if compiled.spec.analysis is not None else ():
-        if isinstance(observer, (CSVSnapshotObserver, FieldRecorder)):
-            observer._check(compiled.lgca)
+    """What the run checks of its recorders when it starts, before anything is written."""
+    observers = compiled.spec.analysis.observers if compiled.spec.analysis is not None else ()
+    for observer in observers:
+        check = getattr(observer, "_check", None)
+        if check is not None:
+            check(compiled.lgca)
+    estimated = estimate_recording_bytes(compiled.lgca, compiled.spec.time.steps, observers)
+    if estimated > DEFAULT_RECORDING_LIMIT_BYTES:
+        raise ValueError(f"Recording requires about {estimated:,} bytes; the limit is "
+                         f"{DEFAULT_RECORDING_LIMIT_BYTES:,}. Record less often (the schedule of the recorder), use "
+                         "a smaller dtype for densities, or write snapshots with CSVSnapshotObserver")
 
 
 def _resolve_output_paths(spec, output_dir: Path, *, trusted_paths: bool) -> None:
@@ -516,8 +590,11 @@ def _validate_relative_output(path, *, trusted_paths: bool) -> None:
         )
 
 
-def _preflight_output_namespace(spec, output_dir, *, trusted_paths):
-    """Reject file collisions before any archive or observer output is written."""
+def _preflight_output_namespace(spec, output_dir, *, trusted_paths, reserved=_RUN_FILES):
+    """Reject file collisions before any archive or observer output is written.
+
+    ``reserved`` names the files that the command itself writes next to those of the observers.
+    """
     targets = {}
     directories = {}
 
@@ -534,8 +611,7 @@ def _preflight_output_namespace(spec, output_dir, *, trusted_paths):
         for parent in parents:
             directories[parent] = owner
 
-    for name in ("model.resolved.json", "model.resolved.arrays.npz", "metadata.json", "measurements.npz",
-                 "resources/initial_state.npz"):
+    for name in reserved:
         reserve(output_dir / name, "reserved archive " + name)
     if spec.analysis is None:
         return
