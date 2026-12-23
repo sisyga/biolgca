@@ -181,6 +181,11 @@ class PropertyColourMapper:
         return self.cmap, self.norm
 
 
+def _fraction(part, total):
+    """``part / total`` over time, 0 at the times without a cell."""
+    return np.divide(part, total, out=np.zeros(np.shape(part)), where=total > 0)
+
+
 def clip_frequencies(y):
     """Clip a frequency trace to the non-zero span used by Muller plots.
 
@@ -248,7 +253,7 @@ def draw_wedges(ax, family, cum_pop_t, children_nlist, timeline, facecolour_map,
     if rel_freq is None or clipped_x is None:
         # relative frequencies
         abs_freq = cum_pop_t[:, family]  # population of family over time
-        rel_freq = np.divide(abs_freq, cum_pop_t[:, 0])
+        rel_freq = _fraction(abs_freq, cum_pop_t[:, 0])
 
         # define lower boundary of wedge to be filled
         if bottom is None:
@@ -288,7 +293,7 @@ def draw_wedges(ax, family, cum_pop_t, children_nlist, timeline, facecolour_map,
         # filter children (relevant if they have children or an own population)
         children_ids = np.array([ch for ch in children_nlist[family] if (children_nlist[ch] != [] or np.any(cum_pop_t[:, ch] > 0))])
         # calculate relative frequencies of children
-        child_rel_freqs = np.array([np.divide(cum_pop_t[:, ch], cum_pop_t[:, 0]) for ch in children_ids])
+        child_rel_freqs = np.array([_fraction(cum_pop_t[:, ch], cum_pop_t[:, 0]) for ch in children_ids])
 
         # calculate padding for drawing children wedges
         #paddings = np.sum(child_rel_freqs > 0, axis=0) + 1  # number of paddings = number of children + 1

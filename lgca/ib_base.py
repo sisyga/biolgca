@@ -25,7 +25,7 @@ from .base import (
     _validate_nonnegative_int,
     _validate_positive_int,
 )
-from .plots import muller_plot
+from .plots import _fraction, muller_plot
 
 _NO_FAMILIES = ("Family properties are not recorded by the LGCA, choose suitable interaction: families are "
                 "founded by birth_death(..., new_family=True), by cells.found_families(...) in a rule of your "
@@ -614,6 +614,16 @@ class IBLGCA_base(LGCA_base, ABC):
                 pop_arr.resize(self.maxfamily + 1, refcheck=False)
         self.fam_pop_t = np.array(self.fam_pop_t)
 
+    def _pad_families(self, fam_pop_t):
+        """
+        Return `fam_pop_t` with a column for every family of the current family tree.
+
+        Families founded after the last recorded time are not in the record. Families are numbered in the order they
+        are founded, so the missing columns are the last ones.
+        """
+        missing = len(self.family_props['ancestor']) - fam_pop_t.shape[1]
+        return np.pad(fam_pop_t, ((0, 0), (0, missing))) if missing > 0 else fam_pop_t
+
     @staticmethod
     def propagate_pop_to_parents(pop_t, ancestor):
         """
@@ -651,6 +661,9 @@ class IBLGCA_base(LGCA_base, ABC):
                     **kwargs):
         """
         Draw a Muller plot from the LGCA simulation data (runtime, family tree, recorded family populations).
+
+        The frequencies are relative to the families that are drawn: with a cutoff, the plot is blank at times at
+        which none of the families above it has a cell.
 
         Parameters
         ----------
@@ -696,7 +709,7 @@ class IBLGCA_base(LGCA_base, ABC):
             fam_pop_t = self.filter_family_population_t(cutoff_abs=cutoff_abs, cutoff_rel=cutoff_rel)
         else:
             fam_pop_t = self.fam_pop_t
-        cum_pop_t = self.propagate_pop_to_parents(fam_pop_t[t_slice], parent_list)
+        cum_pop_t = self.propagate_pop_to_parents(self._pad_families(fam_pop_t[t_slice]), parent_list)
         timeline = history_steps(self, len(fam_pop_t), "fam_pop_steps", implicit=True)[t_slice]
         if t_start_index is not None:
             timeline = timeline - timeline[0] + t_start_index
@@ -848,9 +861,7 @@ class IBLGCA_base(LGCA_base, ABC):
         if cutoff_rel:
             fam_pop_t_filtered = copy(fam_pop_t)
             # calculate fraction of the total population for each family at all timesteps
-            total_pop = fam_pop_t_filtered.sum(-1)
-            rel_fam_pop = np.divide(fam_pop_t_filtered.transpose(), total_pop)  # transpose to align time axis
-            rel_fam_pop = rel_fam_pop.transpose()  # transpose back to match with fam_pop_t again
+            rel_fam_pop = _fraction(fam_pop_t_filtered, fam_pop_t_filtered.sum(-1, keepdims=True))
             # obtain positions of families in the array that have never exceeded the threshold
             small_family_pos = ~ np.any(rel_fam_pop >= cutoff_rel, axis=0)
 
@@ -1120,7 +1131,7 @@ class IBLGCA_base(LGCA_base, ABC):
         init_ancestor_IDs = np.arange(len(init_ancestors))[init_ancestors == 0][1:]  # ignore helper root family
         init_families_pop_t = np.zeros((self.fam_pop_t.shape[0], len(init_ancestor_IDs)), dtype=int)
         # filter families with population cutoff
-        fam_pop_t = self.filter_family_population_t(cutoff_abs=cutoff_abs, cutoff_rel=cutoff_rel)
+        fam_pop_t = self._pad_families(self.filter_family_population_t(cutoff_abs=cutoff_abs, cutoff_rel=cutoff_rel))
         # filter living families by initial ancestor to add their population to the right array element
         for pos, init_fam in enumerate(init_ancestor_IDs):
             init_families_pop_t[:, pos] = fam_pop_t[:, init_ancestors == init_fam].sum(-1)
