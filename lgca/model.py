@@ -573,18 +573,21 @@ def load_model_spec(
     source: str | Path,
     file_format: str | None = None,
 ) -> ModelSpec:
-    """Load a model specification from a path or JSON/YAML text."""
+    """Load a model specification from a path or JSON/YAML text.
+
+    A string is a path if it ends in ``.json``, ``.yaml`` or ``.yml`` or names an
+    existing file, and text otherwise.
+    """
 
     path = _source_path(source)
     if path is not None:
         if not path.exists():
             raise FileNotFoundError(f"Could not find model spec file: {path}")
-        selected = _resolve_model_spec_format(path, file_format)
-        if selected == "json":
-            return model_spec_from_json(path)
-        if selected == "yaml":
-            return model_spec_from_yaml(path)
-        raise ValueError("Use a .json, .yaml, or .yml file for model specs.")
+        if isinstance(source, Path) or file_format is not None or path.suffix.lower() in MODEL_FILE_SUFFIXES:
+            selected = _resolve_model_spec_format(path, file_format)
+        else:  # a string that names a file without a known suffix: YAML, which reads JSON text too
+            selected = "yaml"
+        return model_spec_from_json(path) if selected == "json" else model_spec_from_yaml(path)
 
     selected = _normalize_model_spec_format(file_format)
     text = str(source)
@@ -1195,29 +1198,31 @@ def _schedule_from_dict(data):
 
 
 def _read_text_source(source: str | Path) -> str:
-    if isinstance(source, Path):
-        if not source.exists():
-            raise FileNotFoundError(f"Could not find model spec file: {source}")
-        return source.read_text(encoding="utf-8")
-    text = str(source)
-    if text.lstrip().startswith(("{", "[")) or "\n" in text or "\r" in text:
-        return text
-    path = Path(text)
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return text
+    path = _source_path(source)
+    if path is None:
+        return str(source)
+    if not path.exists():
+        raise FileNotFoundError(f"Could not find model spec file: {path}")
+    return path.read_text(encoding="utf-8")
 
 
 def _source_path(source: str | Path) -> Path | None:
+    """The path that ``source`` gives, or None if it is JSON or YAML text.
+
+    One line of text is a path if it has the suffix of a model file or names an existing file.
+    """
     if isinstance(source, Path):
         return source
     text = str(source)
-    if text.lstrip().startswith(("{", "[")) or "\n" in text:
+    if text.lstrip().startswith(("{", "[")) or "\n" in text or "\r" in text:
         return None
-    suffix = Path(text).suffix.lower()
-    if suffix in {".json", ".yaml", ".yml"}:
-        return Path(text)
-    return None
+    path = Path(text)
+    if path.suffix.lower() in MODEL_FILE_SUFFIXES:
+        return path
+    try:
+        return path if path.exists() else None
+    except (OSError, ValueError):  # no file name, e.g. longer than one can be
+        return None
 
 
 def _resolve_model_spec_format(path: Path, file_format: str | None) -> str:

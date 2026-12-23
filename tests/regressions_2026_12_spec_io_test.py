@@ -350,3 +350,41 @@ def test_tags_may_be_any_collection_of_strings(tmp_path, tags):
     spec = replace(_spec(), description=Description(np.str_("title"), tags=tags))
     run_model(spec, showprogress=False)
     assert load_model_spec(save_model_spec(spec, tmp_path / "model.json")).description.tags == tuple(tags)
+
+
+# ----------------------------------------------------------------------- a path or text
+
+
+@pytest.mark.parametrize("file_format", ["json", "yaml"])
+@pytest.mark.parametrize("name", ["model", "model.txt"])
+def test_a_string_names_a_file_without_a_model_suffix_and_its_arrays(tmp_path, monkeypatch, name, file_format):
+    if file_format == "yaml":
+        pytest.importorskip("yaml")
+    monkeypatch.chdir(tmp_path)
+    save_model_spec(_large(), name, file_format)
+    read = {"json": model_spec_from_json, "yaml": model_spec_from_yaml}[file_format]
+    for loaded in (load_model_spec(name, file_format), load_model_spec(name), read(name), read(tmp_path / name),
+                   load_model_spec(str(tmp_path / name), file_format)):
+        np.testing.assert_array_equal(loaded.state.nodes, _large().state.nodes)
+    with pytest.raises(ValueError, match="Use a .json, .yaml, or .yml file"):
+        load_model_spec(tmp_path / name)
+
+
+@pytest.mark.parametrize("read, name", [(model_spec_from_json, "missing.json"), (model_spec_from_yaml, "missing.yaml"),
+                                        (load_model_spec, "missing.yml")])
+def test_a_missing_model_file_is_reported_as_missing(tmp_path, monkeypatch, read, name):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(FileNotFoundError, match=f"Could not find model spec file: {name}"):
+        read(name)
+
+
+@pytest.mark.parametrize("read", [model_spec_from_yaml, load_model_spec])
+def test_one_line_of_yaml_may_be_longer_than_a_file_name(read):
+    pytest.importorskip("yaml")
+    assert read(f"model: {{description: {{title: {'long ' * 1000}name}}}}").description.title.endswith("long name")
+
+
+def test_text_with_carriage_returns_only_is_text():
+    pytest.importorskip("yaml")
+    assert load_model_spec("model:\r  description: {title: model.json}\r  space: {geometry: lin}").space.geometry == "lin"
+    assert load_model_spec("model:\r  description:\r    title: model.json").description.title == "model.json"
