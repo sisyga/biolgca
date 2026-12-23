@@ -35,7 +35,7 @@ import tornado.netutil
 import tornado.web
 import tornado.websocket
 
-from . import documents
+from . import course, documents
 from .frames import finite
 from .messages import collect_warnings, explain
 from .session import Session, StudioError, _nobody
@@ -43,7 +43,7 @@ from .session import Session, StudioError, _nobody
 STATIC = Path(__file__).parent / "static"
 LOCAL = {"localhost", "127.0.0.1", "[::1]"}
 COOKIE = "biolgca_studio"
-FIRST = "example:alignment"
+FIRST = "start:flocking"
 KEEP = 600.0                 # seconds that a session waits for its browser to come back
 MAX_SESSIONS = 12
 MAX_UPLOAD = 256 * 1024 ** 2
@@ -64,6 +64,7 @@ class Studio:
         self.sweeps: dict = {}
         self.sweeping = asyncio.Lock()  # while one is being started
         self.start, self.plugins = start, tuple(plugins)
+        self.ticket: str | None = None  # opens the page once, see Running.once
         self.pool = ThreadPoolExecutor(16, thread_name_prefix="biolgca-studio")
         # cookies are shared by all ports of a host: two servers with different tokens need two names
         self.cookie = f"{COOKIE}_{hashlib.sha256(self.token.encode()).hexdigest()[:10]}"
@@ -126,6 +127,22 @@ class Studio:
 
 # ------------------------------------------------------------------- requests
 
+def _knows_token(request, studio) -> bool:
+    header, cookie = request.headers.get("Authorization", ""), request.cookies.get(studio.cookie)
+    given = [header[6:].encode() if header.startswith("token ") else None, cookie.value.encode() if cookie else None,
+             *request.query_arguments.get("token", ())]
+    return any(hmac.compare_digest(one, studio.token.encode()) for one in given if one)
+
+
+class _Application(tornado.web.Application):
+    """Reads large bodies only from the user: a handler is asked no earlier than when all of a body has arrived."""
+
+    def find_handler(self, request, **kwargs):
+        known = _knows_token(request, self.settings["studio"])
+        request.connection.set_max_body_size(MAX_UPLOAD if known else 2 ** 16)
+        return super().find_handler(request, **kwargs)
+
+
 class Guard:
     """Only the user's own browser: a local host name, the same origin and the token.
 
@@ -142,11 +159,14 @@ class Guard:
         origin = self.request.headers.get("Origin")
         if name not in LOCAL or (origin is not None and origin.lower().partition("://")[2] != host):
             raise tornado.web.HTTPError(403, "this server answers only the page it serves itself, at http://127.0.0.1")
-        header = self.request.headers.get("Authorization", "")
-        given = [header[6:] if header.startswith("token ") else None, self.get_cookie(studio.cookie), self.get_query_argument("token", None)]
-        if not any(hmac.compare_digest(one.encode(), studio.token.encode()) for one in given if one):
+        if self._ticket(studio):
+            return
+        if not _knows_token(self.request, studio):
             raise tornado.web.HTTPError(403, "open the address with the token that 'biolgca studio' printed in the terminal")
         self.studio = studio
+
+    def _ticket(self, studio) -> bool:
+        return False
 
     def log_exception(self, typ, value, tb):
         """Refused requests are answered, not printed in the user's terminal; errors of the server are."""
@@ -160,9 +180,83 @@ class Guard:
         self.set_header("Cross-Origin-Resource-Policy", "same-origin")
 
 
+_versions: dict[Path, tuple] = {}
+_IMPORT = re.compile(r"""^\s*(?:import|export)\b[^'"`;(]*?["'](\.{1,2}/[\w./-]+)["']""", re.MULTILINE)
+# what the window shows first; the rest (the block editor, the lessons) is loaded when it is opened
+_FIRST_MODULES = ("js/main.js", "js/view/view.js", "js/view/tools/tools.js", "js/view/tools/history.js", "js/rules/rules.js",
+                  "js/setup/setup.js", "js/plots/plots.js")
+
+
+def _version(path: Path) -> str:
+    """A hash of the content of a file, computed again when the file has changed."""
+    stat = path.stat()
+    known = _versions.get(path)
+    if known is None or known[:2] != (stat.st_mtime_ns, stat.st_size):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        known = _versions[path] = (stat.st_mtime_ns, stat.st_size, digest)
+    return known[2]
+
+
+def _address(name: str) -> str:
+    """``/static/<name>`` with the version of the file, so that a browser may keep it until it changes."""
+    path = STATIC / name
+    return f"/static/{name}?v={_version(path)}" if path.is_file() else f"/static/{name}"
+
+
+def _modules(names) -> list[str]:
+    """The modules ``names`` and all that they import, as paths in the folder of static files."""
+    found, waiting = [], list(names)
+    while waiting:
+        name = waiting.pop(0)
+        path = STATIC / name
+        if name in found or not path.is_file():
+            continue
+        found.append(name)
+        waiting += [os.path.normpath(f"{os.path.dirname(name)}/{one}").replace(os.sep, "/")
+                    for one in _IMPORT.findall(path.read_text(encoding="utf-8"))]
+    return found
+
+
+def _page() -> str:
+    """The page, with addresses of its files that change with their content.
+
+    Through a tunnel every question costs a round trip. An import map gives each module its address with the
+    version, so that nothing is asked for twice, and the modules needed first are fetched side by side rather
+    than one after the other as the browser discovers them. The modules themselves know nothing of this.
+    """
+    text = (STATIC / "index.html").read_text(encoding="utf-8")
+
+    def versioned(match):
+        return f'{match[1]}="{_address(match[2])}"'
+
+    def mapped(match):
+        content = json.loads(match[2])
+        imports = {name: _address(target.removeprefix("/static/")) for name, target in content["imports"].items()}
+        scripts = sorted(path.relative_to(STATIC).as_posix() for path in (STATIC / "js").rglob("*.js"))
+        imports |= {f"/static/{name}": _address(name) for name in scripts}
+        vendor = [target for name, target in imports.items() if not name.startswith("/")]
+        first = [*vendor, *map(_address, _modules(_FIRST_MODULES))]
+        links = "".join(f'\n<link rel="modulepreload" href="{address}">' for address in first)
+        return f"{match[1]}{json.dumps({**content, 'imports': imports})}{match[3]}{links}"
+
+    text = re.sub(r"""\b(href|src)="/static/([^"?]+)\"""", versioned, text)
+    return re.sub(r"""(<script type="importmap">)(.*?)(</script>)""", mapped, text, flags=re.DOTALL)
+
+
 class Page(Guard, tornado.web.RequestHandler):
+    def _ticket(self, studio):
+        """The address that opens the page once: it leads to the page with the cookie, and is worthless then."""
+        given, ticket = self.get_query_argument("once", None), studio.ticket
+        if not given or not ticket or not hmac.compare_digest(given.encode(), ticket.encode()):
+            return False
+        studio.ticket = None
+        self.set_cookie(studio.cookie, studio.token, httponly=True, samesite="Strict", path="/")
+        self.set_header("Cache-Control", "no-store")
+        self.redirect("/")
+        return True
+
     def get(self):
-        text = (STATIC / "index.html").read_text(encoding="utf-8")
+        text = _page()
         self.set_cookie(self.studio.cookie, self.studio.token, httponly=True, samesite="Strict", path="/")
         self.set_header("Cache-Control", "no-store")
         self.set_header("Content-Type", "text/html; charset=UTF-8")
@@ -193,7 +287,16 @@ def _policy(page: str) -> str:
 
 class Static(Guard, tornado.web.StaticFileHandler):
     def set_extra_headers(self, path):
-        self.set_header("Cache-Control", "no-cache")  # asked for again, answered with 304 while unchanged
+        version = self.get_query_argument("v", None)
+        if version is not None and version == _version(Path(self.absolute_path)):
+            self.set_header("Cache-Control", "private, max-age=31536000, immutable")  # a change gets another address
+        elif path.endswith(".woff2"):
+            self.set_header("Cache-Control", "private, max-age=604800")
+        else:
+            self.set_header("Cache-Control", "no-cache")  # asked for again, answered with 304 while unchanged
+
+    def compute_etag(self):  # tornado's own forgets to look whether a file has changed since it was first sent
+        return f'"{_version(Path(self.absolute_path))}"'
 
     @classmethod
     def get_content_type_for(cls, path):  # the registry of Windows may call .js files text/plain
@@ -216,7 +319,7 @@ class Api(Guard, tornado.web.RequestHandler):
     def json(self) -> dict:
         try:
             body = json.loads(self.request.body)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise tornado.web.HTTPError(400, "the request is not JSON") from None
         if not isinstance(body, dict):
             raise tornado.web.HTTPError(400, "the request must be an object")
@@ -297,6 +400,13 @@ class Gallery(Api):
             await self.answer(_example, identifier, self.studio.assets)
 
 
+class Lessons(Api):
+    """The guided lessons: the list without its steps, or one lesson."""
+
+    async def get(self, identifier=None):
+        await self.answer(course.lessons if identifier is None else lambda: course.lesson(identifier))
+
+
 def _example(identifier, assets) -> dict:
     try:
         make = _part("gallery", "document")
@@ -354,6 +464,13 @@ class Export(Api):
         name, data = await self.result(lambda: _part("export", function)(document, self.studio.assets))
         self.attach(name, {"python": "text/x-python; charset=UTF-8"}.get(kind, _content_type(name)))
         self.finish(data if isinstance(data, bytes) else data.encode())
+
+
+def _warm_up() -> None:
+    """Import and describe all rules before the browser asks, which takes a second or two."""
+    with contextlib.suppress(Exception), collect_warnings():
+        _part("catalogue", "catalogue")()
+        _part("gallery", "gallery")()
 
 
 def _content_type(name) -> str:
@@ -449,6 +566,7 @@ class Socket(Guard, tornado.websocket.WebSocketHandler):
         return True  # Guard.prepare compared it with the host, more strictly
 
     async def open(self):
+        self.set_nodelay(True)  # else a small frame waits up to 40 ms for the receipt of the one before
         studio, self.key = self.studio, self.get_query_argument("session", "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.key):
             self.close(4400, "a session needs a name of letters and digits")
@@ -493,7 +611,7 @@ class Socket(Guard, tornado.websocket.WebSocketHandler):
         try:
             message = json.loads(text)
             kind = message["type"]
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, RecursionError):
             self.deliver({"type": "notice", "level": "error", "message": "the server got a message that it does not understand"})
             return
         if kind == "ack":
@@ -539,12 +657,14 @@ def _forward(loop, target, message):
 # --------------------------------------------------------------------- server
 
 def make_app(studio: Studio) -> tornado.web.Application:
-    return tornado.web.Application([
+    return _Application([
         (r"/", Page),
         (r"/static/(.*)", Static, {"path": str(STATIC)}),
         (r"/api/catalogue", Catalogue),
         (r"/api/gallery", Gallery),
         (r"/api/gallery/(.+)", Gallery),
+        (r"/api/lessons", Lessons),
+        (r"/api/lessons/([a-z0-9_]+)", Lessons),
         (r"/api/start", Start),
         (r"/api/open", Open),
         (r"/api/export/(model|python|project)", Export),
@@ -574,7 +694,7 @@ def bind(port: int, host: str = "127.0.0.1", tries: int = 50):
         except OSError:
             continue
         return sockets, sockets[0].getsockname()[1]
-    raise RuntimeError(f"none of the ports {port} to {port + tries - 1} is free; choose another one with --port")
+    raise RuntimeError(f"none of the ports {port} to {port + tries - 1} can be used; choose another one with --port")
 
 
 def has_display() -> bool:
@@ -621,11 +741,19 @@ class Running:
         self._stopping: asyncio.Event | None = None
         self._thread: threading.Thread | None = None
 
+    def once(self) -> str:
+        """An address for the browser that is started here. Other users of the computer can read it in the list of
+        processes, so it does not hold the token and works only the first time.
+        """
+        self.studio.ticket = secrets.token_urlsafe(24)
+        return f"{self.url.partition('?')[0]}?once={self.studio.ticket}"
+
     async def main(self, ready=None):
         self._loop, self._stopping = asyncio.get_running_loop(), asyncio.Event()
         server = tornado.httpserver.HTTPServer(make_app(self.studio), max_body_size=MAX_UPLOAD, max_buffer_size=MAX_UPLOAD + 1024 ** 2)
         server.add_sockets(self.sockets)
         cleaner = asyncio.create_task(self.studio.sweep_up())
+        self.studio.pool.submit(_warm_up)
         if ready is not None:
             ready.set()
         try:
@@ -659,20 +787,41 @@ class Running:
         return f'<a href="{self.url}" target="_blank" rel="noopener">Open biolgca Studio</a>'
 
 
+def keep_memory() -> None:
+    """Keep freed memory in this process instead of giving it back to the system after every array (glibc only).
+
+    A step makes and frees arrays of some megabytes. Without this the system has to clear new pages for them
+    again and again, which takes a third of the time of a step on lattices of 80 x 80 nodes.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    import ctypes
+
+    with contextlib.suppress(OSError, AttributeError):  # another C library, e.g. musl
+        mallopt = ctypes.CDLL(None).mallopt
+        # M_MMAP_THRESHOLD, M_TRIM_THRESHOLD, M_TOP_PAD, and M_ARENA_MAX, as every thread would keep memory of its own
+        for option, size in ((-3, 32 * 1024 ** 2), (-1, 256 * 1024 ** 2), (-2, 16 * 1024 ** 2), (-8, 4)):
+            mallopt(option, size)
+
+
 def serve(model=None, *, port=8765, host="127.0.0.1", open_browser=True, token=None, plugins=(), quiet=False) -> None:
     """Serve until Ctrl+C (or the process is asked to end)."""
+    keep_memory()  # this process belongs to the interface; a notebook that launches it does not
     running = Running(model, port=port, host=host, token=token, plugins=plugins)
     opened = open_browser and has_display()
 
     async def main():
-        with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):  # Windows; not the main thread
-            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, running.stop)
+        for name in ("SIGTERM", "SIGHUP"):  # asked to end; the terminal or the connection to this computer was closed
+            with contextlib.suppress(NotImplementedError, RuntimeError, ValueError, AttributeError):  # Windows; not the main thread
+                number = getattr(signal, name)
+                if signal.getsignal(number) is not signal.SIG_IGN:  # nohup: go on when the connection ends
+                    asyncio.get_running_loop().add_signal_handler(number, running.stop)
         if not quiet:
             announce(running.url, running.port, opened)
         if opened:
             import webbrowser
 
-            asyncio.get_running_loop().run_in_executor(running.studio.pool, webbrowser.open, running.url)
+            asyncio.get_running_loop().run_in_executor(running.studio.pool, webbrowser.open, running.once())
         await running.main()
 
     try:

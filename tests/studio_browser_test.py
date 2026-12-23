@@ -13,7 +13,7 @@ import pytest
 pytest.importorskip("tornado")
 sync_api = pytest.importorskip("playwright.sync_api")
 
-from lgca.studio.server import Running  # noqa: E402
+from lgca.studio.server import Running
 
 pytestmark = pytest.mark.needs_threads
 STORE = "const s = await import('/static/js/store.js');"

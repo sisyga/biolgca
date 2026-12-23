@@ -21,6 +21,7 @@ VELOCITY_CHANNELS = {"lin": 2, "square": 4, "hex": 6, "cubic": 6, "moore": 26}
 DEFAULT_DIMS = {"lin": (100,), "square": (50, 50), "hex": (50, 50), "cubic": (10, 10, 10), "moore": (10, 10, 10)}
 SCALAR = ("constant", "gradient", "spot", "noise", "stripes")
 VECTOR = ("direction", "radial", "vortex")
+MAX_CHANNELS = 60_000_000  # nodes x cell types x channels: beyond it the arrays of one state fill gigabytes
 
 
 class DocumentError(ValueError):
@@ -65,7 +66,11 @@ class Lattice:
 
 def lattice_of(model: Mapping, studio: Mapping | None = None, seed=None) -> Lattice:
     """The :class:`Lattice` of the ``model`` section of a document."""
-    space, state = model["space"], model["state"]
+    space, state = model.get("space"), model.get("state")
+    for name, part in (("space", space), ("state", state)):
+        if not isinstance(part, Mapping):
+            raise DocumentError(f"The section “{name}” of the model is damaged. Open the file again or start from an example.",
+                                name)
     geometry = str(space.get("geometry", "hex"))
     if geometry not in VELOCITY_CHANNELS:
         raise DocumentError(f"There is no lattice {geometry!r}; choose one of {', '.join(VELOCITY_CHANNELS)}.",
@@ -73,20 +78,47 @@ def lattice_of(model: Mapping, studio: Mapping | None = None, seed=None) -> Latt
     dims = space.get("dims")
     if dims is None:
         dims = DEFAULT_DIMS[geometry]
-    elif np.ndim(dims) == 0:
+    elif not isinstance(dims, (list, tuple)):
         dims = (dims,) * len(DEFAULT_DIMS[geometry])
     if len(dims) != len(DEFAULT_DIMS[geometry]):
         raise DocumentError(f"This lattice has {len(DEFAULT_DIMS[geometry])} axes, but {len(dims)} sizes are given.",
                             "space.dims")
+    dims = tuple(_whole(size, "The size of the lattice", 1, "space.dims") for size in dims)
     identity, exclusion = bool(state.get("identity_based")), bool(state.get("volume_exclusion", True))
     # identity-based models without volume exclusion always have one rest channel
-    rest = 1 if identity and not exclusion else int(state.get("restchannels") or 0)
+    rest = 1 if identity and not exclusion else _whole(state.get("restchannels") or 0, "The number of rest channels", 0,
+                                                       "state.restchannels")
+    n_species = 1 if identity else _whole(state.get("n_species") or 1, "The number of cell types", 1, "state.n_species")
+    channels = VELOCITY_CHANNELS[geometry] + rest
+    if math.prod(dims) * n_species * channels > MAX_CHANNELS:  # told before any array is made
+        most = MAX_CHANNELS // (n_species * channels)
+        if most < 100:
+            raise DocumentError(f"{n_species:,} cell types and {rest:,} rest channels are too many. Lower these numbers.",
+                                "state.restchannels" if rest > n_species else "state.n_species")
+        raise DocumentError(f"This lattice is too large to watch: it has {math.prod(dims):,} nodes, and at most {most:,} are "
+                            "possible here. Choose a smaller lattice, and run the large one with “biolgca run”.", "space.dims")
     if seed is None:
         seed = (model.get("time") or {}).get("seed")
-    return Lattice(geometry, tuple(int(size) for size in dims), space.get("boundary", "periodic") == "periodic", rest,
-                   exclusion, 1 if identity else int(state.get("n_species") or 1),
-                   None if identity else state.get("capacity"), int(seed or 0),
-                   [str(entry.get("name", "")) for entry in (studio or {}).get("species", [])])
+    return Lattice(geometry, dims, space.get("boundary", "periodic") == "periodic", rest,
+                   exclusion, n_species, None if identity else state.get("capacity"),
+                   _whole(seed or 0, "The seed", 0, "time.seed"), _species_names(studio))
+
+
+def _species_names(studio) -> list[str]:
+    entries = studio.get("species") if isinstance(studio, Mapping) else None
+    entries = entries if isinstance(entries, (list, tuple)) else ()
+    return [str(entry.get("name") or "") if isinstance(entry, Mapping) else "" for entry in entries]
+
+
+def _whole(value, what, least, path) -> int:
+    """A whole number of the document, or an error that says what it must be."""
+    try:
+        number = int(value)
+        if number != float(value) or number < least or isinstance(value, (bool, str)):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise DocumentError(f"{what} must be a whole number of at least {least}, not {str(value)[:40]}.", path) from None
+    return number
 
 
 # ------------------------------------------------------------------ from patterns to arrays
@@ -175,7 +207,7 @@ def _region_lines(region, lattice, target, path) -> list[str]:
     if density == 0:
         return []
     shape, inside = _shape_lines(region, lattice, path)
-    label = " ".join(name.split()) or "cells"  # a comment is one line
+    label = " ".join("".join(char if char.isprintable() else " " for char in name).split()) or "cells"  # a comment: one line
     lines = [f"# {label}: {density:g} per node{_SHAPE_WORDS[region.get('shape', 'everywhere')]}", *inside]
     index = f"{shape}, {f'{species}, ' if lattice.n_species > 1 else ''}{selection}"
     count = "inside.sum()" if shape == "inside" else math.prod(lattice.dims)

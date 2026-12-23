@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import itertools
+import math
 import multiprocessing
 import os
 import re
@@ -61,11 +62,23 @@ def _prepare(path, plugins):
 
     from tqdm.std import tqdm
 
+    from .server import keep_memory
+
+    keep_memory()
+    threading.Thread(target=_end_with_parent, daemon=True).start()
     # tqdm makes a lock shared by processes even for hidden bars; one of a run that is stopped would be left behind
     tqdm.set_lock(threading.RLock())
     sys.path[:] = path
     for module in plugins:
         import_module(module)
+
+
+def _end_with_parent():
+    """End this worker when the server is gone, however it ended: nobody would ever collect its results."""
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        parent.join()
+        os._exit(1)
 
 
 def _run(spec, seed, names, ids=()):
@@ -140,7 +153,8 @@ class Sweep:
     """A sweep that runs in the background; :meth:`state` tells how far it is."""
 
     def __init__(self, request: Mapping, assets, plugins=()):
-        document, changes = request["document"], request.get("changes") or {}
+        document, changes = request.get("document"), request.get("changes") or {}
+        documents.checked(document)
         if not isinstance(changes, Mapping) or not 1 <= len(changes) <= 2:
             raise StudioError("choose one or two parameters to vary")
         for path, values in changes.items():
@@ -158,13 +172,15 @@ class Sweep:
         else:
             first = (document["model"].get("time") or {}).get("seed")
             first = int(np.random.SeedSequence().generate_state(1)[0]) % 1_000_000 if first is None else int(first)
-            seeds = [first + index for index in range(int(seeds))]
+            seeds = range(first, first + int(seeds))
+        number = math.prod(map(len, changes.values())) * (seeds.stop - seeds.start if isinstance(seeds, range) else len(seeds))
+        if number > MAX_RUNS:  # before the list of them is made
+            raise StudioError(f"these are {number:,} runs; at most {MAX_RUNS:,} fit in one comparison. Choose fewer values or "
+                              "fewer repeats")
         self.combinations = list(itertools.product(*changes.values()))
         self.jobs = [(values, seed) for values in self.combinations for seed in seeds]
         if not self.jobs:
             raise StudioError("give at least one repeat")
-        if len(self.jobs) > MAX_RUNS:
-            raise StudioError(f"these are {len(self.jobs)} runs; at most {MAX_RUNS} fit in one comparison")
         self.assets, self.plugins = assets, tuple(plugins)
         self._spec(*self.jobs[0])  # a document or path that is wrong is told at once, not by every run
         self.rows: list[dict | None] = [None] * len(self.jobs)

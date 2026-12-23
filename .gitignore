@@ -59,6 +59,7 @@ __pycache__/
 
 # Files of biolgca Studio, which the package ships
 !lgca/studio/examples/*.json
+!lgca/studio/lessons/*.json
 !lgca/studio/static/**
 
 # Unless you specifically want to keep small documentation images

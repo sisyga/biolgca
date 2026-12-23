@@ -1,0 +1,559 @@
+{
+ "order": 2,
+ "title": "Build your own interaction",
+ "minutes": 10,
+ "level": "beginner",
+ "summary": "From an empty rule to logistic growth: cells divide, crowding slows them down, and some die.",
+ "learn": [
+  "Working with blocks",
+  "Probabilities and parameters",
+  "Carrying capacity: theory and simulation"
+ ],
+ "document": {
+  "format": "biolgca-studio",
+  "version": 1,
+  "model": {
+   "description": {
+    "title": "Logistic growth",
+    "details": "Cells that wander about; the rule for growth is built in the lesson.",
+    "tags": []
+   },
+   "space": {
+    "geometry": "hex",
+    "dims": [
+     40,
+     40
+    ],
+    "boundary": "periodic"
+   },
+   "state": {
+    "density": null,
+    "nodes": {
+     "$pattern": "cells",
+     "regions": [
+      {
+       "shape": "everywhere",
+       "species": 0,
+       "density": 0.3,
+       "channels": "all"
+      }
+     ]
+    },
+    "restchannels": 0,
+    "volume_exclusion": true,
+    "identity_based": false,
+    "n_species": 1,
+    "fields": {},
+    "traits": {}
+   },
+   "time": {
+    "steps": 200,
+    "seed": 1
+   },
+   "dynamics": {
+    "operators": [
+     {
+      "_id": "walk",
+      "name": "random_walk",
+      "parameters": {}
+     }
+    ]
+   }
+  },
+  "studio": {
+   "species": [
+    {
+     "name": "cells",
+     "color": "#3ddc84"
+    }
+   ],
+   "view": {
+    "mode": "cells"
+   },
+   "notes": "",
+   "charts": [
+    "cells"
+   ]
+  }
+ },
+ "steps": [
+  {
+   "title": "Meet the population",
+   "text": "About 480 cells wander over 1600 nodes, guided by the rule **Move randomly**. Press play for a moment. Their number stays the same.",
+   "where": {
+    "at": [
+     "[data-tour=\"play\"]"
+    ]
+   },
+   "check": {
+    "steps": 20
+   },
+   "do": [
+    {
+     "play": true
+    }
+   ],
+   "hint": "Press the play button below the lattice, or the space bar."
+  },
+  {
+   "title": "Start a rule of your own",
+   "text": "What the library does not have, you build. Open **Add a rule** and choose **Start with an empty rule**. The block builder opens; the lattice stays beside it.",
+   "where": {
+    "tab": "rules",
+    "at": [
+     {
+      "selector": ".library .own button"
+     },
+     "[data-tour=\"add-rule\"]",
+     {
+      "selector": "#panel-rules button",
+      "text": "Add a rule"
+     }
+    ]
+   },
+   "brief": "Choose “Start with an empty rule”",
+   "check": {
+    "all": [
+     {
+      "rule": "blocks"
+     },
+     {
+      "screen": "builder"
+     }
+    ]
+   },
+   "hint": "Look in the left panel, on the tab Rules. If you have made the rule already, its button **Build it from blocks** opens the builder.",
+   "do": [
+    {
+     "own_rule": "My rule"
+    },
+    {
+     "screen": "builder"
+    }
+   ]
+  },
+  {
+   "title": "Let cells divide",
+   "text": "Find the block **each cell divides with probability 0.1** under Cells and drag it into the empty rule. In every time step each cell now divides with a chance of 1 in 10.",
+   "where": {
+    "screen": "builder",
+    "block": "divide"
+   },
+   "check": {
+    "block": "divide"
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "all",
+       "p": 0.1,
+       "into": "all"
+      }
+     ],
+     "kind": "birth_death",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Drag the block until it snaps into the frame of the rule. A pale block is not connected and does nothing yet."
+  },
+  {
+   "title": "Watch it grow",
+   "text": "The model follows your blocks at once. Let it run until the lattice is full.",
+   "where": {
+    "at": [
+     "[data-tour=\"play\"]"
+    ]
+   },
+   "numbers": [
+    {
+     "label": "Cells now",
+     "measure": "cells",
+     "last": 1
+    }
+   ],
+   "check": {
+    "measure": "cells",
+    "above": 9300
+   },
+   "do": [
+    {
+     "play": true
+    }
+   ],
+   "hint": "Press play and wait for about 60 steps.",
+   "question": "Growth ends at 9600 cells. Why at this number?",
+   "answer": "1600 nodes with 6 channels each are 9600 places. A daughter cell needs a free channel at its node; when there is none, the division does not take place."
+  },
+  {
+   "title": "Crowded cells divide less",
+   "text": "Real cells slow down before all space is used: **contact inhibition**. Replace the 0.1 by the calculation 0.2 × (1 − crowding).\n\n- Put the block **1 + 1** (under Numbers) in place of 0.1. Set it to **×** and type 0.2 on the left.\n- Put a second one into its right side and set it to 1 **−** …\n- Put **crowding here** (under What a cell senses) at the end.",
+   "where": {
+    "screen": "builder",
+    "block": [
+     {
+      "block": "arithmetic",
+      "until": {
+       "block": "divide",
+       "p": {
+        "block": "arithmetic"
+       }
+      }
+     },
+     {
+      "block": "arithmetic",
+      "until": {
+       "block": "divide",
+       "p": {
+        "has": [
+         {
+          "block": "arithmetic",
+          "b": {
+           "block": "arithmetic"
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "block": "crowding"
+     }
+    ]
+   },
+   "check": {
+    "block": "divide",
+    "p": {
+     "block": "arithmetic",
+     "op": "*",
+     "has": [
+      {
+       "block": "arithmetic",
+       "op": "-",
+       "a": 1,
+       "b": {
+        "block": "crowding"
+       }
+      }
+     ]
+    }
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "all",
+       "p": {
+        "block": "arithmetic",
+        "op": "*",
+        "a": 0.2,
+        "b": {
+         "block": "arithmetic",
+         "op": "-",
+         "a": 1,
+         "b": {
+          "block": "crowding",
+          "where": "here"
+         }
+        }
+       },
+       "into": "all"
+      }
+     ],
+     "kind": "birth_death",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Crowding is the share of the channels of the node that are taken: 0 when it is empty, 1 when it is full. Drop a block onto a number to replace the number. Look for “crowding” in the search field above the blocks.",
+   "question": "How likely is division on an empty node, a half-full one and a full one?",
+   "answer": "Nearly 0.2, exactly 0.1, and 0. So the population grows fast at first and ever more slowly later: logistic growth."
+  },
+  {
+   "title": "Give the rate a name",
+   "text": "A number with a name is a **parameter**: it gets a slider, and you can compare its values later. \n\n- Press **New parameter…** (under Numbers). Call it `r_b`, the rate of births, with the value 0.2.\n- Drag its block from the same list into the place of the 0.2.",
+   "brief": "Name r_b, value 0.2",
+   "where": {
+    "screen": "builder",
+    "block": [
+     {
+      "block": "parameter",
+      "until": {
+       "parameter": "r_b"
+      }
+     },
+     {
+      "block": "parameter"
+     }
+    ]
+   },
+   "check": {
+    "block": "divide",
+    "p": {
+     "has": [
+      {
+       "block": "crowding"
+      },
+      {
+       "block": "parameter",
+       "name": "r_b"
+      }
+     ]
+    }
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "all",
+       "p": {
+        "block": "arithmetic",
+        "op": "*",
+        "a": {
+         "block": "parameter",
+         "name": "r_b"
+        },
+        "b": {
+         "block": "arithmetic",
+         "op": "-",
+         "a": 1,
+         "b": {
+          "block": "crowding",
+          "where": "here"
+         }
+        }
+       },
+       "into": "all"
+      }
+     ],
+     "kind": "birth_death",
+     "values": {
+      "r_b": 0.2
+     },
+     "ranges": {
+      "r_b": [
+       0,
+       1
+      ]
+     }
+    }
+   ],
+   "hint": "The name must be exactly r_b, because the calculation in this lesson uses it. You can rename a parameter with the gear next to its slider below."
+  },
+  {
+   "title": "Let cells die",
+   "text": "Add the block **each cell dies** below the first one. Use a new parameter `r_d` with the value 0.05 as its probability.",
+   "brief": "Name r_d, value 0.05",
+   "where": {
+    "screen": "builder",
+    "block": [
+     {
+      "block": "die",
+      "until": {
+       "block": "die"
+      }
+     },
+     {
+      "block": "parameter"
+     }
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "block": "divide"
+     },
+     {
+      "block": "die",
+      "p": {
+       "block": "parameter",
+       "name": "r_d"
+      }
+     },
+     {
+      "block": "die",
+      "p": {
+       "number": {
+        "between": [
+         0.02,
+         0.08
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "all",
+       "p": {
+        "block": "arithmetic",
+        "op": "*",
+        "a": {
+         "block": "parameter",
+         "name": "r_b"
+        },
+        "b": {
+         "block": "arithmetic",
+         "op": "-",
+         "a": 1,
+         "b": {
+          "block": "crowding",
+          "where": "here"
+         }
+        }
+       },
+       "into": "all"
+      },
+      {
+       "block": "die",
+       "species": null,
+       "channels": "all",
+       "p": {
+        "block": "parameter",
+        "name": "r_d"
+       }
+      }
+     ],
+     "kind": "birth_death",
+     "values": {
+      "r_b": 0.2,
+      "r_d": 0.05
+     },
+     "ranges": {
+      "r_b": [
+       0,
+       1
+      ],
+      "r_d": [
+       0,
+       0.4
+      ]
+     }
+    }
+   ],
+   "hint": "The blocks of a rule act from top to bottom: first cells divide, then cells die. The value 0.05 can also be set with the slider under Parameters."
+  },
+  {
+   "title": "Predict, then measure",
+   "text": "Let ρ be the share of the channels that are taken. In one step the births are about r_b · ρ · (1 − ρ) and the deaths r_d · ρ. They balance at ρ = 1 − r_d / r_b: the **carrying capacity**.\n\nStart again from the beginning (the round arrow) and run 100 steps.",
+   "where": {
+    "at": [
+     "[data-tour=\"transport\"] .transport-main button:first-child"
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "restarted": true
+     },
+     {
+      "steps": 100
+     }
+    ]
+   },
+   "do": [
+    {
+     "restart": true
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "Press the round arrow left of play, then play.",
+   "numbers": [
+    {
+     "label": "Predicted share",
+     "formula": "1 − r_d / r_b",
+     "value": [
+      "-",
+      1,
+      [
+       "/",
+       "r_d",
+       "r_b"
+      ]
+     ],
+     "least": 0,
+     "percent": true
+    },
+    {
+     "label": "In your run",
+     "formula": "mean of the last 40 steps",
+     "measure": "cells",
+     "per": 9600,
+     "percent": true
+    }
+   ],
+   "question": "Why does the run settle lower than predicted, near 68 % instead of 75 %?",
+   "answer": "The short calculation leaves out two things. A cell counts itself: alone on a node it already senses a crowding of 1/6. And newborn cells can die in the same step. With both, the balance is at 1 − (6/5) · r_d / (r_b · (1 − r_d)), which is 68 %."
+  },
+  {
+   "title": "A treatment",
+   "text": "Imagine a drug that kills more cells. Raise `r_d` while the model runs, until the population dies out.",
+   "where": {
+    "screen": "builder",
+    "at": [
+     ".blk-parameters",
+     ".blk-body"
+    ]
+   },
+   "numbers": [
+    {
+     "label": "Cells now",
+     "measure": "cells",
+     "last": 1
+    }
+   ],
+   "check": {
+    "all": [
+     {
+      "block": "die",
+      "p": {
+       "number": {
+        "above": 0.1
+       }
+      }
+     },
+     {
+      "measure": "cells",
+      "below": 100
+     }
+    ]
+   },
+   "do": [
+    {
+     "parameter": "r_d",
+     "value": 0.2
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "The slider is below the blocks, under Parameters. Try 0.2 and let the model run.",
+   "question": "The simple formula says that cells survive as long as r_d is below r_b = 0.2. Test 0.15. What happens?",
+   "answer": "They die out, too, only slowly. With the full formula of the last step the limit is near 0.14. A small effect in every step can decide over survival."
+  },
+  {
+   "title": "What you have now",
+   "text": "You have written your own interaction: **who** acts (each cell), **what** it does (divides, dies) and **how likely** that is (a calculation from what the cell senses). Every rule has this form.\n\n- **In words** below the blocks says what the rule does.\n- **Done** at the top brings you back to the model.\n- Under **Python** you see the same rule as code. Lesson 6 is about that.",
+   "where": {
+    "screen": "builder",
+    "at": [
+     ".blk-tabs"
+    ]
+   }
+  }
+ ]
+}

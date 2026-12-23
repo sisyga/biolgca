@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import builtins
 import json
 import keyword
 import re
@@ -45,7 +46,8 @@ def model_file(document: Mapping, assets) -> tuple[str, bytes]:
 
     spec, _ = documents.spec_from_document(document, assets)
     spec = replace(spec, analysis=AnalysisSpec(observers=[PopulationRecorder(), DensityRecorder()]))
-    return f"{_stem(document)}.json", (_json(_short_arrays(model_spec_to_dict(spec))) + "\n").encode()
+    return f"{_stem(document)}.json", (_json(_short_arrays(model_spec_to_dict(spec))) + "\n").encode(
+        errors="backslashreplace")  # half of a surrogate pair, which UTF-8 has no code for, becomes \ud83d as JSON writes it
 
 
 def _short_arrays(value):
@@ -59,14 +61,15 @@ def _short_arrays(value):
 
 def project_file(document: Mapping, assets) -> tuple[str, bytes]:
     """The document with its arrays: opened again, it is the same."""
+    documents.checked(document)
     packed = documents.pack_arrays(document, assets)
     content = {**{key: value for key, value in document.items() if key != "arrays"}, "arrays": packed}
-    return f"{_stem(document)}.biolgca.json", (_json(content) + "\n").encode()
+    return f"{_stem(document)}.biolgca.json", (_json(content) + "\n").encode(errors="backslashreplace")
 
 
 def _title(document) -> str:
     description = (document.get("model") or {}).get("description") or {}
-    return " ".join(str(description.get("title") or "").split()) or "Untitled model"
+    return _comment(description.get("title") or "") or "Untitled model"
 
 
 def _stem(document) -> str:
@@ -159,7 +162,8 @@ def _flat(value) -> str:
 
 RESERVED = {"seed", "rng", "np", "plt", "nodes", "spec", "result", "x", "y", "z", "X", "Y", "Z", "dx", "dy", "dz",
             "inside", "distance", "channel", "interaction", "reorientation_term", "run_model", "build_spec", "unpack",
-            "ARRAYS", "base64", "zlib", "density", "cells", "steps", "axes", "fig", "panel", "names", "colours"}
+            "ARRAYS", "base64", "zlib", "density", "cells", "steps", "axes", "fig", "panel", "names", "colours", "number",
+            "name", "colour", "picture", "middle", "Schedule", *dir(builtins)}
 
 
 class _Script:
@@ -350,7 +354,7 @@ class _Script:
         details = str((self.model.get("description") or {}).get("details") or "")
         paragraphs = [_title(self.document), *details.split("\n"),
                       "Written by biolgca Studio. Run it with Python; it gives the same run as Studio with the same seed."]
-        text = "\n\n".join(textwrap.fill(" ".join(part.split()), WIDTH) for part in paragraphs if part.strip())
+        text = "\n\n".join(textwrap.fill(_comment(part), WIDTH) for part in paragraphs if _comment(part))
         text = text.replace("\\", "\\\\").replace('"', "'") if '"""' in text or "\\" in text or text.endswith('"') else text
         return f'"""{text}\n"""'
 
@@ -437,10 +441,11 @@ def _operators(entries) -> str:
 
 
 def _comment(text) -> str:
-    """User text for a comment: one line."""
-    return " ".join(str(text).split())
+    """User text for a comment: one line, without control characters (Python reads no file that holds a NUL)."""
+    return " ".join("".join(char if char.isprintable() else " " for char in str(text)).split())
 
 
 def python_script(document: Mapping, assets) -> tuple[str, bytes]:
     """A script that builds, runs and plots the model."""
-    return f"{_stem(document)}.py", _Script(document, assets).text().encode()
+    documents.checked(document)
+    return f"{_stem(document)}.py", _Script(document, assets).text().encode(errors="backslashreplace")

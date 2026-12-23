@@ -10,17 +10,23 @@ from ..cells import TraitArray, trait_array
 from ..lattice_state import LatticeState
 
 
-def paint(model, tool: str, nodes, *, species=0, channels="all", amount=None, field=None, value=None) -> int:
+def paint(model, tool: str, nodes, *, species=0, channels="all", amount=None, field=None, value=None,
+          values=None) -> int:
     """Change the cells or a field of a compiled model at ``nodes`` (flat indices in C order).
 
     ``"add"`` puts ``amount`` cells (default 1) on every node, as far as volume exclusion leaves room;
     ``"erase"`` removes the cells of a species (None: all) in ``channels``, at most ``amount`` per node if it
-    is given; ``"field"`` sets a field to ``value`` (a vector for a vector field). Returns the number of cells
-    added or removed, or of nodes set.
+    is given; ``"field"`` sets a field to ``value`` (a vector for a vector field), or to ``values``, one for every
+    entry of ``nodes`` (a soft brush). Returns the number of cells added or removed, or of nodes set.
     """
     lgca = model.lgca
     size = math.prod(int(n) for n in lgca.dims)
-    nodes = np.unique(np.asarray(nodes, dtype=np.int64).ravel())
+    given = np.asarray(nodes, dtype=np.int64).ravel()
+    nodes, first = np.unique(given, return_index=True)
+    if values is not None:
+        if len(values) != len(given):
+            raise ValueError(f"{len(values)} values are given for {len(given)} nodes")
+        value = np.asarray(values, dtype=float)[first]
     if len(nodes) and not (nodes[0] >= 0 and nodes[-1] < size):
         raise ValueError(f"the lattice has the nodes 0 to {size - 1}")
     if not len(nodes):
@@ -30,7 +36,7 @@ def paint(model, tool: str, nodes, *, species=0, channels="all", amount=None, fi
         raise ValueError(f"the model has {state.n_species} type{'s' if state.n_species > 1 else ''} of cells; "
                          f"there is no type {int(species) + 1}")
     if tool == "field":
-        changed = _set_field(state, model.spec.state.fields, nodes, field, value)
+        changed = _set_field(state, model.spec.state.fields, nodes, field, value, each=values is not None)
     elif tool == "add":
         amount = 1 if amount is None else int(amount)
         if not 1 <= amount <= 10_000:
@@ -46,13 +52,14 @@ def paint(model, tool: str, nodes, *, species=0, channels="all", amount=None, fi
     return changed
 
 
-def _set_field(state, fields, nodes, name, value) -> int:
+def _set_field(state, fields, nodes, name, value, each=False) -> int:
     if name not in fields:
         raise ValueError(f"the model has no field {name!r} to paint" if name else "choose the field to paint")
     values = np.array(state.field(name), dtype=float)
     given = np.asarray(value, dtype=float)
     flat = values.reshape((-1,) + values.shape[len(state.dims):])
-    if given.shape not in ((), flat.shape[1:]) or (flat.ndim > 1 and given.shape == ()):
+    one = given.shape[1:] if each else given.shape
+    if one not in ((), flat.shape[1:]) or (flat.ndim > 1 and one == ()):
         raise ValueError(f"the field {name!r} needs {'a vector with ' + str(flat.shape[1]) + ' numbers' if flat.ndim > 1 else 'one number'} "
                          "per node")
     if not np.all(np.isfinite(given)):

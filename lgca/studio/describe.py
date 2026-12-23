@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ..blocks.words import many_cells
+
 
 def describe(operator: Mapping, document: Mapping) -> str:
     """One plain sentence about a rule, e.g. ``"Cells align with their neighbours (β = 2)."``"""
@@ -81,7 +83,7 @@ _CUES = {
     "persistent_walk": ("keep their direction", "tend to turn around"),
     "aggregation": ("move towards other cells", "move away from other cells"),
     "steric_repulsion": ("avoid crowded neighbours", "move into crowded neighbours"),
-    "chemotaxis": ("climb the field {field}", "flee from the field {field}"),
+    "chemotaxis": ("move towards more {field}", "move away from {field}"),
     "directed_motion": ("drift along {field}", "drift against {field}"),
     "contact_guidance": ("move along the fibres of {field}", "move across the fibres of {field}"),
     "resting_bias": ("prefer to rest", "prefer to move"),
@@ -109,27 +111,40 @@ class _Words:
         indices = [value] if isinstance(value, int) else list(value)
         return "" if len(set(indices)) == self.n_species else _join([self.names[int(index)] for index in indices])
 
+    def many(self, value) -> str:
+        """The cells of these types in the plural, "infected cells and hunters"; "" for all of them."""
+        if value is None or self.n_species == 1:
+            return ""
+        indices = [value] if isinstance(value, int) else list(value)
+        if len(set(indices)) == self.n_species:
+            return ""
+        names = [many_cells(self.names[int(index)]) for index in indices]
+        if len(names) > 1 and all(name.endswith(" cells") for name in names):  # "resting and dead cells"
+            names = [*(name.removesuffix(" cells") for name in names[:-1]), names[-1]]
+        return _join(names)
+
     def cells(self, species=None, channels=None) -> str:
-        """The subject of a sentence: "Cells", "Resting cells", "Cells of type A"."""
-        kind = {"rest": "Resting cells", "velocity": "Moving cells"}.get(channels if isinstance(channels, str) else "",
-                                                                         "Cells")
-        names = self.species(species)
-        return f"{kind} ({names})" if names else kind
+        """The subject of a sentence: "Cells", "Resting cells", "Moving tumour cells"."""
+        kind = {"rest": "resting", "velocity": "moving"}.get(channels if isinstance(channels, str) else "", "")
+        names = self.many(species) or "cells"
+        return _upper(names if not kind or names.lower().startswith(kind) else f"{kind} {names}")
 
     def cue(self, name, beta, parameters, sensed=None) -> str:
         name = _ALIASES.get(name, name)
         beta = 1.0 if beta is None else beta
         phrases = _CUES.get(name)
         if phrases is None:
-            text = f"follow “{name.rpartition('.')[2].replace('_', ' ')}”"
+            title = parameters.get("title") if name == "blocks.cue" else None  # a cue from blocks has a name of its own
+            text = f"follow the cue “{title or name.rpartition('.')[2].replace('_', ' ')}”"
         else:
             text = phrases[beta < 0].format(
                 field=f"“{parameters.get('field', 'director')}”",
                 p=self.probability(parameters.get("probability") or _GO_OR_REST) if name == "resting" else "")
-        names = self.species(parameters.get("sensed_species", sensed))
+        names = self.many(parameters.get("sensed_species", sensed))
         if names and name not in ("random_walk", "persistent_walk", "resting_bias", "resting"):
             text = text.replace("other cells", names) if "other cells" in text else f"{text}, sensing only {names}"
-        values = [] if name in ("random_walk", "resting") else [f"β = {_number(beta)}"]
+        values = [] if name in ("random_walk", "resting") else [
+            f"β = {_number(beta)}" + (", no effect" if type(beta) in (int, float) and beta == 0 else "")]
         if parameters.get("trait"):
             values.append(f"times the trait “{parameters['trait']}”")
         return text + (f" ({', '.join(values)})" if values else "")
@@ -142,7 +157,7 @@ class _Words:
         if len(terms) > 1 and all(self.species(term.get("species")) for term in terms):  # every cue moves one type
             together = {}
             for term in terms:
-                together.setdefault(self.species(term["species"]), []).append({**term, "species": None})
+                together.setdefault(self.many(term["species"]), []).append({**term, "species": None})
             parts = [self.combination({"terms": cues}).removesuffix(", in one decision.").rstrip(".").removeprefix("Cells")
                      for cues in together.values()]
             text = "; ".join(f"{names}{part}" for names, part in zip(together, parts))
@@ -151,7 +166,7 @@ class _Words:
         for term in terms:
             values = {**(term.get("parameters") or {}), "trait": term.get("trait")}
             text = self.cue(term["name"], term.get("beta", 1.0), values, term.get("sensed_species"))
-            only = self.species(term.get("species"))
+            only = self.many(term.get("species"))
             phrases.append(f"{text} (only {only})" if only else text)
         return f"{who} {_join(phrases)}, in one decision." if len(phrases) > 1 else f"{who} {phrases[0]}."
 
@@ -167,7 +182,9 @@ class _Words:
             return self._response(value)
         if any(isinstance(entry, Mapping) for entry in value):
             return "; ".join(f"{name} {self.probability(entry)}" for name, entry in zip(self.names, value))
-        return "with probability " + _join([f"{_number(entry)} ({name})" for name, entry in zip(self.names, value)])
+        if len(set(value)) == 1:
+            return self.probability(value[0])
+        return "with probability " + _join([f"{_number(entry)} ({name})" for name, entry in zip(self.names, value) if entry != 0])
 
     def _response(self, value) -> str:
         cues = value.get("cues") or value.get("hill") or []
@@ -181,17 +198,21 @@ class _Words:
         if not cues:
             return f"with probability {limit}"
         hill = "hill" in value
-        parts = []
+        responses = []
         for cue in cues:
             steepness, half = (cue.get("n", 1.0), cue.get("K")) if hill else (cue.get("kappa", 1.0), cue.get("theta", 0.0))
-            falls = not isinstance(steepness, str) and steepness < 0
-            parts.append(f"{'low' if falls else 'high'} {self.sensed(cue)} (half at {_number(half)})")
-        return f"with a probability up to {limit}, reached at {_join(parts)}"
+            responses.append((not isinstance(steepness, str) and steepness < 0, self.sensed(cue), _number(half)))
+        if len(responses) == 1:
+            falls, sensed, half = responses[0]
+            way = f"falls from {limit} to 0" if falls else f"rises from 0 to {limit}"
+            return f"with a probability that {way} with the {sensed} (half of it at {half})"
+        parts = [f"the {sensed} is {'low' if falls else 'high'} (half at {half})" for falls, sensed, half in responses]
+        return f"with a probability of up to {limit}, reached where {_join(parts)}"
 
     def sensed(self, cue) -> str:
         name = cue["name"]
         if name == "density":
-            text = "density around them" if cue.get("scope") == "neighbourhood" else "density"
+            text = "density of the neighbourhood" if cue.get("scope") == "neighbourhood" else "density"
         elif name == "field":
             text = str(cue.get("field"))
         elif name == "gradient":
@@ -200,7 +221,7 @@ class _Words:
             text = "common motion"
         else:
             text = str(cue.get("trait") if name == "trait" else name.replace("_", " "))
-        names = self.species(cue.get("sensed_species"))
+        names = self.many(cue.get("sensed_species"))
         return f"{text} of {names}" if names else text
 
     def switch(self, parameters, who="Cells") -> str:
@@ -265,29 +286,34 @@ def _birth_death(words, p) -> str:
     birth, death = p.get("birth_rate", 0.0), p.get("death_rate", 0.0)
     parts = []
     if isinstance(birth, (list, tuple)) and words.n_species == len(birth) and any(isinstance(b, Mapping) for b in birth):
-        dividing = [f"{name} divide {words.probability(entry)}" for name, entry in zip(words.names, birth)
+        dividing = [f"{many_cells(name)} divide {words.probability(entry)}" for name, entry in zip(words.names, birth)
                     if words.probability(entry) != "never"]
         text = "; ".join(dividing) + (", less in crowded places" if p.get("crowding", True) else " while there is room")
-        text += f"; cells die {words.probability(death)}" if death != 0 else ""
+        text += f"; {_dying(words, death)}" if words.probability(death) != "never" else ""
         return f"{text[:1].upper()}{text[1:]}." if dividing else f"{who} do not divide."
     if birth != 0:
         parts.append(f"divide {words.probability(birth)}" + (", less in crowded places" if p.get("crowding", True) else
                                                              " while there is room"))
     if death != 0:
         parts.append(f"die {words.probability(death)}")
-    text = f"{who} {' and '.join(parts)}" if parts else f"{who} neither divide nor die"
+    text = f"{who} {(', and ' if ',' in parts[0] else ' and ').join(parts)}" if parts else f"{who} neither divide nor die"
     if p.get("mutation") and birth != 0:
         text += f"; in daughters, {words.mutation(p['mutation'])}"
     return text + "."
 
 
-def _die(words, value) -> str:
+def _dying(words, value) -> str:
+    """"necrotic cells die with probability 0.01": who dies, if it is one type only."""
+    if isinstance(value, (list, tuple)) and len(value) == words.n_species:
+        mortal = [index for index, entry in enumerate(value) if entry != 0]
+        if len(mortal) == 1:
+            return f"{words.many(mortal[0]) or 'cells'} die {words.probability(value[mortal[0]])}"
     chance = words.probability(value)
     return "cells never die" if chance == "never" else f"cells die {chance}"
 
 
 def _growth(words, p) -> str:
-    text = f"Resting cells divide {words.probability(p.get('r_b', 0.2))}; {_die(words, p.get('r_d', 0.01))}"
+    text = f"Resting cells divide {words.probability(p.get('r_b', 0.2))}; {_dying(words, p.get('r_d', 0.01))}"
     if p.get("r_d_resting") is not None:
         text += f", resting ones {words.probability(p['r_d_resting'])}"
     if p.get("mutation"):
@@ -307,7 +333,7 @@ def _phenotype_switch(words, p) -> str:
     for a, row in enumerate(p["rates"]):
         for b, rate in enumerate(row):
             if a != b and rate != 0:
-                parts.append(f"{words.names[a]} become {words.names[b]} {words.probability(rate)}")
+                parts.append(f"{many_cells(words.names[a])} become {many_cells(words.names[b])} {words.probability(rate)}")
     return _upper("; ".join(parts)) + "." if parts else "No cell changes its type yet: all probabilities are 0."
 
 
@@ -328,7 +354,7 @@ def _pde(words, p) -> str:
     text = f"“{field}” {_join(parts)}" if parts else f"“{field}” stays in place"
     for term in p.get("cells") or ():
         kind = "production" if "production" in term else "uptake"
-        who = words.cells(term.get("species"), term.get("channels")).replace("Cells", "cells", 1)
+        who = words.cells(term.get("species"), term.get("channels"))
         rate = term[kind]
         amount = f"the amount in their trait “{rate}”" if isinstance(rate, str) else f"{_number(rate)}"
         text += f"; {who[:1].lower()}{who[1:]} {'release it' if kind == 'production' else 'take it up'} ({amount} each)"
@@ -344,8 +370,8 @@ def _trait_switch(words, p) -> str:
 _RULES = {
     "random_walk": _random_walk, "birth_death": _birth_death, "go_or_grow.growth": _growth, "go_or_rest": _go_or_rest,
     "phenotype_switch": _phenotype_switch, "pde": _pde, "trait_switch": _trait_switch,
-    "go_or_grow.switch": lambda words, p: words.switch(p, f"Cells switch between {words.names[0]} and {words.names[-1]}: "
-                                                       "they"),
+    "go_or_grow.switch": lambda words, p: words.switch(p, f"Cells change between {many_cells(words.names[0])} and "
+                                                       f"{many_cells(words.names[-1])}: they"),
     "excitable_medium": lambda words, p: ("Moving cells excite their surroundings, resting cells hold the wave back "
                                           f"(α = {_number(p.get('alpha', 1.0))}, β = {_number(p.get('beta', 0.05))})."),
     "custom.rest_or_align": lambda words, p: (f"Cells align with their neighbours (β = {_number(p.get('beta', 2.0))}) or "

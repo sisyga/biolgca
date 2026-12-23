@@ -38,6 +38,7 @@ __all__ = ["AssetStore", "DocumentError", "document_from_spec", "open_file", "pa
 
 FORMAT, VERSION = "biolgca-studio", 1
 MAX_UNPACKED = 1024 ** 3  # bytes that a zip file or a project may hold
+MAX_DEPTH = 200  # levels of lists and objects in a file; the deepest block programs need a few dozen
 
 
 class AssetStore:
@@ -165,9 +166,7 @@ def spec_from_document(document: Mapping, assets: AssetStore, *, seed: int | Non
 
     ``seed`` replaces the seed of the document, also for the patterns, whose random cells follow from it.
     """
-    model = document.get("model")
-    if not isinstance(model, Mapping):
-        raise DocumentError("This is no model: the section “model” is missing.")
+    model = checked(document)
     model = {"description": {"title": "Untitled model"}, "space": {}, "state": {}, "time": {}, "dynamics": {}, **model}
     model.pop("analysis", None)
     if seed is not None:
@@ -177,7 +176,30 @@ def spec_from_document(document: Mapping, assets: AssetStore, *, seed: int | Non
     model["dynamics"] = {**model["dynamics"], "operators": [resolved(without_marks(operator), assets)
                                                             for operator in operators]}
     model["state"] = _filled_state(model, document.get("studio"), assets)
-    return model_spec_from_dict({"schema_version": 1, "model": model}), ids
+    try:
+        return model_spec_from_dict({"schema_version": 1, "model": model}), ids
+    except TypeError as error:  # a value of the wrong type is a mistake in the document, not in the program
+        raise DocumentError(str(error)) from error
+
+
+def checked(document) -> Mapping:
+    """The ``model`` section, if its parts are what they should be: a file may hold anything."""
+    model = document.get("model") if isinstance(document, Mapping) else None
+    if not isinstance(model, Mapping):
+        raise DocumentError("This is no model: the section “model” is missing.")
+    for name in ("description", "space", "state", "time", "dynamics"):
+        if not isinstance(model.get(name, {}), Mapping):
+            raise DocumentError(f"The section “{name}” of the model is damaged. Open the file again or start from an "
+                                "example.", name)
+    operators = model.get("dynamics", {}).get("operators") or []
+    if not isinstance(operators, (list, tuple)) or not all(isinstance(operator, Mapping) for operator in operators):
+        raise DocumentError("The list of rules is damaged. Open the file again or start from an example.",
+                            "dynamics.operators")
+    for name in ("fields", "traits", "parameters", "initializer"):
+        if not isinstance(model.get("state", {}).get(name) or {}, Mapping):
+            raise DocumentError(f"The {name} of the model are damaged. Open the file again or start from an example.",
+                                f"state.{name}")
+    return model
 
 
 def without_marks(value):
@@ -316,7 +338,7 @@ def open_file(name: str, data: bytes, assets: AssetStore) -> dict:
     if suffix == ".py":
         raise DocumentError("Python scripts cannot be opened, because that would run them. Open the model file or the "
                             "project instead; “Export” writes both.")
-    if data[:4] == b"PK\x03\x04":
+    if data[:4] in (b"PK\x03\x04", b"PK\x05\x06"):  # the second: a zip file without entries
         return _open_zip(data, assets)
     try:
         text = data.decode("utf-8-sig")
@@ -327,6 +349,41 @@ def open_file(name: str, data: bytes, assets: AssetStore) -> dict:
 
 
 def _parse(name, text):
+    """The content of a JSON or YAML file, as plain data of a sensible depth and size."""
+    try:
+        content = _read_text(name, text)
+        # Aliases of YAML can stand for exponentially more than they take, or contain themselves.
+        _check_extent(content, 10 * len(text) + 10_000)
+    except RecursionError:
+        raise DocumentError(f"{name} is nested too deeply to be a model.") from None
+    except DocumentError:
+        raise
+    except ValueError as error:  # e.g. a number of thousands of digits
+        raise DocumentError(f"{name} cannot be read: {error}") from None
+    return content
+
+
+_NUMBERS = re.compile(r"[<>=|]?(bool|int|uint|float|[biuf?])\d*|object|\|?O")  # object: lists of cell labels
+
+
+def _check_extent(value, most) -> None:
+    """Refuse data with more than ``most`` entries or ``MAX_DEPTH`` levels (raises RecursionError)."""
+    levels, count = [iter((value,))], 0
+    while levels:
+        item = next(levels[-1], levels)
+        if item is levels:
+            levels.pop()
+            continue
+        count += 1
+        if isinstance(item, Mapping) and "__ndarray__" in item and not _NUMBERS.fullmatch(str(item.get("dtype"))):
+            raise DocumentError(f"Only arrays of numbers can be part of a model, not of {str(item.get('dtype'))[:40]}.")
+        if isinstance(item, (Mapping, list, tuple)):
+            levels.append(iter(item.values() if isinstance(item, Mapping) else item))
+        if len(levels) > MAX_DEPTH or count > most:
+            raise RecursionError
+
+
+def _read_text(name, text):
     try:
         return json.loads(text)
     except json.JSONDecodeError as error:
@@ -365,13 +422,18 @@ def _document_of_model(name, load, assets) -> dict:
             return document_from_spec(load(), assets)
     except DocumentError:
         raise
-    except (KeyError, TypeError, ValueError, FileNotFoundError, LookupError) as error:
+    except MemoryError:
+        raise DocumentError(f"{name} cannot be opened: its arrays do not fit into the memory.") from None
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, LookupError, zipfile.BadZipFile) as error:
         unknown = _unknown_rule(error)
         if unknown:
             raise DocumentError(f"{name} uses the rule “{unknown}”, which this installation does not have. If it is a rule "
                                 "of your own, import the module that defines it in Python and start Studio from "
                                 "there.") from error
         message = error.args[0] if error.args else error
+        if "allow_pickle" in str(message):
+            message = ("its array file holds Python objects, which are never opened because they can run code. Save the "
+                       "arrays as numbers.")
         raise DocumentError(f"{name} cannot be opened: {message}") from error
 
 
@@ -389,14 +451,18 @@ def _open_project(content, assets) -> dict:
     version = content.get("version", 1)
     if not isinstance(version, int) or version > VERSION:
         raise DocumentError("This project was saved by a newer version of biolgca Studio. Update biolgca to open it.")
-    model = content.get("model")
-    if not isinstance(model, Mapping) or not all(isinstance(model.get(key, {}), Mapping)
-                                                 for key in ("space", "state", "time", "dynamics", "description")):
-        raise DocumentError("This project file is damaged: its model is missing or incomplete.")
-    _unpack_arrays(content.get("arrays") or {}, assets)
-    for reference in references(content["model"]).values():
+    arrays = content.get("arrays") or {}
+    if not isinstance(arrays, Mapping) or not isinstance(content.get("model"), Mapping):
+        raise DocumentError("This project file is damaged: its model or its arrays are missing.")
+    model = {"description": {}, "space": {}, "state": {}, "time": {}, "dynamics": {}, **checked(content)}
+    model["dynamics"] = {**model["dynamics"], "operators": list(model["dynamics"].get("operators") or [])}
+    studio = content.get("studio")
+    lattice_of(model, studio)  # sizes that are none are told now
+    _unpack_arrays(arrays, assets)
+    for reference in references(model).values():
         assets.get(reference)  # every array is there
-    return {key: value for key, value in content.items() if key != "arrays"}
+    return {**{key: value for key, value in content.items() if key != "arrays"}, "model": model,
+            "studio": studio if isinstance(studio, Mapping) else {}}
 
 
 def _names_array_file(value) -> str | None:
@@ -424,6 +490,13 @@ def _open_zip(data, assets) -> dict:
                                     f"holds {len(models)} model files.")
             contents = {name: archive.read(entry) for name, entry in members.items()
                         if name == models[0] or name.lower().endswith(".npz")}
+        unpacked = 0
+        for name, blob in contents.items():
+            if name != models[0]:  # an .npz is a zip of its own, whose arrays may be compressed a thousandfold
+                with zipfile.ZipFile(io.BytesIO(blob)) as arrays:
+                    unpacked += sum(entry.file_size for entry in arrays.infolist())
+        if unpacked > MAX_UNPACKED:
+            raise DocumentError("The arrays in this zip file are too large.")
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error) as error:
         raise DocumentError(f"The zip file cannot be read: {error}") from None
     model_name = models[0]

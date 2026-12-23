@@ -69,7 +69,8 @@ EXAMPLES = {
         "notes": "A single cell runs straight on and turns only now and then. At the wall it is reflected.\n\n"
                  "Try:\n- Strength β = 1: it turns often.\n- Strength β = 0: no memory at all, a random walk."},
     "contact_guidance": {
-        "title": "Along the fibres", "level": "beginner", "view": {"mode": "cells"},
+        "title": "Along the fibres", "level": "beginner",
+        "view": {"mode": "cells", "field": "director", "overlay": "field"},
         "question": "How do fibres steer a cell without telling it where to go?",
         "notes": "The tissue has horizontal fibres. A cell moves along them, but both ways are equally good.\n\n"
                  "Try:\n- Setup > Fields > director > angle 90: the fibres now run upwards.\n- Strength β = 0.5: the cell "

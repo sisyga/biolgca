@@ -79,5 +79,5 @@ def launch(model=None, *, port: int = 8765, host: str = "127.0.0.1", open_browse
     if opened:
         import webbrowser
 
-        webbrowser.open(running.url)
+        webbrowser.open(running.once())
     return running

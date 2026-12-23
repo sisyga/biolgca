@@ -345,6 +345,20 @@ def test_a_step_that_fails_pauses_names_the_rule_and_is_rolled_back(browser):
     same_state(page.session.model, expected)
 
 
+@pytest.mark.parametrize("text, words, path", [
+    ("dynamics.operators[0].terms[1] parameters: unknown plugin parameter(s): aggregation.nonsense; aggregation takes: none",
+     "Cue 2: this rule has no settings, but the file gives it 'nonsense'", "terms[1]"),
+    ("dynamics.operators[0].parameters unknown plugin parameter(s): x.a, x.b; x takes: c", "no setting 'a' and 'b', only 'c'", "parameters"),
+    ("model.state.fields.nodes collides with simulator state or methods", "A field cannot be called 'nodes'", "state.fields.nodes"),
+    ("model.state.density must be a finite non-negative scalar, got -1", "The starting density must be a number of at least 0", "state.density"),
+    ("density must not exceed the available channel count (6).", "a node has 6 channels", "state.density"),
+])
+def test_errors_of_the_model_say_what_to_do(text, words, path):
+    found = explain(ValueError(text), ["r0"])
+    assert words in found["message"] and found["path"] == path
+    assert "terms[" not in found["message"] and "plugin" not in found["message"]
+
+
 def test_errors_in_plain_words():
     assert explain(KeyError("no such thing"))["message"] == "No such thing"
     assert explain(ValueError("mine.json is damaged"))["message"] == "mine.json is damaged"
@@ -384,7 +398,7 @@ def _slow_steps(session, seconds):
 def test_commands_wait_for_one_step_at_most(browser):
     page = browser(make_spec())
     _slow_steps(page.session, 0.1)
-    page.ask("speed", fps=0, steps_per_frame=10_000)
+    page.ask("speed", fps=30, steps_per_frame=10_000)
     page.ask("play")
     time.sleep(0.05)
     waits = []

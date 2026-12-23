@@ -39,10 +39,11 @@ from .frames import (
 from .messages import collect_warnings, explain, explain_warnings
 
 UNDER_WAY = 2            # frames sent and not acknowledged
-FASTEST = 60             # frames per second that are worth sending
+FASTEST = 30             # frames per second of a run "as fast as possible": each takes time from the steps
 LONGEST_BATCH = 1.0      # seconds between two frames, also where the steps of one frame take longer
 UNWATCHED = 120.0        # seconds that a run goes on after its browser went away
 MAX_SNAPSHOTS = 20
+MAX_KEPT = 20  # states that the user keeps on purpose, in addition
 MAX_CHANNELS = 60_000_000
 MAX_POINTS_SENT = 4000   # of the measurements, when a browser gets those of the whole run at once
 
@@ -371,7 +372,7 @@ class Session:
             try:
                 changed = paint(self.model, message.get("tool"), message.get("nodes", ()), species=message.get("species"),
                                 channels=message.get("channels") or "all", amount=message.get("amount"),
-                                field=message.get("field"), value=message.get("value"))
+                                field=message.get("field"), value=message.get("value"), values=message.get("values"))
             except BaseException:
                 transaction.rollback()
                 raise
@@ -388,17 +389,37 @@ class Session:
             return {"step": self.step_number,
                     **inspect(self.model.lgca, int(message["node"]), list(self.model.spec.state.fields), look=self._look())}
 
+    def do_values(self, message):
+        """What the value blocks of a rule give at a node of the present state (js/blocks/live.js)."""
+        from .values import values_at
+
+        with self._touch():
+            return {"step": self.step_number,
+                    **values_at(self.model.lgca, message.get("program") or [], message.get("values"), message.get("node"),
+                                step=self.step_number, capacity=self.model.spec.state.capacity)}
+
     def do_snapshot(self, message):
-        """Keep the whole state, random numbers to come included. ``forget`` names states that need not be kept."""
+        """Keep the whole state, random numbers to come included. ``forget`` names states that need not be kept.
+
+        States with ``keep`` were asked for by the user: they stay until they are forgotten by name. With
+        ``take`` false, names are only forgotten.
+        """
         with self.commands, self._touch():
             for name in message.get("forget") or ():
                 self.snapshots.pop(name, None)
+            if message.get("take") is False:
+                return {"snapshot": None, "step": self.step_number, "snapshots": self._snapshot_list()}
+            keep = bool(message.get("keep"))
+            if keep and sum(item["keep"] for item in self.snapshots.values()) >= MAX_KEPT:
+                raise StudioError(f"{MAX_KEPT} states are kept already; remove one that you do not need any more")
             self.snapshot_number += 1
             name = f"s{self.snapshot_number}"
             self.snapshots[name] = {"step": self.step_number, "copy": _copy_model(self.model), "dynamics": _rules(self.document),
-                                    "shape": self._shape(self.model), "history": self.history.copy(), "changes": list(self.changes)}
-            while len(self.snapshots) > MAX_SNAPSHOTS:
-                del self.snapshots[next(iter(self.snapshots))]
+                                    "shape": self._shape(self.model), "history": self.history.copy(), "changes": list(self.changes),
+                                    "keep": keep}
+            passing = [one for one, item in self.snapshots.items() if not item["keep"]]
+            for old in passing[:max(0, len(passing) - MAX_SNAPSHOTS)]:
+                del self.snapshots[old]
             return {"snapshot": name, "step": self.step_number, "snapshots": self._snapshot_list()}
 
     def do_restore(self, message):
@@ -407,7 +428,7 @@ class Session:
         with self.commands:
             snapshot = self.snapshots.get(name)
             if snapshot is None:
-                raise StudioError(f"this state is not kept any more (only the last {MAX_SNAPSHOTS} are)")
+                raise StudioError("this state is not kept any more")
             with self._touch():
                 if snapshot["shape"] != self._shape(self.model):
                     raise StudioError("this state belongs to another lattice, other channels or other fields than the model has "
@@ -678,7 +699,8 @@ class Session:
 
     def _play_frame(self, due) -> float:
         """The steps of one frame, the frame, and the time until the next; returns when that is due."""
-        for _ in range(self.steps_per_frame):
+        # as fast as possible: as many steps between two frames as the model manages
+        for _ in range(self.steps_per_frame if self.fps else 1):
             if not self._step_if_playing():
                 return time.monotonic()
             self._status()
@@ -801,7 +823,8 @@ def _line(text) -> str:
 def _copy_model(model: CompiledModel) -> CompiledModel:
     """A copy that goes on exactly as the model itself would."""
     try:
-        return deepcopy(model, {id(model._transaction): None})
+        nodes = getattr(model.lgca, "coord_pairs", None)  # the list of all nodes: never changes, slow to copy
+        return deepcopy(model, {id(model._transaction): None, id(nodes): nodes})
     except TypeError:  # a rule holds something that cannot be copied: its rules are compiled anew from the spec
         lattice, metadata = deepcopy(model.lgca, {id(model): None}), deepcopy(model.metadata)
         context = ModelContext(lgca=lattice, spec=model.spec, fields=dict(model.context.fields), metadata=metadata)

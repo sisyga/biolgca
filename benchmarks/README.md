@@ -35,3 +35,12 @@ step on 100², 200² and 400² lattices, each measurement in a fresh process:
 ```bash
 uv run python benchmarks/fields.py --output fields.json
 ```
+
+`studio.py` runs the examples of biolgca Studio as its server does and splits the time of a step into the
+operators, propagation, measuring, packing and compressing the frame. To judge a change, write the results
+before it and compare:
+
+```bash
+uv run python benchmarks/studio.py --output before.json
+uv run python benchmarks/studio.py start:epidemic --operators --compare before.json
+```

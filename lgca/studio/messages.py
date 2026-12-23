@@ -11,9 +11,37 @@ import threading
 import warnings
 
 _PLACE = re.compile(r"(?:model\.)?dynamics\.operators\[(\d+)\]((?:\.\w+|\[[^\]\s]*\])*)")
+_STATE_PLACE = re.compile(r"\bmodel\.((?:state|space|time)\.\w+(?:\.\w+)?)")
 _LEAD = re.compile(r"^(?:model\.)?dynamics\.operators\[\d+\](?:\.parameters\b)?[.:]?\s*")
 # (pattern, replacement) for texts that tell what to write in Python; the interface has a place for it
 _WORDS = (
+    (r"unknown plugin parameter\(s\): ([\w.]+(?:, [\w.]+)*); (\S+) takes: none",
+     lambda match: f"this rule has no settings, but the file gives it {_names(match[1])}; remove that from the file"),
+    (r"unknown plugin parameter\(s\): ([\w.]+(?:, [\w.]+)*); (\S+) takes: (.*)",
+     lambda match: f"this rule has no setting {_names(match[1])}, only {_names(match[3])}; correct the name in the file"),
+    (r"unknown operator '([^']+)'",
+     r"there is no rule '\1'; if it is a rule of your own, start the Studio with --plugins and the name of its module"),
+    (r"model\.state\.(field|trait)s\.(\w+) collides with simulator state or methods",
+     r"a \1 cannot be called '\2', because the model uses this name itself; rename it in Setup, for example to '\2_1'"),
+    (r"model\.state\.density must be a finite non-negative scalar, got (.*)",
+     r"the starting density must be a number of at least 0, not \1; change it under Starting cells in Setup"),
+    (r"density must not exceed the available channel count \((\d+)\)\.?",
+     (r"so many cells do not fit: a node has \1 channels, and each holds one cell; lower the density in Setup, or let "
+     r"channels hold several cells")),
+    (r"nodes must have shape dims.*",
+     "the starting cells were made for another lattice or number of cell types; choose a new start in Setup"),
+    (r"\bterms\[(\d+)\](?: parameters\b)?:? ufunc .*",
+     lambda match: f"cue {int(match[1]) + 1}: a setting is empty or no number; give it a value"),
+    (r"^ufunc 'isfinite'.*", "a setting is empty or no number; give it a value"),
+    (r"\bterms\[(\d+)\](?: parameters\b)?:?", lambda match: f"cue {int(match[1]) + 1}:"),
+    (r"\bspecies (\d+) does not exist; the model has (\d+) \(.*?\)",
+     lambda match: f"cell type {int(match[1]) + 1} does not exist, the model has {match[2]}; choose another one, or add a "
+                   "cell type in Setup"),
+    (r"^(cue \d+: )\w+: (?=this rule)", r"\1"),
+    (r"\bpde\.(\w+)", r"\1"),
+    (r"a finite numeric scalar", "a number"), (r"a finite non-negative scalar", "a number of at least 0"),
+    (r"a non-negative number", "a number of at least 0"), (r"a positive integer", "a whole number of at least 1"),
+    (r"a non-negative integer", "a whole number of at least 0"),
     (r"state\.fields\.(\w+) does not exist; declare the field in StateSpec\.fields",
      r"this rule reads the field '\1', which the model does not have; add it under Fields in Setup"),
     (r"the cells have no trait '(\w+)' \(traits: ([^)]*)\); declare it with StateSpec\(.*?\)$",
@@ -30,6 +58,12 @@ _WORDS = (
     (r"; rebuild the model to go on.*$", "; press Reset to start again"),
     (r"\bStateSpec\.(\w+)\b", r"the model's \1"),
 )
+
+
+def _names(text: str) -> str:
+    """``"chemotaxis.a, chemotaxis.b"`` as ``"'a' and 'b'"``."""
+    names = [f"'{name.rpartition('.')[2]}'" for name in text.split(", ")]
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
 def plain(text: str) -> str:
@@ -83,6 +117,11 @@ def explain(exc: BaseException, ids=()) -> dict:
     found = _PLACE.search(text)
     index = int(found[1]) if found else _operator_index(exc)
     path = (found[2].lstrip(".") or None) if found else getattr(exc, "path", None)
+    if path is None and "density must not exceed" in text:
+        path = "state.density"
+    state = None if found else _STATE_PLACE.search(text)
+    if state and path is None:
+        path = state[1]
     message = plain(text)
     if not isinstance(exc, (ValueError, KeyError, RuntimeError, NotImplementedError, OSError)) or not message:
         message = f"{type(exc).__name__}: {message}".rstrip(": ")  # a bug, perhaps in a rule of the user

@@ -19,12 +19,14 @@ def anatomy(model, ids=(), titles=()) -> list[dict]:
     A copy of the model takes the step, with the random numbers that the model itself will draw next.
     ``ids`` and ``titles`` belong to the running rules, in order.
     """
-    lattice = deepcopy(model.lgca, {id(model): None})
+    nodes = getattr(model.lgca, "coord_pairs", None)  # the list of all nodes: never changes, slow to copy
+    lattice = deepcopy(model.lgca, {id(model): None, id(nodes): nodes})
     context = ModelContext(lgca=lattice, spec=model.spec, fields=dict(model.context.fields), metadata=deepcopy(model.metadata))
     pipeline = _compile_running(context)
     fields = list(model.spec.state.fields)
     before = _state(lattice, fields)
-    stages = [{"operator": None, "name": "before", "title": "Before the step", "changed": [], "fields": [], **_encode(before)}]
+    stages = [{"operator": None, "name": "before", "title": "Before the step", "changed": [], "fields": [],
+               **_cells(before), **_encode(before)}]
 
     solved = set()  # fields of the pde rules just before, which may store their solutions later, together
 
@@ -38,7 +40,8 @@ def anatomy(model, ids=(), titles=()) -> list[dict]:
             written = [field for field in fields if field not in solved and not np.array_equal(before[field], after[field])]
             solved.clear()
         stages.append({"operator": identifier, "name": name or operator.name, "title": title, "fields": written,
-                       "changed": np.flatnonzero(_differ(before, after)).tolist(), **_encode(after)})
+                       "changed": np.flatnonzero(_differ(before, after)).tolist(), **_events(before, after),
+                       **_cells(after), **_encode(after)})
         before = after
 
     def record(operator, _elapsed):
@@ -83,6 +86,34 @@ def _differ(before, after) -> np.ndarray:
                 sums.append(np.bincount(index, weights=weights, minlength=size))
             changed |= ~np.isclose(*sums, rtol=1e-12, atol=0)
     return changed
+
+
+MOST_CELLS = 30_000  # more are not sent one by one
+
+
+def _cells(state) -> dict:
+    """The cells of an identity-based model, by label, so that the interface can follow one of them."""
+    if "cells" not in state or state["cells"].shape[1] > MOST_CELLS:
+        return {}
+    table = state["cells"][:, np.argsort(state["cells"][0])].astype("<i4")  # label, node, channel
+    return {"cells": base64.b64encode(table.tobytes()).decode()}
+
+
+def _events(before, after) -> dict:
+    """How many cells of an identity-based model were born, died, went to another channel, or changed a trait."""
+    if "cells" not in after:
+        return {}
+    (old, _, was), (new, _, now) = before["cells"], after["cells"]
+    stay, i, j = np.intersect1d(old, new, return_indices=True)
+    traits = {}
+    for name, values in after["traits"].items():
+        if name in before["traits"]:
+            a, b = before["traits"][name][i], values[j]
+            number = int(np.count_nonzero(~np.isclose(a, b, rtol=0, atol=0, equal_nan=True)))
+            if number:
+                traits[name] = number
+    return {"events": {"born": len(new) - len(stay), "died": len(old) - len(stay), "turned": int((was[i] != now[j]).sum()),
+                       "traits": traits}}
 
 
 def _encode(state) -> dict:

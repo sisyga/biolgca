@@ -4,8 +4,11 @@ import asyncio
 import importlib
 import io
 import json
+import os
 import re
+import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -13,6 +16,7 @@ import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -125,6 +129,17 @@ def test_only_requests_with_the_token_are_answered(studio):
     assert ask(studio, "/api/start", token=None, headers={"Cookie": f"{studio.studio.cookie}={TOKEN}"})[0] == 200
 
 
+def test_strangers_cannot_fill_the_memory(studio):
+    for token, answer in (("wrong", b"HTTP/1.1 400"), (TOKEN, b"")):  # refused at once, or waiting for the rest
+        with socket.create_connection(("127.0.0.1", studio.port), timeout=1) as connection:
+            connection.sendall(f"POST /api/open HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: token {token}\r\n"
+                               "Content-Length: 200000000\r\n\r\n".encode() + bytes(1000))
+            try:
+                assert connection.recv(1000).startswith(answer) and answer
+            except TimeoutError:
+                assert not answer
+
+
 @pytest.mark.parametrize("headers", [
     {"Host": "evil.example"}, {"Host": "evil.example:8765"}, {"Host": "127.0.0.1.evil.example:8765"}, {"Host": "localhost@evil.example"},
     {"Origin": "http://evil.example"}, {"Origin": "null"}, {"Origin": "http://localhost:1"}])
@@ -160,6 +175,60 @@ def test_static_files_stay_in_their_folder(studio):
     assert status == 200 and headers.get_content_type() == "text/javascript"
     for path in ("/static/../server.py", "/static/%2e%2e/server.py", "/static//etc/passwd", "/static/js/../../session.py", "/static/nothing.js"):
         assert ask(studio, path)[0] in (403, 404), path
+
+
+def test_files_of_the_page_are_kept_until_they_change(studio, tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "STATIC", tmp_path)
+    for name, text in {"index.html": '<script type="importmap">{"imports": {"lib": "/static/lib.mjs"}}</script>'
+                                     '<link href="/static/a.css"><script type="module" src="/static/js/main.js"></script>',
+                       "lib.mjs": "", "a.css": "", "js/main.js": "import {\n  b } from './sub/b.js';", "js/sub/b.js": "import '../c.js'",
+                       "js/c.js": "import('./later.js')", "js/later.js": ""}.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True, parents=True)
+        (tmp_path / name).write_text(text)
+    page = server._page()
+    imports = json.loads(re.search(r'importmap">(.*?)</script>', page)[1])["imports"]
+    assert set(imports) == {"lib", *(f"/static/js/{name}.js" for name in ("main", "sub/b", "c", "later"))}
+    first = re.findall(r'modulepreload" href="([^"]+)"', page)
+    assert first == [imports[name] for name in ("lib", "/static/js/main.js", "/static/js/sub/b.js", "/static/js/c.js")]
+    assert f'src="{imports["/static/js/main.js"]}"' in page and re.search(r'href="/static/a.css\?v=\w{16}"', page)
+    (tmp_path / "js" / "c.js").write_text("changed")
+    assert imports["/static/js/c.js"] not in server._page() and imports["/static/js/main.js"] in server._page()
+
+
+def test_static_files_are_answered_with_their_version(studio):
+    address = server._address("js/main.js")
+    _, headers, _ = ask(studio, address)
+    assert "immutable" in headers["Cache-Control"]
+    for other in ("/static/js/main.js", "/static/js/main.js?v=0123456789abcdef"):  # that of a page from before an update
+        assert ask(studio, other)[1]["Cache-Control"] == "no-cache"
+    assert ask(studio, "/static/js/main.js", headers={"If-None-Match": headers["Etag"]})[0] == 304
+
+
+@pytest.mark.parametrize("path", ["/api/export/python", "/api/export/project", "/api/export/model", "/api/blocks/check",
+                                  "/api/operators/describe", "/api/sweep", "/api/open?name=a.json"])
+@pytest.mark.parametrize("body", [b"[" * 100_000, b'{"a":' * 100_000 + b"1" + b"}" * 100_000, b"null", b"[1]", b'{"model": 3}',
+                                  b'{"model": {"space": null}}', b'{"document": "x"}',
+                                  b'{"model": {"dynamics": {"operators": [1]}}, "document": {"model": {"dynamics": {"operators": 7}}}}'])
+def test_nonsense_is_refused_with_a_message(studio, path, body):
+    status, _, answer = ask(studio, path, body)
+    assert status in (200, 400) and (status == 200 or answer["error"]["message"])
+    assert "Traceback" not in str(answer) and "object has no attribute" not in str(answer)
+
+
+def test_a_lattice_that_does_not_fit_is_refused_before_it_is_made(studio):
+    document = small_document(studio)
+    document["model"]["space"]["dims"] = [100_000, 100_000]
+    for path, body in (("/api/export/python", document), ("/api/export/model", document),
+                       ("/api/sweep", {"document": document, "changes": {"state.density": [0.1]}, "seeds": 1})):
+        status, _, answer = ask(studio, path, body)
+        assert status == 400 and "too large to watch" in answer["error"]["message"] and answer["error"]["path"] == "space.dims"
+
+
+@pytest.mark.parametrize("request_", [{"changes": {"state.density": list(range(100_000))}, "seeds": 100_000},
+                                      {"changes": {"state.density": [1]}, "seeds": 10 ** 30}])
+def test_a_sweep_of_too_many_runs_is_refused_at_once(studio, request_):
+    status, _, answer = ask(studio, "/api/sweep", {"document": small_document(studio), **request_})
+    assert status == 400 and "at most 5,000" in answer["error"]["message"]
 
 
 # ------------------------------------------------------------------------- HTTP
@@ -505,7 +574,13 @@ def test_launch_in_a_notebook_and_with_a_file(tmp_path, monkeypatch, capsys, rem
     running = asyncio.run(cell())
     try:
         printed = capsys.readouterr().out
-        assert running.url in printed and ("ssh -N -L" in printed) == remote and opened == ([] if remote else [running.url])
+        assert running.url in printed and ("ssh -N -L" in printed) == remote and len(opened) == (not remote)
+        for address in opened:  # other users can read it in the list of processes, so it works once
+            assert running.studio.token not in address and address.startswith(f"http://127.0.0.1:{running.port}/?once=")
+            jar = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+            assert b"importmap" in jar.open(address).read()
+            assert ask(running, address.partition(str(running.port))[2], token=None)[0] == 403
+            assert ask(running, "/api/start", token=None)[0] == 403
         assert running.url in running._repr_html_()
         document = ask(running, "/api/start", token=running.studio.token)[2]
         assert document["model"]["description"]["title"] == get_example_spec("go_or_grow").description.title
@@ -541,6 +616,54 @@ def test_the_command_starts_the_interface(tmp_path, monkeypatch, capsys):
     assert main(["studio"]) == 2 and 'pip install "biolgca[gui]"' in capsys.readouterr().err
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="signals of POSIX")
+@pytest.mark.parametrize("ending", ["SIGHUP", "SIGKILL"])
+def test_no_process_is_left_behind(ending):
+    """The terminal is closed, or the server is killed, during a sweep: its workers end too."""
+    environment = {**os.environ, "BIOLGCA_STUDIO_TOKEN": TOKEN, "PYTHONPATH": str(ROOT)}
+    command = [sys.executable, "-c", "from lgca.studio.server import serve; serve(port=0, open_browser=False)"]
+    process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True)
+    try:
+        printed = iter(process.stdout.readline, "")
+        port = next(int(found[1]) for line in printed if (found := re.search(r"127\.0\.0\.1:(\d+)/", line)))
+        there = SimpleNamespace(port=port)
+        request = {"document": small_document(there), "changes": {"state.density": [0.1, 0.2]}, "seeds": 2, "steps": 10_000_000}
+        assert ask(there, "/api/sweep", request)[0] == 200
+        deadline, workers = time.monotonic() + 30, []
+        while len(workers) < 2 and time.monotonic() < deadline:
+            time.sleep(0.2)
+            workers = _descendants(process.pid)
+        time.sleep(2)  # until they import what they need
+        workers = _descendants(process.pid)
+        process.send_signal(getattr(signal, ending))
+        process.wait(20)
+        while (left := [pid for pid in workers if _runs(pid)]) and time.monotonic() < deadline + 20:
+            time.sleep(0.2)
+        assert workers and not left
+    finally:
+        process.kill()
+        process.stdout.close()
+
+
+def _descendants(pid):
+    listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=True).stdout
+    children = {}
+    for line in listing.splitlines():
+        child, parent = map(int, line.split())
+        children.setdefault(parent, []).append(child)
+    found, waiting = [], [pid]
+    while waiting:
+        new = children.get(waiting.pop(), [])
+        found += new
+        waiting += new
+    return found
+
+
+def _runs(pid):
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
 def test_the_installed_package_holds_the_page():
     """Every module and every file of the page is declared; a wheel made from the declaration holds them."""
     settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"]
@@ -548,7 +671,8 @@ def test_the_installed_package_holds_the_page():
     assert packages == set(settings["packages"])
     folder = ROOT / "lgca" / "studio"
     declared = {path for pattern in settings["package-data"]["lgca.studio"] for path in folder.glob(pattern) if path.is_file()}
-    shipped = [*(folder / "static").rglob("*"), *(folder / "examples").glob("*.json")]
+    shipped = [*(folder / "static").rglob("*"), *(folder / "examples").glob("*.json"),
+               *(folder / "lessons").glob("*.json")]
     assert declared == {path for path in shipped if path.is_file()}
     assert folder / "static" / "index.html" in declared and any(path.suffix == ".mjs" for path in declared)
 

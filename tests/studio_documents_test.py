@@ -1,5 +1,6 @@
 """Documents of biolgca Studio: patterns, files, the examples and the exported script."""
 
+import ast
 import copy
 import io
 import json
@@ -20,7 +21,7 @@ from lgca.model import (
     save_model_spec,
 )
 from lgca.pipeline import InteractionPipelineSpec
-from lgca.studio import export, gallery
+from lgca.studio import documents, export, gallery
 from lgca.studio.documents import (
     AssetStore,
     DocumentError,
@@ -326,6 +327,91 @@ def test_the_script_of_painted_cells_and_strange_names(monkeypatch):
     made["model"]["dynamics"]["operators"][0]["_label"] = "walk\nraise SystemExit"
     lgca = script_run(made, assets, monkeypatch, plot=True)
     assert np.array_equal(channel_counts(lgca), channel_counts(run(spec_of(made, assets), 10)))
+
+
+HOSTILE = ['"); PWNED(); ("', "\n    PWNED()\n", '"""\nPWNED()\n"""', "\'\'\'\nPWNED()\n\'\'\'", '\\"); PWNED(); #', "\\", "a\rPWNED()", "a\u2028PWNED()",
+           "a\x00PWNED()", "x=PWNED(), y", "x: PWNED()", "{PWNED()}", "a\ud83d", "zip", "coding: rot13", ""]
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+def test_names_and_texts_cannot_write_code_into_the_script(text):
+    """A model of a stranger may be exported and run: its texts stay texts."""
+    assets = AssetStore()
+    made = gallery.document("start:epidemic", assets)
+    made["model"]["description"].update(title=text, details=text)
+    made["studio"]["species"][0]["name"] = text
+    made["model"]["state"]["nodes"] = {"$pattern": "cells", "regions": [{"shape": "disc", "species": 0, "density": 1}]}
+    rule = made["model"]["dynamics"]["operators"][0]
+    rule["_label"] = rule["parameters"]["title"] = text
+    made["model"]["state"]["fields"][text] = {"$pattern": "spot"}
+    for with_value in (False, True):
+        if with_value:  # the name of a parameter is part of the program: refused or harmless
+            rule["parameters"]["values"][text] = 1.0
+        try:
+            source = export.python_script(made, assets)[1]
+        except ValueError:
+            assert with_value
+            continue
+        # a field may well be called PWNED; nothing may call it
+        calls = [ast.unparse(node.func) for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
+        assert not any("PWNED" in call for call in calls)
+    del rule["parameters"]["values"][text]
+    json.loads(export.project_file(made, assets)[1])
+
+
+def npz(**arrays):
+    file = io.BytesIO()
+    np.savez_compressed(file, **arrays)
+    return file.getvalue()
+
+
+def zipped(**members):
+    file = io.BytesIO()
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            archive.writestr(name.replace("_", "."), content)
+    return file.getvalue()
+
+
+def model_text(**state):
+    return json.dumps({"schema_version": 1, "model": {"space": {"geometry": "square", "dims": [5, 5]}, "state": state,
+                                                      "time": {"steps": 3}, "dynamics": {"operators": []}}})
+
+
+FROM_NPZ = {"name": "from_npz", "parameters": {"path": "a.npz"}}
+
+
+class Evil:
+    def __reduce__(self):
+        return print, ("PWNED",)
+
+
+@pytest.mark.parametrize(("name", "data", "words"), [
+    ("a.zip", lambda: zipped(m_json=model_text(initializer=FROM_NPZ), a_npz=npz(nodes=np.array([Evil()], dtype=object))), "can run code"),
+    ("a.zip", lambda: zipped(m_json=model_text(initializer=FROM_NPZ), a_npz=npz(nodes=np.zeros(2 * 10 ** 6, dtype=np.uint8))), "too large"),
+    ("a.zip", lambda: zipped(m_json=" " * 2 * 10 ** 6), "too large"),
+    ("a.zip", lambda: zipped(), "one model file"),
+    ("a.json", lambda: b"[" * 200_000, "nested too deeply"),
+    ("a.json", lambda: b'{"model": ' + b"1" * 10_000 + b"}", "cannot be read"),
+    ("a.yaml", lambda: b"a: " + b"[" * 1000, "nested too deeply"),
+    ("a.yaml", lambda: b"model: &a\n  space: *a\n", "nested too deeply"),
+    ("a.yaml", lambda: ("a0: &a0 [x, x]\n" + "".join(f"a{i}: &a{i} [{', '.join([f'*a{i - 1}'] * 9)}]\n" for i in range(1, 12))).encode(),
+     "nested too deeply"),
+    ("a.json", lambda: model_text(nodes={"__ndarray__": [1, 2], "dtype": "S1000000000", "shape": [2]}).encode(), "arrays of numbers"),
+    ("a.json", lambda: model_text(restchannels=10 ** 9).encode(), "too many"),
+    ("a.biolgca.json", lambda: json.dumps({"format": "biolgca-studio", "model": {}, "arrays": [1]}).encode(), "damaged"),
+])
+def test_hostile_files_are_refused(name, data, words, monkeypatch, capsys):
+    monkeypatch.setattr("lgca.studio.documents.MAX_UNPACKED", 10 ** 6)
+    with pytest.raises(DocumentError, match=words):
+        documents.open_file(name, data(), AssetStore())
+    assert "PWNED" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("dims", [[0, 5], [-3, 5], ["a", 5], "ab", [2.5, 5], [None, 5], [float("inf"), 5], [True, 5], [10 ** 30, 5]])
+def test_sizes_that_are_none_are_explained(dims):
+    with pytest.raises(DocumentError, match="size of the lattice must be a whole number|axes, but|too large"):
+        spec_of(document("square", dims))
 
 
 # ------------------------------------------------------------------ the gallery
