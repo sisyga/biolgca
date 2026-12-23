@@ -286,9 +286,9 @@ class LGCA_1D(LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.dims + x``, where ``x`` is the shape
-            of the quantity for one node, e.g. ``(2,)`` if it is a vector with 2 elements. ``self.dims`` ensures that
-            lattice positions can be indexed the same way as in ``self.nodes``.
+            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.cell_density.shape + x``, ghost
+            nodes included, where ``x`` is the shape of the quantity for one node, e.g. ``(2,)`` if it is a vector
+            with 2 elements. Lattice positions are indexed the same way as in ``self.nodes``.
 
         Returns
         -------
@@ -309,6 +309,7 @@ class LGCA_1D(LGCA_base):
         nodes can only be done after the sum calculation in order to preserve boundary conditions.
 
         """
+        self._check_ghosts(qty)
         sum = np.zeros(qty.shape)
         sum[:-1, ...] += qty[1:, ...]
         sum[1:, ...] += qty[:-1, ...]
@@ -318,7 +319,8 @@ class LGCA_1D(LGCA_base):
 
     def gradient(self, qty):
         # documented in parent class
-        return np.gradient(qty, axis=0)[..., None]
+        self._check_ghosts(qty)
+        return np.gradient(np.asarray(qty, dtype=float), axis=0)[..., None]
 
     def channel_weight(self, qty):
         """
@@ -330,14 +332,15 @@ class LGCA_1D(LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Scalar field with the same shape as ``self.cell_density``.
+            Scalar field with the same shape as ``self.cell_density``, ghost nodes included.
 
         Returns
         -------
         :py:class:`numpy.ndarray` of `float`
-            Weights for the velocity channels of shape ``self.dims + (self.velocitychannels,)``.
+            Weights for the velocity channels of shape ``qty.shape + (self.velocitychannels,)``.
 
         """
+        self._check_ghosts(qty)
         weights = np.zeros(qty.shape + (self.velocitychannels,))
         weights[:-1, ..., 0] = qty[1:, ...]
         weights[1:, ..., 1] = qty[:-1, ...]
@@ -825,10 +828,11 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
         Calculate sum of values in neighboring lattice sites of each lattice site.
 
         :param qty: ndarray in which neighboring values have to be added
-                  first dimension indexes lattice sites
+                  first dimension indexes lattice sites, ghost nodes included
         :param addCenter: toggle adding central value
         :return: sum as ndarray
         """
+        self._check_ghosts(qty)
         sum = np.zeros(qty.shape)
         # shift to left padding 0 and add to shift to the right padding 0
         sum[:-1, ...] += qty[1:, ...]

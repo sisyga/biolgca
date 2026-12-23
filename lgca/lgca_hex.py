@@ -338,6 +338,7 @@ class LGCA_Hex(LGCA_Square):
         # documented in parent class
         # The neighbour sum sum_i c_i qty(r + c_i) approximates (sum_i c_i c_i^T) grad qty = (b / 2) grad qty
         # on the hexagonal lattice; dividing by b / 2 gives the gradient in lattice units.
+        self._check_ghosts(qty)
         (shifted, below_shifted), (plain, below_plain) = self._row_pairs()
         gx = np.zeros_like(qty, dtype=float)
         gy = np.zeros_like(qty, dtype=float)
@@ -384,14 +385,15 @@ class LGCA_Hex(LGCA_Square):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Scalar field with the same shape as ``self.cell_density``.
+            Scalar field with the same shape as ``self.cell_density``, ghost nodes included.
 
         Returns
         -------
         :py:class:`numpy.ndarray` of `float`
-            Weights for the velocity channels of shape ``self.dims + (self.velocitychannels,)``.
+            Weights for the velocity channels of shape ``qty.shape + (self.velocitychannels,)``.
 
         """
+        self._check_ghosts(qty)
         (shifted, below_shifted), (plain, below_plain) = self._row_pairs()
         weights = np.zeros(qty.shape + (self.velocitychannels,))
         weights[:-1, :, 0] = qty[1:, ...]
@@ -422,9 +424,9 @@ class LGCA_Hex(LGCA_Square):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.dims + x``, where ``x`` is the shape
-            of the quantity for one node, e.g. ``(2,)`` if it is a vector with 2 elements. ``self.dims`` ensures that
-            lattice positions can be indexed the same way as in ``self.nodes``.
+            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.cell_density.shape + x``, ghost
+            nodes included, where ``x`` is the shape of the quantity for one node, e.g. ``(2,)`` if it is a vector
+            with 2 elements. Lattice positions are indexed the same way as in ``self.nodes``.
 
         Returns
         -------
@@ -454,6 +456,7 @@ class LGCA_Hex(LGCA_Square):
         neighborhood (0,0), (0,1), (0,2), (1,0), (1,2) and (2,1).
 
         """
+        self._check_ghosts(qty)
         (shifted, below_shifted), (plain, below_plain) = self._row_pairs()
         sum = np.zeros(qty.shape)
         sum[:-1, ...] += qty[1:, ...]

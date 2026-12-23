@@ -491,8 +491,8 @@ class LGCA_base(ABC):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Quantity to take the gradient of. Its leading axes are the lattice axes of :py:attr:`self.nodes`.
-            If ``qty.shape == self.nodes.shape[:-1]`` the result can be indexed with the LGCA coordinates (see example).
+            Quantity to take the gradient of. Its leading axes are the lattice axes of :py:attr:`self.nodes`,
+            ghost nodes included. If ``qty.shape == self.cell_density.shape`` the result can be indexed with the LGCA coordinates (see example).
 
         Returns
         -------
@@ -877,6 +877,14 @@ class LGCA_base(ABC):
         wrapped = _wrapped_axes(self)
         sides = [("periodic", "periodic") if axis in wrapped else (0, 0) for axis in range(len(self.dims))]
         return _pad_by_sides(values, sides, self.r_int)
+
+    def _check_ghosts(self, qty):
+        """Refuse an array without ghost nodes, where the neighbours of a node cannot be found."""
+        if np.shape(qty)[:len(self.dims)] == self.dims:
+            raise ValueError(
+                f"the array has the shape {self.dims} of the lattice without its ghost nodes, which hold the "
+                f"neighbours of the nodes at the edge; pass an array of shape {self.cell_density.shape} such as "
+                "lgca.cell_density, or use neighbor_sum, neighbor_values or gradient of LatticeState(lgca)")
 
     def _fields_for_boundary(self, bc):
         """The fields to pad again if the boundary changes to ``bc``; raises if a field cannot follow."""

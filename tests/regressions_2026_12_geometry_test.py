@@ -328,3 +328,46 @@ def test_mean_alignment_wraps_along_the_periodic_axes(geometry, dims, bc):
     neighbours = LatticeState(lgca).neighbor_sum(director)
     expected = (neighbours * flux).sum() / (lgca.velocitychannels * counts.sum())
     assert lgca.calc_mean_alignment() == pytest.approx(expected, abs=1e-12)
+
+
+# ----------------------------------------------------------------- arrays with and without ghost nodes
+
+
+@pytest.mark.parametrize("name", ["nb_sum", "gradient", "channel_weight"])
+@pytest.mark.parametrize("family", ["ve", "nove", "nove_ib"])
+@all_geometries
+def test_neighbourhood_sums_refuse_arrays_without_ghost_nodes(geometry, dims, family, name):
+    """They were read as if they had ghost nodes; on the hexagonal lattice this shifted every other row."""
+    lgca = _lgca(geometry, dims, family)
+    method = getattr(lgca, name)
+    with pytest.raises(ValueError, match="ghost nodes"):
+        method(lgca.cell_density[lgca.nonborder])
+    by_state = {"nb_sum": "neighbor_sum", "channel_weight": "neighbor_values"}.get(name, name)
+    np.testing.assert_allclose(method(lgca.cell_density)[lgca.nonborder],
+                               getattr(LatticeState(lgca), by_state)(lgca.cell_density[lgca.nonborder]))
+
+
+@all_geometries
+def test_gradient_of_a_boolean_field(geometry, dims):
+    """It raised a TypeError on every lattice but the hexagonal one."""
+    lgca = _lgca(geometry, dims, "ve")
+    occupied = lgca.cell_density > 1
+    np.testing.assert_array_equal(lgca.gradient(occupied), lgca.gradient(occupied.astype(float)))
+
+
+@pytest.mark.parametrize("bc", ["periodic", "reflecting", "inflow"])
+@all_families
+@pytest.mark.parametrize("geometry", ["square", "hex"])
+@pytest.mark.parametrize("name", ["calc_vorticity", "calc_velocity_correlation"])
+def test_flow_measures_of_a_recorded_state(name, geometry, family, bc):
+    """Recorded nodes have no ghost nodes: most values were wrong on the hexagonal lattice, the edge on both."""
+    if bc == "inflow" and family in IDENTITIES:
+        pytest.skip("no inflow with identities")
+    lgca = _lgca(geometry, (6, 8), family, bc=bc, interaction="random_walk")
+    lgca.timeevo(2, record=True, showprogress=False)
+    measure = getattr(lgca, name)
+    present = measure()
+    assert present.shape == lgca.cell_density.shape
+    np.testing.assert_allclose(measure(lgca.nodes_t[-1]), present[lgca.nonborder])
+    with pytest.raises(ValueError, match="one state of the lattice"):
+        measure(lgca.nodes_t)
