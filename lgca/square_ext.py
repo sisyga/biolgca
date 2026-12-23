@@ -144,32 +144,9 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
 
     def animate_flux(self, nodes_t=None, figindex=None, figsize=None, interval=200, tight_layout=True,
                      edgecolor='None', cbar=True, steps=None, save_path=None, save_kwargs=None, ax=None):
-        nodes_t, steps = resolve_animation_history(self, "nodes_t", nodes_t, steps)
-
-        nodes = nodes_t.astype(float)
-        density = nodes.sum(-1) / self.K
-        jx, jy = np.moveaxis(self.calc_flux(nodes), -1, 0)
-
-        angle = np.zeros(density.shape, dtype=complex)
-        angle.real = jx
-        angle.imag = jy
-        angle = np.angle(angle, deg=True) % 360.
-        fig, pc, cmap = self.plot_flux(nodes=nodes[0], figindex=figindex, figsize=figsize, tight_layout=tight_layout,
-                                       edgecolor=edgecolor, cbar=cbar, ax=ax)
-        angle = cmap.to_rgba(angle[None, ...])[0]
-        angle[..., -1] = np.sign(density)
-
-        angle[(jx ** 2 + jy ** 2) < 1e-6, :3] = 0.
-        title = pc.axes.set_title(f'Time $k =${steps[0]}')
-
-        def update(n):
-            title.set_text('Time $k =${}'.format(steps[n]))
-            pc.set(facecolor=angle[n, ...].reshape(-1, 4))
-            return pc, title
-
-        ani = make_animation(fig, update, interval=interval, frames=nodes_t.shape[0],
-                             save_path=save_path, save_kwargs=save_kwargs)
-        return ani
+        return super().animate_flux(nodes_t, interval=interval, steps=steps, save_path=save_path,
+                                    save_kwargs=save_kwargs, figindex=figindex, figsize=figsize,
+                                    tight_layout=tight_layout, edgecolor=edgecolor, cbar=cbar, ax=ax)
 
 
     def animate_density(self, density_t=None, figindex=None, figsize=None, cmap='viridis', interval=200, vmax=None,
@@ -347,10 +324,6 @@ class NoVE_IBLGCA_Square(NoVE_IBLGCA_base, NoVE_LGCA_Square):
     def _apply_abcy(self):
         self.nodes[:, :self.r_int, :] = get_arr_of_empty_lists(self.nodes[:, :self.r_int, :].shape)
         self.nodes[:, -self.r_int:, :] = get_arr_of_empty_lists(self.nodes[:, -self.r_int:, :].shape)
-
-    def animate_flux(self, nodes_t=None, steps=None, **kwargs):
-        nodes_t, steps = resolve_animation_history(self, "nodes_t", nodes_t, steps)
-        return super().animate_flux(nodes_t=self.length_checker(nodes_t), steps=steps, **kwargs)
 
     def plot_prop_spatial(self, nodes=None, props=None, propname=None, **kwargs):
         if nodes is None:
