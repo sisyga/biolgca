@@ -71,8 +71,9 @@ def build_spec(full: bool = False, *, density: float = 0.26, kappa: float = 4.4,
     Parameters
     ----------
     full : bool, default=False
-        The paper's 100 × 100 lattice and 5000 steps; by default 50 × 50 and 1000 steps, in which
-        the outcome is decided.
+        The paper's 100 × 100 lattice and 5000 steps; by default 50 × 50 and 1000 steps, which
+        decide between decline and growth except near the threshold (ϱ₀ of about 0.26), where some
+        runs take longer.
     density : float, default=0.26
         Initial density ϱ₀: every channel is occupied with this probability, so a node holds
         ``K ϱ₀`` cells on average (``state.density`` counts cells per node).

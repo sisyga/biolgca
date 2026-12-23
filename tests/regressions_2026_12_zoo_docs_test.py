@@ -1,6 +1,9 @@
 """Regressions in the examples, the model zoo and their notebooks, found in the December 2026 bug hunt."""
 
+import re
+import textwrap
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -176,3 +179,17 @@ def test_a_founder_survives_as_often_as_the_meltdown_notebook_says():
     expected = (alpha_0 - delta) / (alpha_0 * (1 - delta))
     assert expected == pytest.approx(0.4)
     assert survived == pytest.approx(expected, abs=4 * np.sqrt(0.4 * 0.6 / founders))
+
+
+# ------------------------------------------------------------------ documentation
+
+
+def test_the_research_models_page_counts_living_clones():
+    """The page counted the families of ``lgca.props``, which keeps those of dead cells."""
+    page = (Path(__file__).resolve().parents[1] / "docs/source/how_to/research_models.rst").read_text(encoding="utf-8")
+    block = re.search(r"\.\. code-block:: python\n\n((?:(?: {3}.*)?\n)+)", page).group(1)
+    namespace = {}
+    exec(textwrap.dedent(block), namespace)  # noqa: S102
+    lgca = namespace["result"].lgca
+    living = {lgca.props["family"][label] for channel in lgca.nodes[lgca.nonborder].flat for label in channel}
+    assert namespace["clones"] == len(living) < len(np.unique(np.asarray(lgca.props["family"])))

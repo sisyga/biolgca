@@ -22,8 +22,6 @@ value of that trait unless ``StateSpec.traits`` sets it:
 
 .. code-block:: python
 
-   import numpy as np
-
    from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, run_model
    from lgca.pipeline import InteractionPipelineSpec
 
@@ -37,7 +35,10 @@ value of that trait unless ``StateSpec.traits`` sets it:
        ]),
    )
    result = run_model(spec, showprogress=False)
-   clones = len(np.unique(np.asarray(result.lgca.props["family"])))
+   clones = len(result.lgca.list_families_alive())  # clones with a living cell
+
+``lgca.props["family"]`` holds the family of every cell that ever lived, dead
+ones included, so counting its values would count extinct clones too.
 
 The models and the rules they stack:
 
@@ -167,6 +168,8 @@ A distribution of effects of your own is a function ``f(rng, size,
 :func:`lgca.mutation_effect` so that model files can name it:
 
 .. code-block:: python
+
+   import numpy as np
 
    from lgca import mutation_effect
 

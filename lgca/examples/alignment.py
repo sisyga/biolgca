@@ -3,8 +3,9 @@
 Cells on a hexagonal lattice with reflecting walls reorient towards the mean
 direction of their neighbours. Starting from random headings, they form
 coherent streams within 100 steps: the global polarization (length of the mean
-velocity) rises from about 0.03 to about 0.4. Lower ``beta`` or ``density``
-to see where order breaks down.
+velocity) rises from about 0.03 to between 0.04 and 0.55, depending on the
+seed, on average to about 0.25. Lower ``beta`` or ``density`` to see where
+order breaks down.
 """
 
 from __future__ import annotations
