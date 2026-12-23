@@ -328,6 +328,7 @@ class Stack(Interaction):
             return StackOperator(self, parameters)
 
         factory.__module__ = self.__module__
+        factory.rule = self
         self._factory = factory
 
     def __call__(self, *args, **parameters):
@@ -645,6 +646,7 @@ def _factory_for(rule, module):
 
     # the registry lets the defining module replace its own rule (re-run notebook cells)
     factory.__module__ = module
+    factory.rule = rule  # check_interaction finds what the rule of a name declares
     return factory
 
 

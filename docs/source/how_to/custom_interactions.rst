@@ -375,9 +375,9 @@ stay valid, that the rule uses only what its kind allows and keeps the
 conservation laws, that changes to ghost nodes do not leak into the lattice
 and that the same seed gives the same result.
 ``expected_growth`` compares the measured change of the number of cells per
-step with the expected one, and ``traits`` gives the cells of
-identity-based models their initial traits. It raises with a readable report,
-so one line makes a test::
+step with the expected one, ``traits`` gives the cells of identity-based
+models their initial traits, and ``fields`` gives a rule the scalar or vector
+fields it reads. It raises with a readable report, so one line makes a test::
 
    def test_logistic_growth():
        check_interaction(logistic_growth)
