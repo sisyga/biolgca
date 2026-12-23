@@ -843,11 +843,12 @@ class _FieldTerm(_ReorientationTerm):
         self.field = None
         self.weights = None
         self.cell_weights = None  # (labels, values of shape (cells, K)) for terms with a weight per cell
-        self.step = 0
+        self.step = 1
         self.fields_read: set[str] = set()
 
     def validate(self, context) -> None:
         super().validate(context)
+        self.step = getattr(context, "first_step", 1)  # the trial passes a step that the term will see
         rng = context.lgca.rng  # a term that draws random numbers must not move the model's stream at build
         state = rng.bit_generator.state
         try:

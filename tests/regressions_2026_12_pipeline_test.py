@@ -356,3 +356,28 @@ def test_defaults_of_a_reorientation_can_be_reconfigured_and_explored(name, valu
     assert model.metadata["reconfigurations"][0]["changes"] == {path: {"old": default, "new": value}}
     assert getattr(model.pipeline.operators[0], name) == value
     assert _value_at(spec, path) == default
+
+
+# The trial call of a term when the model is built
+
+
+def test_a_term_is_tried_with_a_step_that_it_will_see():
+    @reorientation_term(coupling="rest", name="test_protocol")
+    def protocol(state, strengths):
+        """Cells rest with a strength per time step."""
+        return strengths[state.step]
+
+    @reorientation_term(coupling="rest", name="test_adapting")
+    def adapting(state):
+        """Cells rest less and less."""
+        return np.float64(1.0) / state.step
+
+    spec = _model(ReorientationSpec(terms=[protocol(strengths={1: 0.0, 2: 1.0}), adapting()]), steps=2)
+    model = build_model(spec)
+    model.run(showprogress=False)
+
+    # the next step is 3; the protocol of the running model has entries from then on only
+    model.reconfigure({"strengths": {3: 5.0}})
+    model.step()
+    with pytest.raises(KeyError, match="4"):
+        model.step()
