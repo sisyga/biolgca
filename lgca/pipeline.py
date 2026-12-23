@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import difflib
 import functools
+import itertools
 import sys
 import time
 import types
@@ -171,16 +172,20 @@ class ReorientationSpec:
     Terms with a ``trait`` give every cell of an identity-based model its own
     weight, so the cells of a node are no longer interchangeable. Without
     volume exclusion each cell still chooses its channel on its own, exactly.
-    With volume exclusion, the labelled state of every node is sampled with
-    a Markov chain that starts from a random arrangement of the node's
-    cells. In each of its ``sweeps``, every pair of the node's channels swaps
-    its contents once with the heat-bath probability, whatever the number of
-    cells; the cost of a sweep grows with the square of the number of
-    channels. With strong cues, the default of ten sweeps reached the
-    Boltzmann distribution within sampling noise at all cell numbers tested
-    from 3 (1D) to 27 channels (Moore). Where every cell of a crowded node
-    strongly prefers other channels (:class:`~lgca.rules.CellWeights`), the
-    chain can need more sweeps.
+    With volume exclusion, the labelled state of a node is drawn as a whole.
+    The draw is exact if up to 8 channels take part. With more channels, a
+    Markov chain starts from a random arrangement of the node's cells, and
+    in each of its ``sweeps`` every pair of channels swaps its contents once
+    with the heat-bath probability. With a single cue, the default of ten
+    sweeps reached the Boltzmann distribution within sampling noise at all
+    cell numbers tested. Where strong cues rank the channels differently for
+    the cells of a node (a cue with a ``trait`` next to another cue, or
+    :class:`~lgca.rules.CellWeights`), the chain can be caught in a state
+    that no single swap improves. For two cues of strength ``beta = 5`` on a
+    hexagonal lattice with 9 channels, ten sweeps are nearly exact; for
+    ``beta = 8``, 100 sweeps are needed; for ``beta = 15``, 100 sweeps can
+    give the same wrong distribution as ten. With cues that strong, use at
+    most 8 channels.
 
     Attributes
     ----------
@@ -193,7 +198,8 @@ class ReorientationSpec:
         others keep their channels. ``{"channels": "velocity"}``: only the
         cells in these channels move, and only among them.
         ``{"sweeps": 10}``: length of the Markov chain for terms with a
-        ``trait`` in identity-based models with volume exclusion.
+        ``trait`` in identity-based models with volume exclusion, used if
+        more than 8 channels take part.
 
     Examples
     --------
@@ -1079,6 +1085,57 @@ def _draw_occupations(weights, cells, draws, rng):
     return states
 
 
+_EXACT_CHANNELS = 8  # with 9, the exact draw of the labelled state takes up to twice as long as ten sweeps
+_ARRANGEMENT_TABLE = 2 ** 17  # numbers per batch of the exact draw, so that its table stays in the processor's cache
+
+
+@functools.lru_cache
+def _channel_sets(K):
+    """For ``m = 1..K``, all sets of ``m`` of ``K`` channels, as bit masks.
+
+    Per ``m``: the ``sets``, and with shape ``(m, sets)`` each ``member`` of
+    each set and the set ``without`` this member.
+    """
+    tables = []
+    for m in range(1, K + 1):
+        member = np.array(list(itertools.combinations(range(K), m))).T
+        sets = (1 << member).sum(axis=0)
+        tables.append((sets, sets - (1 << member), member))
+    return tables
+
+
+def _draw_arrangements(scores, draws):
+    """Channels of the labelled cells of every node, all different, with ``P(σ) ∝ exp(Σ_a scores[a, σ(a)])``.
+
+    ``scores`` has the shape ``(cells, K, nodes)`` and ``draws``, uniform
+    random numbers, ``(cells, nodes)``. A row of zeros stands for an empty
+    channel. Exact, without enumerating the arrangements: the first cells and
+    the channels without a cell fill a set ``S`` of channels in many ways,
+    with the best score ``best[S]`` and the summed Boltzmann weight
+    ``ways[S] * exp(best[S])``, which cannot overflow or vanish. From the last
+    cell on, each cell then takes channel ``i`` of the set ``S`` that is left
+    with a probability proportional to ``exp(score_i)`` times the summed
+    weight of ``S`` without ``i``.
+    """
+    cells, K, nodes = scores.shape
+    best, ways = np.zeros((1 << K, nodes)), np.ones((1 << K, nodes))
+    for own, (sets, without, member) in zip(scores, _channel_sets(K)[K - cells:]):
+        total = best[without] + own[member]
+        best[sets] = top = total.max(axis=0)
+        ways[sets] = (ways[without] * np.exp(total - top)).sum(axis=0)
+    free = np.full(nodes, (1 << K) - 1)
+    bits = 1 << np.arange(K)[:, None]
+    channels = np.empty((cells, nodes), dtype=np.int64)
+    for a in reversed(range(cells)):
+        without = free & ~bits, np.arange(nodes)
+        total = np.where(free & bits, best[without] + scores[a], -np.inf)
+        cumulative = np.cumsum(ways[without] * np.exp(total - total.max(axis=0)), axis=0)
+        # 1 - draws is above 0 and at most 1: never a channel with probability 0, never past the last one
+        channels[a] = (cumulative < (1 - draws[a]) * cumulative[-1]).sum(axis=0)
+        free ^= 1 << channels[a]
+    return channels
+
+
 _NODES_PER_CHAIN_BATCH = 1024  # few enough that the scores of their cells stay in the processor's cache
 
 
@@ -1101,7 +1158,8 @@ _BOLTZMANN_INFO = PluginInfo(  # also the defaults of ReorientationSpec.paramete
     parameters={
         "sweeps": {"default": 10, "description": (
             "Length of the Markov chain for terms with a trait in identity-based models with volume "
-            "exclusion: how often every pair of a node's channels may swap its cells.")},
+            "exclusion: how often every pair of a node's channels may swap its cells. Up to 8 channels, "
+            "the draw is exact and needs no chain.")},
         "channels": {"default": "all", "description": (
             "The channels that take part: 'all', 'velocity', 'rest' or channel indices. Only cells "
             "in these channels move, and only among them.")},
@@ -1373,10 +1431,13 @@ class BoltzmannReorientationOperator(ReorientationOperator):
                                      "must be finite for every cell")
                 strength = strength * values[:, None]
             scores += strength * weights
+        if not np.all(np.abs(scores) < 1e300):  # also NaN; sums over the cells of a node must stay finite
+            raise ValueError("the scores of the cells in the channels are too large (1e300 or more, or not a "
+                             "number): choose smaller beta or smaller traits for the terms")
         return scores
 
     def _apply_traits(self, lgca, step, volume_exclusion, mask=None):
-        """Reorientation with a weight per cell: exact without volume exclusion, a Markov chain with it.
+        """Reorientation with a weight per cell; with volume exclusion, the cells of a node draw together.
 
         With a channel ``mask``, only the cells in these channels move, among them.
         """
@@ -1400,7 +1461,11 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         state.commit()
 
     def _arrange(self, index, scores, K, rng):
-        """New channels of the cells: a Markov chain per node, all nodes at once.
+        """New channels of the cells, all nodes at once: an exact draw, or a Markov chain for many channels.
+
+        Up to ``_EXACT_CHANNELS`` channels, :func:`_draw_arrangements` draws
+        the labelled state of every node. Its cost doubles with every channel,
+        so nodes with more channels get a Markov chain.
 
         The chain starts from a random arrangement of each node's cells. In
         every sweep each pair of channels swaps its contents (cells or
@@ -1411,7 +1476,10 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         offered does not depend on how many cells share its node. Every sweep
         takes the rounds in a new random order: in the order of ``r``, two
         rounds in a row move a cell by one channel, and channels with equal
-        scores mix slowly.
+        scores mix slowly. Swaps of two channels leave some states only
+        through worse ones: with strong scores that rank the channels
+        differently for every cell, the chain needs more sweeps or stays
+        where the random start led it.
         """
         n = len(index)
         if n == 0 or K == 1:
@@ -1423,6 +1491,18 @@ class BoltzmannReorientationOperator(ReorientationOperator):
         starts = np.r_[0, np.cumsum(per_row)[:-1]]
         rank = np.empty(n, dtype=np.int64)
         rank[order] = np.arange(n) - np.repeat(starts, per_row)
+        if K <= _EXACT_CHANNELS:
+            table = np.full((len(nodes), per_row.max()), n, dtype=np.int64)  # the node's cells, then n
+            table[row, rank] = np.arange(n)
+            padded = np.concatenate([scores, np.zeros((1, K))])
+            channel = np.empty(n + 1, dtype=np.int64)
+            size = max(_ARRANGEMENT_TABLE >> K, 1)
+            by_number = np.argsort(per_row, kind="stable")  # nodes with few cells need less work
+            for first in range(0, len(nodes), size):
+                batch = by_number[first:first + size]
+                cells = table[batch, :per_row[batch[-1]]].T
+                channel[cells] = _draw_arrangements(padded[cells].transpose(0, 2, 1), rng.random(cells.shape))
+            return channel[:-1]
         # random start: the node's cells on the first channels of a random permutation
         permutation = np.argsort(rng.random((len(nodes), K)), axis=-1)
         occupant = np.full((len(nodes), K), n, dtype=np.int64)

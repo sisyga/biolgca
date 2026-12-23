@@ -377,12 +377,39 @@ trait="alignment")`` for an alignment strength per cell: cell ``a`` scores
 ``beta * alignment_a * w_i`` in channel ``i``. Without volume exclusion
 every cell still chooses its channel on its own. With it, the cells of a
 node are no longer interchangeable, and the labelled state follows
-``P(σ) ∝ exp(Σ_a s_a w_σ(a))``. It is sampled with a Markov chain per
-node (all nodes at once) that starts from a random arrangement and swaps the
-contents of two channels with the heat-bath probability;
+``P(σ) ∝ exp(Σ_a s_a w_σ(a))``. If up to 8 channels take part (1D, square,
+hexagonal and cubic lattices with up to two rest channels), this state is
+drawn exactly. Placing the cells one after another would be faster but
+samples a different distribution.
+
+With more channels, the state is sampled with a Markov chain per node (all
+nodes at once) that starts from a random arrangement and swaps the contents
+of two channels with the heat-bath probability;
 ``ReorientationSpec(parameters={"sweeps": 10})`` sets its length, how often
-every pair of channels is tried. Placing the cells one
-after another would be faster but samples a different distribution.
+every pair of channels is tried. With a single cue, ten sweeps agreed with
+the exact distribution within sampling noise at all cell numbers tested. Two
+strong cues, one of them with a ``trait``, can rank the channels differently
+for every cell of a node, and the chain can then be caught in a state that no
+single swap improves. The table shows how far from the exact distribution it
+ended for three cells per node with the traits 1.5, 2 and 0 in two
+``directed_motion`` cues at an angle of 75°, the second with the trait, on
+a hexagonal lattice with three rest channels (total variation distance: 0 is
+exact, 1 is all wrong; sampling noise up to 0.02).
+
+==================  =========  ==========
+``beta`` of both    10 sweeps  100 sweeps
+==================  =========  ==========
+3                   0.01       0.01
+5                   0.04       0.01
+8                   0.20       0.01
+15                  0.35       0.36
+==================  =========  ==========
+
+This setting is an unfavourable one: among random angles and traits at
+``beta = 8``, about one in fifty was off by more than 0.05. With cues this
+strong, or with a :class:`~lgca.rules.CellWeights` term, compare the results of
+10 and 100 sweeps. That they agree is no proof, as the last row shows: if you
+can, use at most 8 channels, where the draw is exact.
 
 Supported reorientation terms
 -----------------------------

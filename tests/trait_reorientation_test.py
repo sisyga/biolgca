@@ -1,7 +1,7 @@
 """Reorientation terms scaled by a cell trait: a weight per cell in identity-based models.
 
-With volume exclusion the labelled node states follow P(σ) ∝ exp(Σ_a s_a w_σ(a)) (sampled by a Markov chain);
-without it every cell draws its channel from its own softmax.
+With volume exclusion the labelled node states follow P(σ) ∝ exp(Σ_a s_a w_σ(a)) (drawn exactly, or by a
+Markov chain for many channels); without it every cell draws its channel from its own softmax.
 """
 
 import itertools
@@ -9,7 +9,7 @@ import itertools
 import numpy as np
 import pytest
 
-from lgca import reorientation_term
+from lgca import pipeline, reorientation_term
 from lgca.model import (
     ModelSpec,
     SpaceSpec,
@@ -150,7 +150,9 @@ def test_trait_terms_are_checked_and_saved(drift):
     assert model_spec_from_dict(model_spec_to_dict(spec)).dynamics.operators[0].terms[0].trait == "strength"
 
 
-def test_more_sweeps_are_closer_to_the_joint_distribution(drift):
+def test_more_sweeps_are_closer_to_the_joint_distribution(drift, monkeypatch):
+    # the Markov chain for nodes with many channels, on nodes that can be enumerated
+    monkeypatch.setattr(pipeline, "_EXACT_CHANNELS", 0)
     dims = (40, 40)
     n_nodes = np.prod(dims)
     nodes = np.zeros(dims + (7,), dtype=np.uint64)
