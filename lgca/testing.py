@@ -397,6 +397,8 @@ def _where(exc) -> str:
         if is_user_code(tb.tb_frame.f_code.co_filename):
             found = tb
         tb = tb.tb_next
+    if found is None and exc.__cause__ is not None:  # the pipeline put the name of the operator in front
+        return _where(exc.__cause__)
     return "" if found is None else f" ({os.path.basename(found.tb_frame.f_code.co_filename)}:{found.tb_lineno})"
 
 

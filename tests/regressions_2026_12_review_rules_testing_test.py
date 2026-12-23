@@ -1,15 +1,30 @@
 """Regression tests of the review of the December 2026 fixes: the built-in rules and ``lgca.testing``."""
 
 import functools
+import os
+import warnings
 
 import numpy as np
 import pytest
 
-from lgca import interaction, mutation_effect, reorientation_term, stack, switch_cue
+from lgca import (
+    get_lgca,
+    interaction,
+    mutation_effect,
+    reorientation_term,
+    stack,
+    switch_cue,
+)
 from lgca.fields import PDESpec, reaction
 from lgca.legacy_names import _NAMES
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
-from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec
+from lgca.operator_base import InteractionOperator, PluginInfo
+from lgca.pipeline import (
+    InteractionPipelineSpec,
+    ReorientationSpec,
+    ReorientationTermSpec,
+)
+from lgca.plugins import register_plugin
 from lgca.switching import without_rounding
 from lgca.testing import InteractionCheckError, check_interaction
 
@@ -190,3 +205,61 @@ def test_a_stack_of_a_legacy_name_is_checked_in_the_species_numbers_it_works_wit
                                    for count in legacy.species}
         assert report.passed
         assert _models(check_interaction(legacy.stack.name, geometries=("hex",))) == _models(report)
+
+
+# errors that are found while the operators of a model are validated
+
+_WALK = {"name": "random_walk"}
+
+
+def _reorientation(trait=None, **parameters):
+    return ReorientationSpec(terms=[ReorientationTermSpec("polar_alignment", trait=trait)], parameters=parameters)
+
+
+@pytest.mark.parametrize("operator, message", [
+    (_reorientation(channels="velocities"), "[2].parameters.channels: channels must be 'all'"),
+    (_reorientation(species=[4]), "[2].parameters.species [4] does not exist"),
+    (_reorientation(trait="x"), "[2].terms[0] trait='x' needs an identity-based model"),
+    (_reorientation(sweeps=0), "[2].parameters.sweeps must be a positive integer"),
+    ({"name": "trait_switch", "parameters": {"switch": {"x": 0.1}}}, "[2] trait_switch is written for models"),
+    ({"name": "phenotype_switch"}, "[2] phenotype_switch.rates is required"),
+    ({"name": "classical.go_or_grow", "parameters": {"r_b": 0.2}}, "[2] go_or_grow works with 1 species")])
+def test_an_error_of_an_operator_says_which_one_it_is(operator, message):
+    """With several reorientations, ".parameters.channels: ..." did not say which of them was wrong."""
+    with pytest.raises(ValueError) as caught, warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)  # the legacy name
+        _model(_reorientation(), _WALK, operator, volume_exclusion=True, n_species=2)
+    assert str(caught.value).startswith("dynamics.operators" + message)
+
+
+def test_an_error_in_a_stack_is_written_as_a_path():
+    @stack(kind="reorientation", families="classical", name="hunt.stack")
+    def walks(state, wrong):
+        return [_WALK, wrong]
+
+    for wrong, message in ((_reorientation(channels="velocities"), "operators[1].parameters.channels: "),
+                           (_reorientation(sweeps=0), "operators[1].parameters.sweeps must"),
+                           (_reorientation(trait="x"), "operators[1].terms[0] trait='x'"),
+                           ({"name": "phenotype_switch"}, "operators[1] phenotype_switch.rates is required")):
+        with pytest.raises(ValueError) as caught:
+            _model(_WALK, walks(wrong=wrong), volume_exclusion=True)
+        assert str(caught.value).startswith("dynamics.operators[1] hunt.stack: " + message)
+
+
+def test_errors_of_get_lgca_name_no_operators():
+    """Its models have an interaction, not a list of operators."""
+    with pytest.raises(ValueError, match="^go_or_grow requires at least one rest channel"):
+        get_lgca(geometry="lin", interaction="go_or_grow", restchannels=0)
+
+
+def test_check_interaction_reports_the_line_of_an_error_in_validate():
+    class Fussy(InteractionOperator):
+        def validate(self, context):
+            raise ValueError("never satisfied")
+
+    info = PluginInfo(name="hunt.fussy", operator_kind="reorientation", backend_families=("classical",))
+    register_plugin(info, lambda parameters=None: Fussy(info, parameters))
+    report = check_interaction("hunt.fussy", geometries=("lin",), raise_on_failure=False)
+    line = Fussy.validate.__code__.co_firstlineno + 1
+    assert report.failures[0].endswith(
+        f"ValueError: dynamics.operators[0] never satisfied ({os.path.basename(__file__)}:{line})")

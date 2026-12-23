@@ -419,7 +419,12 @@ class StackOperator(InteractionOperator):
         ``traits`` collects the traits that stacks gave them, ``{trait: (stack, value)}``.
         """
         from .model import _attach_traits
-        from .pipeline import _compile_operator, _field_updates, _template_memo
+        from .pipeline import (
+            _compile_operator,
+            _field_updates,
+            _located,
+            _template_memo,
+        )
 
         self.field_updates = _field_updates(context)
         state = context.spec.state
@@ -451,11 +456,13 @@ class StackOperator(InteractionOperator):
                 if isinstance(operator, StackOperator):
                     operator.expand(context, traits)
             except (UnknownPluginError, ValueError) as exc:
-                raise ValueError(f"{self.rule.name}: operators[{index}] {exc}") from exc
+                raise _located(f"{self.rule.name}: operators[{index}]", exc) from exc
             self.operators.append(operator)
         self._expanded = True
 
     def validate(self, context) -> None:
+        from .pipeline import _located
+
         if not self._expanded:  # not by the pipeline, e.g. in an operator that runs others
             self.expand(context, {})
         self._expanded = False  # validated again, it reads the model again
@@ -463,7 +470,7 @@ class StackOperator(InteractionOperator):
             try:
                 operator.validate(context)
             except (UnknownPluginError, ValueError) as exc:
-                raise ValueError(f"{self.rule.name}: operators[{index}] {exc}") from exc
+                raise _located(f"{self.rule.name}: operators[{index}]", exc) from exc
             if _WIDTH.get(operator.operator_kind, -1) > _WIDTH.get(self.operator_kind, 4):
                 # each operator still runs by its own kind; only what the model reports is wrong
                 warn_user(f"{self.rule.name} is a stack of kind {self.operator_kind!r}, but operators[{index}] "
