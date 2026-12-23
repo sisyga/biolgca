@@ -25,6 +25,8 @@ def estimate_recording_bytes(lgca, timesteps, observers):
 
     Object-state payloads and dynamically growing families are additional to
     this estimate. Sparse schedules count only their selected sample times.
+    The cell tables of identity-based models without volume exclusion are
+    estimated with the present number of cells.
     """
     total = 0
     spatial = math.prod(lgca.dims)
@@ -38,7 +40,10 @@ def estimate_recording_bytes(lgca, timesteps, observers):
         samples = (timesteps // schedule.every + 1 if schedule.steps is None
                    else sum(step <= timesteps for step in schedule.steps))
         if isinstance(observer, NodeRecorder):
-            per_frame = spatial * channels * nodes.dtype.itemsize
+            if _records_cell_tables(lgca):  # label, node and channel of every cell
+                per_frame = 3 * np.dtype(np.int64).itemsize * _total_population(lgca)
+            else:
+                per_frame = spatial * channels * nodes.dtype.itemsize
         elif isinstance(observer, DensityRecorder):
             per_frame = spatial * species * observer.resolve_dtype(lgca).itemsize
         elif isinstance(observer, PopulationRecorder):
@@ -295,17 +300,19 @@ class SimulationRunner:
         self.start_step = int(getattr(self.context, "_step", 0))
         self.end_step = self.start_step + self.timesteps
         check_observers(self.observers)
+        self.lgca.update_dynamic_fields()  # the estimate reads the number of cells
         self.estimated_recording_bytes = estimate_recording_bytes(self.lgca, self.timesteps, self.observers)
         if (self.max_recording_bytes is not None
                 and self.estimated_recording_bytes > self.max_recording_bytes):
-            raise ValueError(f"Recording requires at least {self.estimated_recording_bytes:,} bytes; "
-                             f"limit is {self.max_recording_bytes:,}. Use sparse schedules, "
-                             "a smaller dtype, CSV streaming, or explicitly increase max_recording_bytes.")
+            raise ValueError(f"Recording requires about {self.estimated_recording_bytes:,} bytes; "
+                             f"the limit is {self.max_recording_bytes:,}. Record less often (Schedule(every=...)), "
+                             "use a smaller dtype for densities, write snapshots with CSVSnapshotObserver, or raise "
+                             "max_recording_bytes. timeevo has none of these options: run SimulationRunner(lgca, "
+                             "timesteps, observers, max_recording_bytes=...) instead")
         start = time.perf_counter()
         lgca = self.lgca
         lgca.recording_start_step = self.start_step
         lgca.recording_end_step = self.end_step
-        lgca.update_dynamic_fields()
         self.completed_step = self.failed_step = None
         _forget_recordings(lgca)
         for observer in self.observers:
@@ -415,6 +422,13 @@ class NodeRecorder(Observer):
             lgca.nodes_t[index, ...] = _copy_arr_of_lists(lgca.nodes[lgca.nonborder])
         else:
             lgca.nodes_t[index, ...] = lgca.nodes[lgca.nonborder]
+
+
+def _records_cell_tables(lgca) -> bool:
+    """Whether :class:`NodeRecorder` records ``lgca.cells_t``; asks for no table, which would build one."""
+    from .nove_ib_base import _STORE_BOUNDARIES
+
+    return hasattr(lgca, "_start_cell_history") and lgca.bc in _STORE_BOUNDARIES
 
 
 class PopulationRecorder(Observer):

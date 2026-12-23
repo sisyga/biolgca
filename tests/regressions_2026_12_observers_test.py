@@ -17,11 +17,13 @@ from lgca.simulation import (
     ChannelDensityRecorder,
     DensityRecorder,
     FamilyPopulationRecorder,
+    NodeRecorder,
     Observer,
     PopulationRecorder,
     ScalarTimeSeriesRecorder,
     Schedule,
     SimulationRunner,
+    estimate_recording_bytes,
 )
 
 FAMILIES = {  # volume exclusion, identities
@@ -275,3 +277,32 @@ def test_lgca_data_of_a_run_that_did_not_start():
     with pytest.raises(RuntimeError, match="families"):  # an observer cannot start: they are gone
         lgca.timeevo(2, recordN=True, recordfampop=True, showprogress=False)
     assert list(lgca.data) == []
+
+
+@pytest.mark.parametrize("density", [0.1, 1.0, 7.0])
+@pytest.mark.parametrize("bc", ["periodic", "reflecting"])
+def test_the_recording_estimate_of_cell_tables(bc, density):
+    """The estimate was that of the counts per channel, 23 times the memory of the recorded cells."""
+    lgca = get_lgca(geometry="hex", dims=(10, 10), ib=True, ve=False, density=density, bc=bc, seed=1,
+                    interaction="random_walk")
+    stamps = 21 * np.dtype(int).itemsize
+    estimate = estimate_recording_bytes(lgca, 20, [NodeRecorder()])
+    lgca.timeevo(20, record=True, recorddens=False, showprogress=False)
+    assert estimate - stamps == sum(cells.label.nbytes + cells.index.nbytes + cells.channel.nbytes
+                                    for cells in lgca.cells_t)
+
+
+def test_a_run_that_fits_is_not_refused_and_a_refused_one_says_how_to_run():
+    lgca = get_lgca(geometry="hex", dims=(100, 100), ib=True, ve=False, density=0.1, seed=1)
+    assert estimate_recording_bytes(lgca, 1000, [NodeRecorder()]) < 30e6  # was 560 MB
+    with pytest.raises(ValueError, match=r"SimulationRunner\(lgca, .*max_recording_bytes="):
+        lgca.timeevo(10 ** 9, record=True, showprogress=False)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_recording_estimate_of_channel_states(family):
+    volume_exclusion, identity = FAMILIES[family]
+    lgca = get_lgca(geometry="lin", dims=8, ib=identity, ve=volume_exclusion, density=1.0, bc="absorbing", seed=1,
+                    interaction="only_propagation")
+    estimate = estimate_recording_bytes(lgca, 0, [NodeRecorder()]) - np.dtype(int).itemsize
+    assert estimate == (24 * _cells(lgca) if family == "nove_ib" else lgca.nodes[lgca.nonborder].nbytes)
