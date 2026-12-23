@@ -31,7 +31,14 @@ import numpy as np
 
 from ._warnings import warn_user
 from .lattice_state import _WIDTH, ContractWarning, LatticeState
-from .operator_base import InteractionOperator, PluginInfo, _named_fields, array_defaults, read_only
+from .operator_base import (
+    InteractionOperator,
+    PluginInfo,
+    _named_fields,
+    accepted_defaults,
+    array_defaults,
+    read_only,
+)
 from .operator_registry import UnknownPluginError
 from .plugins import (
     _law_for_kind,
@@ -367,6 +374,7 @@ class Stack(Interaction):
 
     def __init__(self, function, *, kind, families, traits=(), name=None):
         super().__init__(function, kind=kind, families=families, name=name)
+        self.species_numbers = None  # the numbers of species it works with, None for any (lgca.legacy_names)
         self.traits = _names("traits", traits, tuple(self.parameters), allow_empty=True)
 
         def factory(parameters=None):
@@ -389,7 +397,7 @@ class Stack(Interaction):
 
     def operators(self, state, **parameters) -> list:
         """The stacked operator entries for a model's state and these parameters."""
-        entries = self.function(state, **read_only({**self.defaults(), **parameters}))
+        entries = self.function(state, **read_only({**accepted_defaults(self.function), **parameters}))
         if entries is None or isinstance(entries, (str, Mapping)):
             raise ValueError(f"the stack {self.name} must return a list of operator entries, e.g. "
                              f"[{{'name': 'random_walk'}}], got {entries!r}"
@@ -412,7 +420,12 @@ class StackOperator(InteractionOperator):
         ``traits`` collects the traits that stacks gave them, ``{trait: (stack, value)}``.
         """
         from .model import _attach_traits
-        from .pipeline import _compile_operator, _field_updates, _template_memo
+        from .pipeline import (
+            _compile_operator,
+            _field_updates,
+            _located,
+            _template_memo,
+        )
 
         self.field_updates = _field_updates(context)
         state = context.spec.state
@@ -444,11 +457,13 @@ class StackOperator(InteractionOperator):
                 if isinstance(operator, StackOperator):
                     operator.expand(context, traits)
             except (UnknownPluginError, ValueError) as exc:
-                raise ValueError(f"{self.rule.name}: operators[{index}] {exc}") from exc
+                raise _located(f"{self.rule.name}: operators[{index}]", exc) from exc
             self.operators.append(operator)
         self._expanded = True
 
     def validate(self, context) -> None:
+        from .pipeline import _located
+
         if not self._expanded:  # not by the pipeline, e.g. in an operator that runs others
             self.expand(context, {})
         self._expanded = False  # validated again, it reads the model again
@@ -456,7 +471,7 @@ class StackOperator(InteractionOperator):
             try:
                 operator.validate(context)
             except (UnknownPluginError, ValueError) as exc:
-                raise ValueError(f"{self.rule.name}: operators[{index}] {exc}") from exc
+                raise _located(f"{self.rule.name}: operators[{index}]", exc) from exc
             if _WIDTH.get(operator.operator_kind, -1) > _WIDTH.get(self.operator_kind, 4):
                 # each operator still runs by its own kind; only what the model reports is wrong
                 warn_user(f"{self.rule.name} is a stack of kind {self.operator_kind!r}, but operators[{index}] "

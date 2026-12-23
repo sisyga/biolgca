@@ -299,13 +299,19 @@ class CompiledPipeline:
         # first the operators of every stack and the traits they give the cells: an operator may read a trait
         # of a stack that is listed after it
         traits = {}
-        for operator in self.operators:
-            operator.validate_parameter_contracts(context)
-            if isinstance(operator, StackOperator):
-                operator.expand(context, traits)
-        for operator in self.operators:
-            operator.validate(context)
-            operator.setup(context)
+        for index, operator in enumerate(self.operators):
+            try:
+                operator.validate_parameter_contracts(context)
+                if isinstance(operator, StackOperator):
+                    operator.expand(context, traits)
+            except ValueError as exc:
+                raise _located(f"dynamics.operators[{index}]", exc) from exc
+        for index, operator in enumerate(self.operators):
+            try:
+                operator.validate(context)
+                operator.setup(context)
+            except ValueError as exc:
+                raise _located(f"dynamics.operators[{index}]", exc) from exc
 
     def describe_schedule(self) -> str:
         """The operators in the order they run, ``->`` between them; fields updated together are joined
@@ -487,6 +493,13 @@ def _unknown_operator_hint(name) -> str:
     return ""
 
 
+def _located(where: str, exc) -> ValueError:
+    """The error ``exc`` with the operator it is about in front; its message may go on with a path in the operator,
+    e.g. ``.parameters.sweeps``."""
+    message = str(exc)
+    return ValueError(f"{where}{'' if message.startswith('.') else ' '}{message}")
+
+
 def compile_pipeline(spec: InteractionPipelineSpec | None, context) -> CompiledPipeline:
     """Compile a pipeline spec into executable operators."""
 
@@ -509,9 +522,7 @@ def compile_pipeline(spec: InteractionPipelineSpec | None, context) -> CompiledP
             raise ValueError(f"dynamics.operators[{index}] unknown operator {name!r}"
                              f"{_unknown_operator_hint(name)}") from exc
         except ValueError as exc:
-            message = str(exc)
-            separator = "" if message.startswith(".") else " "
-            raise ValueError(f"dynamics.operators[{index}]{separator}{message}") from exc
+            raise _located(f"dynamics.operators[{index}]", exc) from exc
     _reject_single_species_phenotype_switch(operators, context)
     pipeline = CompiledPipeline(operators=operators, propagation=spec.propagation, field_updates=spec.field_updates)
     pipeline.setup(context)
@@ -1147,7 +1158,7 @@ class BoltzmannReorientationOperator(ReorientationOperator):
             try:
                 term.validate(context)
             except ValueError as exc:
-                raise ValueError(f"terms[{index}] {exc}") from exc
+                raise ValueError(f".terms[{index}] {exc}") from exc
 
     def setup(self, context) -> None:
         lgca = context.lgca

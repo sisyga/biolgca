@@ -95,6 +95,7 @@ def _legacy(prefix, name, *, kind, replacement, families=None, traits=(), aliase
             return function(state, **values)
 
         rule = Stack(checked, kind=kind, families=families or _FAMILIES[prefix], traits=traits, name=full)
+        rule.species_numbers = species
         info = _with_parameter_meanings(replace(rule.info, aliases=tuple(aliases), deprecated=replacement))
         register_plugin(info, rule._factory)
         entry = _Legacy(rule, capacity, species)
@@ -234,7 +235,10 @@ def _compile_stack(lgca, stack, given, capacity):
         dynamics=InteractionPipelineSpec(operators=[StackOperator(stack, given)],
                                          propagation=getattr(lgca, "enable_propagation", True)))
     context = ModelContext(lgca=lgca, spec=spec, fields={}, metadata={})
-    return spec, context, compile_pipeline(spec.dynamics, context)
+    try:
+        return spec, context, compile_pipeline(spec.dynamics, context)
+    except ValueError as exc:  # a get_lgca model has an interaction, not a list of operators
+        raise ValueError(str(exc).removeprefix("dynamics.operators[0] ")) from (exc.__cause__ or exc)
 
 
 @contextmanager

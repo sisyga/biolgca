@@ -46,7 +46,12 @@ from .lattice_state import (
 )
 from .mutations import apply_mutations, parse_mutation
 from .rules import interaction, register_single_cue, reorientation_term
-from .switching import Probability, choice_probabilities, parse_probability
+from .switching import (
+    Probability,
+    choice_probabilities,
+    parse_probability,
+    without_rounding,
+)
 
 __all__ = ["birth_death", "go_or_grow_growth", "go_or_grow_switch", "go_or_rest", "phenotype_switch",
            "random_walk", "tanh_switch", "trait_switch"]
@@ -297,9 +302,9 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
         Probability per time step that a cell dies, given like ``birth_rate``;
         e.g. death under hypoxia, ``{"max": 0.05, "hill": [{"name": "field",
         "field": "oxygen", "K": 0.05, "n": -2}]}``. Numbers must lie between 0
-        and 1; a trait that mutates beyond acts as 0 or 1. In models with
-        volume exclusion and without identities, probabilities that respond to
-        cues are resolved to about 1e-7.
+        and 1, up to a rounding error (1e-9); a trait that mutates beyond acts
+        as 0 or 1. In models with volume exclusion and without identities,
+        probabilities that respond to cues are resolved to about 1e-7.
     crowding : bool
         False: cells divide with ``birth_rate`` regardless of crowding;
         daughters take free channels, and a capacity is a hard limit on the
@@ -484,14 +489,16 @@ def _per_species(value, name, n_species, probability=True):
         raise ValueError(f"{name} must be one number or one per species ({n_species}), got {value!r}")
     if probability:
         _check_probabilities(value, name)
+        rates = without_rounding(rates)
     return rates
 
 
 def _check_probabilities(value, name):
-    """Refuse constants outside [0, 1], NaN and None (which NumPy reads as NaN)."""
-    rates = np.asarray(value, dtype=float)
+    """Constants without rounding errors; refuse those outside [0, 1], NaN and None (which NumPy reads as NaN)."""
+    rates = without_rounding(value)
     if not np.all((rates >= 0) & (rates <= 1)):
         raise ValueError(f"{name} must be probabilities, got {value!r}")
+    return value if np.array_equal(rates, np.asarray(value, dtype=float)) else rates.tolist()
 
 
 def _species_rates(state, value, name):
@@ -517,14 +524,14 @@ def _cell_rates(state, value, name):
     if isinstance(value, (Mapping, Probability)):
         return np.broadcast_to(parse_probability(value, name).cells(state, np.arange(len(cells))), len(cells))
     if not isinstance(value, str):  # a trait may mutate beyond [0, 1], where it acts as 0 or 1
-        _check_probabilities(value, name)
+        value = _check_probabilities(value, name)
     return _per_cell(cells, value, name)
 
 
 def _mutation_matrix(value, n_species):
     if value is None:
         return None
-    matrix = np.asarray(value, dtype=float)
+    matrix = without_rounding(value)
     if matrix.shape != (n_species, n_species):
         raise ValueError(f"mutation_matrix must have shape ({n_species}, {n_species}), got {matrix.shape}")
     if np.any(matrix < 0) or not np.allclose(matrix.sum(axis=1), 1):
@@ -909,9 +916,10 @@ def go_or_grow_growth(state, r_b=0.2, r_d=0.01, r_d_resting=None, when_full="leg
         without ``mutation``, every daughter founds one.
     """
     _check_mode(when_full)
-    for name, rate in (("r_b", r_b), ("r_d", r_d), ("r_d_resting", r_d if r_d_resting is None else r_d_resting)):
-        if not isinstance(rate, str):
-            _check_probabilities(rate, name)
+    r_b = r_b if isinstance(r_b, str) else _check_probabilities(r_b, "r_b")
+    r_d = r_d if isinstance(r_d, str) else _check_probabilities(r_d, "r_d")
+    if r_d_resting is not None and not isinstance(r_d_resting, str):
+        r_d_resting = _check_probabilities(r_d_resting, "r_d_resting")
     if state.identity_based:
         _growth_cells(state, r_b, r_d, r_d_resting, when_full, mutation, new_family)
         return

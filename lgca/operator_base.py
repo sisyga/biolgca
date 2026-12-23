@@ -34,14 +34,38 @@ __all__ = [
 _COPYING_TEMPLATES: ContextVar[bool] = ContextVar("lgca_copying_templates", default=False)
 
 
-def array_defaults(function) -> dict[str, np.ndarray]:
-    """The parameters of a user's function whose default is an array (see :func:`read_only`)."""
+def _own_parameters(function) -> Mapping[str, inspect.Parameter]:
+    """The parameters that a user's function takes itself.
+
+    ``inspect.signature`` gives a function wrapped with ``functools.wraps`` the parameters of the function inside,
+    which a wrapper such as ``wrapper(state)`` does not take.
+    """
     try:
-        parameters = inspect.signature(function).parameters
+        return inspect.signature(function, follow_wrapped=False).parameters
     except (TypeError, ValueError):  # e.g. a compiled function without a signature
         return {}
-    return {name: parameter.default for name, parameter in parameters.items()
+
+
+def array_defaults(function) -> dict[str, np.ndarray]:
+    """The parameters of a user's function whose default is an array (see :func:`read_only`).
+
+    Not those of a function inside a wrapper, which may set them itself.
+    """
+    return {name: parameter.default for name, parameter in _own_parameters(function).items()
             if isinstance(parameter.default, np.ndarray)}
+
+
+def accepted_defaults(function) -> dict[str, Any]:
+    """The defaults of a stack's function that a call can name: with ``**kwargs``, a wrapper hands on those of the
+    function inside."""
+    parameters = _own_parameters(function)
+    defaults = {name: parameter.default for name, parameter in parameters.items()
+                if parameter.default is not parameter.empty}
+    if hasattr(function, "__wrapped__") and any(parameter.kind is parameter.VAR_KEYWORD
+                                                for parameter in parameters.values()):
+        inside = accepted_defaults(function.__wrapped__)
+        defaults.update({name: value for name, value in inside.items() if name not in parameters})
+    return defaults
 
 
 def read_only(parameters: Mapping[str, Any]) -> dict[str, Any]:

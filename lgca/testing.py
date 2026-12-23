@@ -143,8 +143,10 @@ def check_interaction(
     n_species : int or sequence of int, optional
         Numbers of species of the models checked. Default: what the rule
         declares, or one and two species (two and three for a classical
-        phenotype switch; identity-based models have one). Raises
-        ``ValueError`` if no model is left to check.
+        phenotype switch; identity-based models have one). Other numbers than
+        one leave out the identity-based families, unless ``families`` names
+        them, which is an error. Raises ``ValueError`` if no model is left to
+        check.
     density : float, optional
         Mean number of cells per node of the random initial states. Default:
         40% of the channels of all species.
@@ -208,9 +210,11 @@ def check_interaction(
     elif isinstance(rule, Interaction):
         info = rule.info
         declared_geometries = rule.geometries
+        supported = getattr(rule, "species_numbers", None)  # of the stack of a legacy name
         # identity-based models have one species; a classical phenotype is a species, so it needs two
         declared = [(family, count) for family in rule.families
-                    for count in ((rule.n_species,) if rule.n_species is not None
+                    for count in (supported if supported is not None
+                                  else (rule.n_species,) if rule.n_species is not None
                                   else (1,) if family in _IDENTITY
                                   else (2, 3) if rule.kind == "phenotype_switch" else (1, 2))
                     if family not in _IDENTITY or count == 1]
@@ -241,8 +245,9 @@ def check_interaction(
     geometries = tuple(declared_geometries if geometries is None else geometries)
     models = list(dict.fromkeys(declared))
     if families is not None or n_species is not None:
+        # an identity-based family with two species is an error if both are given, else it is left out
+        explicit = families is not None and n_species is not None
         families = dict.fromkeys(family for family, _ in declared) if families is None else families
-        explicit = n_species is not None
         n_species = dict.fromkeys(count for _, count in declared) if n_species is None else n_species
         models = [(family, count) for family in families for count in n_species
                   if explicit or family not in _IDENTITY or count == 1]
@@ -392,6 +397,8 @@ def _where(exc) -> str:
         if is_user_code(tb.tb_frame.f_code.co_filename):
             found = tb
         tb = tb.tb_next
+    if found is None and exc.__cause__ is not None:  # the pipeline put the name of the operator in front
+        return _where(exc.__cause__)
     return "" if found is None else f" ({os.path.basename(found.tb_frame.f_code.co_filename)}:{found.tb_lineno})"
 
 
