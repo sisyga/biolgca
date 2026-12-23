@@ -94,7 +94,9 @@ def build_spec(full: bool = False, *, alpha_0: float = 0.2, delta: float = 0.01,
         the other entries.
     alpha_0, delta, p_mu, sigma : float
         Initial proliferation rate α₀, death probability δ, mutation probability p_μ and standard
-        deviation σ of a mutation of α (normal, kept within [0, 1]).
+        deviation σ of a mutation of α (normal, kept within [0, 1]). δ must be below α₀: the strip
+        starts at the equilibrium density. A death rate above α₀ is set after that,
+        ``lgca.study.vary(build_spec(), {"death_rate": 0.25})``.
     D : float, default=0.14
         Diffusion coefficient; sets the rest-channel weight γ (:func:`gamma_for`).
     capacity : int, default=100
@@ -109,6 +111,11 @@ def build_spec(full: bool = False, *, alpha_0: float = 0.2, delta: float = 0.01,
         Seed of the run and of the initial cells.
     """
     gamma = gamma_for(D)
+    if not delta < alpha_0:
+        raise ValueError(
+            f"delta must be below alpha_0, got delta={delta!r} and alpha_0={alpha_0!r}: the strip starts at the "
+            "equilibrium density 1 - delta / alpha_0. For a higher death rate, build the model with a lower one and "
+            "change it: lgca.study.vary(spec, {'death_rate': ...})")
     psi_0 = 1 - delta / alpha_0
     rng = np.random.default_rng(seed)
     nodes = np.zeros((length, width, B + 1), dtype=np.int64)
@@ -136,8 +143,9 @@ def record(spec: ModelSpec, every: int = 10) -> dict[str, np.ndarray]:
 
     Returns ``"steps"``; ``"density"`` and ``"alpha"``, the cells per node and their mean α at each
     x, averaged over y (steps × length; α is NaN where there are no cells); ``"front"``, the first x
-    at which the density falls below 0.1 Ψ₀ K; and the mean, standard deviation and the mean of the
-    fastest 10 % of α over all cells (``"alpha_mean"``, ``"alpha_std"``, ``"alpha_top"``).
+    at which the density falls below 0.1 Ψ₀ K (:func:`front_position`); and the mean, standard
+    deviation and the mean of the fastest 10 % of α over all cells (``"alpha_mean"``,
+    ``"alpha_std"``, ``"alpha_top"``; NaN once the population has died out).
     """
     from lgca.lattice_state import LatticeState
     from lgca.model import build_model
@@ -162,17 +170,19 @@ def record(spec: ModelSpec, every: int = 10) -> dict[str, np.ndarray]:
             out["density"].append(density)
             out["alpha"].append(mean_alpha)
             out["front"].append(front_position(density, threshold))
-            out["alpha_mean"].append(alpha.mean())
-            out["alpha_std"].append(alpha.std())
-            out["alpha_top"].append(np.mean(np.sort(alpha)[-max(1, len(alpha) // 10):]))
+            out["alpha_mean"].append(alpha.mean() if len(alpha) else np.nan)
+            out["alpha_std"].append(alpha.std() if len(alpha) else np.nan)
+            out["alpha_top"].append(np.mean(np.sort(alpha)[-max(1, len(alpha) // 10):]) if len(alpha) else np.nan)
         if step < spec.time.steps:
             model.step()
     return {key: np.array(values) for key, values in out.items()}
 
 
 def front_position(density, threshold: float) -> int:
-    """The first x at which the density falls below ``threshold``."""
-    below = np.flatnonzero(np.asarray(density) < threshold)
+    """The first x at which the density falls below ``threshold``, or without a positive threshold (δ ≥ α₀ has
+    no equilibrium density) the first x without cells."""
+    density = np.asarray(density)
+    below = np.flatnonzero(density < threshold if threshold > 0 else density <= 0)
     return int(below[0]) if len(below) else len(density)
 
 

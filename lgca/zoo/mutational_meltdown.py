@@ -17,6 +17,7 @@ free space, can carry a small tumour past ``N*``.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 
 import numpy as np
@@ -82,6 +83,34 @@ PARAMETERS = {
 }
 
 
+def _size(p_d, p_p, s_d, s_p):
+    """N* for these mutations, whose probabilities per daughter are ``T p_l``. Without drivers or without
+    passengers there is none (it would be infinite or 0), and that of the thesis' parameters is the measure."""
+    if min(p_d, p_p, s_d, s_p) > 0:
+        return critical_size(p_d / P_LOCUS, p_p / P_LOCUS, s_d, s_p)
+    return critical_size()
+
+
+def _size_of(spec):
+    """N* for the mutations of a spec (:func:`_mutations`), or for the thesis' parameters if it has others."""
+    rules = [operator for operator in spec.dynamics.operators
+             if isinstance(operator, Mapping) and operator["name"] == "birth_death"]
+    try:
+        passenger, driver = rules[0]["parameters"]["mutation"]
+        s_p, s_d = (mutation["traits"]["r_b"]["scale"] / spec.state.traits["r_b"] for mutation in (passenger, driver))
+        return _size(driver["probability"], passenger["probability"], s_d, s_p)
+    except (IndexError, KeyError, TypeError, ValueError, ZeroDivisionError):  # not a spec of build_spec
+        return critical_size()
+
+
+def _check_equilibrium(alpha_0, delta):
+    if not delta < alpha_0:
+        raise ValueError(
+            f"delta must be below alpha_0, got delta={delta!r} and alpha_0={alpha_0!r}: a node starts at its "
+            "equilibrium 1 - delta / alpha_0. For a higher death rate, build the model with a lower one and change "
+            "it: lgca.study.vary(spec, {'death_rate': ...})")
+
+
 def _mutations(alpha_0, p_d, p_p, s_d, s_p):
     """Passengers subtract, drivers add an exponentially distributed change of α (kept in [0, 1])."""
     return [
@@ -100,19 +129,22 @@ def build_spec(full: bool = False, *, n0: float = 0.25, gamma: float = 8.0, alph
 
     As in the thesis code: the capacity is ``K = N₀ / (1 − δ/α₀)``, so that ``N₀`` is the
     equilibrium of one node, and the tissue has ``⌈4 N* / N₀⌉`` nodes, enough to exceed ``N*``
-    by far. :func:`outcome` runs it until it dies out or reaches ``max(2 N₀, N*)`` cells.
+    by far. :func:`outcome` runs it until it dies out or reaches ``max(2 N₀, N*)`` cells. ``N*`` is
+    that of the mutations given (:func:`critical_size`); without drivers or without passengers, where
+    there is none, it is the 179 cells of the thesis' parameters.
 
     Parameters
     ----------
     full : bool, default=False
         Allow 100 000 steps instead of 20 000 (the time limit of :func:`outcome` and the run).
     n0 : float, default=0.25
-        Initial cells over the critical size N*.
+        Initial cells over the critical size N* (of ``p_d``, ``p_p``, ``s_d`` and ``s_p``).
     gamma : float, default=8
         Rest-channel weight γ; a cell moves with probability 2 / (2 + e^γ).
     alpha_0, delta : float
         Initial proliferation rate α₀ and death probability δ (0.375 as in the thesis code of the
         scan; with 0.25, as in its text, a founder cell survives more often and invasion is easier).
+        δ must be below α₀: the start is the equilibrium of a node.
     p_d, p_p, s_d, s_p : float
         Probabilities of a driver and a passenger per daughter and their mean relative effects.
     length : int, optional
@@ -124,7 +156,8 @@ def build_spec(full: bool = False, *, n0: float = 0.25, gamma: float = 8.0, alph
     seed : int or None, default=1
         Seed of the run.
     """
-    n_star = critical_size()
+    _check_equilibrium(alpha_0, delta)
+    n_star = _size(p_d, p_p, s_d, s_p)
     capacity = max(1, round(n0 * n_star / (1 - delta / alpha_0)))
     cells = max(1, round(capacity * (1 - delta / alpha_0)))
     length = length or int(np.ceil(4 * n_star / cells))
@@ -152,11 +185,13 @@ def isolated_nodes(n0: float = 1.0, nodes: int = 10, *, alpha_0: float = 0.5, de
                    steps: int = 40_000, seed: int | None = 1) -> ModelSpec:
     """``nodes`` isolated populations of ``N₀ = n0 N*`` cells each, as in the thesis (after McFarland).
 
-    The capacity is ``K = N₀ / (1 − δ/α₀)`` (``K = 2 N₀`` with δ = 0.25). The cells stay in the rest
+    ``N*`` is that of the mutations given, as in :func:`build_spec`. The capacity is
+    ``K = N₀ / (1 − δ/α₀)`` (``K = 2 N₀`` with δ = 0.25). The cells stay in the rest
     channel of their node: only they die and divide, and daughters go to the rest channel too, so
     the nodes do not exchange cells and are independent repetitions.
     """
-    n_star = critical_size()
+    _check_equilibrium(alpha_0, delta)
+    n_star = _size(p_d, p_p, s_d, s_p)
     capacity = round(n0 * n_star / (1 - delta / alpha_0))
     cells = round(capacity * (1 - delta / alpha_0))
     state = np.zeros((nodes, 3), dtype=np.int64)
@@ -203,7 +238,8 @@ def node_histories(spec: ModelSpec, every: int = 100) -> dict[str, np.ndarray]:
 
 
 def outcome(spec: ModelSpec, every: int = 1, history: bool = False):
-    """Run the tumour until it dies out, reaches ``max(2 N₀, N*)`` cells or runs out of steps.
+    """Run the tumour until it dies out, reaches ``max(2 N₀, N*)`` cells (``N*`` of the spec's mutations,
+    as in :func:`build_spec`) or runs out of steps.
 
     Returns ``"cancer"``, ``"extinct"`` or ``"undecided"`` and the number of steps; with
     ``history``, also a dict of ``"steps"``, ``"cells"``, ``"extent"`` (occupied nodes) and
@@ -214,7 +250,7 @@ def outcome(spec: ModelSpec, every: int = 1, history: bool = False):
 
     model = build_model(replace(spec, analysis=AnalysisSpec()))
     lattice = model.lgca
-    target = max(2 * int(spec.state.nodes.sum()), critical_size())
+    target = max(2 * int(spec.state.nodes.sum()), _size_of(spec))
     record = {"steps": [], "cells": [], "extent": [], "alpha": []}
     result = "undecided"
     for step in range(spec.time.steps + 1):
@@ -244,7 +280,7 @@ def scan(n0s, gammas, seeds=range(10), n_jobs: int = 1, **options):
     """The outcome for every initial size, rest-channel weight and seed (the thesis' probability of cancer).
 
     Returns a :class:`pandas.DataFrame` with the columns ``n0``, ``gamma``, ``seed`` and
-    ``outcome``. ``options`` go to :func:`build_spec` (e.g. ``p_p=0`` for a tumour without
+    ``outcome``. ``options`` go to :func:`build_spec` (e.g. ``p_p=0, p_d=0`` for a tumour without
     mutations); ``n_jobs`` runs that many processes.
     """
     import pandas as pd

@@ -14,7 +14,10 @@ the rest channels. The mean field is Barkley's model,
     ∂ρ_X/∂t = D Δρ_X + (N / 6) f,   ∂ρ_Y/∂t = g / (K − 6),
     f = ρ_X (1 − ρ_X) (ρ_X − (ρ_Y + B)/A),   g = ρ_X − ρ_Y,
 
-with D = 1/4 in lattice units. The rule is the built-in ``excitable_medium`` (A = ``alpha``,
+with D = 1/4 in lattice units, where the probabilities of X are at most 1. For excited nodes with
+many Y (ρ_X = 5/6 and ρ_Y above about 0.36, ρ_X = 4/6 and ρ_Y above about 0.92) both exceed 1 and
+count as 1, as in the published rule: the reactions leave ρ_X as it is there, although f < 0 at
+large ρ_Y. The rule is the built-in ``excitable_medium`` (A = ``alpha``,
 B = ``beta``).
 """
 

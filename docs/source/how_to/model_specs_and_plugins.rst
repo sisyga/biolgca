@@ -357,8 +357,9 @@ clones with a higher birth rate and a new switch steepness
    )
 
    result = run_model(spec, showprogress=False)
-   birth_rates = result.lgca.props["r_b"]  # one value per cell label
+   birth_rates = result.lgca.props["r_b"]  # one value per cell label, dead cells included
    families = result.lgca.props["family"]
+   living = result.lgca.list_families_alive()  # the clones with a living cell
 
 Growth rules of identity-based models combine freely: every daughter inherits
 all traits of its mother, whichever rule made it.
