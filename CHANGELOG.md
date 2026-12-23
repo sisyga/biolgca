@@ -202,8 +202,29 @@ same seed.
   and corrected claims in the tumour spheroid example and in the zoo entry
   `mutational_meltdown`. The text was revised for clarity.
 
+### Changed
+
+- Switching between species with volume exclusion (`phenotype_switch`,
+  `LatticeState.switch_phenotype`) takes about half the time; runs with the same seed
+  are the same as before.
+
 ### Added
 
+- biolgca Studio, a graphical interface in the browser: `biolgca studio`, or
+  `lgca.studio.launch` from Python (extra `gui`; JupyterLab installs what it
+  needs). Run a model, stop it, change its rules and go on from the same
+  cells; build an interaction from blocks and see it in words and as Python;
+  41 examples and guided lessons; see the cells as density, flux, flow, full
+  configuration, types, fields or traits, and draw in each of these views, also
+  the start of the model; see the model as a network of cell types and fields;
+  look into a node, take a time step apart, go back in time; compare parameter values (curves
+  and phase diagrams); save projects, model files, Python scripts, pictures,
+  videos and data. Choose among 11 designs. It works through an SSH tunnel.
+- Rules built from blocks (`lgca.blocks`): an interaction as data in the
+  model file, with the operators `blocks.field`, `blocks.reorientation`,
+  `blocks.phenotype_switch` and `blocks.birth_death` and the cue `blocks.cue`.
+  `lgca.blocks.to_python` shows the rule as code. Their own parameters have
+  short names in `lgca.study.vary` and `sweep`.
 - Every tutorial, zoo and example notebook in the documentation has a button "Try it
   in your browser". It opens the notebook in JupyterLite, where Python runs in the
   browser: nothing to install and no account. The notebooks there use the version of

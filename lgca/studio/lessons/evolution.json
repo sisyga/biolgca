@@ -1,0 +1,469 @@
+{
+ "order": 5,
+ "title": "Evolution in a population",
+ "minutes": 9,
+ "level": "intermediate",
+ "summary": "Cells pass on their division rate with small changes. Selection does the rest.",
+ "learn": [
+  "Cells with traits",
+  "Mutation at division",
+  "Drift and selection",
+  "Reading a distribution"
+ ],
+ "document": {
+  "format": "biolgca-studio",
+  "version": 1,
+  "model": {
+   "description": {
+    "title": "Evolution of a division rate",
+    "details": "Cells with an identity; each has its own division rate r_b.",
+    "tags": []
+   },
+   "space": {
+    "geometry": "hex",
+    "dims": [
+     30,
+     30
+    ],
+    "boundary": "periodic"
+   },
+   "state": {
+    "density": null,
+    "nodes": {
+     "$pattern": "cells",
+     "regions": [
+      {
+       "shape": "everywhere",
+       "species": 0,
+       "density": 1,
+       "channels": "all"
+      }
+     ]
+    },
+    "restchannels": 0,
+    "volume_exclusion": true,
+    "identity_based": true,
+    "n_species": 1,
+    "fields": {},
+    "traits": {
+     "r_b": 0.2
+    }
+   },
+   "time": {
+    "steps": 200,
+    "seed": 1
+   },
+   "dynamics": {
+    "operators": [
+     {
+      "_id": "walk",
+      "name": "random_walk",
+      "parameters": {}
+     }
+    ]
+   }
+  },
+  "studio": {
+   "species": [
+    {
+     "name": "cells",
+     "color": "#3ddc84"
+    }
+   ],
+   "view": {
+    "mode": "trait",
+    "trait": "r_b",
+    "ranges": {
+     "trait:r_b": [
+      0,
+      0.6
+     ]
+    }
+   },
+   "notes": "",
+   "charts": [
+    "trait:r_b",
+    "spread:r_b"
+   ]
+  }
+ },
+ "steps": [
+  {
+   "title": "Cells as individuals",
+   "text": "Every cell has an identity and carries a **trait**, a number of its own. Here it is `r_b`, a division rate, shown as colour. All cells start with 0.2.\n\nThe chart **r_b of the cells, now** is one bar while all cells are alike.",
+   "where": {
+    "at": [
+     ".side.right .plot[aria-label^=\"r_b of the cells\"]",
+     ".plots"
+    ]
+   }
+  },
+  {
+   "title": "Start a rule of your own",
+   "text": "Open **Add a rule** and choose **Start with an empty rule**. The block builder opens.",
+   "where": {
+    "tab": "rules",
+    "at": [
+     {
+      "selector": ".library .own button"
+     },
+     "[data-tour=\"add-rule\"]",
+     {
+      "selector": "#panel-rules button",
+      "text": "Add a rule"
+     }
+    ]
+   },
+   "brief": "Choose “Start with an empty rule”",
+   "check": {
+    "all": [
+     {
+      "rule": "blocks"
+     },
+     {
+      "screen": "builder"
+     }
+    ]
+   },
+   "hint": "In the left panel, tab Rules. If the rule is there already, press **Build it from blocks**.",
+   "do": [
+    {
+     "own_rule": "My rule"
+    },
+    {
+     "screen": "builder"
+    }
+   ]
+  },
+  {
+   "title": "Divide and mutate",
+   "text": "Drag in **each cell divides …, the daughter … changes its r_b** (under Traits). At every division the trait changes by a small random number, typically 0.02: a **mutation**.",
+   "where": {
+    "screen": "builder",
+    "block": "divide_mutate"
+   },
+   "check": {
+    "block": "divide_mutate",
+    "changes": {
+     "has": [
+      "daughter_change"
+     ]
+    }
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide_mutate",
+       "channels": "all",
+       "into": "all",
+       "p": 0.1,
+       "changes": [
+        {
+         "block": "daughter_change",
+         "trait": "r_b",
+         "low": 0,
+         "high": 1,
+         "p": 1,
+         "by": {
+          "block": "random_normal",
+          "mean": 0,
+          "sd": 0.02,
+          "each": "cell"
+         }
+        }
+       ]
+      }
+     ],
+     "kind": "birth_death",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Take the block with a line for the daughter inside. The plain block does not change traits."
+  },
+  {
+   "title": "Make room",
+   "text": "Add **each cell dies** with probability 0.05. Otherwise the lattice fills up and division stops.",
+   "where": {
+    "screen": "builder",
+    "block": "die"
+   },
+   "check": {
+    "all": [
+     {
+      "block": "divide_mutate"
+     },
+     {
+      "block": "die",
+      "p": {
+       "number": {
+        "between": [
+         0.03,
+         0.08
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide_mutate",
+       "channels": "all",
+       "into": "all",
+       "p": 0.1,
+       "changes": [
+        {
+         "block": "daughter_change",
+         "trait": "r_b",
+         "low": 0,
+         "high": 1,
+         "p": 1,
+         "by": {
+          "block": "random_normal",
+          "mean": 0,
+          "sd": 0.02,
+          "each": "cell"
+         }
+        }
+       ]
+      },
+      {
+       "block": "die",
+       "species": null,
+       "channels": "all",
+       "p": 0.05
+      }
+     ],
+     "kind": "birth_death",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Under Cells. Put it below the first block."
+  },
+  {
+   "title": "Watch the trait",
+   "text": "Run 150 steps. **Done** leads to the charts of the mean and the distribution, **Edit blocks** back.",
+   "numbers": [
+    {
+     "label": "Mean r_b now",
+     "measure": "trait:r_b",
+     "last": 1
+    },
+    {
+     "label": "Spread of r_b now",
+     "measure": "trait_sd:r_b",
+     "last": 1
+    }
+   ],
+   "where": {
+    "at": [
+     "[data-tour=\"play\"]"
+    ]
+   },
+   "check": {
+    "steps": 150
+   },
+   "do": [
+    {
+     "screen": "model"
+    },
+    {
+     "speed": {
+      "steps_per_frame": 2
+     }
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "Press play and wait.",
+   "question": "The distribution widens, but the mean stays near 0.2. Why does nothing evolve?",
+   "answer": "All cells divide with the same probability, 0.1. The trait is inherited but has no effect on a cell's success: a **neutral** trait only drifts."
+  },
+  {
+   "title": "Let the trait matter",
+   "text": "Drop the block **its r_b** (under Traits) onto the 0.1 in the first line.",
+   "where": {
+    "screen": "builder",
+    "block": "own_trait"
+   },
+   "check": {
+    "block": "divide_mutate",
+    "p": {
+     "has": [
+      "own_trait"
+     ]
+    }
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide_mutate",
+       "channels": "all",
+       "into": "all",
+       "p": {
+        "block": "own_trait",
+        "trait": "r_b"
+       },
+       "changes": [
+        {
+         "block": "daughter_change",
+         "trait": "r_b",
+         "low": 0,
+         "high": 1,
+         "p": 1,
+         "by": {
+          "block": "random_normal",
+          "mean": 0,
+          "sd": 0.02,
+          "each": "cell"
+         }
+        }
+       ]
+      },
+      {
+       "block": "die",
+       "species": null,
+       "channels": "all",
+       "p": 0.05
+      }
+     ],
+     "kind": "birth_death",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Onto the number in “each cell divides”, not into the line of the daughter."
+  },
+  {
+   "title": "Selection",
+   "text": "Run until the mean of `r_b` is above 0.3.",
+   "numbers": [
+    {
+     "label": "Mean r_b now",
+     "measure": "trait:r_b",
+     "last": 1
+    }
+   ],
+   "where": {
+    "at": [
+     "[data-tour=\"play\"]"
+    ]
+   },
+   "check": {
+    "measure": "trait:r_b",
+    "above": 0.3
+   },
+   "do": [
+    {
+     "speed": {
+      "steps_per_frame": 2
+     }
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "It takes one or two hundred steps.",
+   "question": "Mutations go up as often as down. Why does the mean rise?",
+   "answer": "Cells with a higher rate leave more daughters, who inherit it. Evolution needs three things: **variation**, **inheritance** and **different success**."
+  },
+  {
+   "title": "Without death",
+   "text": "Set the probability of dying to 0 and run 60 steps.",
+   "numbers": [
+    {
+     "label": "Mean r_b now",
+     "measure": "trait:r_b",
+     "last": 1
+    }
+   ],
+   "where": {
+    "screen": "builder",
+    "at": [
+     ".blk-host"
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "no": {
+       "block": "die",
+       "p": {
+        "number": {
+         "above": 0
+        }
+       }
+      }
+     },
+     {
+      "block": "divide_mutate"
+     },
+     {
+      "steps": 60
+     }
+    ]
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "divide_mutate",
+       "channels": "all",
+       "into": "all",
+       "p": {
+        "block": "own_trait",
+        "trait": "r_b"
+       },
+       "changes": [
+        {
+         "block": "daughter_change",
+         "trait": "r_b",
+         "low": 0,
+         "high": 1,
+         "p": 1,
+         "by": {
+          "block": "random_normal",
+          "mean": 0,
+          "sd": 0.02,
+          "each": "cell"
+         }
+        }
+       ]
+      },
+      {
+       "block": "die",
+       "species": null,
+       "channels": "all",
+       "p": 0
+      }
+     ],
+     "kind": "birth_death",
+     "values": {},
+     "ranges": {}
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "Type 0 into the block “each cell dies”, or remove the block.",
+   "question": "Evolution stops although fast and slow cells live side by side. Why?",
+   "answer": "Every channel is taken, so no cell can divide. Selection needs turnover: the more cells die, the faster it works."
+  },
+  {
+   "title": "What you have now",
+   "text": "You built evolution from three ingredients, and a control: a trait without effect.\n\n- Give fast cells a higher death rate. Where does the mean settle?\n- Compare several seeds: how much is chance?\n- The examples under Evolution follow traits at the edge of a growing colony.",
+   "where": {
+    "at": [
+     "[data-tour=\"examples\"]"
+    ]
+   }
+  }
+ ]
+}

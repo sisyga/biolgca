@@ -45,6 +45,9 @@ reproducible student project and coupled cell–field models. Run your own scrip
 the same way, for example ``uv run python my_simulation.py``, or activate
 ``.venv`` as usual.
 
+To start without programming, open the graphical interface,
+:doc:`how_to/studio`, with ``uv run biolgca studio``.
+
 Without uv, biolgca installs into any Python 3.11+ environment: from PyPI
 with ``python -m pip install "biolgca[notebooks]"``, from a clone with
 ``python -m pip install -e ".[notebooks]"``, or the newest development
