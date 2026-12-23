@@ -1,0 +1,58 @@
+/* Colours, type and spacing of biolgca Studio. The lattice is shown like a fluorescence image:
+   luminous cells on a dark field; the panels around it stay quiet. */
+@font-face { font-family: "Instrument Sans"; src: url("/static/vendor/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/static/vendor/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  --font: "Instrument Sans", system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  --text-xs: 11px; --text-s: 12px; --text-m: 13px; --text-l: 15px; --text-xl: 19px; --text-2xl: 26px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+  --r1: 4px; --r2: 6px; --r3: 10px;
+  --control: 28px;               /* height of buttons and fields */
+  --ease: cubic-bezier(.2, .7, .2, 1);
+
+  /* cells: fluorophores, in the order of the species */
+  --cell-1: #3ddc84; --cell-2: #ff5d73; --cell-3: #5aa2ff; --cell-4: #ffc845; --cell-5: #d07bff; --cell-6: #35d6e6;
+}
+
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --bg: #e9edf0; --panel: #ffffff; --panel-2: #f4f6f8; --panel-3: #e9edf0;
+  --line: #d9dfe5; --line-2: #c3ccd4;
+  --ink: #15202a; --ink-2: #46545f; --ink-3: #677480;
+  --accent: #0b7a5e; --accent-ink: #ffffff; --accent-soft: #dcf1ea; --accent-line: #8accb6;
+  --danger: #b3261e; --danger-soft: #fbe9e7; --warn: #8a5a00; --warn-soft: #fdf1d8; --info: #1d5fb8; --info-soft: #e5effc;
+  --stage: #0a1116; --stage-ink: #dbe6ec; --stage-ink-2: #8da0ac; --stage-panel: rgba(16, 26, 33, .86); --stage-line: rgba(160, 190, 205, .2);
+  --shadow-1: 0 1px 2px rgba(20, 35, 48, .08); --shadow-2: 0 6px 24px rgba(20, 35, 48, .16), 0 1px 3px rgba(20, 35, 48, .1);
+  --focus: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
+  /* groups of rules and blocks */
+  --movement: #2563c9; --growth: #b93a4a; --switching: #7a45c4; --fields: #9a6200; --custom: #0b7a5e;
+  --sensing: #0f7186; --logic: #46545f; --maths: #5b6470; --directions: #2563c9;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0c1319; --panel: #141d24; --panel-2: #1a252e; --panel-3: #22303a;
+  --line: #26343f; --line-2: #384956;
+  --ink: #e6edf1; --ink-2: #b1c0ca; --ink-3: #8698a4;
+  --accent: #3ddc97; --accent-ink: #06251a; --accent-soft: #143629; --accent-line: #2b7a5c;
+  --danger: #ff8a80; --danger-soft: #3a1c1b; --warn: #f3c05c; --warn-soft: #362a12; --info: #8bbcff; --info-soft: #182a41;
+  --stage: #060b0f;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .4); --shadow-2: 0 8px 30px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .04);
+  --movement: #79aaff; --growth: #ff8d99; --switching: #c39bff; --fields: #f0b955; --custom: #3ddc97;
+  --sensing: #56c7dc; --logic: #b1c0ca; --maths: #9fb0bb; --directions: #79aaff;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 400 var(--text-m)/1.45 var(--font); color: var(--ink); background: var(--bg); overflow: hidden; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, h4, p { margin: 0; font-weight: inherit; font-size: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+code, pre, .mono { font-family: var(--mono); font-size: .92em; }
+a { color: var(--accent); }
+.num { font-variant-numeric: tabular-nums; }
+.icon { flex: none; display: block; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+:focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--r1); }
+.scroll { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
