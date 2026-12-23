@@ -107,3 +107,82 @@ def test_reconfigure_warns_that_an_initial_trait_does_not_reach_the_cells():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         model.reconfigure({"r_d": 0.3})
+
+
+# ---------------------------------------------------------------- lgca.interaction_params changed directly
+
+
+@pytest.mark.parametrize("family, name, changes", [
+    ("classical", "birthdeath", dict(r_d=0.6)), ("classical", "alignment", dict(beta=0.0)),
+    ("nove", "dd_alignment", dict(beta=0.0, include_center=True)), ("nove", "go_or_grow", dict(capacity=3)),
+    ("ib", "birthdeath", dict(r_d=0.6)), ("nove_ib", "birthdeath", dict(r_d=0.6, capacity=3)),
+    ("nove_ib", "evo_steric", dict(r_d=0.4)), ("species", "birth", dict(r_b=0.9)),
+    ("nove species", "birthdeath", dict(r_b=[0.1, 0.9]))])
+def test_a_changed_entry_of_interaction_params_is_used(family, name, changes):
+    """The dictionary was a copy: a change showed in print(lgca), but the model ran with the old value."""
+    changed, expected, untouched = (_model(name, family, dims=100) for _ in range(3))
+    for lgca in (changed, expected, untouched):
+        lgca.timeevo(2, showprogress=False)
+    parameters = changed.interaction_params
+    for key, value in changes.items():
+        parameters[key] = value
+    expected.set_interaction(interaction=name, **changes)
+    for lgca in (changed, expected, untouched):
+        lgca.timeevo(5, showprogress=False)
+    counts = [lgca._channel_counts(lgca.nodes) for lgca in (changed, expected, untouched)]
+    np.testing.assert_array_equal(counts[0], counts[1])
+    assert not np.array_equal(counts[0], counts[2])
+    assert changed.interaction_params is parameters and changed.interaction_params == expected.interaction_params
+    assert changed._compiled_model._step == 7  # the same model goes on
+
+
+def test_an_array_of_interaction_params_changed_in_place_is_used():
+    lgca = _model("chemotaxis", dims=50, density=0.5, gradient=np.ones((52, 1)), beta=20.0)
+    lgca.interaction_params["gradient"][:] = -1.0
+    lgca.interaction(lgca)  # also without a step
+    flux = lgca.calc_flux(lgca.nodes[lgca.nonborder])
+    assert flux.min() < 0 and flux.max() <= 0
+
+
+def test_a_deleted_entry_of_interaction_params_returns_to_its_default():
+    lgca = _model("birthdeath", r_d=0.9)
+    del lgca.interaction_params["r_d"]
+    lgca.timestep()
+    assert lgca.interaction_params == {"r_b": 0.2, "r_d": 0.05}
+
+
+@pytest.mark.parametrize("changes, error", [(dict(r_d=2.0), "r_d"), (dict(rd=0.1), "'rd', which 'birthdeath' does not"),
+                                            (dict(capacity=-1), "capacity")])
+def test_a_wrong_entry_of_interaction_params_is_refused_and_can_be_corrected(changes, error):
+    lgca, unchanged = (_model("birthdeath", "nove_ib") for _ in range(2))
+    before = dict(lgca.interaction_params)
+    lgca.interaction_params.update(changes)
+    for _ in range(2):
+        with pytest.raises(ValueError, match=error):
+            lgca.timestep()
+    assert lgca.capacity == unchanged.capacity
+    lgca.interaction_params.clear()
+    lgca.interaction_params.update(before)
+    for model in (lgca, unchanged):
+        model.timeevo(3, showprogress=False)
+    np.testing.assert_array_equal(_trait(lgca, "r_b"), _trait(unchanged, "r_b"))
+
+
+def test_a_changed_initial_trait_in_interaction_params_warns_and_leaves_the_cells():
+    lgca = _model("birthdeath", "ib", r_b=0.1, std=0.0)
+    lgca.interaction_params["r_b"] = 0.9
+    with pytest.warns(UserWarning, match=r"set_interaction\(interaction='birthdeath', r_b=...\)"):
+        lgca.timestep()
+    assert np.all(_trait(lgca, "r_b") == 0.1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # once per change
+        lgca.timestep()
+
+
+def test_a_function_still_reads_its_live_parameters():
+    seen = []
+    lgca = _model(lambda lgca: seen.append(lgca.interaction_params["rate"]), rate=1)
+    lgca.timestep()
+    lgca.interaction_params["rate"] = 2
+    lgca.timestep()
+    assert seen == [1, 2]

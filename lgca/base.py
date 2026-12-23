@@ -773,6 +773,10 @@ class LGCA_base(ABC):
         ``self.interaction_params`` shows the default, which only cells of a new
         population (``random_reset``) get.
 
+        An entry of ``self.interaction_params`` can also be changed directly, e.g.
+        ``lgca.interaction_params['r_d'] = 0.1``; the next step uses it. This does
+        not reach the traits of living cells.
+
         If the interaction cannot be set, e.g. because of a wrong value, the
         error is raised and the model stays as it was.
 
@@ -919,6 +923,11 @@ class LGCA_base(ABC):
         """
         self._validate_evolution()
         if hasattr(self, "_compiled_model"):
+            from .legacy_names import LegacyInteraction
+
+            interaction = self.interaction
+            if isinstance(interaction, LegacyInteraction) and interaction._compiled is self._compiled_model:
+                interaction.follow_parameters(self)  # lgca.interaction_params may have been changed
             self._compiled_model.step()
             return
         from .transaction import StepTransaction

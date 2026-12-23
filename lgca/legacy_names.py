@@ -35,6 +35,7 @@ import functools
 import inspect
 import logging
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -191,7 +192,7 @@ def compile_legacy_interaction(lgca, name, parameters) -> None:
         _attach_traits(lgca, {key: value for key, value in traits.items() if key in given})
         lgca._compiled_model = CompiledModel(lgca=lgca, spec=spec, context=context, pipeline=pipeline,
                                              metadata={"operator_names": pipeline.operator_names})
-        lgca.interaction = LegacyInteraction(name, lgca._compiled_model)
+        lgca.interaction = LegacyInteraction(name, lgca._compiled_model, given, lgca.interaction_params)
     for key in sorted(set(defaults) - set(given)):
         if key in traits and key in kept:
             logger.info("%s: the cells keep their trait %s; give %s to set it for all of them", name, key, key)
@@ -254,15 +255,62 @@ def _model_capacity(lgca, legacy, given):
 
 
 class LegacyInteraction:
-    """``lgca.interaction`` of a model built with get_lgca: applies the stack once, without propagation."""
+    """``lgca.interaction`` of a model built with get_lgca: applies the stack once, without propagation.
 
-    def __init__(self, name: str, compiled):
+    ``given`` are the parameters that do not have their default, ``parameters`` is
+    ``lgca.interaction_params`` as compiled.
+    """
+
+    def __init__(self, name: str, compiled, given, parameters):
         self.__name__ = name
         self._compiled = compiled
+        self._given = set(given)
+        self._parameters = deepcopy(parameters)
+
+    def follow_parameters(self, lgca) -> None:
+        """Compile the stack again if ``lgca.interaction_params`` was changed since.
+
+        The interaction functions of version 1.0 read the dictionary at every step, so an entry can be
+        changed between steps. The cells keep their traits, as they did then. If the new values cannot
+        be used, the error is raised and the model stays as it was.
+        """
+        parameters, compiled = lgca.interaction_params, self._compiled
+        changed = {key for key, value in parameters.items()
+                   if key not in self._parameters or not _same(value, self._parameters[key])}
+        if not changed and len(parameters) == len(self._parameters):
+            return
+        from .nove_base import NoVE_LGCA_base
+
+        family, ve = legacy_family(lgca), not isinstance(lgca, NoVE_LGCA_base)
+        legacy = legacy_interaction(family, self.__name__, ve=ve)
+        accepted = set(legacy.stack.parameters) - {"capacity"} | (set() if ve else {"capacity"})
+        if changed - accepted:
+            raise ValueError(f"lgca.interaction_params has {', '.join(map(repr, sorted(changed - accepted, key=str)))}, "
+                             f"which {self.__name__!r} does not take; its parameters are "
+                             f"{', '.join(sorted(accepted)) or 'none'}")
+        given = {key: value for key, value in parameters.items()
+                 if key in self._given | changed and key != "capacity"}
+        with _unchanged_on_error(lgca):
+            lgca._validate_interaction_params()
+            capacity = compiled.spec.state.capacity
+            if "capacity" in changed:
+                capacity = _model_capacity(lgca, legacy, parameters["capacity"])
+            spec, context, pipeline = _compile_stack(lgca, legacy.stack, given, capacity)
+        compiled.spec, compiled.context, compiled.pipeline = spec, context, pipeline
+        defaults = {key: value for key, value in legacy.stack.defaults().items() if value is not None}
+        for key in self._parameters.keys() - parameters.keys():  # deleted: back to its default
+            if key == "capacity" or key in defaults:
+                parameters[key] = capacity if key == "capacity" else defaults[key]
+        self._given, self._parameters = set(given), deepcopy(parameters)
+        for key in sorted(changed & pipeline.operators[0]._initial_traits().keys()):
+            warn_user(f"lgca.interaction_params[{key!r}] is the initial value of a cell trait: the change does not "
+                      f"reach the living cells, which keep theirs; to set it for all of them use "
+                      f"lgca.set_interaction(interaction={self.__name__!r}, {key}=...)")
 
     def __call__(self, lgca) -> None:
         from .transaction import StepTransaction
 
+        self.follow_parameters(lgca)
         compiled = self._compiled
         transaction = StepTransaction.of(lgca)  # applied as a whole or not at all, like a step
         transaction.begin()
@@ -278,6 +326,11 @@ class LegacyInteraction:
 
     def __repr__(self) -> str:
         return f"<legacy interaction {self.__name__!r}>"
+
+
+def _same(value, compiled) -> bool:
+    """Whether a parameter still has the value it was compiled with (a copy, if it can change in place)."""
+    return value is compiled or (type(value) is type(compiled) and np.array_equal(value, compiled))
 
 
 _PROBABILITIES = ("r_b", "r_d", "r_m", "p_d", "p_p", "pmut")
