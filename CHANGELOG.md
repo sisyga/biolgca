@@ -189,6 +189,14 @@ same seed.
   `mutational_meltdown.scan` with `n_jobs > 1` warn and make their runs one
   after another. The command line reports a broken model file in one line
   there too.
+- `lgca.zoo.evolving_front.discreteness`, the factor by which a front of
+  discrete cells is slower, has the constant π²/2 of Brunet and Derrida (1997).
+  It had the 4 of the paper's code: 0.77 instead of 0.81 for a capacity of 100,
+  also in `predicted_front(..., capacity=...)`. Simulations are unchanged.
+- The references of the documentation were checked against their records and
+  sources: corrected author lists of Ilina et al. (2020) and Mao et al. (2018),
+  and corrected claims in the tumour spheroid example and in the zoo entry
+  `mutational_meltdown`. The text was revised for clarity.
 
 ### Added
 

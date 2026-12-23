@@ -113,8 +113,8 @@ observers and operator objects.
   system. Measures must therefore be functions defined with ``def`` at the
   top level of a module (not lambdas or functions defined in a notebook), and
   your own rules must be registered in a module that the workers import,
-  named with ``plugins=["my_project.rules"]``. Operator objects in the model go to the
-  workers too: their rules are sent by name, like functions.
+  named with ``plugins=["my_project.rules"]``. Operator objects in the model go
+  to the workers too: their rules are sent by name, like functions.
 - ``backend="threads"`` accepts any function and the rules defined in a
   notebook, but threads run only partly in parallel (about 1.5 to 2 times
   faster).
@@ -182,8 +182,8 @@ population at the end of every run. ``--keep-files`` keeps the files of the
 model's observers in a folder per run inside the output directory, and
 ``--errors record`` gives failed runs a row with their error.
 ``--plugins my_project.rules`` imports trusted modules with your own rules
-first; ``biolgca run`` and ``biolgca validate`` take it as well. Modules are never imported because a
-model file names them.
+first; ``biolgca run`` and ``biolgca validate`` take it as well. A model file
+that names rules of your own does not import their module.
 
 Files that the model reads, such as the state of a ``from_npz`` initializer,
 are found next to the model file (from Python: ``sweep(...,

@@ -164,8 +164,8 @@ changes anything.
 A phenotype switch
 ------------------
 
-In models without identities a phenotype is a species. A phenotype switch moves cells
-from one species to another and needs a model with several species:
+In models without identities a phenotype is a species. A phenotype switch moves
+cells from one species to another and needs a model with several species:
 
 .. code-block:: python
 
@@ -254,10 +254,9 @@ terms, from chemotaxis to nematic alignment, are written the same way in
 :mod:`lgca.builtin_rules`.
 
 Like the sampler, terms work in all four model families, with one or several
-species. With volume
-exclusion the cells of a node choose their arrangement together; without
-it every cell chooses its channel on its own; identity-based models then
-place their cells on the chosen channels (see
+species. With volume exclusion the cells of a node choose their arrangement
+together; without it every cell chooses its channel on its own; identity-based
+models then place their cells on the chosen channels (see
 :doc:`/concepts/interactions`, "How the cues are sampled").
 
 In identity-based models, a ``"rest"`` or ``"channels"`` term may return a
@@ -348,13 +347,14 @@ computed before a ``kill`` silently select other cells.
 
 With volume exclusion a cell only enters a free channel; when more cells
 compete for the free channels of a node, the successful ones are chosen at
-random. The operations on cell numbers work as well: ``remove_cells``, ``divide_cells`` and ``shuffle_cells`` pick random
-cells and keep their labels. ``add_cells`` and ``switch_phenotype`` do not
-exist for identity-based models, and ``state.counts`` can be read but not
-assigned, because a number of cells does not say which cell went where. For
-the same reason ``cells.label``, ``cells.index`` and ``cells.channel`` are
-read-only: a cell changes its channel through the operations, which keep
-every label unique and every cell in a channel.
+random. The operations on cell numbers work as well: ``remove_cells``,
+``divide_cells`` and ``shuffle_cells`` pick random cells and keep their labels.
+``add_cells`` and ``switch_phenotype`` do not exist for identity-based models,
+and ``state.counts`` can be read but not assigned, because a number of cells
+does not say which cell went where. For the same reason ``cells.label``,
+``cells.index`` and ``cells.channel`` are read-only: a cell changes its channel
+through the operations, which keep every label unique and every cell in a
+channel.
 
 Each operation needs a kind: ``move`` and ``shuffle_cells`` are
 reorientations, which keep each cell at its node and its traits;
@@ -405,11 +405,10 @@ rules by name and never execute code. A rule defined in a module is
 registered under the module's name and its own,
 ``interactions.logistic_growth``, so rules of the same name in two modules do
 not collide. ``print(rule)`` shows the name, and a model file written by hand
-must use it. On the command
-line, ``biolgca run model.json --plugins interactions`` imports the module
-first. Pass ``name=`` to the decorator to choose another name. Defining a
-rule again in the same module, for example by re-running a notebook cell,
-replaces the earlier definition.
+must use it. On the command line, ``biolgca run model.json --plugins
+interactions`` imports the module first. Pass ``name=`` to the decorator to
+choose another name. Defining a rule again in the same module, for example by
+re-running a notebook cell, replaces the earlier definition.
 
 Operator classes
 ----------------
@@ -426,20 +425,21 @@ the result back. The built-in interactions in :mod:`lgca.pipeline` are
 written this way.
 
 An operator object of a registered interaction, for example one made with
-:func:`~lgca.plugins.create_plugin`, counts as its mapping in
-``InteractionPipelineSpec(operators=[...])``: the spec holds ``{"name": ...,
-"parameters": {...}}``, which :func:`~lgca.study.vary` can change and a model
-file saves. It stays an object if it holds more than its name and parameters
-give (attributes set on it, or what it stored while it ran in a model), or if
-another operator object of the list refers to it. Saving a model with such an
-object warns, because a model file keeps only the name and parameters.
+:func:`~lgca.plugins.create_plugin`, is stored in
+``InteractionPipelineSpec(operators=[...])`` as its mapping: the spec holds
+``{"name": ..., "parameters": {...}}``, which :func:`~lgca.study.vary` can
+change and a model file saves. It stays an object if it holds more than its
+name and parameters give (attributes set on it, or what it stored while it ran
+in a model), or if another operator object of the list refers to it. Saving a
+model with such an object warns, because a model file keeps only the name and
+parameters.
 
-An operator object in the spec is a template:
-every model built from the spec runs its own copy of it. ``validate`` and
-``setup`` can therefore store what they learn about a model (its capacity,
-caches) without changing the other models built from the same spec, such as
-the runs of a sweep. Read what an operator records during a run from the
-model's copy, ``model.pipeline.operators[i]`` (``result.pipeline`` after
+An operator object in the spec is a template: every model built from the spec
+runs its own copy of it. ``validate`` and ``setup`` can therefore store what
+they learn about a model (its capacity, caches) without changing the other
+models built from the same spec, such as the runs of a sweep. Read what an
+operator records during a run from the model's copy,
+``model.pipeline.operators[i]`` (``result.pipeline`` after
 :func:`~lgca.model.run_model`), not from the object in the spec, which never
 runs.
 
@@ -448,13 +448,12 @@ copied with it: a list or dict handed to its constructor, or the object of a
 bound method, belongs to the model's copy, so an operator that appends to a
 list of yours leaves that list empty.
 
-To collect values during a run, store
-them on the operator and read them from ``model.pipeline.operators[i]``, or
-hand the operator an observer that is also in the model's
-:class:`~lgca.model.AnalysisSpec`: the observers of the model are shared, not
-copied, like the rule, its :class:`~lgca.operator_base.PluginInfo` and
-functions. The operator objects of one list are copied together, so an
-operator that refers to another one of the list refers to that operator's
-copy. An operator that holds something that cannot be copied, such as a lock
-or an open file, is rejected when the model is built; give it a
-``__deepcopy__`` method that leaves that out.
+To collect values during a run, store them on the operator and read them from
+``model.pipeline.operators[i]``, or hand the operator an observer that is also
+in the model's :class:`~lgca.model.AnalysisSpec`: the observers of the model
+are shared, not copied, like the rule, its
+:class:`~lgca.operator_base.PluginInfo` and functions. The operator objects of
+one list are copied together, so an operator that refers to another one of the
+list refers to that operator's copy. An operator that holds something that
+cannot be copied, such as a lock or an open file, is rejected when the model is
+built; give it a ``__deepcopy__`` method that leaves that out.

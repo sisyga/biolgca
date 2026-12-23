@@ -48,21 +48,25 @@ uv run python docs/execute_notebooks.py [<notebook>]  # rerun zoo/example notebo
 uv run jupyter nbconvert --to notebook --execute --output-dir <tmp> <notebook>  # one notebook
 ```
 
-Which checks when: the test file of your change while you work; the full
-suite and ruff before every commit (with `--run-slow` when the commit changes
-the zoo, the explorer, or a rule, sampler or field solver that the zoo uses),
-and the docs build without notebooks if the commit changes docstrings or docs; the notebooks you changed, or whose
-code you changed, run once by hand; a zoo or example notebook whose code you
-changed is rerun with `docs/execute_notebooks.py` and committed with its
-outputs. The docs build runs before pushing (and in CI).
+Which checks when:
+
+- **While you work:** the test file of your change.
+- **Before every commit:** the full suite and ruff (with `--run-slow` when the
+  commit changes the zoo, the explorer, or a rule, sampler or field solver that
+  the zoo uses), and the docs build without notebooks if the commit changes
+  docstrings or docs.
+- **Notebooks you changed, or whose code you changed:** run them once by hand;
+  rerun a zoo or example notebook whose code you changed with
+  `docs/execute_notebooks.py` and commit it with its outputs.
+- **Before pushing:** the docs build (it also runs in CI).
 
 After changing dependencies in `pyproject.toml`, run `uv lock` and commit
 `uv.lock`. CI (`.github/workflows/ci.yml`) runs the tests on Linux with
 Python 3.11 to 3.14, on Windows and macOS, with the minimum dependency
 versions, once in random order and once under Pyodide (Python in the browser,
-32-bit; `tests/pyodide/run_tests.mjs`); executes the tutorial, zoo and example notebooks;
-smoke-tests the installed wheel and the CLI; and builds the docs. pyamg has no
-wheels for Python 3.14 yet: code paths without it are tested by
+32-bit; `tests/pyodide/run_tests.mjs`); executes the tutorial, zoo and example
+notebooks; smoke-tests the installed wheel and the CLI; and builds the docs.
+pyamg has no wheels for Python 3.14 yet: code paths without it are tested by
 monkeypatching `lgca.fields._pyamg`.
 
 Practical notes:
@@ -255,8 +259,8 @@ are in `docs/development/archive/reviews/2026-09-30-architecture-proposals.md`.
   its own git worktree (`.claude/worktrees/`, untracked). Give each disjoint
   files; a worktree may start from `master`, so reset its branch to
   `develop` first. Shared files (`CHANGELOG.md`, the roadmap) are edited
-  by whoever merges: delegated work reports its entries instead. Review a branch's diff before merging it, and merge with
-  `--no-ff`.
+  by whoever merges: delegated work reports its entries instead. Review a
+  branch's diff before merging it, and merge with `--no-ff`.
 - The stash is shared between all worktrees: do not use `git stash` while
   other worktrees are active; use a work-in-progress commit or a copy, and
   compare with `git show HEAD:<file>`.

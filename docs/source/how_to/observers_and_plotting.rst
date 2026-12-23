@@ -1,8 +1,8 @@
 Observers and plotting
 ======================
 
-Running, logging and plotting a simulation are handled separately. The
-recording flags of ``timeevo`` still work; they use observers internally. New
+Running, recording and plotting a simulation are separate steps. The recording
+flags of ``timeevo`` still work; they use observers internally. New
 code can pass observers explicitly to
 :class:`lgca.simulation.SimulationRunner` or to a
 :class:`lgca.model.ModelSpec`.
@@ -97,9 +97,10 @@ Built-in recorder observers include:
    * - ``OrderParameterRecorder``
      - ``"entropy"``, ``"normalized_entropy"``, ``"polar_alignment"``,
        ``"mean_alignment"``
-     - NoVE entropy and alignment time series; the normalized entropy is
-       1 - entropy / log(number of nodes): 1 if every node has the same number
-       of cells, 0 if no two nodes do
+     - ``lgca.ent_t``, ``lgca.normEnt_t``, ``lgca.polAlParam_t``,
+       ``lgca.meanAlign_t`` (models without volume exclusion); the normalized
+       entropy is 1 - entropy / log(number of nodes): 1 if every node has the
+       same number of cells, 0 if no two nodes do
    * - ``FamilyPopulationRecorder``
      - ``"family_population"``
      - ``lgca.fam_pop_t`` (identity-based models whose rules found families)
@@ -192,13 +193,13 @@ channels: select its channels before passing it. ``AnimationObserver`` takes
 the density of the selected channels from each state it observes.
 
 The Matplotlib renderers of square and hexagonal lattices are tested with
-configuration, flux, flow and density data of classical and identity-based models and
-of models without volume exclusion. Cubic and
-Moore Mayavi animations find their steps the same way and label each frame
-with its recorded step. They open an interactive window and return the Mayavi
-``Animator``; pass ``show=False`` inside an application that already runs a
-GUI event loop. With the ``plot3d`` extra installed, the test suite renders
-every 3D plot offscreen. 1D models keep their space-time plots.
+configuration, flux, flow and density data of classical and identity-based
+models and of models without volume exclusion. Cubic and Moore Mayavi
+animations find their steps the same way and label each frame with its recorded
+step. They open an interactive window and return the Mayavi ``Animator``; pass
+``show=False`` inside an application that already runs a GUI event loop. With
+the ``plot3d`` extra installed, the test suite renders every 3D plot offscreen.
+1D models keep their space-time plots.
 
 On a compiled model, the step count of the operators continues across runs,
 while observer schedules and callbacks restart at zero.

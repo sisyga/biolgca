@@ -36,6 +36,10 @@ preferred-citation:
     - given-names: Andreas
       family-names: Deutsch
   journal: The European Physical Journal Special Topics
+  volume: 235
+  issue: 31
+  start: 8869
+  end: 8877
   year: 2026
   doi: 10.1140/epjs/s11734-026-02186-1
 references:

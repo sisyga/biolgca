@@ -81,9 +81,10 @@ Reading the state after a run
 
 ``lgca.nodes`` (the channels of every node) and ``lgca.cell_density`` include
 *ghost nodes* around the lattice, which implement the boundary conditions:
-``r_int`` layers, one by default. So ``lgca.nodes.shape`` is ``(22, 22, 4)`` for ``dims=(20, 20)``.
-The built-in rules use the nearest neighbours whatever ``r_int`` is; more layers are for
-functions ``f(lgca)`` of your own that look further.
+``r_int`` layers, one by default. With one layer, ``lgca.nodes.shape`` is
+``(22, 22, 4)`` for ``dims=(20, 20)``. The built-in rules use the nearest
+neighbours whatever ``r_int`` is; more layers are for functions ``f(lgca)`` of
+your own that look further.
 With periodic boundaries the ghosts hold copies of the cells at the opposite
 edge, so a sum over the whole array counts those cells twice. Index the
 interior with ``lgca.nonborder``:
@@ -140,8 +141,8 @@ to write the same data. Model files contain data and registered names, never
 arbitrary import paths or Python code.
 
 The ``biolgca`` command exports the curated examples as model files, and
-validates and runs model files. Prefix each command with ``uv run`` unless ``.venv`` is
-activated:
+validates and runs model files. Prefix each command with ``uv run`` unless
+``.venv`` is activated:
 
 .. code-block:: bash
 
@@ -179,8 +180,8 @@ Optional features are extras:
 
 With pip, use ``python -m pip install -e ".[yaml]"`` and so on. Contributor
 tools are dependency groups rather than extras: ``test``, ``docs`` and
-``dev``, which holds both. ``uv sync`` installs ``dev`` by default; ``uv sync --no-default-groups
---group docs`` installs only the documentation tools.
+``dev``, which holds both. ``uv sync`` installs ``dev`` by default; ``uv sync
+--no-default-groups --group docs`` installs only the documentation tools.
 
 Developer checks
 ----------------

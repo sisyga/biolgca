@@ -28,11 +28,11 @@ regenerate its saved outputs and commit them:
 uv run python docs/execute_notebooks.py [<notebook>]
 ```
 
-Run the documentation contracts independently with:
+Run only the tests of the documentation with:
 
 ```bash
 uv run pytest -q tests/docs_build_test.py tests/docs_snippets_test.py tests/readme_test.py tests/examples_gallery_test.py
 ```
 
-Historical notebooks live in [`../notebooks/`](../notebooks/) and are not part
-of the documentation execution path.
+Historical notebooks live in [`../notebooks/`](../notebooks/); the
+documentation build does not run them.
