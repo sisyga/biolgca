@@ -70,7 +70,9 @@ The cues are values of the lattice state at every node:
     velocities; ``scope="neighbourhood"`` includes the neighbouring nodes.
 
 Every cue takes ``sensed_species`` (the species whose cells it reads, e.g.
-``[1]``; default all). In identity-based models ``kappa`` and ``theta`` may
+``[1]``; default all). In a reorientation term with ``sensed_species`` of its
+own, a cue reads only cells that the term senses too.
+In identity-based models ``kappa`` and ``theta`` may
 name cell traits, so that every cell responds with its own sensitivity, and
 ``{"name": "trait", "trait": "age"}`` is a cue with a value per cell. Cues of
 your own are functions of the lattice state that return a value per node,
@@ -105,8 +107,10 @@ _FORMS = ("a probability uses one form: 'cues' with 'max' (tanh), 'cues' with 'r
 def switch_cue(function: Callable | None = None, *, name: str | None = None, replace: bool = False):
     """Register ``function(state, **parameters)``, a value per node, as a cue of switching probabilities.
 
-    The function returns an array of shape ``state.dims``. Model files refer
-    to it by name, ``{"name": "crowding", "kappa": 4.0, "theta": 0.5}``.
+    The function returns an array of shape ``state.dims``. It reads the state
+    and cannot change it: operations such as ``state.remove_cells`` raise
+    ``TypeError``. Model files refer to it by name,
+    ``{"name": "crowding", "kappa": 4.0, "theta": 0.5}``.
 
     The keys of the response are not passed on to the cue, so its parameters
     cannot be called ``name``, ``kappa``, ``theta``, ``beta`` or
@@ -486,7 +490,9 @@ def _trait(cells, name, which, cue):
 
 def _values(state, cue):
     """The cue at every node, shape ``state.dims``."""
-    view = state if cue.sensed_species is None else state.sensing(cue.sensed_species)
+    view = state._for_reading()  # the rule changes the cells, not its cues
+    if cue.sensed_species is not None:
+        view = view.sensing(cue.sensed_species)
     function = _CUES[cue.name]
     try:  # only the parameters: a TypeError of the cue's own code keeps its type and traceback
         inspect.signature(function).bind(view, **cue.parameters)

@@ -81,15 +81,16 @@ def test_repeated_positions_take_one_value_but_not_several(family):
 @pytest.mark.parametrize("family", IDENTITY)
 @pytest.mark.parametrize("operation", ["kill", "divide", "move", "pick", "set_trait", "found_families"])
 @pytest.mark.parametrize("inverted", [False, True])
-def test_an_integer_array_with_a_0_or_1_per_cell_is_refused_as_a_selection(family, operation, inverted):
+def test_an_integer_array_with_a_0_or_1_per_cell_warns_as_a_selection(family, operation, inverted):
     arguments = {"move": ("all",), "pick": (1,), "set_trait": ("infected", 1)}.get(operation, ())
 
     @interaction(kind="birth_death", families=IDENTITY)
     def select(state):
         cells = state.cells
         infected = (np.arange(len(cells)) % 3 == 0).astype(int)
-        with pytest.raises(ValueError, match="which == 1"):
+        with pytest.warns(UserWarning, match="which == 1"):  # valid positions, so it goes on with them
             getattr(cells, operation)(~infected if inverted else infected, *arguments)
+        infected = (np.arange(len(cells)) % 3 == 0).astype(int)
         getattr(cells, operation)(infected == 1, *arguments)
         getattr(cells, operation)([0, 1], *arguments)  # positions
 
@@ -189,7 +190,7 @@ def test_a_term_with_a_trait_and_sensed_species_runs_in_identity_based_models(fa
 
 
 @pytest.mark.parametrize("family", FAMILIES)
-def test_repeated_channel_indices_are_refused(family):
+def test_a_channel_mask_of_integers_is_refused(family):
     @interaction(kind="birth_death", families=tuple(FAMILIES))
     def aim(state):
         operations = [lambda channels: state.shuffle_cells(channels),
@@ -200,9 +201,9 @@ def test_repeated_channel_indices_are_refused(family):
         else:
             operations += [lambda channels: state.add_cells(1, channels=channels)]
         for operation in operations:
-            for channels in ([0, 0, 0, 0, 1], np.arange(30) % state.K):  # a 0/1 mask, a channel per cell
-                with pytest.raises(ValueError, match="channel indices repeat.*one set for all cells"):
-                    operation(channels)
+            with pytest.raises(ValueError, match="0/1 mask of integers"):
+                operation([0, 0, 0, 0, 1])
+            operation([4, 0, 4])  # a repeated index counts once
             operation([4, 0])
 
     _step(aim, family)

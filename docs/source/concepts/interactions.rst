@@ -224,8 +224,8 @@ all species or the ``sensed_species``. In identity-based models ``kappa``
 and ``theta`` may name traits (every cell with its own sensitivity), and
 ``{"name": "trait", "trait": "age"}`` is a cue per cell.
 :func:`lgca.switch_cue` registers cues of your own, functions of the lattice
-state with a value per node, under a name of their own (``replace=True``
-replaces a built-in cue for all rules).
+state with a value per node, which they read but cannot change, under a name of
+their own (``replace=True`` replaces a built-in cue for all rules).
 
 With volume exclusion, a switch into another species succeeds only if the
 channel it lands in is free, which lowers the realised rate (see below).

@@ -156,9 +156,11 @@ class LatticeState:
         self._capacity = int(capacity)
         self._law = kind  # the contract the state keeps: the kind, or a wider one after a ContractWarning
         self._owner = None  # the operator whose rule changes the state: warnings name it, once per operator
-        self._read_only = False  # states given to reorientation terms, reactions and stack builders
+        self._read_only = False  # states given to cues, reorientation terms, reactions and stack builders
         self._taking_part = None  # for reorientation terms: mask of the channels the cells move among, None for all
         self._sensing_only = False  # states from sensing(), to read as well
+        self._model_species = n_species
+        self._shown = np.arange(n_species)  # the model's species that the rows of the counts stand for
         # what commit() compares with: counts may be assigned in classical models (identity-based cells
         # change only through operations, which check the kind before they change anything)
         self._initial = (None if self._identity or kind not in _KEPT
@@ -238,14 +240,38 @@ class LatticeState:
         their own species: ``counts``, ``density``, ``flux`` and the other
         views of the returned state count only these cells. Its operations
         raise ``TypeError``, and it cannot be committed: change the state itself.
+
+        ``species`` always names species of the model, also on a state that shows
+        some species only, e.g. that of a reorientation term with
+        ``sensed_species``: ``state.sensing([1, 2]).sensing(2)`` shows species 2.
+        Of the named species it shows those that the state shows; if there are
+        none, it raises ``ValueError``.
         """
-        chosen = _species_indices(species, self.n_species)
+        rows = np.flatnonzero(np.isin(self._shown, _species_indices(species, self._model_species)))
+        if not len(rows):
+            raise ValueError(f"species {species!r} cannot be sensed here: this state shows only the cells of species "
+                             f"{self._shown.tolist()}, e.g. the sensed_species of the term that a cue belongs to; name one "
+                             "of these, or let the term sense the others too")
+        view = self._copy()
+        view._counts = self._counts[..., rows, :]
+        view._shown = self._shown[rows]
+        view._sensing_only = True
+        return view
+
+    def _for_reading(self) -> LatticeState:
+        """The state for a function that only reads it, e.g. a cue; it shares the arrays and changes nothing."""
+        if self._read_only:
+            return self
+        view = self._copy()
+        view._read_only = True
+        return view
+
+    def _copy(self) -> LatticeState:
+        """A shallow copy for reading, with cells of its own, so that its flags hold for ``cells`` too."""
         view = copy.copy(self)
-        view._counts = self._counts[..., chosen, :]
-        if self._cells is not None:  # one species, so the same cells
+        if self._cells is not None:
             view._cells = copy.copy(self._cells)
             view._cells._state = view
-        view._sensing_only = True
         return view
 
     @property
@@ -360,7 +386,7 @@ class LatticeState:
         return tuple(self._fields_written)
 
     def _padded_field(self, name):
-        """The field as the model stores it, with ghost nodes, or padded like cells."""
+        """The field with ghost nodes: as the model stores it, or filled by the field's boundary condition."""
         if not hasattr(self._lgca, name):
             raise UnknownFieldError(f"state.fields.{name} does not exist; declare the field in StateSpec.fields")
         self.fields_read.add(name)
@@ -375,7 +401,7 @@ class LatticeState:
             return values
         if values.shape[:len(self._dims)] != self._dims:
             raise ValueError(f"field {name!r} has shape {values.shape}, which does not match the lattice")
-        return self._pad(values)
+        return _pad_field(self._lgca, name, values)
 
     @property
     def dims(self) -> tuple[int, ...]:
@@ -508,7 +534,8 @@ class LatticeState:
         """Add ``n`` cells per node and species to free channels.
 
         ``channels`` is ``"all"``, ``"rest"``, ``"velocity"``, a sequence of
-        channel indices or a boolean mask of length ``K``, or a mapping from
+        channel indices (a repeated index counts once) or a boolean mask of
+        length ``K`` (one of integers is refused), or a mapping from
         species to one of these, e.g. ``{0: "velocity", 1: "rest"}`` (species
         left out use all channels); the new cells are spread uniformly over
         the free channels of this set. With volume
@@ -641,7 +668,7 @@ class LatticeState:
         ContractWarning, and the state then keeps the law of ``kind``, as if the rule were declared so.
         """
         if self._read_only:
-            raise TypeError(f"this state is for reading only and cannot {operation}: reorientation terms, "
+            raise TypeError(f"this state is for reading only and cannot {operation}: cues, reorientation terms, "
                             "reactions and stack builders read the model; interactions change it")
         if self._sensing_only:
             raise TypeError(f"a state from sensing() is for reading only and cannot {operation}: change the state "
@@ -649,6 +676,16 @@ class LatticeState:
                             "with species= of shuffle_cells")
         if _WIDTH[kind] > _WIDTH[self._law]:
             self._breach(operation, kind)
+
+    def _warn_once(self, topic, message):
+        """Warn about ``topic`` once per operator and model (every time for a state used outside a step)."""
+        from ._warnings import warn_user
+
+        shown = None if self._owner is None else self._owner.__dict__.setdefault("_contract_breaches", set())
+        if shown is None or topic not in shown:
+            warn_user(message)
+            if shown is not None:
+                shown.add(topic)
 
     def _breach(self, operation, kind):
         """Warn that the rule did what its kind does not allow (once per operator, but every time where the warning
@@ -993,6 +1030,7 @@ def random_occupancy(rng, number, channels):
     rank random keys per channel instead. All ways give every state the same probability.
     """
     number = np.asarray(number, dtype=np.int64)
+    channels = int(channels)  # 2 ** channels overflows as a NumPy integer, and would seem to fit the limits
     table = _state_table(channels)
     if table is not None:
         states, first, sizes = table
@@ -1054,7 +1092,10 @@ _INT64_LIMIT = 2 ** 63
 
 
 def channel_mask(channels, K, velocitychannels):
-    """Boolean mask of length ``K`` for ``"all"``, ``"rest"``, ``"velocity"``, channel indices or a mask."""
+    """Boolean mask of length ``K`` for ``"all"``, ``"rest"``, ``"velocity"``, channel indices or a mask.
+
+    A repeated index counts once.
+    """
     if isinstance(channels, str):
         masks = {"all": np.ones(K, dtype=bool),
                  "rest": np.arange(K) >= velocitychannels,
@@ -1077,12 +1118,13 @@ def channel_mask(channels, K, velocitychannels):
                                  f"boolean mask, got {indices!r}; write one channel as a list, e.g. [{K - 1}]")
             if not np.issubdtype(channels.dtype, np.integer) or np.any((channels < 0) | (channels >= K)):
                 raise ValueError(f"channel indices must be integers between 0 and {K - 1}, got {indices!r}")
+            # an index may repeat and counts once: in 1D both neighbours of a direction are the same channel
+            if channels.size == K > 2 and channels.max() <= 1:
+                raise ValueError(f"channels has one 0 or 1 for each of the {K} channels, a 0/1 mask of integers, but "
+                                 "integers are channel indices: make a mask boolean, e.g. channels.astype(bool), or "
+                                 "write a set of indices without repeats, e.g. np.unique(channels)")
             mask = np.zeros(K, dtype=bool)
             mask[channels.astype(np.int64)] = True
-            if np.count_nonzero(mask) != channels.size:
-                raise ValueError("channel indices repeat, but channels is one set for all cells. Make a 0/1 mask "
-                                 "boolean, e.g. channels.astype(bool); to send every cell to a channel of its own, "
-                                 "move the cells of one channel at a time, e.g. cells.move(target == i, [i])")
     if not mask.any():
         raise ValueError(f"the channel set {channels!r} is empty in this model")
     return mask

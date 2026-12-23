@@ -336,7 +336,8 @@ as there are free channels).
 
 They select cells by a boolean mask with one entry per cell, or by an array of
 cell positions; ``set_trait`` gives value ``i`` to position ``i``. A trait that
-marks cells with 0 and 1 is not a mask: write ``cells["infected"] == 1``.
+marks cells with 0 and 1 is not a mask, but would select the cells at positions
+0 and 1: write ``cells["infected"] == 1``.
 
 ``kill`` and ``divide`` change the cell table: ``kill`` removes the dead
 cells' entries, so the positions of the cells after them shift, and

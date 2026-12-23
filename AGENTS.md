@@ -147,8 +147,8 @@ are in `docs/development/archive/reviews/2026-09-30-architecture-proposals.md`.
   operators read each other's fields as they were before the first of them
   (`field_updates="simultaneous"`, the default; `"sequential"` on request).
 - **Cells change only through operations.** `cells.label`, `index` and
-  `channel` are read-only; reorientation terms, reactions and stack builders
-  get states they can read but not change.
+  `channel` are read-only; cues, reorientation terms, reactions and stack
+  builders get states they can read but not change.
 - **New rules** are functions of a `LatticeState` registered with
   `@interaction`, `@reorientation_term` or `@reaction`; built-in ones go in
   `builtin_rules.py`. Use the state's operations, which act per cell, and only
