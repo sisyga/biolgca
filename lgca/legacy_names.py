@@ -276,6 +276,9 @@ def _model_capacity(lgca, legacy, given):
 class LegacyInteraction:
     """``lgca.interaction`` of a model built with get_lgca: applies the stack once, without propagation.
 
+    A function can call it after another interaction was set, e.g. to combine two of them. It then runs with
+    the parameters it was set with: ``lgca.interaction_params`` holds those of the interaction that is set.
+
     ``given`` are the parameters that do not have their default, ``parameters`` is
     ``lgca.interaction_params`` as compiled.
     """
@@ -329,8 +332,9 @@ class LegacyInteraction:
     def __call__(self, lgca) -> None:
         from .transaction import StepTransaction
 
-        self.follow_parameters(lgca)
         compiled = self._compiled
+        if lgca.__dict__.get("_compiled_model") is compiled:  # else the dictionary is another interaction's
+            self.follow_parameters(lgca)
         transaction = StepTransaction.of(lgca)  # applied as a whole or not at all, like a step
         try:
             transaction.begin()
