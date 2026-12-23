@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import contextvars
 import io
+import zipfile
+import zlib
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Mapping
 
@@ -141,6 +144,18 @@ def _region_initializer(lgca, parameters, **_) -> None:
     lgca.update_dynamic_fields()
 
 
+@contextmanager
+def _npz_errors(path):
+    """Name the file if numpy cannot read it as NPZ, e.g. because it is damaged; numpy names only the problem.
+
+    numpy reads the arrays of the file when they are used: put that inside as well.
+    """
+    try:
+        yield
+    except (zipfile.BadZipFile, zlib.error, EOFError, ValueError) as exc:
+        raise ValueError(f"cannot read {path} as an NPZ file (is it damaged or incomplete?): {exc}") from exc
+
+
 def _from_npz_initializer(
     lgca,
     parameters,
@@ -174,10 +189,13 @@ def _from_npz_initializer(
                      else f"relative paths are found from {Path(resource_base).resolve()}")
             raise FileNotFoundError(f"Initializer NPZ file not found: {path} ({where})")
         data = path.read_bytes()  # read once: the hash describes what the model starts from
-    with np.load(io.BytesIO(data), allow_pickle=False) as archive:
+    with _npz_errors(path):
+        archive = np.load(io.BytesIO(data), allow_pickle=False)
+    with archive:
         if key not in archive:
             raise ValueError(f"Initializer NPZ file has no array {key!r}")
-        nodes = np.asarray(archive[key])
+        with _npz_errors(path):
+            nodes = np.asarray(archive[key])
     expected = lgca.nodes[lgca.nonborder].shape
     if nodes.shape != expected:
         raise ValueError(

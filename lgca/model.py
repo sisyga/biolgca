@@ -851,6 +851,8 @@ class _array_files:
 
 
 def _array_from_file(reference):
+    from .initializers import _npz_errors
+
     filename, name = reference.get("__ndarray_file__"), reference.get("name")
     if (not isinstance(filename, str) or not isinstance(name, str) or Path(filename).name != filename
             or "\\" in filename or not filename.endswith(".npz")):
@@ -865,11 +867,13 @@ def _array_from_file(reference):
         if not path.exists():
             raise FileNotFoundError(f"the model refers to arrays in {filename}, which is missing next to "
                                     f"the model file ({path}); keep the two files together")
-        opened[filename] = np.load(path, allow_pickle=False)
+        with _npz_errors(path):
+            opened[filename] = np.load(path, allow_pickle=False)
     archive = opened[filename]
     if name not in archive.files:
         raise ValueError(f"{filename} has no array {name!r}")
-    array = archive[name]
+    with _npz_errors(base / filename):
+        array = archive[name]
     if list(array.shape) != list(reference.get("shape", array.shape)) or (
             "dtype" in reference and str(array.dtype) != reference["dtype"]):
         raise ValueError(f"the array {name!r} in {filename} does not match the model file "

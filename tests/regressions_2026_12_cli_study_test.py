@@ -341,3 +341,62 @@ def test_a_sweep_that_fails_keeps_the_files_of_its_finished_runs(tmp_path):
     code, output = _keep_files(_growth([ScalarTimeSeriesRecorder()]), tmp_path, "--vary", "birth_rate=0.1,1.5")
     assert code == 2
     assert "birth_rate=0.1_seed=1/time_series.csv" in _files(output)
+
+
+def _empty_start(tmp_path):
+    """A model whose from_npz initializer names no file, and two files with 1 and 2 cells."""
+    for cells, name in enumerate(("a.npz", "b.npz"), start=1):
+        nodes = np.zeros((30, 3), dtype=bool)
+        nodes.flat[:cells] = True
+        np.savez(tmp_path / name, nodes=nodes)
+    spec = _growth(steps=0, initializer={"name": "from_npz", "parameters": {}})
+    return save_model_spec(spec, tmp_path / "model.json")
+
+
+def test_a_missing_path_of_the_initial_state_is_named(tmp_path, capsys):
+    model = _empty_start(tmp_path)
+    for arguments in (["validate", str(model)], ["run", str(model), "--output", str(tmp_path / "run")],
+                      ["sweep", str(model), "--output", str(tmp_path / "sweep")]):
+        assert main(arguments) == 2
+        assert "from_npz path is required" in capsys.readouterr().err
+
+
+def test_a_sweep_may_give_the_path_of_every_run(tmp_path):
+    output = tmp_path / "sweep"
+    assert main(["sweep", str(_empty_start(tmp_path)), "--vary",
+                 "state.initializer.parameters.path=a.npz,b.npz", "--output", str(output)]) == 0
+    table = pd.read_csv(output / "table.csv")
+    assert table.path.tolist() == ["a.npz", "b.npz"] and table.population.tolist() == [1, 2]
+    description = json.loads((output / "sweep.json").read_text(encoding="utf-8"))
+    assert description["resources"] == {"resources/initial_state_1.npz": "a.npz",
+                                        "resources/initial_state_2.npz": "b.npz"}
+
+
+def _damaged(data, damage):
+    if damage == "cut":
+        return data[:200]
+    if damage == "empty":
+        return b""
+    if damage == "text":
+        return b"not an archive"
+    position = data.index(b"\x93NUMPY") + 200  # in the values of the array: its checksum is wrong
+    return data[:position] + bytes(255 - byte for byte in data[position:position + 8]) + data[position + 8:]
+
+
+@pytest.mark.parametrize("damage", ["cut", "empty", "text", "bytes"])
+def test_a_damaged_npz_file_is_named_in_one_line(damage, tmp_path, capsys):
+    nodes = np.zeros((30, 3), dtype=bool)
+    nodes[::2] = True
+    np.savez(tmp_path / "start.npz", nodes=nodes)
+    (tmp_path / "start.npz").write_bytes(_damaged((tmp_path / "start.npz").read_bytes(), damage))
+    read = save_model_spec(_growth(initializer={"name": "from_npz", "parameters": {"path": "start.npz"}}),
+                           tmp_path / "read.json")
+    inline = save_model_spec(_growth(nodes=nodes), tmp_path / "inline.json", max_inline_array=10)
+    with np.load(tmp_path / "inline.arrays.npz") as data:
+        np.savez(tmp_path / "inline.arrays.npz", **dict(data))  # not compressed, as above
+    (tmp_path / "inline.arrays.npz").write_bytes(_damaged((tmp_path / "inline.arrays.npz").read_bytes(), damage))
+    for model, name in ((read, "start.npz"), (inline, "inline.arrays.npz")):
+        assert _one_line_error(main(["validate", str(model)]), capsys)
+        main(["validate", str(model)])
+        err = capsys.readouterr().err
+        assert name in err and len(err.splitlines()) == 1

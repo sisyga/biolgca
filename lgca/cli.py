@@ -264,6 +264,15 @@ def _run(args) -> int:
     return 0
 
 
+def _npz_source(parameters, model_path: Path, trusted_paths: bool) -> Path:
+    """The file that a ``from_npz`` initializer with these parameters reads."""
+    from .initializers import resolve_resource_path
+
+    if parameters.get("path") is None:
+        raise ValueError("from_npz path is required")
+    return resolve_resource_path(parameters["path"], resource_base=model_path.parent, trusted_paths=trusted_paths)
+
+
 def _with_copied_resources(spec, model_path: Path, output_dir: Path, trusted_paths: bool):
     """The model with the file of its ``from_npz`` initializer copied to the output directory.
 
@@ -272,11 +281,8 @@ def _with_copied_resources(spec, model_path: Path, output_dir: Path, trusted_pat
     initializer = spec.state.initializer
     if initializer is None or initializer["name"] != "from_npz":
         return spec
-    from .initializers import resolve_resource_path
-
-    parameters = dict(initializer.get("parameters", {}))
-    source = resolve_resource_path(parameters["path"], resource_base=model_path.parent,
-                                   trusted_paths=trusted_paths)
+    parameters = dict(initializer.get("parameters") or {})
+    source = _npz_source(parameters, model_path, trusted_paths)
     target = output_dir / "resources" / "initial_state.npz"
     target.parent.mkdir(parents=True, exist_ok=True)
     if source != target.resolve():
@@ -290,9 +296,8 @@ def _with_copied_sweep_resources(spec, grid, model_path, output_dir, trusted_pat
 
     Returns the model and the grid, which refer to the copies, and archived path -> path as given.
     If the grid sets the initializer of every run, no run reads the model's own file: it is copied
-    only if it exists (it may be a placeholder).
+    only if it exists (it may be a placeholder, or missing).
     """
-    from .initializers import resolve_resource_path
     from .study import _canonical_path, vary
 
     initializers = {"state.initializer", "state.initializer.parameters", "state.initializer.parameters.path"}
@@ -307,16 +312,15 @@ def _with_copied_sweep_resources(spec, grid, model_path, output_dir, trusted_pat
             initializer = vary(spec, {path: value}).state.initializer
             if initializer is None or initializer.get("name") != "from_npz":
                 continue
-            parameters = dict(initializer.get("parameters", {}))
-            source = resolve_resource_path(parameters["path"], resource_base=model_path.parent,
-                                           trusted_paths=trusted_paths)
+            parameters = dict(initializer.get("parameters") or {})
+            source = _npz_source(parameters, model_path, trusted_paths)
             staged.append((path, index, canonical, parameters, source.read_bytes()))
     portable_spec, sources = spec, {}
     base = spec.state.initializer
     if base is not None and base["name"] == "from_npz":
-        given = base.get("parameters", {})["path"]
-        if not varied or resolve_resource_path(given, resource_base=model_path.parent,
-                                               trusted_paths=trusted_paths).is_file():
+        parameters = base.get("parameters") or {}
+        given = parameters.get("path")
+        if not varied or (given is not None and _npz_source(parameters, model_path, trusted_paths).is_file()):
             portable_spec = _with_copied_resources(spec, model_path, output_dir, trusted_paths)
             sources["resources/initial_state.npz"] = given
     portable_grid = deepcopy(grid)
