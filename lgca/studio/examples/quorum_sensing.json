@@ -1,0 +1,63 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "How do bacteria know that they are many?", "level": "intermediate", "order": 12},
+ "model": {
+  "description": {
+   "title": "Cells that count each other",
+   "details": "Every cell releases a little of a signal, which spreads and decays. Where many cells are together the signal builds up, and dark cells switch on their light. Single cells stay dark.",
+   "tags": ["quorum sensing", "signal", "switch"]
+  },
+  "space": {"geometry": "hex", "dims": [80, 80], "boundary": "reflecting"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [
+     {"shape": "disc", "species": 0, "density": 4, "channels": "all", "center": [0.35, 0.4], "radius": 0.05},
+     {"shape": "disc", "species": 0, "density": 4, "channels": "all", "center": [0.7, 0.62], "radius": 0.03}
+    ]
+   },
+   "restchannels": 3,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 2,
+   "capacity": 9,
+   "initializer": null,
+   "parameters": {},
+   "fields": {"signal": {"$pattern": "constant", "value": 0.0}},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {
+     "_id": "r0",
+     "name": "pde",
+     "parameters": {"field": "signal", "diffusion": 2.0, "decay": 0.1, "cells": [{"production": 0.1}], "boundary": "no_flux"},
+     "_label": "Signal"
+    },
+    {
+     "_id": "r1",
+     "name": "phenotype_switch",
+     "parameters": {
+      "rates": [
+       [0, {"max": 0.3, "cues": [{"name": "field", "field": "signal", "kappa": 3.0, "theta": 2.5}]}],
+       [{"max": 0.3, "cues": [{"name": "field", "field": "signal", "kappa": -3.0, "theta": 1.5}]}, 0]
+      ]
+     },
+     "_label": "Switch the light on and off"
+    },
+    {"_id": "r2", "name": "birth_death", "parameters": {"birth_rate": 0.08, "death_rate": 0.005}},
+    {"_id": "r3", "name": "random_walk", "parameters": {}}
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "dark cells", "color": "#5aa2ff"}, {"name": "glowing cells", "color": "#3ddc84"}],
+  "view": {"mode": "species", "field": "signal"},
+  "notes": "The colony grows in the dark until the signal passes the threshold in its middle; then the light spreads outwards.\n\nTry:\n- Signal > release per cell = 0.05: how large must the colony be now?\n- Signal > diffusion D = 5: the signal escapes, and the switch comes later.\n- Switch the view from “Mixture” to the field “signal”: watch the cause instead of the effect."
+ }
+}

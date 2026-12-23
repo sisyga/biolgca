@@ -1,0 +1,59 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "How can a jam form when nobody wants to stop?", "level": "beginner", "order": 11},
+ "model": {
+  "description": {
+   "title": "Traffic jams on a line",
+   "details": "Cells run along a line and keep their direction, but rest where it is crowded. Small crowds stop passing cells and grow into jams. Time runs downwards in the picture.",
+   "tags": ["one dimension", "blocks", "jams"]
+  },
+  "space": {"geometry": "lin", "dims": [200], "boundary": "periodic"},
+  "state": {
+   "density": 1.2,
+   "nodes": null,
+   "restchannels": 4,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {
+     "_id": "r0",
+     "name": "blocks.reorientation",
+     "parameters": {
+      "title": "Stop in a crowd",
+      "program": [
+       {
+        "block": "rest_or_move",
+        "species": null,
+        "p": {
+         "block": "switch",
+         "x": {"block": "crowding", "where": "both"},
+         "threshold": {"block": "parameter", "name": "threshold"},
+         "steepness": {"block": "parameter", "name": "steepness"}
+        }
+       }
+      ],
+      "values": {"threshold": 0.35, "steepness": 8.0},
+      "ranges": {"threshold": [0, 1], "steepness": [-10, 20]}
+     }
+    }
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "cells", "color": "#ffc845"}],
+  "view": {"mode": "density"},
+  "notes": "Each row is one moment. Bright vertical bands are jams, slanted lines are running cells.\n\nTry:\n- threshold = 0.9: cells tolerate crowds, and the jams dissolve.\n- Setup > Starting cells: a density of 0.5. With few cells there are no jams at all.\n- steepness = -8: cells speed up in crowds. No jam can form."
+ }
+}

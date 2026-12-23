@@ -1,177 +1,848 @@
-"""One running model of the interface: a thread that steps it, and the commands of the browser."""
+"""One running model of the interface: a thread that steps it, and the commands of the browser.
+
+Three rules keep the thread and the commands apart:
+
+- The model is touched only under ``lock``, which the thread takes for one step at a time and leaves to a
+  waiting command first (:meth:`Session._touch`). So a command waits for one step at most.
+- Commands that change the model come one after another (``commands``); ``play``, ``pause``, ``step``,
+  ``speed`` and ``ack`` do not wait for them. A ``pause`` also ends a long ``step`` that was sent before it.
+- The browser acknowledges frames. With two under way none is sent; what it missed comes with the next one,
+  so there is never a backlog, however slow the connection is.
+"""
 
 from __future__ import annotations
 
+import contextlib
+import json
+import math
+import re
 import threading
 import time
+from array import array
+from collections import deque
+from collections.abc import Mapping
+from copy import deepcopy
 
 import numpy as np
 
-from ..model import build_model
-from .documents import AssetStore, spec_from_document
-from .frames import frame_arrays, measure, pack
+from ..model import CompiledModel, ModelContext, _compile_running, build_model
+from . import documents
+from .frames import (
+    Look,
+    describe_measures,
+    finite,
+    frame_arrays,
+    inspect,
+    measure,
+    pack,
+)
+from .messages import collect_warnings, explain, explain_warnings
+
+UNDER_WAY = 2            # frames sent and not acknowledged
+FASTEST = 60             # frames per second that are worth sending
+LONGEST_BATCH = 1.0      # seconds between two frames, also where the steps of one frame take longer
+UNWATCHED = 120.0        # seconds that a run goes on after its browser went away
+MAX_SNAPSHOTS = 20
+MAX_CHANNELS = 60_000_000
+MAX_POINTS_SENT = 4000   # of the measurements, when a browser gets those of the whole run at once
+
+
+class StudioError(ValueError):
+    """An error for the user of the interface; ``operator`` is the id of the rule it belongs to."""
+
+    def __init__(self, message, operator=None, path=None):
+        super().__init__(message)
+        self.operator, self.path = operator, path
+
+
+class History:
+    """The measurements of every step of a run, one array per name."""
+
+    LIMIT = 400_000  # steps kept; beyond it every second one is dropped, again and again
+
+    def __init__(self):
+        self.steps = array("q")
+        self.values: dict[str, array] = {}
+        self.every = 1
+        self.sent = 0  # how many the browser has
+
+    def __len__(self):
+        return len(self.steps)
+
+    def wants(self, step) -> bool:
+        return step % self.every == 0
+
+    def add(self, step: int, values: Mapping[str, float]) -> None:
+        if len(self.steps) and self.steps[-1] >= step:  # the same step measured again, e.g. after painting
+            self.cut(step)
+        for name in values:
+            if name not in self.values:  # e.g. families, counted from the first mutation on
+                self.values[name] = array("d", [math.nan] * len(self.steps))
+        self.steps.append(step)
+        for name, column in self.values.items():
+            column.append(values.get(name, math.nan))
+        if len(self.steps) > self.LIMIT:
+            self.every *= 2
+            kept = [index for index, at in enumerate(self.steps) if at % self.every == 0]
+            self.sent = sum(index < self.sent for index in kept)
+            self.steps = array("q", [self.steps[index] for index in kept])
+            self.values = {name: array("d", [column[index] for index in kept]) for name, column in self.values.items()}
+
+    def cut(self, step: int) -> None:
+        """Forget ``step`` and all later ones."""
+        keep = int(np.searchsorted(np.asarray(self.steps), step))
+        del self.steps[keep:]
+        for column in self.values.values():
+            del column[keep:]
+        self.sent = min(self.sent, keep)
+
+    def news(self) -> dict:
+        """What the browser does not have yet, as the ``series`` of a frame; thinned out if it is a lot."""
+        chosen = range(self.sent, len(self.steps))
+        if len(chosen) > MAX_POINTS_SENT:
+            stride = -(-len(chosen) // MAX_POINTS_SENT)
+            chosen = [*chosen[:-1:stride], chosen[-1]]
+        self.sent = len(self.steps)
+        # counts are whole numbers, and shorter without ".0"
+        def shown(value):
+            return None if not math.isfinite(value) else int(value) if value.is_integer() else float(f"{value:.7g}")
+
+        return {"steps": [self.steps[index] for index in chosen],
+                "values": {name: [shown(column[index]) for index in chosen] for name, column in self.values.items()}}
+
+    def copy(self) -> History:
+        other = History()
+        other.steps, other.every = self.steps[:], self.every
+        other.values = {name: column[:] for name, column in self.values.items()}
+        return other
+
+
+class Recording:
+    """The channel counts of a run every ``every`` steps, up to a memory limit."""
+
+    def __init__(self, every=1, limit_mb=500):
+        self.every, self.limit = max(1, int(every)), max(1.0, float(limit_mb)) * 1e6
+        self.on, self.full = True, False
+        self.steps: list[int] = []
+        self.counts: list[np.ndarray] = []
+        self.size = 0
+
+    def add(self, step, counts) -> None:
+        from .frames import _smallest
+
+        if not self.on or step % self.every or self.steps and self.steps[-1] >= step:
+            return
+        counts = np.array(_smallest(counts))
+        if self.size + counts.nbytes > self.limit:
+            self.on, self.full = False, True
+            return
+        self.steps.append(step)
+        self.counts.append(counts)
+        self.size += counts.nbytes
 
 
 class Session:
     """A model that runs, pauses and changes; ``emit(message)`` gets dicts (JSON) and bytes (frames)."""
 
-    def __init__(self, assets: AssetStore, emit):
+    def __init__(self, assets, emit):
         self.assets, self.emit = assets, emit
-        self.lock = threading.RLock()
+        self.lock = threading.RLock()       # the model and everything that belongs to its state
+        self.commands = threading.RLock()   # one command that changes the model at a time
+        self.turn = threading.Condition()   # a waiting command goes before the next step
+        self.waiting = 0
         self.wake = threading.Event()
-        self.model = self.spec = self.document = None
+        self.interrupts = 0                 # grows with every pause that is asked for
+        self.model: CompiledModel | None = None
+        self.document = None
         self.ids: list = []
         self.playing = self.closed = False
-        self.steps_per_frame, self.fps = 1, 12
-        self.step_number = self.run_number = self.frame_number = self.acked = 0
+        self.steps_per_frame, self.fps = 1, 12.0
+        # unlike the run of an earlier server that the same page may have watched
+        self.run_number = int(time.time()) % 10_000_000
+        self.frame_number = self.acked = 0
+        self.want_frame = False
+        self.ready = False                  # the browser knows the model: from its first sync on
+        self.left_at: float | None = None
+        self.stopped_alone = False
+        self.last_frame = 0.0
+        self.pace: deque = deque()
+        self.last_status = 0.0
         self.subscribed = {"fields": [], "traits": [], "trait_values": None}
-        self._new_series()
+        self.history = History()
+        self.changes: list[tuple[int, str]] = []
+        self.snapshots: dict[str, dict] = {}
+        self.snapshot_number = 0
+        self.recording: Recording | None = None
+        self.noticed: set = set()
+        self.look: Look | None = None
         self.thread = threading.Thread(target=self._loop, daemon=True, name="biolgca-studio-session")
         self.thread.start()
 
-    # ------------------------------------------------------------ commands
+    @property
+    def step_number(self) -> int:
+        return 0 if self.model is None else self.model._step
+
+    # ------------------------------------------------------- the connection
+
+    def attach(self, emit) -> None:
+        """A browser is there (again): it first gets the document's ``info``, then the whole history."""
+        with self._touch():
+            self.emit, self.ready, self.left_at = emit, False, None
+            self.acked = self.frame_number
+            self.history.sent = 0
+        self._status(force=True)
+        if self.stopped_alone:
+            self.stopped_alone = False
+            self._notice("info", f"Nobody was watching, so the run was paused at step {self.step_number}.")
+
+    def detach(self) -> None:
+        self.emit, self.ready, self.left_at = _nobody, False, time.monotonic()
+        self.wake.set()
+
+    def receive(self, message: dict) -> dict:
+        """What has to happen at once, before commands that are still waiting; returns the message to queue.
+
+        Called in the thread of the server: must not wait. A pause takes effect here, so that it is quick
+        while another command, e.g. one that builds a large model, still runs; every message notes how many
+        pauses came before it.
+        """
+        if message.get("type") == "pause":
+            self.interrupts += 1
+            self.playing = False
+            self.wake.set()
+        return {**message, "interrupts": self.interrupts}
+
+    def answer(self, message: dict) -> dict:
+        """Run a command and answer it as the contract says, also if it fails."""
+        answer = {"re": message.get("id"), "ok": True}
+        try:
+            answer.update(finite(self.handle(message)))
+        except Exception as exc:  # noqa: BLE001 - whatever the model raises is shown to the user
+            ids = getattr(exc, "_studio_ids", self.ids)
+            answer.update(ok=False, error=explain(exc, ids))
+        return answer
 
     def handle(self, message: dict) -> dict:
         """Run one command; the answer without ``re`` and ``ok``. Raises what the model raises."""
-        command = getattr(self, "do_" + str(message.get("type")), None)
+        name = str(message.get("type"))
+        command = getattr(self, "do_" + name, None) if name.isidentifier() else None
         if command is None:
-            raise ValueError(f"unknown message type {message.get('type')!r}")
+            raise StudioError(f"unknown message type {name!r}")
+        if self.model is None and name not in ("sync", "speed", "subscribe", "ack", "pause"):
+            raise StudioError("there is no model yet; open an example or a file first")
         return command({key: value for key, value in message.items() if key not in ("id", "type")}) or {}
 
+    # ------------------------------------------------------------ commands
+
     def do_sync(self, message):
+        """Make the running model match the document; one that fails changes nothing."""
         document = message["document"]
-        spec, ids = spec_from_document(document, self.assets)
-        with self.lock:
-            keep = (self.model is not None and not message.get("restart")
-                    and all(self.document["model"].get(part) == document["model"].get(part) for part in ("space", "state", "time")))
-            changed = keep and self.document["model"]["dynamics"] != document["model"]["dynamics"]
-            if changed:
-                self.model.reconfigure({"dynamics.operators": spec.dynamics.operators, "dynamics.propagation": spec.dynamics.propagation,
-                                        "dynamics.field_updates": spec.dynamics.field_updates})
-            elif not keep:
-                self._build(spec)
-            self.spec, self.document, self.ids = spec, document, ids
-            if not keep:
-                self._send_frame(force=True)
-            return {"info": self.info(), "restarted": not keep, "changed": changed, "warnings": []}
+        with self.commands:
+            try:
+                return self._sync(document, bool(message.get("restart")))
+            finally:
+                if self.model is not None and not self.ready:  # the first of a browser that came (back)
+                    with self._touch():
+                        self.ready = True
+                        self._show()
+
+    def _sync(self, document, restart):
+        ids, found = [], []
+        try:
+            with collect_warnings() as found:
+                spec, ids = documents.spec_from_document(document, self.assets)
+                keep = self.model is not None and not restart and self._same_start(document)
+                changed = keep and _rules(self.document) != _rules(document)
+                if not keep:
+                    model = self._built(spec)
+                with self._touch():
+                    if changed:
+                        self._reconfigure(spec)
+                        self._note_changes(document)
+                    elif not keep:
+                        self._replace(model)
+                    self.document, self.ids = document, ids
+                    self.look = None
+                    if not keep:
+                        self._show()
+        except Exception as exc:
+            exc._studio_ids = ids  # its rules are those of the document that failed
+            raise
+        names = [operator.name for operator in self.model.pipeline.operators]
+        return {"info": self.info(), "restarted": not keep, "changed": changed, "warnings": explain_warnings(found, ids, names)}
+
+    def _same_start(self, document) -> bool:
+        """Whether the document gives the lattice and starting cells that the model was built from."""
+        old, new = self.document["model"], document["model"]
+        if any(_bare(old.get(part)) != _bare(new.get(part)) for part in ("space", "state")):
+            return False
+        seeds = [(model.get("time") or {}).get("seed") for model in (old, new)]
+        return seeds[0] == seeds[1] or seeds[1] == self.model.spec.time.seed
+
+    def _reconfigure(self, spec):
+        self.model.reconfigure({"dynamics.operators": spec.dynamics.operators, "dynamics.propagation": spec.dynamics.propagation,
+                                "dynamics.field_updates": spec.dynamics.field_updates})
+        # the session keeps its own, short log; this one holds all rules, old and new, for every move of a slider
+        self.model.metadata.pop("reconfigurations", None)
+        self.noticed.clear()
 
     def do_play(self, message):
+        if message.get("interrupts", self.interrupts) != self.interrupts:
+            return  # a pause came later and is waiting behind this
         self.playing = True
+        self.pace.clear()
         self.wake.set()
+        self._status(force=True)
 
     def do_pause(self, message):
+        """After the answer no step runs, and the last frame shows the state that is reached."""
+        self.interrupts += "interrupts" not in message  # called directly, not through receive()
         self.playing = False
-        with self.lock:
-            self._status()
+        self.wake.set()
+        if self.model is not None:
+            with self._touch():
+                self._show()
+        self._status(force=True)
+        return {"step": self.step_number}
 
     def do_step(self, message):
+        """``n`` steps; fewer if a pause, play or another model comes in between. Other commands take their
+        turns meanwhile, as while the model plays."""
+        started, run = message.get("interrupts", self.interrupts), self.run_number
+        number = max(1, min(int(message.get("n", 1)), 10_000_000))
         self.playing = False
-        with self.lock:
-            for _ in range(max(1, int(message.get("n", 1)))):
-                self._advance()
-            self._send_frame(force=True)
+        self.pace.clear()
+        for index in range(number):
+            with self._step_turn():
+                if index and (self.interrupts != started or self.playing or self.closed or self.run_number != run):
+                    break
+                try:
+                    self._advance()
+                except Exception as exc:
+                    raise self._failed(exc) from exc
+                if number > 1 and time.monotonic() - self.last_frame > 0.2:  # a long way: show how it goes
+                    self._show()
+            if number > 1:
+                self._status()
+        with self._touch():
+            self._show()
+        self._status(force=True)
+        return {"step": self.step_number}
 
     def do_reset(self, message):
-        from dataclasses import replace
-
-        with self.lock:
+        """Build the model again, with its seed, a new or a given one."""
+        with self.commands:
             seed = message.get("seed", "same")
-            spec = self.spec
-            if seed != "same":
-                seed = int(np.random.SeedSequence().generate_state(1)[0]) if seed == "new" else int(seed)
-                spec = replace(spec, time=replace(spec.time, seed=seed))
-            self._build(spec)
-            self._send_frame(force=True)
-            return {"info": self.info()}
+            if seed == "same":
+                seed = self.model.spec.time.seed
+            elif seed == "new":
+                seed = int(np.random.SeedSequence().generate_state(1)[0]) % 1_000_000
+            with collect_warnings() as found:
+                spec, ids = documents.spec_from_document(self.document, self.assets, seed=int(seed))  # also for random patterns
+                model = self._built(spec)
+            with self._touch():
+                self._replace(model)
+                self.ids = ids
+                self._show()
+            return {"info": self.info(), "warnings": explain_warnings(found, ids, model.pipeline.operator_names)}
 
     def do_speed(self, message):
-        self.steps_per_frame = max(1, int(message.get("steps_per_frame", self.steps_per_frame)))
-        self.fps = max(0.0, float(message.get("fps", self.fps)))
+        self.steps_per_frame = max(1, min(int(message.get("steps_per_frame", self.steps_per_frame)), 1_000_000))
+        self.fps = max(0.0, min(float(message.get("fps", self.fps)), 240.0))
+        self.wake.set()
 
     def do_subscribe(self, message):
-        self.subscribed = {"fields": list(message.get("fields", ())), "traits": list(message.get("traits", ())), "trait_values": message.get("trait_values")}
-        with self.lock:
-            if self.model is not None and not self.playing:
-                self._send_frame(force=True)
+        self.subscribed = {"fields": [str(name) for name in message.get("fields") or ()],
+                           "traits": [str(name) for name in message.get("traits") or ()], "trait_values": message.get("trait_values")}
+        if self.model is not None and not self.playing:
+            with self._touch():
+                self._show()
 
     def do_ack(self, message):
-        self.acked = max(self.acked, int(message["frame"]))
+        """Called in the thread of the server: must not wait."""
+        self.acked = max(self.acked, min(int(message["frame"]), self.frame_number))
         self.wake.set()
+
+    def do_paint(self, message):
+        from .brush import paint
+
+        with self.commands, self._touch():
+            transaction = self.model._begin()  # a brush that fails leaves no trace
+            try:
+                changed = paint(self.model, message.get("tool"), message.get("nodes", ()), species=message.get("species"),
+                                channels=message.get("channels") or "all", amount=message.get("amount"),
+                                field=message.get("field"), value=message.get("value"))
+            except BaseException:
+                transaction.rollback()
+                raise
+            transaction.commit()
+            if changed:
+                self.look = None
+                self._measure(again=True)
+                self._note(f"painted ({message.get('tool')})")
+                self._show()
+            return {"changed": changed, "step": self.step_number}
+
+    def do_inspect(self, message):
+        with self._touch():
+            return {"step": self.step_number,
+                    **inspect(self.model.lgca, int(message["node"]), list(self.model.spec.state.fields), look=self._look())}
+
+    def do_snapshot(self, message):
+        """Keep the whole state, random numbers to come included. ``forget`` names states that need not be kept."""
+        with self.commands, self._touch():
+            for name in message.get("forget") or ():
+                self.snapshots.pop(name, None)
+            self.snapshot_number += 1
+            name = f"s{self.snapshot_number}"
+            self.snapshots[name] = {"step": self.step_number, "copy": _copy_model(self.model), "dynamics": _rules(self.document),
+                                    "shape": self._shape(self.model), "history": self.history.copy(), "changes": list(self.changes)}
+            while len(self.snapshots) > MAX_SNAPSHOTS:
+                del self.snapshots[next(iter(self.snapshots))]
+            return {"snapshot": name, "step": self.step_number, "snapshots": self._snapshot_list()}
+
+    def do_restore(self, message):
+        """Back to a snapshot. The rules stay those of the document, also if they were others then."""
+        name = message.get("snapshot")
+        with self.commands:
+            snapshot = self.snapshots.get(name)
+            if snapshot is None:
+                raise StudioError(f"this state is not kept any more (only the last {MAX_SNAPSHOTS} are)")
+            with self._touch():
+                if snapshot["shape"] != self._shape(self.model):
+                    raise StudioError("this state belongs to another lattice, other channels or other fields than the model has "
+                                      "now; undo the changes of Setup to go back to it")
+                model = _copy_model(snapshot["copy"])
+                spec = self.model.spec
+                old, self.model = self.model, model
+                try:
+                    if snapshot["dynamics"] != _rules(self.document):
+                        self._reconfigure(spec)
+                except Exception:
+                    self.model = old
+                    raise
+                self.run_number += 1
+                self.look, self.history, self.changes = None, snapshot["history"].copy(), list(snapshot["changes"])
+                self._forget_recording()
+                self.pace.clear()
+                self._show()
+                return {"info": self.info(), "step": self.step_number}
+
+    def do_record(self, message):
+        with self._touch():
+            if message.get("on", True):
+                self.recording = Recording(message.get("every") or 1, message.get("limit_mb") or 500)
+                self.recording.add(self.step_number, self._look().counts)
+            elif self.recording is not None:
+                self.recording.on = False
+        self._status(force=True)
+        return self._recorded()
+
+    def do_anatomy(self, message):
+        from .anatomy import anatomy
+
+        with self._touch(), collect_warnings():
+            stages = anatomy(self.model, self.ids, self._titles())
+            return {"step": self.step_number + 1, "stages": stages}
 
     # ------------------------------------------------------------ the model
 
-    def _build(self, spec):
-        self.model = build_model(spec)
-        self.step_number = 0
+    @contextlib.contextmanager
+    def _touch(self):
+        """The model for a command: after the step that is running, before the next one of the thread."""
+        with self.turn:
+            self.waiting += 1
+        with self.lock:
+            with self.turn:
+                self.waiting -= 1
+                self.turn.notify_all()
+            yield
+
+    @contextlib.contextmanager
+    def _step_turn(self):
+        """The model for one step of many: commands that wait go first, as a lock that is released and taken
+        again at once would starve them."""
+        with self.turn:
+            self.turn.wait_for(lambda: not self.waiting or self.closed)
+        with self.lock:
+            yield
+
+    def _built(self, spec) -> CompiledModel:
+        state, dims = spec.state, np.atleast_1d(np.asarray(spec.space.dims if spec.space.dims is not None else 1, dtype=float))
+        channels = float(np.prod(dims)) * (int(state.restchannels or 0) + 6) * int(state.n_species or 1)
+        if channels > MAX_CHANNELS:
+            raise StudioError(f"this lattice is too large to watch ({np.prod(dims):,.0f} nodes); choose a smaller one here and "
+                              "run the large one with 'biolgca run'")
+        return build_model(spec)
+
+    def _replace(self, model) -> None:
+        self.model = model
         self.run_number += 1
-        self._new_series()
+        self.look, self.history, self.changes = None, History(), []
+        self.noticed.clear()
+        self.pace.clear()
+        self._forget_recording()
         self._measure()
 
-    def _new_series(self):
-        self.series = {"steps": [], "values": {}}
+    def _forget_recording(self):
+        """The recording belongs to one run; if it is on, that of the new run begins."""
+        if self.recording is not None and (self.recording.on or self.recording.full):
+            self.recording = Recording(self.recording.every, self.recording.limit / 1e6)
+            self.recording.add(self.step_number, self._look().counts)
 
-    def _measure(self):
-        self.series["steps"].append(self.step_number)
-        for name, value in measure(self.model.lgca).items():
-            self.series["values"].setdefault(name, []).append(value)
+    def _look(self) -> Look:
+        """What the browser is shown of the present state, computed once per step."""
+        if self.look is None or self.look.lgca is not self.model.lgca:
+            self.look = Look(self.model.lgca)
+        return self.look
 
-    def _advance(self):
-        self.model.step()
-        self.step_number += 1
+    def _measure(self, again=False) -> None:
+        if again or self.history.wants(self.step_number):
+            self.history.add(self.step_number, measure(self.model.lgca, self.model.spec.state.fields, self._look()))
+
+    def _advance(self) -> None:
+        """One step; one that fails is rolled back by the model."""
+        with collect_warnings() as found:
+            self.model.step()
+        self.look = None
         self._measure()
+        if self.recording is not None and self.recording.on and self.step_number % self.recording.every == 0:
+            self.recording.add(self.step_number, self._look().counts)
+            if self.recording.full:
+                self._notice("warning", f"The recording is full ({self.recording.limit / 1e6:.0f} MB) and ended at step "
+                             f"{self.recording.steps[-1] if self.recording.steps else self.step_number}. What was recorded can be saved.")
+        now = time.monotonic()
+        self.pace.append((now, self.step_number))
+        while len(self.pace) > 2 and now - self.pace[0][0] > 1.5:
+            self.pace.popleft()
+        if found:
+            for warning in explain_warnings(found, self.ids, self.model.pipeline.operator_names):
+                if warning["message"] not in self.noticed:
+                    self.noticed.add(warning["message"])
+                    self._notice("warning", warning["message"], operator=warning["operator"])
+
+    def _failed(self, exc) -> StudioError:
+        """Pause, tell the browser which rule failed, and give the error of a command that ran the step."""
+        self.playing = False
+        self.look = None
+        error = explain(exc, self.ids)
+        step = self.step_number + 1
+        self._send({"type": "failed", **error, "step": step})
+        self._show()
+        return StudioError(f"Step {step} failed: {error['message']}", error["operator"], error["path"])
+
+    def _shape(self, model) -> tuple:
+        """What two models must share so that the state of one fits the other."""
+        lgca, state = model.lgca, model.spec.state
+        return (lgca.geometry, tuple(lgca.dims), lgca.bc, int(lgca.K), state.n_species, state.volume_exclusion, state.identity_based,
+                state.capacity, json.dumps(dict(state.parameters), default=str, sort_keys=True),
+                tuple((name, np.shape(getattr(lgca, name))) for name in sorted(state.fields)), tuple(sorted(state.traits)))
+
+    def _rate(self) -> float:
+        """Steps per second over the last second or so."""
+        if len(self.pace) < 2:
+            return 0.0
+        (first, start), (last, end) = self.pace[0], self.pace[-1]
+        return (end - start) / max(last - first, 1e-9)
+
+    # ---------------------------------------------------------- descriptions
+
+    def _titles(self) -> list[str]:
+        rules = {rule.get("_id"): rule for rule in self.document["model"]["dynamics"]["operators"]}
+        try:
+            from .catalogue import catalogue
+
+            known = {rule["name"]: rule.get("title") for rule in catalogue()["rules"]}
+        except Exception:  # noqa: BLE001 - titles are a courtesy
+            known = {}
+        titles = []
+        for identifier, operator in zip(self.ids, self.model.pipeline.operators):
+            rule = rules.get(identifier) or {}
+            titles.append(rule.get("_label") or (rule.get("parameters") or {}).get("title") or known.get(operator.name)
+                          or ("Move by several cues" if rule.get("type") == "reorientation" else operator.name.replace("_", " ")))
+        return titles
+
+    def _species_names(self) -> list:
+        return [item.get("name") for item in ((self.document or {}).get("studio") or {}).get("species") or [] if isinstance(item, Mapping)]
+
+    def _snapshot_list(self) -> list[dict]:
+        return [{"snapshot": name, "step": item["step"]} for name, item in self.snapshots.items()]
 
     def info(self) -> dict:
-        lgca, state = self.model.lgca, self.model.spec.state
-        traits = []
-        if state.identity_based:
-            from ..lattice_state import LatticeState
-
-            traits = [name for name in LatticeState(lgca).cells.traits if name != "family"]
-        family = ("ib" if state.volume_exclusion else "nove_ib") if state.identity_based else "classical" if state.volume_exclusion else "nove"
-        return {"run": self.run_number, "step": self.step_number, "seed": self.model.spec.time.seed, "geometry": lgca.geometry,
-                "dims": list(lgca.dims), "boundary": self.model.spec.space.boundary, "n_species": state.n_species, "K": int(lgca.K),
-                "velocitychannels": int(lgca.velocitychannels), "restchannels": int(lgca.K - lgca.velocitychannels),
+        with self.lock:
+            model, look = self.model, self._look()
+            lgca, state = model.lgca, model.spec.state
+            family = (("ib" if state.volume_exclusion else "nove_ib") if state.identity_based else
+                      "classical" if state.volume_exclusion else "nove")
+            return {
+                "run": self.run_number, "step": self.step_number, "seed": model.spec.time.seed, "geometry": lgca.geometry,
+                "dims": [int(size) for size in lgca.dims], "boundary": model.spec.space.boundary, "n_species": state.n_species,
+                "K": int(lgca.K), "velocitychannels": int(lgca.velocitychannels), "restchannels": int(lgca.K - lgca.velocitychannels),
                 "volume_exclusion": state.volume_exclusion, "identity_based": state.identity_based, "family": family,
-                "capacity": int(getattr(lgca, "capacity", None) or lgca.K), "c": np.asarray(lgca.c, dtype=float).reshape(-1, lgca.velocitychannels).T.tolist(),
-                "fields": [{"name": name, "vector": np.ndim(getattr(lgca, name)) > len(lgca.dims)} for name in state.fields],
-                "traits": traits, "measures": [{"name": name, "label": name} for name in self.series["values"]],
+                "capacity": int(getattr(lgca, "capacity", None) or state.capacity or lgca.K),
+                "c": np.asarray(lgca.c, dtype=float).reshape(-1, lgca.velocitychannels).T.tolist(),
+                "fields": [{"name": name, "vector": look.is_vector(name)} for name in state.fields], "traits": look.traits(),
+                "measures": describe_measures(self.history.values, self._species_names()),
                 "operators": [{"id": identifier, "name": operator.name, "kind": operator.operator_kind}
-                              for identifier, operator in zip(self.ids, self.model.pipeline.operators)]}
+                              for identifier, operator in zip(self.ids, model.pipeline.operators)],
+                "snapshots": self._snapshot_list()}
+
+    # ------------------------------------------------------------- the log
+
+    def _note(self, text) -> None:
+        if not (self.changes and self.changes[-1] == (self.step_number, text)):
+            self.changes.append((self.step_number, text))
+
+    def _note_changes(self, document) -> None:
+        """What the user changed in the rules while the model ran, for the file of the measurements."""
+        old, new = _rules(self.document), _rules(document)
+        for path, before, after in _differences(old, new):
+            step, start = self.step_number, f"{path}: "
+            if self.changes and self.changes[-1][0] == step and self.changes[-1][1].startswith(start):  # a slider on its way
+                before = self.changes.pop()[1][len(start):].partition(" -> ")[0]
+            self.changes.append((step, f"{start}{before} -> {after}"))
 
     # ------------------------------------------------------------ frames
 
-    def _send_frame(self, force=False):
-        self.frame_number += 1
-        header = {"frame": self.frame_number, "step": self.step_number, "playing": self.playing, "run": self.run_number, "series": self.series}
-        self._new_series()
-        self.emit(pack(header, frame_arrays(self.model.lgca, **self.subscribed)))
+    def _send(self, message) -> None:
+        try:
+            self.emit(message)
+        except Exception:  # noqa: BLE001 - the browser is gone; the model does not care
+            self.detach()
 
-    def _status(self, rate=0.0):
-        self.emit({"type": "status", "playing": self.playing, "step": self.step_number, "steps_per_second": round(rate, 1), "recording": False})
+    def _notice(self, level, message, **more) -> None:
+        self._send({"type": "notice", "level": level, "message": message, **more})
+
+    def _show(self) -> None:
+        """Send the present state now, or as soon as the browser has room for it. Under ``lock``."""
+        if self.model is None:
+            return
+        if not self.ready or self.frame_number - self.acked >= UNDER_WAY:
+            self.want_frame = True  # the thread sends it when an acknowledgement comes
+            return
+        self.want_frame = False
+        self.frame_number += 1
+        self.last_frame = time.monotonic()
+        look = self._look()
+        header = {"frame": self.frame_number, "step": self.step_number, "playing": self.playing, "run": self.run_number,
+                  "series": self.history.news()}
+        self._send(pack(header, frame_arrays(self.model.lgca, look=look, **self.subscribed)))
+
+    def _recorded(self) -> dict:
+        recording = self.recording
+        return {"recording": bool(recording and recording.on), "recorded": len(recording.steps) if recording else 0,
+                "recorded_mb": round(recording.size / 1e6, 1) if recording else 0}
+
+    def _status(self, force=False) -> None:
+        """Now and then while the model runs, and at once when something changes."""
+        now = time.monotonic()
+        if not force and now - self.last_status < 0.25:
+            return
+        self.last_status = now
+        rate = self._rate() if self.playing or not force else 0.0
+        self._send({"type": "status", "playing": self.playing, "step": self.step_number,
+                    "steps_per_second": round(rate, 1 if rate >= 1 else 3), **self._recorded()})
+
+    # ------------------------------------------------------------ the thread
+
+    def _step_if_playing(self) -> bool:
+        with self._step_turn():
+            if not self.playing or self.closed or self.model is None:
+                return False
+            try:
+                self._advance()
+            except Exception as exc:  # noqa: BLE001 - whatever the model raises is shown to the user
+                self._failed(exc)
+                self._status(force=True)
+                return False
+            return True
 
     def _loop(self):
+        due = time.monotonic()  # when the next frame should appear
         while not self.closed:
-            if not self.playing or self.model is None:
-                self.wake.wait()
-                self.wake.clear()
-                continue
-            start = time.perf_counter()
             try:
-                with self.lock:
-                    for _ in range(self.steps_per_frame):
-                        self._advance()
-            except Exception as exc:  # noqa: BLE001 - whatever the model raises is shown to the user
+                if self.want_frame and self.ready and self.frame_number - self.acked < UNDER_WAY:
+                    with self.lock:
+                        self._show()
+                if not self.playing or self.model is None:
+                    self._sleep(None)
+                    due = time.monotonic()
+                    continue
+                if self.left_at is not None and time.monotonic() - self.left_at > UNWATCHED:
+                    self.playing, self.stopped_alone = False, True
+                    continue
+                due = self._play_frame(due)
+            except Exception as exc:  # noqa: BLE001 - the thread must live as long as the session
                 self.playing = False
-                self.emit({"type": "failed", "message": str(exc), "operator": None, "step": self.step_number + 1})
-            while self.playing and self.frame_number - self.acked >= 2 and not self.closed:  # the browser is behind
-                self.wake.wait(1.0)
-                self.wake.clear()
-            with self.lock:
-                self._send_frame()
-            if self.fps:
-                time.sleep(max(0.0, 1 / self.fps - (time.perf_counter() - start)))
-            self._status(self.steps_per_frame / max(time.perf_counter() - start, 1e-9))
+                self._notice("error", f"The run stopped: {type(exc).__name__}: {exc}")
+
+    def _play_frame(self, due) -> float:
+        """The steps of one frame, the frame, and the time until the next; returns when that is due."""
+        for _ in range(self.steps_per_frame):
+            if not self._step_if_playing():
+                return time.monotonic()
+            self._status()
+            if time.monotonic() - self.last_frame > LONGEST_BATCH:
+                break
+        fps = self.fps
+        with self.lock:
+            if self.playing and (fps or time.monotonic() - self.last_frame >= 1 / FASTEST):
+                self._show()
+            else:
+                self.want_frame = self.want_frame or not self.playing
+        if not fps:
+            return time.monotonic()
+        # a short delay is made up for by the next frames, so that the mean speed is right; a long one is not
+        due = max(due + 1 / fps, time.monotonic() - min(2 / fps, 0.25))
+        while self.playing and not self.closed and (rest := due - time.monotonic()) > 0:
+            if self.want_frame and self.frame_number - self.acked < UNDER_WAY:
+                with self.lock:
+                    self._show()
+            fps, before = self.fps, fps
+            if fps != before:
+                return time.monotonic()
+            self._sleep(rest)
+        return due
+
+    def _sleep(self, seconds) -> None:
+        """Until something happens (a command, an acknowledgement), at most ``seconds``."""
+        self.wake.wait(seconds)
+        self.wake.clear()
 
     def close(self):
         self.closed, self.playing = True, False
+        self.emit = _nobody
         self.wake.set()
+        with self.turn:
+            self.turn.notify_all()
+
+    # ------------------------------------------------------------ files
+
+    def title(self) -> str:
+        """A name for files of this model."""
+        title = ((self.document or {}).get("model", {}).get("description") or {}).get("title") or "model"
+        return re.sub(r"[^\w-]+", "_", title.strip(), flags=re.ASCII).strip("_")[:60] or "model"
+
+    def _heading(self) -> list[str]:
+        from ..model import _package_version
+
+        spec, title = self.model.spec, ((self.document["model"].get("description") or {}).get("title") or "").strip()
+        size = " x ".join(str(size) for size in self.model.lgca.dims)
+        return [f"model: {title or 'untitled'}",
+                (f"biolgca {_package_version()}, {spec.space.geometry} lattice {size}, {spec.space.boundary} boundary, "
+                 f"seed {spec.time.seed}")]
+
+    def timeseries_csv(self) -> str:
+        """The measurements of every step; lines that start with # tell the model, its seed and what changed."""
+        with self._touch():
+            measures = describe_measures(self.history.values, self._species_names())
+            lines = [f"# {line}" for line in self._heading()]
+            if self.history.every > 1:
+                lines.append(f"# a long run: every {self.history.every}th step is kept")
+            lines += [f"# changed at step {step}: {_line(text)}" for step, text in self.changes]
+            lines += [f"# {item['name']}: {_line(item['help'])}" for item in measures]
+            lines.append(",".join(["step", *(json.dumps(name) if "," in name or '"' in name else name for name in self.history.values)]))
+            columns = [column[:] for column in self.history.values.values()]
+            steps = self.history.steps[:]
+        for index, step in enumerate(steps):
+            row = (column[index] for column in columns)
+            lines.append(",".join([str(step), *("" if math.isnan(value) else f"{value:.10g}" for value in row)]))
+        return "\n".join(lines) + "\n"
+
+    def _model_json(self) -> str:
+        from ..model import model_spec_to_json
+
+        return model_spec_to_json(self.model.spec)
+
+    def state_arrays(self) -> dict[str, np.ndarray]:
+        """The present state for ``numpy.savez``.
+
+        ``nodes`` has the shape that ``StateSpec(nodes=...)`` and the ``from_npz`` initializer read. Cells
+        with identities without volume exclusion have no such array of numbers: they are given by
+        ``cell_label``, ``cell_node`` (flat index) and ``cell_channel``. Traits have one value per cell, in the
+        order of the labels, as ``StateSpec(traits=...)`` reads them.
+        """
+        with self._touch():
+            model, look = self.model, self._look()
+            state = model.spec.state
+            arrays = {"counts": np.array(look.counts)}
+            if not state.identity_based:
+                arrays["nodes"] = np.array(model.lgca.nodes[look.interior])
+            else:
+                cells = look.cells
+                order = np.argsort(cells.label)
+                if state.volume_exclusion:
+                    arrays["nodes"] = np.array(model.lgca.nodes[look.interior])
+                arrays |= {"cell_label": cells.label[order], "cell_node": cells.index[order], "cell_channel": cells.channel[order]}
+                arrays |= {f"trait_{name}": np.array(look.trait(name)[order]) for name in look.traits()}
+            arrays |= {f"field_{name}": np.array(look.field(name)) for name in state.fields}
+            arrays |= {"step": np.array(self.step_number), "seed": np.array(model.spec.time.seed), "model": np.array(self._model_json())}
+            return arrays
+
+    def recording_arrays(self) -> dict[str, np.ndarray]:
+        """The recording for ``numpy.savez``: ``counts`` of shape ``(times,) + dims + (n_species, K)``."""
+        with self._touch():
+            if self.recording is None or not self.recording.steps:
+                raise StudioError("nothing was recorded yet; switch the recording on and run the model")
+            counts, steps = list(self.recording.counts), list(self.recording.steps)
+            head = {"steps": np.array(steps), "seed": np.array(self.model.spec.time.seed), "model": np.array(self._model_json()),
+                    "changes": np.array([f"step {step}: {text}" for step, text in self.changes], dtype=str)}
+        return {"counts": np.stack(counts).astype(np.result_type(*counts), copy=False), **head}
+
+
+def _nobody(message) -> None:
+    """Where the messages of a session go while no browser is connected."""
+
+
+def _line(text) -> str:
+    return " ".join(str(text).split())
+
+
+def _copy_model(model: CompiledModel) -> CompiledModel:
+    """A copy that goes on exactly as the model itself would."""
+    try:
+        return deepcopy(model, {id(model._transaction): None})
+    except TypeError:  # a rule holds something that cannot be copied: its rules are compiled anew from the spec
+        lattice, metadata = deepcopy(model.lgca, {id(model): None}), deepcopy(model.metadata)
+        context = ModelContext(lgca=lattice, spec=model.spec, fields=dict(model.context.fields), metadata=metadata)
+        copy = CompiledModel(lgca=lattice, spec=model.spec, context=context, pipeline=_compile_running(context),
+                             metadata=metadata, _step=model._step)
+        lattice._compiled_model = copy
+        return copy
+
+
+def _bare(value):
+    """A part of a document without what does not matter: keys that start with ``_``, and unset ones."""
+    if isinstance(value, Mapping):
+        return {key: _bare(item) for key, item in value.items() if not str(key).startswith("_") and item is not None}
+    return [_bare(item) for item in value] if isinstance(value, (list, tuple)) else value
+
+
+def _rules(document) -> dict:
+    """The dynamics of a document as far as they run: without muted rules, names and notes."""
+    dynamics = document["model"].get("dynamics") or {}
+    running = [_bare(rule) for rule in dynamics.get("operators") or () if not rule.get("_muted")]
+    return {"propagation": "default", "field_updates": "simultaneous", **_bare(dynamics), "operators": running}
+
+
+def _differences(old, new, path=""):
+    """``(path, old, new)`` of what differs between two dynamics, in words that fit in one line."""
+    if isinstance(old, Mapping) and isinstance(new, Mapping):
+        for key in dict.fromkeys([*old, *new]):
+            if old.get(key) != new.get(key):
+                yield from _differences(old.get(key), new.get(key), f"{path}.{key}" if path else str(key))
+    elif isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+        for index, (one, other) in enumerate(zip(old, new)):
+            if one != other:
+                name = other.get("name") if isinstance(other, Mapping) else None
+                same = name and isinstance(one, Mapping) and one.get("name") == name
+                yield from _differences(one, other, f"{path}[{index}]" + (f" {name}" if same else ""))
+    else:
+        yield path, _short(old), _short(new)
+
+
+def _short(value) -> str:
+    if isinstance(value, list) and value and all(isinstance(item, Mapping) for item in value):
+        value = [item.get("name") or item.get("type") or item.get("block") for item in value]
+    text = "default" if value is None else json.dumps(value, default=str)
+    return text if len(text) <= 200 else text[:197] + "..."

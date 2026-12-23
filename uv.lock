@@ -200,6 +200,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+gui = [
+    { name = "tornado" },
+]
 notebooks = [
     { name = "jupyterlab" },
 ]
@@ -254,9 +257,10 @@ requires-dist = [
     { name = "pyyaml", marker = "extra == 'yaml'", specifier = ">=6" },
     { name = "scipy", specifier = ">=1.12" },
     { name = "threadpoolctl", specifier = ">=3.0" },
+    { name = "tornado", marker = "extra == 'gui'", specifier = ">=6.4" },
     { name = "tqdm", specifier = ">=4.64.1" },
 ]
-provides-extras = ["yaml", "notebooks", "plot3d"]
+provides-extras = ["yaml", "notebooks", "gui", "plot3d"]
 
 [package.metadata.requires-dev]
 dev = [

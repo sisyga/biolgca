@@ -1,0 +1,89 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "Why do large tumours have a dead core?", "level": "advanced", "order": 14},
+ "model": {
+  "description": {
+   "title": "A tumour that runs out of oxygen",
+   "details": "Oxygen comes from outside and is used up by living cells. Cells divide where there is enough of it and die where it is missing, so a growing tumour gets layers: a dividing rim around a dead core.",
+   "tags": ["tumour", "oxygen", "field"]
+  },
+  "space": {"geometry": "hex", "dims": [64, 64], "boundary": "reflecting"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [{"shape": "disc", "species": 0, "density": 5, "channels": "all", "center": [0.5, 0.5], "radius": 0.1}]
+   },
+   "restchannels": 3,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 2,
+   "capacity": 9,
+   "initializer": null,
+   "parameters": {},
+   "fields": {"oxygen": {"$pattern": "constant", "value": 1.0}},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {
+     "_id": "r0",
+     "name": "pde",
+     "parameters": {"field": "oxygen", "diffusion": 20.0, "cells": [{"uptake": 0.15, "species": 0}], "boundary": {"value": 1.0}},
+     "_label": "Oxygen"
+    },
+    {
+     "_id": "r1",
+     "name": "birth_death",
+     "parameters": {
+      "birth_rate": [{"max": 0.4, "hill": [{"name": "field", "field": "oxygen", "K": 0.4, "n": 3}]}, 0.0],
+      "death_rate": 0.0
+     },
+     "_label": "Division where there is oxygen"
+    },
+    {
+     "_id": "r2",
+     "name": "phenotype_switch",
+     "parameters": {
+      "rates": [[0, {"max": 0.3, "hill": [{"name": "field", "field": "oxygen", "K": 0.06, "n": -4}]}], [0, 0]],
+      "channels": "rest"
+     },
+     "_label": "Death without oxygen"
+    },
+    {
+     "_id": "r3",
+     "type": "reorientation",
+     "sampler": "boltzmann",
+     "parameters": {"species": [0]},
+     "terms": [
+      {
+       "name": "aggregation",
+       "beta": 0.15,
+       "parameters": {},
+       "species": null,
+       "trait": null,
+       "sensed_species": null
+      },
+      {
+       "name": "resting_bias",
+       "beta": 2.0,
+       "parameters": {},
+       "species": null,
+       "trait": null,
+       "sensed_species": null
+      }
+     ]
+    }
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "living cells", "color": "#3ddc84"}, {"name": "dead cells", "color": "#ff5d73"}],
+  "view": {"mode": "species", "field": "oxygen"},
+  "notes": "Green cells live, dead cells are red. Switch the view to the field “oxygen” to see the hole that the tumour makes.\n\nTry:\n- Oxygen > uptake = 0.05: thrifty cells. Oxygen reaches deeper, and the dead core is smaller.\n- Oxygen > diffusion D = 5: less oxygen gets in. The tumour grows more slowly, and more of it dies.\n- Paint a hole into the tumour with the eraser: what happens inside it?"
+ }
+}

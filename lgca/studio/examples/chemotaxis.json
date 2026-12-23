@@ -1,0 +1,37 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "How do cells find the source of a signal?", "level": "beginner", "order": 6},
+ "model": {
+  "description": {
+   "title": "Cells follow a signal",
+   "details": "A signal is strongest in one place. Cells sense in which direction it rises and turn that way, but not perfectly: chance plays a part in every step.",
+   "tags": ["chemotaxis", "signal", "field"]
+  },
+  "space": {"geometry": "hex", "dims": [80, 80], "boundary": "reflecting"},
+  "state": {
+   "density": null,
+   "nodes": {"$pattern": "cells", "regions": [{"shape": "everywhere", "species": 0, "density": 0.5, "channels": "all"}]},
+   "restchannels": 0,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {"signal": {"$pattern": "spot", "center": [0.68, 0.6], "width": 0.22, "height": 10.0, "base": 0.0}},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [{"_id": "r0", "name": "chemotaxis", "parameters": {"beta": 1.5, "field": "signal"}}],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "cells", "color": "#3ddc84"}],
+  "view": {"mode": "cells", "field": "signal", "overlay": "field"},
+  "notes": "The background shows the signal, the dots are cells.\n\nTry:\n- Strength β = 0: cells ignore the signal and spread everywhere.\n- β = -20: the signal repels them.\n- Setup > Fields > signal: move the spot, or make it narrower. Cells that are too far away sense no difference and wander."
+ }
+}

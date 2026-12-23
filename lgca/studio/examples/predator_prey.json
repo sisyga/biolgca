@@ -1,0 +1,87 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "Why do hunters and their prey rise and fall in waves?", "level": "intermediate", "order": 9},
+ "model": {
+  "description": {
+   "title": "Hunters and prey",
+   "details": "Prey divides, hunters catch prey at their node and multiply, and hungry hunters die. Neither ever wins: waves of prey run through the lattice with hunters on their heels. Three blocks make the rule.",
+   "tags": ["predator and prey", "blocks", "waves"]
+  },
+  "space": {"geometry": "hex", "dims": [100, 100], "boundary": "periodic"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [
+     {"shape": "everywhere", "species": 0, "density": 1.5, "channels": "all"},
+     {"shape": "disc", "species": 1, "density": 1, "channels": "all", "center": [0.4, 0.5], "radius": 0.1}
+    ]
+   },
+   "restchannels": 1,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 2,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {
+     "_id": "r0",
+     "name": "blocks.birth_death",
+     "parameters": {
+      "title": "Hunt and multiply",
+      "program": [
+       {
+        "block": "divide",
+        "species": 0,
+        "channels": "all",
+        "p": {
+         "block": "arithmetic",
+         "op": "*",
+         "a": {"block": "parameter", "name": "growth"},
+         "b": {"block": "arithmetic", "op": "-", "a": 1, "b": {"block": "crowding", "where": "here"}}
+        },
+        "into": "all"
+       },
+       {
+        "block": "become",
+        "species": 0,
+        "channels": "all",
+        "to": 1,
+        "p": {
+         "block": "limit",
+         "a": {
+          "block": "arithmetic",
+          "op": "*",
+          "a": {"block": "parameter", "name": "hunt"},
+          "b": {"block": "count", "species": 1, "channels": "all", "where": "here"}
+         },
+         "low": 0,
+         "high": 1
+        },
+        "into": "all"
+       },
+       {"block": "die", "species": 1, "channels": "all", "p": {"block": "parameter", "name": "hunger"}}
+      ],
+      "values": {"growth": 0.1, "hunt": 0.3, "hunger": 0.08},
+      "ranges": {"growth": [0, 0.5], "hunt": [0, 1], "hunger": [0, 0.5]}
+     }
+    },
+    {"_id": "r1", "name": "random_walk", "parameters": {}}
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "prey", "color": "#3ddc84"}, {"name": "hunters", "color": "#ff5d73"}],
+  "view": {"mode": "species"},
+  "notes": "Follow the two curves below the lattice: the hunters always come later than the prey.\n\nTry:\n- hunger = 0.02: hunters live long and eat everything. What happens then?\n- growth = 0.3: more prey. Who profits, prey or hunters?\n- Open the rule “Hunt and multiply” to see how a catch turns into a new hunter."
+ }
+}

@@ -57,6 +57,10 @@ __pycache__/
 *.svg
 *.eps
 
+# Files of biolgca Studio, which the package ships
+!lgca/studio/examples/*.json
+!lgca/studio/static/**
+
 # Unless you specifically want to keep small documentation images
 !docs/images/*.png
 !docs/images/readme/*.png

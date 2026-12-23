@@ -124,6 +124,17 @@ def _build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--show-progress", action="store_true")
     sweep.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
     sweep.set_defaults(handler=_sweep)
+
+    studio = commands.add_parser("studio", help="open biolgca Studio, the graphical interface, in the browser")
+    studio.add_argument("model", type=Path, nargs="?", default=None,
+                        help="the model or project file to open first (default: an example)")
+    studio.add_argument("--port", type=int, default=8765, help="default: 8765, or the next free port")
+    studio.add_argument("--no-browser", action="store_true", help="only print the address")
+    studio.add_argument("--token", default=None, metavar="SECRET",
+                        help="the secret in the address, to keep the same address after a restart (or set "
+                             "BIOLGCA_STUDIO_TOKEN); default: a new one")
+    studio.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
+    studio.set_defaults(handler=_studio)
     return parser
 
 
@@ -137,7 +148,8 @@ def _import_plugins(args) -> list[str]:
     modules = [name.strip() for entry in args.plugins for name in entry.split(",") if name.strip()]
     if not modules:
         return modules
-    folders = [str(folder) for folder in dict.fromkeys((args.model.resolve().parent, Path.cwd().resolve()))
+    model_folder = Path.cwd().resolve() if args.model is None else args.model.resolve().parent  # `studio` needs no file
+    folders = [str(folder) for folder in dict.fromkeys((model_folder, Path.cwd().resolve()))
                if str(folder) not in sys.path]
     sys.path.extend(folders)
     for module in modules:
@@ -146,7 +158,7 @@ def _import_plugins(args) -> list[str]:
         except ModuleNotFoundError as exc:
             if exc.name is None or not (module == exc.name or module.startswith(exc.name + ".")):
                 raise  # the module was found; a module that it imports is missing
-            looked = ", ".join(dict.fromkeys((str(args.model.resolve().parent), str(Path.cwd().resolve()))))
+            looked = ", ".join(dict.fromkeys((str(model_folder), str(Path.cwd().resolve()))))
             raise ModuleNotFoundError(
                 f"--plugins {module}: no module named {exc.name!r} in the installed packages, nor in {looked}; "
                 "give the module's name as Python imports it (without .py), or add the folder that contains "
@@ -431,6 +443,18 @@ def _sweep(args) -> int:
     }
     (output_dir / "sweep.json").write_text(json.dumps(_json_safe(description), indent=2), encoding="utf-8")
     print(output_dir)
+    return 0
+
+
+def _studio(args) -> int:
+    from .studio import launch
+
+    model = None if args.model is None else _existing_model_path(args.model)
+    if not 0 <= args.port < 65536:
+        raise ValueError(f"--port must be between 0 and 65535, got {args.port}")
+    plugins = _import_plugins(args)
+    # in the foreground, also if something started an event loop: the command ends with Ctrl+C
+    launch(model, port=args.port, open_browser=not args.no_browser, token=args.token, plugins=plugins, background=False)
     return 0
 
 

@@ -1,0 +1,56 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {"question": "How do mixed cells find their own kind?", "level": "intermediate", "order": 5},
+ "model": {
+  "description": {
+   "title": "Two cell types sort themselves",
+   "details": "Two mixed cell types move towards their own kind and away from the other. Within a short time the mixture separates into patches, as cells of an early embryo do in a dish.",
+   "tags": ["sorting", "two cell types", "pattern formation"]
+  },
+  "space": {"geometry": "hex", "dims": [80, 80], "boundary": "periodic"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [
+     {"shape": "everywhere", "species": 0, "density": 2.5, "channels": "all"},
+     {"shape": "everywhere", "species": 1, "density": 2.5, "channels": "all"}
+    ]
+   },
+   "restchannels": 1,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 2,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {
+     "_id": "r0",
+     "type": "reorientation",
+     "sampler": "boltzmann",
+     "parameters": {},
+     "terms": [
+      {"name": "aggregation", "beta": 0.5, "parameters": {}, "species": 0, "trait": null, "sensed_species": [0]},
+      {"name": "aggregation", "beta": 0.5, "parameters": {}, "species": 1, "trait": null, "sensed_species": [1]},
+      {"name": "aggregation", "beta": -0.5, "parameters": {}, "species": 0, "trait": null, "sensed_species": [1]},
+      {"name": "aggregation", "beta": -0.5, "parameters": {}, "species": 1, "trait": null, "sensed_species": [0]}
+     ]
+    }
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "green cells", "color": "#3ddc84"}, {"name": "red cells", "color": "#ff5d73"}],
+  "view": {"mode": "species"},
+  "notes": "No cell knows the final pattern: each only senses its nearest neighbours.\n\nTry:\n- Set both cues “move away” to 0: cells still cluster, but the patches stay mixed.\n- Keep only the attraction of red cells to red cells: red clusters form, and green cells do not care.\n- Setup > Starting cells: 1 green to 3 red cells per node."
+ }
+}
