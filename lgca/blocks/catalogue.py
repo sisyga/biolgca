@@ -107,8 +107,16 @@ _CELLS = [
                "Every one of these cells divides with this probability in a time step. The daughter has the species "
                "and the traits of its mother. With volume exclusion (at most one cell per channel) the division "
                "fails if no channel of this sort is free. 'Its mother's channel' works only without volume "
-               "exclusion.",
+               "exclusion. Blocks further down in the rule act on the daughters as well.",
                "birth_death", example="Multiply the probability by 1 − crowding to let crowded cells stop dividing."),
+    _statement("divide_or_die", "cells",
+               "each %species %channels cell divides with probability %p_divide and dies with probability %p_die, both "
+               "at once, the daughter goes to %into",
+               [_species(), _channels(), _number("p_divide", 0.1), _number("p_die", 0.05), _choice("into", _INTO)],
+               "Birth and death in one block. Both are decided from the cells as they are now, so daughters neither "
+               "divide nor die yet, and they do not get the channels of the cells that die. With 'divides' and 'dies' "
+               "as two blocks, the second one also acts on the daughters of the first.",
+               "birth_death", example="The birth–death process of many models: compare a rate with its theory."),
     _statement("divide_other", "cells",
                "each %species %channels cell divides with probability %p, the daughter is a %daughter cell and goes "
                "to %into",
@@ -129,9 +137,10 @@ _CELLS = [
                [_number("n", 0.01), _species(default=0, any=False), _choice("into", _INTO[:3]),
                 _choice("how", _options(("mean", "on average"), ("exactly", "exactly")))],
                "New cells appear at every node, e.g. cells that arrive through blood vessels. 'On average' draws the "
-               "number at random (a Poisson distribution); 'exactly' rounds it to a whole number.", "birth_death",
+               "number at random (a Poisson distribution); 'exactly' rounds it to a whole number. With volume exclusion "
+               "only as many appear as there are free channels.", "birth_death",
                families=COUNTED, example="Put it into an 'if' to add cells only in a part of the lattice."),
-    _statement("become", "cells", "each %species %channels cell becomes a %to cell with probability %p, and %into",
+    _statement("become", "cells", "each %species %channels cell changes its type to %to with probability %p, and %into",
                [_species(default=0), _channels(), _species("to", default=1, any=False), _P,
                 _choice("into", _options(("same", "keeps its channel"), ("all", "goes to a random channel"),
                                          ("rest", "goes to a rest channel"),
@@ -164,7 +173,9 @@ _MOVEMENT = [
                                        ("velocity", "a velocity channel (starts moving)"),
                                        ("all", "any channel"))), _P],
                "Moving cells start to rest, or resting cells start to move in a random direction. With volume "
-               "exclusion the cell needs a free channel; otherwise it stays as it is.", "reorientation"),
+               "exclusion the cell needs a free channel; otherwise it stays as it is. Cells that already rest (or "
+               "move) are left alone; with 'moving' cells and 'a velocity channel' they turn in a random direction.",
+               "reorientation"),
     _statement("rest_or_move", "movement", "each %species cell rests with probability %p and moves otherwise",
                [_species(), _number("p", {"block": "switch", "x": {"block": "crowding", "where": "here"},
                                           "threshold": 0.5, "steepness": 5})],
@@ -187,7 +198,8 @@ _CUES = [
     _statement("cue_neighbours", "cues", "go to neighbours with more %value with strength %strength",
                [{"name": "value", "type": "number", "default": _DENSITY}, _STRENGTH],
                "Every neighbouring node attracts cells in proportion to the value it has. Unlike a gradient, this "
-               "compares the neighbours one by one. A negative strength makes cells avoid high values.",
+               "compares the neighbours one by one. A negative strength makes cells avoid high values. Beyond a wall "
+               "the value counts as 0.",
                "reorientation", context="cue", example="More cells with a negative strength: cells avoid crowds."),
     _statement("cue_nematic", "cues", "line up with %species cells at the neighbours, either way, with strength %strength",
                [_species(), _STRENGTH],
@@ -224,6 +236,21 @@ _TRAITS = [
                [_number("value", 1), {"name": "trait", "type": "trait", "default": None}, _number("p", 1)],
                "The daughter gets a new value of a trait instead of its mother's.", "birth_death", context="daughter",
                families=LABELLED),
+    _statement("daughter_share", "traits", "takes the share %share of its mother's %trait, which keeps the rest",
+               [_number("share", 0.5), {"name": "trait", "type": "trait", "default": None}],
+               "Divides what the mother has between both cells, e.g. a protein, damage or energy: the sum of the two "
+               "stays the same. All other traits are copied.", "birth_death", context="daughter", families=LABELLED,
+               example="The share 0.5 dilutes a protein at every division; 0.1 keeps damage in the mother."),
+    _statement("daughter_event", "traits", "with probability %p all of this happens: %changes",
+               [_number("p", 0.01), _statements("changes", "daughter", [
+                   {"block": "daughter_change", "trait": None, "p": 1, "low": 0, "high": 1, "by": 0.05},
+                   {"block": "daughter_clone", "p": 1}])],
+               "One rare event with several consequences, e.g. a mutation that changes two traits: a daughter gets "
+               "either all of the changes inside or none.", "birth_death", context="daughter", families=LABELLED),
+    _statement("daughter_clone", "traits", "founds a new clone with probability %p", [_number("p", 1)],
+               "The daughter gets a new number as its 'family', which it passes on to its own daughters. In Python you can "
+               "follow the clones with it, e.g. draw their sizes over time (lgca.muller_plot).", "birth_death", context="daughter",
+               families=LABELLED, example="Together with a mutation in 'with probability … all of this happens'."),
     _value("own_trait", "traits", "number", "its %trait", [{"name": "trait", "type": "trait", "default": None}],
            "The value of a trait of the cell itself.", families=LABELLED),
     _value("mean_trait", "traits", "number", "mean %trait of the cells %where",
@@ -265,6 +292,11 @@ _LOGIC = [
            "'And' is true if both conditions hold, 'or' if at least one does."),
     _value("not", "logic", "boolean", "not %a", [{"name": "a", "type": "boolean", "default": None}],
            "True where the condition does not hold."),
+    _value("schedule", "logic", "boolean", "the time step is one of the first %duration of every %period, from step %start on",
+           [_number("duration", 5), _number("period", 50), _number("start", 1)],
+           "True again and again, e.g. for a treatment that is given for 5 steps every 50 steps, for the first time in "
+           "step 'from'. Before that it is false.",
+           example="In an 'if' with 'each cell dies': rounds of chemotherapy."),
     _value("choose", "logic", "number", "%a if %condition, otherwise %b",
            [_number("a", 1), {"name": "condition", "type": "boolean", "default": None}, _number("b", 0)],
            "One of two numbers, depending on a condition."),
@@ -282,7 +314,9 @@ _SENSING = [
            "or both. 'Its own species' counts the cells of the species of the cell that asks."),
     _value("crowding", "sensing", "number", "crowding %where", [_choice("where", _WHERE)],
            "Cells divided by the capacity of a node: 0 where it is empty, 1 where it is full. Over several nodes it "
-           "is the mean. Without volume exclusion a node can hold more cells than its capacity."),
+           "is the mean, at a wall over the neighbours that exist. It can be above 1: without volume exclusion a node "
+           "can hold more cells than its capacity, and with several species each has channels of its own, while the "
+           "capacity is the number of channels unless you set another one."),
     _value("capacity", "sensing", "number", "capacity", [],
            "The number of cells at which a node counts as full, set with the lattice."),
     _value("alignment", "sensing", "number", "alignment of %species cells %where",
@@ -362,7 +396,12 @@ _VECTORS = [
            "directions."),
     _value("density_gradient", "vectors", "vector", "way to more %species cells", [_species()],
            "The gradient of the number of cells: it points to where there are more, and is longer where the number "
-           "changes faster."),
+           "changes faster. Beyond a wall there are no cells, so there it points away from the wall."),
+    _value("gradient", "vectors", "vector", "way to higher %value",
+           [_number("value", {"block": "count", "species": None, "channels": "rest", "where": "here"})],
+           "The gradient of any number that differs between nodes: it points to where the number is higher, and is "
+           "longer where it changes faster. Beyond a wall the number counts as 0.",
+           example="The number of resting cells: moving cells gather where others have settled."),
     _value("field_gradient", "vectors", "vector", "way to more %field",
            [{"name": "field", "type": "field", "default": None}],
            "The gradient of a field: it points to where the value is higher, and is longer where it changes faster."),
@@ -403,12 +442,14 @@ BLOCKS: dict[str, dict[str, Any]] = {
 
 @functools.lru_cache(maxsize=1)
 def _catalogue() -> dict[str, Any]:
+    from .phrases import KEYWORDS, PHRASES
     from .templates import TEMPLATES
 
     order = {category["name"]: index for index, category in enumerate(CATEGORIES)}
     return {"categories": CATEGORIES,
-            "blocks": sorted(BLOCKS.values(), key=lambda block: order[block["category"]]),
-            "templates": TEMPLATES}
+            "blocks": [{**block, "keywords": KEYWORDS.get(name, "")}
+                       for name, block in sorted(BLOCKS.items(), key=lambda item: order[item[1]["category"]])],
+            "templates": TEMPLATES, "phrases": PHRASES}
 
 
 def catalogue() -> dict[str, Any]:
@@ -417,7 +458,7 @@ def catalogue() -> dict[str, Any]:
     Returns
     -------
     dict
-        ``{"categories": [...], "blocks": [...], "templates": [...]}``, a copy that may be changed.
+        ``{"categories": [...], "blocks": [...], "templates": [...], "phrases": [...]}``, a copy that may be changed.
 
     Examples
     --------

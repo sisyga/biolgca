@@ -14,7 +14,7 @@ import functools
 
 import numpy as np
 
-from ..builtin_rules import _go_or_rest_cells, nematic_alignment
+from ..builtin_rules import _go_or_rest_cells, _pick, nematic_alignment
 from ..lattice_state import _species_indices, occupied_binomial, random_occupancy
 from ..pipeline import (
     BoltzmannReorientationOperator,
@@ -29,11 +29,15 @@ __all__ = [
     "centre_distance",
     "chance",
     "direction_match",
+    "divide_and_die",
+    "divide_in_pairs",
     "hill",
     "mean_trait",
     "move_cells",
+    "neighbor_mean",
     "nematic_scores",
     "node_positions",
+    "polar_order",
     "ramp",
     "ratio",
     "relative_positions",
@@ -46,6 +50,46 @@ __all__ = [
 
 
 # ------------------------------------------------------------------ operations on cells
+
+def divide_and_die(state, p_divide, p_die, channels="all") -> None:
+    """Every cell divides with probability ``p_divide`` and dies with ``p_die``, both decided at once.
+
+    As in the ``birth_death`` rule: daughters go to channels that were free before, so not to those of the
+    cells that die, and do not die themselves in this step. A cell may divide and die in the same step: its
+    daughter stays. For ``birth_death`` rules.
+    """
+    state._allow("divide and remove cells", "birth_death")
+    p_die = state._probability(p_die, "p_die")
+    if state.identity_based:
+        cells = state.cells
+        dying = np.flatnonzero(state.rng.random(len(cells)) < state._per_cell(p_die))
+        state.divide_cells(p_divide, channels)
+        cells.kill(dying)  # daughters stand behind the cells that were there, whose positions have not changed
+        return
+    dying = _binomial(state, p_die)
+    state.divide_cells(p_divide, channels)
+    state._counts = (state.counts - dying).astype(state._dtype)
+
+
+def divide_in_pairs(state, which, channels="all"):
+    """The selected cells of an identity-based model divide; the positions of the daughters and of their mothers.
+
+    ``state.cells.divide`` for rules that also change the mothers, e.g. to share a trait between both::
+
+        daughters, mothers = divide_in_pairs(state, dividing)
+        half = cells["protein"][mothers] / 2
+        cells.set_trait(daughters, "protein", half)
+        cells.set_trait(mothers, "protein", half)
+
+    With volume exclusion only cells that find a free channel divide; the others are not among the mothers.
+    """
+    cells = state.cells
+    if state.volume_exclusion:
+        allowed = state._channel_mask(channels)
+        which = cells.pick(which, allowed.sum() - state.counts[..., 0, :][..., allowed].sum(axis=-1))
+    mothers = np.flatnonzero(cells._mask(which))
+    return cells.divide(which, channels), mothers
+
 
 def reorient(state, weights, channels="all", species=None, where=None) -> None:
     """The cells of every node choose their channels anew, preferring those with a high weight.
@@ -68,6 +112,8 @@ def reorient(state, weights, channels="all", species=None, where=None) -> None:
     """
     state._allow("move cells", "reorientation")
     allowed = state._channel_mask(channels)
+    if where is not None and not isinstance(weights, CellWeights) and np.ndim(weights):
+        weights = np.where(np.broadcast_to(where, state.dims)[..., None], weights, 0)  # others may be undefined
     moving = np.ones(state.dims + (state.n_species,), dtype=bool)
     if species is not None:
         moving[..., np.setdiff1d(np.arange(state.n_species), _species_indices(species, state.n_species))] = False
@@ -140,18 +186,24 @@ def rest_or_move(state, p, where=None, per_cell=False) -> None:
     if state.identity_based:
         cells = state.cells
         if not per_cell:
-            p = state._per_cell(state._probability(p, "p"))
+            p = state._per_cell(state._broadcastable(p, "p", True))
             where = None if where is None else state._per_cell(state._broadcastable(where, "where", True))
+        if where is not None:
+            p = np.where(where, p, 0)  # it need not be defined for cells that take no part
         p = np.clip(_checked_probability(np.broadcast_to(np.asarray(p, dtype=float), len(cells))), 0, 1)
         if where is not None:  # a cell that takes no part keeps its state: it rests if it rests now
             p = np.where(where, p, cells.in_channels("rest"))
         _go_or_rest_cells(state, p, "reject")
         return
-    p, velocity = np.broadcast_to(state._probability(p, "p"), state.counts.shape), state.velocitychannels
+    velocity = state.velocitychannels
+    if where is not None:
+        where = np.broadcast_to(state._broadcastable(where, "where", True), state.counts.shape)
+        p = np.where(where, state._broadcastable(p, "p", True), 0)  # it need not be defined for the others
+    p = np.broadcast_to(state._probability(p, "p"), state.counts.shape)
     resting = np.arange(state.K) >= velocity
     leaving = np.where(resting, 1 - p, p)
     if where is not None:
-        leaving = leaving * state._broadcastable(where, "where", True)
+        leaving = leaving * where
     leaving = _binomial(state, leaving)
     new = state.counts.astype(np.int64)
     for source, target in ((~resting, resting), (resting, ~resting)):
@@ -242,6 +294,34 @@ def ramp(x, low, high):
     step = np.asarray(x >= low, dtype=float)
     result = np.where(low == high, step, np.clip(ratio(x - low, high - low), 0, 1))
     return float(result) if result.ndim == 0 else result
+
+
+def neighbor_mean(state, values, include_center=False) -> np.ndarray:
+    """Mean of ``values`` over the neighbours of every node, and the node itself with ``include_center=True``.
+
+    ``values`` has shape ``dims`` or ``dims + (...)``. At a wall the mean is over the neighbours that exist,
+    so that a node at the edge of a full lattice does not look as if it had empty neighbours.
+    """
+    values = np.asarray(values, dtype=float)
+    total, nodes = state.neighbor_sum(values), state.neighbor_sum(np.ones(state.dims))
+    if include_center:
+        total, nodes = total + values, nodes + 1
+    return ratio(total, nodes.reshape(nodes.shape + (1,) * (values.ndim - nodes.ndim)))
+
+
+def polar_order(state, where="here") -> np.ndarray:
+    """How much the cells move the same way, shape ``dims``: 1 if all do, 0 if they rest or cancel out.
+
+    The length of the mean direction of the cells; every step counts with length 1, also the diagonal ones
+    of the Moore lattice. ``where`` is ``"here"``, ``"neighbours"`` or ``"both"``. Of one species only:
+    ``polar_order(state.sensing(species))``.
+    """
+    moving = state.counts[..., :state.velocitychannels].sum(axis=-2)
+    direction, number = moving @ unit_vectors(state.c.T), state.density
+    if where != "here":
+        around, others = state.neighbor_sum(direction), state.neighbor_sum(number)
+        direction, number = (around, others) if where == "neighbours" else (direction + around, number + others)
+    return ratio(np.linalg.norm(direction, axis=-1), number)
 
 
 def mean_trait(state, name, where="here") -> np.ndarray:
@@ -377,13 +457,6 @@ def _binomial(state, p):
     if state.volume_exclusion:
         return state.counts * (state.rng.random(state.counts.shape) < p)
     return occupied_binomial(state.rng, state.counts, p)
-
-
-def _pick(rng, candidates, number):
-    """``number`` of the ``candidates`` (a mask) along the last axis, at random, as 0 and 1."""
-    scores = np.where(candidates, rng.random(candidates.shape), np.inf)
-    ranks = np.argsort(np.argsort(scores, axis=-1), axis=-1)
-    return (ranks < np.asarray(number)[..., None]).astype(np.int64)
 
 
 def _checked_probability(p):

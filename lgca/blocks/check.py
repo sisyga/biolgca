@@ -338,7 +338,7 @@ class _Checker:
         inside = list(_leaves(block.args["then"] + block.args["otherwise"]))
         # in a model of single cells a mask over the cells does not outlive their number: labels do
         block.tracked = block.level > NODE and any(
-            statement.type in ("die", "divide", "divide_mutate") for statement in inside[:-1])
+            statement.type in ("die", "divide", "divide_or_die", "divide_mutate") for statement in inside[:-1])
         if block.level not in (SPECIES, CHANNEL):
             return
         moved = None
@@ -354,7 +354,7 @@ class _Checker:
                 break
             if statement.type in ("become", "divide_other", "add_cells") or (block.level == CHANNEL and (
                     statement.type in ("move", "rest_or_move", "shuffle", "choose_direction", "divide_mutate")
-                    or statement.type == "divide" and statement.args.get("into") != "same")):
+                    or statement.type in ("divide", "divide_or_die") and statement.args.get("into") != "same")):
                 moved = statement
 
     def lift_masks(self, inside):
@@ -389,15 +389,19 @@ class _Checker:
                 self.per_node(block, ("value",), "What neighbours attract with")
             for name in ("strength", "vector"):
                 self.not_per_species(args.get(name), "The strength of a cue that differs between the cells of a node")
-        elif kind in ("change_trait", "set_trait", "daughter_change", "daughter_set"):
+        elif kind in ("change_trait", "set_trait", "daughter_change", "daughter_set", "daughter_share"):
             if isinstance(args["trait"], str):
                 self.result.traits_written.add(args["trait"])
-        if "p" in args:
-            self.probability(args["p"], (*path, "p"))
+        for name in ("p", "p_divide", "p_die"):
+            if name in args:
+                self.probability(args[name], (*path, name))
+        if "share" in args:
+            self.probability(args["share"], (*path, "share"), "A share")
         if kind == "become" and args["species"] == args["to"] and args["to"] is not None:
             self.report((*path, "to"), "Cells cannot become what they already are. Choose another species.")
         if (block.definition.get("needs_rest") or kind == "rest_or_move" or "rest" in (
-                args.get("channels"), args.get("into"), args.get("to"))):
+                args.get("channels"), args.get("into"), args.get("to"))
+                or kind == "move" and args["channels"] == "all" and args["to"] == "velocity"):  # resting cells start
             self.rest_channels(path)
         if args.get("into") == "same" and kind != "become" and self.family in ("classical", "ib"):
             self.report((*path, "into"), "The mother's channel is taken: this model has at most one cell per channel. "
@@ -628,6 +632,9 @@ class _Checker:
         elif kind == "direction_match":
             self.per_node(block, ("vector",), "The direction to compare with")
             block.level = CHANNEL
+        elif kind == "gradient":
+            self.per_node(block, ("value",), "The way to more of something")
+            block.level = NODE
         elif kind in ("direction", "rotate"):
             self.per_node(block, ("x", "y", "z", "angle"), "A part of a direction")
         elif kind == "scale":
@@ -643,6 +650,8 @@ class _Checker:
                 self.report(path, f"This lattice has no {args['axis']} axis. It has {', '.join('xyz'[:dimensions])}.")
         if kind == "own_state_is" and args["state"] == "rest":
             self.rest_channels(path)
+        if kind == "schedule" and self.known(args["period"]) is not None and self.known(args["period"]) <= 0:
+            self.report((*path, "period"), "The number of steps after which it starts again must be above 0.")
         if kind == "hill" and self.known(args["half"]) is not None and self.known(args["half"]) <= 0:
             self.report((*path, "half"), "'Half at' must be above 0.")
         if kind in ("limit", "random_uniform"):
@@ -658,10 +667,10 @@ class _Checker:
             return _number(self.values.get(value.args["name"])) if value.type == "parameter" else None
         return value
 
-    def probability(self, value, path):
+    def probability(self, value, path, what="A probability"):
         number = self.known(value)
         if number is not None and not 0 <= number <= 1:
-            self.report(path, f"A probability lies between 0 and 1; {number:g} counts as {0 if number < 0 else 1}.",
+            self.report(path, f"{what} lies between 0 and 1; {number:g} counts as {0 if number < 0 else 1}.",
                         "warning")
 
 

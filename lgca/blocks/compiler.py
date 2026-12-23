@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import re
 import textwrap
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import NamedTuple
 
 import numpy as np
@@ -37,7 +39,7 @@ from .words import describe
 __all__ = ["CompiledProgram", "compile_program", "to_python"]
 
 # precedence of Python's operators, as far as the compiler uses them
-_CHOICE, _NOT, _COMPARE, _OR, _AND, _ADD, _MULTIPLY, _UNARY, _POWER, _ATOM = range(10)
+_CHOICE, _EITHER, _BOTH, _NOT, _COMPARE, _OR, _AND, _ADD, _MULTIPLY, _UNARY, _POWER, _ATOM = range(12)
 _LONG = 64  # longer expressions are split over several lines
 
 
@@ -224,6 +226,7 @@ class _Writer:
         self.known: dict[str, Code] = {}  # expressions that are in a variable now
         self.names: dict[str, str] = {}  # expression -> the variable it had before
         self.statics: dict[str, str] = {}
+        self.noted: set[str] = set()  # comments that are written already
         self.cellwise = False  # whether the current statement needs one value per cell
         self.subset = ""  # the cells it is about: all, or the positions in this variable
         self.name = function_name(title)
@@ -245,7 +248,7 @@ class _Writer:
         else:
             self.statements(analysis.statements)
         body = [(f"    {line}", ("program",)) for line in self.header] + self.lines
-        used = "\n".join(line for line, _ in body)
+        used = "\n".join(line for line, _ in body if not line.lstrip().startswith("#"))
         if re.search(r"\bcells\b", used):
             body.insert(0, ("    cells = state.cells", ("program",)))
         if not body:
@@ -263,7 +266,7 @@ class _Writer:
         head = [*signature, *(f"    {line}" for line in docstring)]
         function_source = "\n".join([*head, *(line for line, _ in body)]) + "\n"
         paths = {len(head) + index: path for index, (_, path) in enumerate(body, start=1)}
-        code = "\n".join(line for line, _ in body)
+        code = "\n".join(line for line, _ in body if not line.lstrip().startswith("#"))
         decorator = ('@reorientation_term(coupling="channels")' if cue else
                      f'@interaction(kind="{analysis.kind}", families={_strings(analysis.families)})')
         imports = ["import numpy as np", ""] if re.search(r"\bnp\.", code) else []
@@ -301,6 +304,12 @@ class _Writer:
 
     def emit(self, text):
         self.lines.append(("    " * self.indent + text, self.path))
+
+    def note(self, text):
+        """A comment before the next line, for steps whose reason the code does not show; every comment once."""
+        if text not in self.noted:
+            self.noted.add(text)
+            self.emit(f"# {text}")
 
     def fresh(self, hint):
         """A variable name that nothing else has."""
@@ -364,8 +373,11 @@ class _Writer:
         if self.cellwise and condition.level == NODE:
             condition = self.lift(condition, CELL)
         labels = block.tracked and self.labelled
-        name = self.fresh("chosen" if condition.level > NODE else "here")
-        self.emit(f"{name} = cells.label[{condition.text}]" if labels else f"{name} = {condition.text}")
+        if labels:
+            self.note("the condition holds for these cells, found again by their labels after others died or were born")
+        name = condition.text if not labels and condition.text in self.statics.values() else self.fresh("chosen" if condition.level > NODE else "here")
+        if name != condition.text:
+            self.emit(f"{name} = cells.label[{condition.text}]" if labels else f"{name} = {condition.text}")
         for statements, negated in ((then, False), (otherwise, True)):
             if statements:
                 self.masks.append(_Mask(name, condition.level, negated, labels))
@@ -410,15 +422,29 @@ class _Writer:
         where = "state.velocitychannels:" if channels == "rest" else ":state.velocitychannels"
         hint = "resting" if channels == "rest" else "moving"
         index = where if species is None else f"{species}, {where}"
+        note = "# the last axis of state.counts are the channels: the velocity channels, then the rest channels"
+        lines = [] if note in self.noted else [note]
+        self.noted.add(note)
         return Code(self.static(index, hint if species is None else f"{hint}_{species}", [
-            "NAME = np.zeros(state.counts.shape, dtype=bool)", f"NAME[..., {index}] = True"]), CHANNEL)
+            *lines, "NAME = np.zeros(state.counts.shape, dtype=bool)", f"NAME[..., {index}] = True"]), CHANNEL)
 
-    def probability(self, block, species=True):
+    def probability(self, block, species=True, name="p"):
         """The probability of every cell to take part, one value per node, species or channel."""
-        factors = [self.limited(self.value(block.args["p"])), *self.mask_codes()]
-        if species:
-            factors.append(self.chosen_cells(block))
-        return self.product(factors)
+        masks = [*self.mask_codes(), *([self.chosen_cells(block)] if species else [])]
+        return self.where_it_holds(block.args[name], self.limited(self.value(block.args[name])), masks)
+
+    def where_it_holds(self, value, code, masks, hint="p"):
+        """``code`` where the conditions hold and 0 elsewhere: a product, unless the value may be undefined there.
+
+        A condition like 'if oxygen > 0' has to keep the logarithm of 0 out of the calculation.
+        """
+        masks = [mask for mask in masks if mask is not None]
+        if not masks or code.level == ONE or not _may_be_undefined(value):
+            return self.product([code, *masks], hint)
+        level = max(part.level for part in (code, *masks))
+        code = self.lift(self.short(code, hint, 40), level)
+        return Code(f"np.where({self.conjunction([self.lift(mask, level) for mask in masks]).text}, {code.text}, 0)",
+                    level)
 
     def limited(self, code):
         """A probability, limited to 0..1 unless it is a number in this range."""
@@ -438,14 +464,17 @@ class _Writer:
             result = self.binary("*", result, factor, hint)
         return result
 
-    def which(self, block, taking_part=True):
+    def which(self, block, taking_part=True, name="p"):
         """In identity-based models: the mask of the cells to which a statement happens."""
         terms = []
         if block.args.get("channels", "all") != "all":
             terms.append(Code(f"cells.in_channels({_string(block.args['channels'])})", CELL))
-        terms += [self.lift(code, CELL) for code in self.mask_codes()]
+        masks = [self.lift(code, CELL) for code in self.mask_codes()]
+        terms += masks
         if taking_part:
-            p = self.chance_of(block)
+            p = self.chance_of(block, name)
+            if masks and p.level != ONE and _may_be_undefined(block.args[name]):
+                p = self.where_it_holds(block.args[name], self.lift(p, CELL), masks)
             if p.text != "1":
                 terms.append(Code(f"chance(state, {self.lift(p, CELL).text})", CELL))
         if not terms:
@@ -453,9 +482,9 @@ class _Writer:
         text = " & ".join(term.inside(_UNARY) for term in terms)
         return Code(text, CELL, _AND if len(terms) > 1 else terms[0].precedence)
 
-    def chance_of(self, block):
+    def chance_of(self, block, name="p"):
         """The probability of a statement for ``chance`` and ``rest_or_move``, which limit it themselves."""
-        p = self.value(block.args["p"])
+        p = self.value(block.args[name])
         return self.limited(p) if _constant(p) is not None else self.short(p, "p", 45)
 
     def every(self, which, hint):
@@ -476,36 +505,79 @@ class _Writer:
         else:
             self.emit(f"state.divide_cells({self.probability(block).text}{channels})")
 
-    def daughters(self, block, channels, needed):
+    def write_divide_or_die(self, block):
+        channels = _set_argument(block.args["into"])
+        if self.cellwise:
+            dying = self.every(self.which(block, name="p_die"), "dying")
+            self.daughters(block, channels, needed=False, name="p_divide")
+            self.emit(f"cells.kill(np.flatnonzero({dying.text}))")  # a mask would lack the daughters
+        else:
+            p_divide = self.probability(block, name="p_divide")
+            p_die = self.short(self.probability(block, name="p_die"), "p_die", 40)
+            self.emit(f"divide_and_die(state, {self.short(p_divide, 'p_divide', 40).text}, {p_die.text}{channels})")
+
+    def daughters(self, block, channels, needed, name="p", mothers=None):
         """Division of single cells; the variable of the daughters' positions if something needs it."""
-        call = f"cells.divide({self.every(self.which(block), 'dividing').text}{channels})"
+        dividing = self.every(self.which(block, name=name), "dividing").text
+        call = f"divide_in_pairs(state, {dividing}{channels})" if mothers else f"cells.divide({dividing}{channels})"
         groups = [mask for mask in self.masks if mask.labels and not mask.negated]
         if not needed and not groups:
             self.emit(call)
             return None
         name = self.fresh("daughters")
-        self.emit(f"{name} = {call}")
+        self.emit(f"{name}, {mothers} = {call}" if mothers else f"{name} = {call}")
         for mask in groups:  # a daughter belongs to the cells that its mother belongs to
             self.emit(f"{mask.name} = np.append({mask.name}, cells.label[{name}])")
         return name
 
     def write_divide_mutate(self, block):
-        daughters = self.daughters(block, _set_argument(block.args["into"]), needed=bool(block.args["changes"]))
+        changes = block.args["changes"]
+        mothers = self.fresh("mothers") if _shares(changes) else None
+        daughters = self.daughters(block, _set_argument(block.args["into"]), needed=bool(changes), mothers=mothers)
         self.known.clear()
-        for change in block.args["changes"]:
-            self.path = change.path
-            self.subset = daughters
-            changing = daughters
-            p = self.chance_of(change)
-            if p.text != "1":
-                changing = self.fresh("mutants")
-                self.emit(f"{changing} = {daughters}[chance(state, {self.lift(p, CELL).text}, len({daughters}))]")
-            self.subset = changing
-            self.known.clear()
-            new = self.new_trait(change)
-            self.emit(f"cells.set_trait({changing}, {_string(change.args['trait'])}, {new.text})")
-            self.known.clear()
+        self.change_daughters(changes, daughters, mothers)
         self.subset = ""
+
+    def change_daughters(self, changes, daughters, mothers):
+        """What happens to new cells; ``daughters`` and ``mothers`` are the variables with their positions."""
+        for change in changes:
+            self.path, self.subset = change.path, daughters
+            if change.type == "daughter_event":
+                if change.args["changes"]:
+                    self.change_daughters(change.args["changes"], *self.some_of(change, daughters, mothers))
+                continue
+            if change.type == "daughter_share":
+                trait, share = _string(change.args["trait"]), self.limited(self.value(change.args["share"]))
+                given = self.variable(self.binary("*", self.lift(share, CELL), Code(f"cells[{trait}][{mothers}]", CELL)),
+                                      "given")
+                self.emit(f"cells.set_trait({daughters}, {trait}, {given.text})")
+                self.emit(f"cells.set_trait({mothers}, {trait}, cells[{trait}][{mothers}] - {given.text})")
+                self.known.clear()
+                continue
+            changing, _ = self.some_of(change, daughters, None)
+            self.subset = changing
+            if change.type == "daughter_clone":
+                self.emit(f"cells.found_families({changing})")
+            else:
+                new = self.new_trait(change)
+                self.emit(f"cells.set_trait({changing}, {_string(change.args['trait'])}, {new.text})")
+            self.known.clear()
+
+    def some_of(self, change, daughters, mothers):
+        """The daughters to which a change with a probability happens, and their mothers if they are needed."""
+        p = self.chance_of(change)
+        if p.text == "1":
+            return daughters, mothers
+        chosen, mutants = f"chance(state, {self.lift(p, CELL).text}, len({daughters}))", self.fresh("mutants")
+        if mothers and _shares(change.args["changes"]):
+            mutated, some = self.fresh("mutated"), self.fresh("mothers")
+            self.emit(f"{mutated} = {chosen}")
+            chosen = mutated
+            self.emit(f"{some} = {mothers}[{mutated}]")
+            mothers = some
+        self.emit(f"{mutants} = {daughters}[{chosen}]")
+        self.known.clear()
+        return mutants, mothers
 
     def new_trait(self, block):
         """The value that a statement gives to a trait."""
@@ -547,7 +619,7 @@ class _Writer:
         self.emit(f"state.add_cells({name}{_set_argument(block.args['into'])})")
 
     def write_add_cells(self, block):
-        n = self.product([self.value(block.args["n"]), *self.mask_codes()], "n")
+        n = self.where_it_holds(block.args["n"], self.value(block.args["n"]), self.mask_codes(), "n")
         number = _constant(n)
         if number is None or number < 0:
             n = self.short(n, "n", 50)
@@ -573,6 +645,7 @@ class _Writer:
             row = ":" if species is None else str(species)
             p = self.lift(p, SPECIES) if species is None and p.level == NODE else p
         rates = self.fresh("rates")
+        self.note("rates[..., a, b] is the probability that a cell of species a becomes one of species b")
         self.emit(f"{rates} = np.zeros(state.dims + (state.n_species, state.n_species))")
         self.emit(f"{rates}[..., {row}, {to}] = {p.text}")
         self.emit(f"state.switch_phenotype({rates}{channels})")
@@ -580,6 +653,9 @@ class _Writer:
     # movement
 
     def write_move(self, block):
+        other = {"rest": "velocity", "velocity": "rest"}.get(block.args["to"])
+        if other and block.args["channels"] == "all":  # a cell that rests already must not take a free rest channel
+            block = replace(block, args={**block.args, "channels": other})
         to = _string(block.args["to"])
         if self.cellwise:
             self.emit(f"cells.move({self.every(self.which(block), 'changing').text}, {to})")
@@ -634,6 +710,7 @@ class _Writer:
         self.cellwise = cellwise = self.labelled and any(
             _varies(statement) for statement in statements)
         weights = self.fresh("weights")
+        self.note("the score of every channel: cells prefer channels with a high score")
         shape = "(len(cells), state.K)" if cellwise else "state.dims + (state.K,)"
         self.emit(f"{weights} = np.zeros({shape})")
 
@@ -658,7 +735,7 @@ class _Writer:
 
     def cue(self, block, weights):
         args, kind = block.args, block.type
-        strength = self.product([self.value(args["strength"]), *self.mask_codes()], "strength")
+        strength = self.where_it_holds(args["strength"], self.value(args["strength"]), self.mask_codes(), "strength")
         strength = self.short(strength, "strength", 40)
         level = CELL if self.cellwise else NODE
         if strength.level != ONE:
@@ -748,6 +825,9 @@ class _Writer:
 
     def binary(self, operator, a, b, hint="part"):
         level = max(a.level, b.level)
+        if level == ONE and operator in ("&", "|"):  # conditions of Python, not arrays
+            word, precedence = ("and", _BOTH) if operator == "&" else ("or", _EITHER)
+            return Code(f"{a.inside(precedence)} {word} {b.inside(precedence)}", ONE, precedence)
         if len(a.text) + len(b.text) > _LONG:  # split the longer one off
             if len(a.text) >= len(b.text):
                 a = self.variable(a, hint)
@@ -798,12 +878,34 @@ class _Writer:
     def value_power(self, args):
         exponent = _constant(self.value(args["b"]))
         counted = isinstance(args["b"], Block) and args["b"].type in ("count", "capacity", "step")
-        if counted or isinstance(exponent, int) and exponent >= 0:
+        if (counted or isinstance(exponent, int) and exponent >= 0) and self.fits_integer(args["a"], exponent):
             a, b = self.short(self.value(args["a"]), "base", 40), self.short(self.value(args["b"]), "number", 40)
             level = max(a.level, b.level)
             return Code(f"{self.lift(a, level).inside(_ATOM)} ** {self.lift(b, level).inside(_ATOM)}", level, _POWER)
         (a, b), level = self.together(args["a"], args["b"])
         return Code(f"np.power({a.text}, {b.text}, dtype=float)", level)  # integers have no negative powers
+
+    def fits_integer(self, base, exponent):
+        """Whether a power of ``base`` is a decimal number or small: NumPy's integers overflow without a word."""
+        size = self.largest(base)
+        return size is None or size <= 1 or exponent is not None and size ** min(exponent, 64) < 2 ** 62
+
+    def largest(self, value):
+        """A bound for the size of a value that is a whole number in the code; None for decimal numbers."""
+        if not isinstance(value, Block):
+            return abs(value) if isinstance(value, int) else None
+        if value.type == "parameter":
+            return self.largest(self.values.get(value.args["name"]))
+        if value.type in ("count", "capacity", "step"):
+            return 10 ** 6
+        if value.type in ("arithmetic", "extremum", "limit", "choose", "power", "function"):
+            parts = [self.largest(part) for name, part in value.args.items() if name in ("a", "b", "low", "high")]
+            if value.type == "function" and value.args["f"] != "abs" or value.args.get("op") == "/" or None in parts:
+                return None
+            if value.type == "power":
+                return 10 ** 6
+            return math.prod(parts) if value.args.get("op") == "*" else sum(parts)
+        return None
 
     def value_function(self, args):
         name = {"exp": "np.exp", "log": "np.log", "sqrt": "np.sqrt", "abs": "np.abs", "round": "np.rint"}[args["f"]]
@@ -847,6 +949,15 @@ class _Writer:
 
     def value_not(self, args):
         return _negated(self.value(args["a"]))
+
+    def value_schedule(self, args):
+        step, start, period = Code("state.step"), self.value(args["start"]), self.value(args["period"])
+        passed = self.binary("-", step, start)
+        level = max(passed.level, period.level)
+        phase = Code(f"{self.lift(passed, level).inside(_UNARY)} % {self.lift(period, level).inside(_UNARY)}", level, _MULTIPLY)
+        on = self.binary("<", phase, self.value(args["duration"]))
+        first = _constant(start)
+        return on if first is not None and first <= 1 else self.binary("&", self.binary(">=", step, start), on)
 
     def value_choose(self, args):
         (condition, a, b), level = self.together(args["condition"], args["a"], args["b"])
@@ -894,9 +1005,9 @@ class _Writer:
     def value_crowding(self, args):
         if args["where"] == "here":
             return self.variable(Code("state.density / state.capacity", NODE, _MULTIPLY), "crowding")
-        around = self.with_neighbours(Code("state.density", NODE), args["where"], "around")
-        nodes = "state.velocitychannels" if args["where"] == "neighbours" else "(state.velocitychannels + 1)"
-        return self.variable(Code(f"{around.text} / ({nodes} * state.capacity)", NODE, _MULTIPLY), "crowding_around")
+        center = ", include_center=True" if args["where"] == "both" else ""
+        return self.variable(Code(f"neighbor_mean(state, state.density{center}) / state.capacity", NODE, _MULTIPLY),
+                             "crowding_around")
 
     def value_capacity(self, args):
         return Code("state.capacity")
@@ -904,10 +1015,8 @@ class _Writer:
     def value_alignment(self, args):
         species, where = args["species"], args["where"]
         seen = "state" if species is None or self.labelled else f"state.sensing({species})"
-        flux = self.with_neighbours(Code(f"{seen}.flux", NODE), where, "flux")
-        number = self.with_neighbours(Code(f"{seen}.density", NODE), where, "around")
-        return self.variable(Code(f"np.linalg.norm({flux.text}, axis=-1) / np.maximum({number.text}, 1)", NODE,
-                                  _MULTIPLY), "alignment")
+        where = "" if where == "here" else f", {_string(where)}"
+        return self.variable(Code(f"polar_order({seen}{where})", NODE), "alignment")
 
     def value_direction_match(self, args):
         vector = self.short(self.value(args["vector"]), "way", 60)
@@ -930,7 +1039,7 @@ class _Writer:
         text = f"state.field({_string(args['field'])})"
         if args["where"] == "here":
             return Code(text, NODE)
-        return self.variable(Code(f"ratio(state.neighbor_sum({text}), state.neighbor_sum(np.ones(state.dims)))", NODE),
+        return self.variable(Code(f"neighbor_mean(state, {text})", NODE),
                              f"{self.identifier(args['field'])}_around")
 
     def value_own_trait(self, args):
@@ -954,6 +1063,13 @@ class _Writer:
         species = args["species"]
         cells = "state.density" if species is None or self.labelled else f"state.species_density[..., {species}]"
         return Code(f"state.gradient({cells})", NODE)
+
+    def value_gradient(self, args):
+        value = args["value"]
+        if isinstance(value, Block) and value.type == "field" and value.args["where"] == "here":
+            return self.value_field_gradient(value.args)  # by its name, with its values beyond the edge
+        code = self.short(self.value(value), "values")
+        return Code(f"state.gradient({code.text if code.level == NODE else f'np.full(state.dims, {code.text})'})", NODE)
 
     def value_field_gradient(self, args):
         return Code(f"state.gradient({_string(args['field'])})", NODE)
@@ -1005,11 +1121,23 @@ class _Writer:
 _COMPARISONS = (">", ">=", "<", "<=", "==", "!=")
 
 
+def _shares(changes):
+    """Whether daughters share a trait with their mothers, so that the rule has to know who these are."""
+    return any(change.type == "daughter_share" or _shares(change.args.get("changes", ())) for change in changes)
+
+
 def _varies(statement):
     """Whether a cue differs between the cells of a node."""
     if statement.type == "if":
         return statement.level > NODE or any(map(_varies, statement.args["then"] + statement.args["otherwise"]))
     return statement.type != "remember" and statement.level > NODE
+
+
+def _may_be_undefined(value):
+    """Whether a value contains a function that is not a number, or not finite, for some numbers."""
+    return isinstance(value, Block) and (
+        value.type == "power" or value.type == "function" and value.args["f"] in ("log", "sqrt", "exp")
+        or any(map(_may_be_undefined, value.args.values())))
 
 
 def _negated(code):

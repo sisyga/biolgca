@@ -15,7 +15,7 @@ import numpy as np
 from ..lattice_state import LatticeState
 from ..operator_base import InteractionOperator, PluginInfo
 from ..plugins import _law_for_kind, register_plugin
-from ..rules import reorientation_term
+from ..rules import CellWeights, reorientation_term
 from .catalogue import FAMILIES, LABELLED
 from .check import _WIDTH, ProgramError
 from .compiler import CompiledProgram, compile_program
@@ -136,14 +136,20 @@ def _running_context(lgca, analysis, fields=None) -> dict[str, Any]:
             "restchannels": int(lgca.restchannels), "dimensions": dimensions}
 
 
-_NOT_A_NUMBER = "a probability is not a number, e.g. after the logarithm or the root of a negative number"
+_NOT_A_NUMBER = ("a probability is not a number, e.g. after the logarithm or the root of a negative number; put the "
+                 "block into an 'if' that leaves out the nodes where this happens")
+_WRONG_LIMITS = "the lower limit of a random number is above the upper one, or a limit is not a finite number"
 _NUMPY_SAYS = {  # messages that name nothing a student has seen -> what to look for
-    "contains NaNs": _NOT_A_NUMBER, "not NaN or infinity": _NOT_A_NUMBER,
+    "contains NaNs": _NOT_A_NUMBER, "a probability is not a number": _NOT_A_NUMBER,
+    "not NaN or infinity": _NOT_A_NUMBER,
     "scale < 0": "the spread of a random number must not be negative",
-    "high - low": "the lower limit of a random number is above the upper one, or a limit is not a finite number",
+    "high - low": _WRONG_LIMITS, "Range exceeds valid bounds": _WRONG_LIMITS,
     "lam < 0": "the number of new cells is not a number",
     "n must contain non-negative integers": "the number of new cells is not a number",
     "lam value too large": "the number of new cells is too large",
+    "modulo": "the number of steps after which a schedule starts again must be above 0",
+    "out of range": "a power became too large to calculate with",
+    "int too large": "a power became too large to calculate with",
 }
 
 
@@ -205,4 +211,8 @@ def cue(state, title="", program=(), values=None, ranges=None):
     compiled = _compile_for(state._lgca, parameters, "cue", name)
     state.fields_read |= compiled.analysis.fields_read
     with _explained(compiled, parameters, name):
-        return compiled.function(state, **_plain_values(parameters))
+        scores = compiled.function(state, **_plain_values(parameters))
+        if not np.all(np.isfinite(scores.values if isinstance(scores, CellWeights) else scores)):
+            raise ValueError("a strength or a direction is not a finite number, e.g. after a logarithm, a root or a "
+                             "power; put the cue into an 'if' that leaves out the nodes where this happens")
+        return scores

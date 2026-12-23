@@ -25,11 +25,15 @@ from .operations import (
     centre_distance,
     chance,
     direction_match,
+    divide_and_die,
+    divide_in_pairs,
     hill,
     mean_trait,
     move_cells,
+    neighbor_mean,
     nematic_scores,
     node_positions,
+    polar_order,
     ramp,
     ratio,
     relative_positions,
@@ -56,16 +60,20 @@ __all__ = [
     "compile_program",
     "describe",
     "direction_match",
+    "divide_and_die",
+    "divide_in_pairs",
     "fields_read",
     "hill",
     "kind_of",
     "mean_trait",
     "model_context",
     "move_cells",
+    "neighbor_mean",
     "nematic_scores",
     "node_positions",
     "operator_name",
     "place_in_words",
+    "polar_order",
     "ramp",
     "ratio",
     "relative_positions",
@@ -103,7 +111,8 @@ def check(program, kind: str = "rule", values=None, context=None, title: str = "
         ``ok``; ``operator`` and ``kind`` of the rule; ``issues``, a list of ``{"level": "error" or "warning",
         "message", "path"}`` whose path leads to the block (``["program", 0, "p"]``) or parameter
         (``["values", "r_b"]``) in question; ``families``, the model families in which the program works;
-        ``text``, the program in words; ``python``, its source, or None if there are errors.
+        ``text``, the program in words; ``sentences``, the part of the text about each statement of a rule without
+        errors; ``python``, its source, or None if there are errors.
 
     Examples
     --------
@@ -119,6 +128,8 @@ def check(program, kind: str = "rule", values=None, context=None, title: str = "
     operator = "cue" if analysis.kind == "cue" else analysis.kind
     return {"ok": ok, "operator": f"blocks.{operator}", "kind": operator, "issues": issues,
             "families": list(analysis.families), "text": describe(program, values, context, kind),
+            "sentences": [describe([block], values, context) for block in program]
+            if kind != "cue" and ok and isinstance(program, (list, tuple)) else [],
             "python": to_python(program, values, title=title, kind=kind, context=context) if ok else None}
 
 

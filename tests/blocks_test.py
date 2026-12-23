@@ -24,6 +24,7 @@ from lgca.blocks import (
     to_python,
 )
 from lgca.blocks.catalogue import BLOCKS, COUNTED, FAMILIES, LABELLED
+from lgca.blocks.words import many_cells, one_cell, with_article
 from lgca.lattice_state import LatticeState
 from lgca.model import (
     ModelSpec,
@@ -419,9 +420,10 @@ from lgca import interaction
 @interaction(kind="birth_death", families=("classical", "nove", "ib", "nove_ib"))
 def contact_inhibited_growth(state, r_b=0.2, r_d=0.01):
     """Contact-inhibited growth: every resting cell divides with probability r_b × (1 − crowding here); the
-    daughter goes to a free rest channel. If number of cells here and at the neighbours > 6: every cell dies
-    with probability r_d.
+    daughter rests. If the number of cells here and at the neighbours is above 6: every cell dies with
+    probability r_d.
     """
+    # the last axis of state.counts are the channels: the velocity channels, then the rest channels
     resting = np.zeros(state.counts.shape, dtype=bool)
     resting[..., state.velocitychannels:] = True
     crowding = state.density / state.capacity
@@ -470,7 +472,7 @@ def test_templates_keep_the_contract_of_their_kind_on_every_lattice(name):
 
 
 def test_templates_say_what_they_need_and_span_the_families():
-    assert 8 <= len(TEMPLATES) <= 12
+    assert 8 <= len(TEMPLATES) <= 20
     assert {family for _, family in CLAIMS} == set(FAMILIES)
     for template in TEMPLATES.values():
         assert 1 <= len(template["program"]) <= 6
@@ -937,13 +939,14 @@ def test_what_cells_sense(family, geometry):
             (b("crowding"), lambda s: s.density / s.capacity),
             (b("crowding", where="neighbours"), lambda s: neighbours(s, s.density) / (v * s.capacity)),
             (b("crowding", where="both"), lambda s: (s.density + neighbours(s, s.density)) / ((v + 1) * s.capacity)),
-            (b("alignment", where="here"), lambda s: np.linalg.norm(s.flux, axis=-1) / np.maximum(s.density, 1)),
+            (b("alignment", where="here"), lambda s: np.linalg.norm(
+                s.counts[..., :v].sum(-2) @ (s.c / np.linalg.norm(s.c, axis=0)).T, axis=-1) / np.maximum(s.density, 1)),
             (b("vector_length", vector=b("flux", where="both")),
              lambda s: np.linalg.norm(s.flux + s.neighbor_sum(s.flux), axis=-1)),
             (b("vector_length", vector=b("density_gradient")), lambda s: np.linalg.norm(s.gradient(s.density), axis=-1)),
             (b("capacity"), lambda s: np.full(s.dims, float(s.capacity)))):
         found, model_ = value_at(value, family, geometry)
-        np.testing.assert_allclose(found, expected(model_["state"]), err_msg=str(value))
+        np.testing.assert_allclose(found, expected(model_["state"]), atol=1e-12, err_msg=str(value))
 
 
 def test_fields_and_places():
@@ -1318,29 +1321,47 @@ def test_the_context_of_a_document():
     ([b("die", species=1, channels="velocity", p=0.1)], "Every moving T cell dies with probability 0.1."),
     ([b("die", p=1)], "Every cell dies."),
     ([b("divide", p=calc(calc(1, "-", par("a")), "*", 2), into="same")],
-     "Every cell divides with probability (1 − a) × 2; the daughter goes to its mother's channel."),
+     "Every cell divides with probability (1 − a) × 2; the daughter stays in its mother's channel."),
     ([b("become", species=0, to=1, p=0.5, into="same")], "Every stem cell becomes a T cell with probability 0.5."),
     ([when(compare(count(where="both"), ">=", 3), [b("die"), b("shuffle")], [b("change_field", field="signal", by=-1)])],
-     ("If number of cells here and at the neighbours ≥ 3: every cell dies with probability 0.1; then cells spread at "
-      "random over all channels; otherwise: signal changes by −1, but not below 0.")),
-    ([when(b("own_species_is", species=1), [], [b("die")])], "Unless it is a T cell: every cell dies with probability 0.1."),
+     ("If the number of cells here and at the neighbours is at least 3: every cell dies with probability 0.1; then cells spread at "
+      "random over all channels; otherwise: signal falls by 1, but not below 0.")),
+    ([when(b("own_species_is", species=1), [], [b("die")])], "Unless a cell is a T cell: every cell dies with probability 0.1."),
     ([b("choose_direction", species=0, cues=[b("cue_along", vector=b("flux", species=1), strength=2),
                                              b("cue_rest", strength=par("strength"))])],
-     ("Every stem cell chooses its channel anew and prefers to go along the movement of T cells at the neighbours "
+     ("Every stem cell chooses its direction anew and prefers to move the way T cells at the neighbours move "
       "(strength 2) and to rest (strength).")),
     ([b("choose_direction", cues=[b("cue_keep"), when(compare(b("crowding"), ">", 0.5), [b("cue_rest")], [b("cue_nematic")])])],
-     ("Every cell chooses its channel anew and prefers to keep going the way their node moves (strength 2), if crowding here "
-      "> 0.5, to rest (strength 1), otherwise to line up with the cells at the neighbours in either direction (strength 2).")),
+     ("Every cell chooses its direction anew and prefers to go on the way the cells of its node move (strength 2), if crowding "
+      "here is above 0.5, to rest (strength 1), otherwise to line up with the cells at the neighbours, either way (strength 2).")),
     ([when(b("logic", a=b("own_state_is"), op="and", b=compare(b("own_trait", trait="r_b"), "<", 1)),
            [b("die"), b("set_trait", trait="r_b", value=2)], [b("divide", p=0.5)])],
-     ("If it is resting and (its r_b < 1): every such cell dies with probability 0.1; then r_b of every such cell becomes 2; "
-      "otherwise: every other cell divides with probability 0.5; the daughter goes to a free channel.")),
+     ("If a cell rests and its r_b is below 1: every such cell dies with probability 0.1; then r_b of every such cell becomes 2; "
+      "otherwise: every other cell divides with probability 0.5.")),
     ([b("remember", value=b("power", a=count(1), b=2), name="n")],
      "(number of T cells here)² is remembered as n."),
+    ([b("die", p=calc(1, "-", b("power", a=calc(1, "-", par("attack")), b=count(1))))],
+     "Every cell dies with probability attack for each of the T cells here."),
+    ([b("rest_or_move", p=b("switch", x=b("crowding"), threshold=par("limit"), steepness=-5))],
+     "Every cell rests with a probability that falls from 1 to 0 as crowding here passes limit (steepness −5), and moves otherwise."),
+    ([b("die", p=calc(par("kill"), "*", b("hill", x=b("field", field="drug"), half=1, n=2)))],
+     "Every cell dies with a probability that rises from 0 to kill with drug here (half of it at 1, steepness 2)."),
+    ([b("choose_direction", cues=[b("cue_along", strength=1, vector=b("scale", a=-1, vector=b("density_gradient")))])],
+     "Every cell chooses its direction anew and prefers to go away from cells (strength 1)."),
     ([], ""),
 ])
 def test_programs_in_words(program, text):
     assert describe(program, context={"species": ["stem cells", "T"], "n_species": 2}) == text
+
+
+@pytest.mark.parametrize("name, one, many", [
+    ("infected", "an infected cell", "infected cells"), ("hunters", "a hunter", "hunters"), ("prey", "a prey", "prey"),
+    ("tumour cells", "a tumour cell", "tumour cells"), ("type B", "a cell of type B", "cells of type B"),
+    ("NK", "an NK cell", "NK cells"), ("T cell", "a T cell", "T cells"), ("macrophages", "a macrophage", "macrophages"),
+    ("virus", "a virus cell", "virus cells"), ("bacteria", "a bacterium", "bacteria"), ("cells", "a cell", "cells"),
+])
+def test_names_of_cell_types_in_the_singular_and_the_plural(name, one, many):
+    assert with_article(one_cell(name)) == one and many_cells(name) == many
 
 
 def test_every_block_has_words():
@@ -1349,3 +1370,50 @@ def test_every_block_has_words():
         text = describe(_around(name, b(name)), kind=kind)
         assert "%" not in text and "None" not in text and "  " not in text
         assert text or name == "if", name
+
+
+# ------------------------------------------------------------------ phrases and keywords
+
+@pytest.mark.parametrize("phrase", catalogue()["phrases"], ids=lambda phrase: phrase["id"])
+def test_phrases_are_complete_rules(phrase):
+    text = json.dumps(phrase["block"]).replace('"field": null', '"field": "signal"')
+    found = check([json.loads(text)], context={"family": "ib" if "own_direction" in text else "classical", "species": ["a", "b"],
+                                               "n_species": 1 if "own_direction" in text else 2, "traits": [], "restchannels": 1,
+                                               "dimensions": 2, "fields": {"signal": "scalar"}})
+    assert found["ok"] and not found["issues"] and "…" not in found["text"]
+
+
+def test_keywords_belong_to_blocks():
+    from lgca.blocks.phrases import KEYWORDS
+
+    assert set(KEYWORDS) <= set(BLOCKS)
+    assert not [name for name in BLOCKS if name not in KEYWORDS and name not in ("not", "choose", "variable")]
+
+
+def test_a_check_gives_the_sentence_of_every_statement():
+    program = [{"block": "die", "p": 0.1}, {"block": "divide", "p": 0.2}]
+    answer = check(program)
+    assert len(answer["sentences"]) == len(program)
+    assert " ".join(answer["sentences"]) == answer["text"]
+    assert check([{"block": "no_such_block"}])["sentences"] == []
+
+
+def test_own_parameters_of_block_rules_have_short_names_in_studies():
+    from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
+    from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
+    from lgca.study import sweep, vary
+
+    growth = {"name": "blocks.birth_death", "parameters": {
+        "program": [{"block": "die", "species": None, "channels": "all", "p": {"block": "parameter", "name": "loss"}}],
+        "values": {"loss": 0.0}}}
+    cue = ReorientationTermSpec(name="blocks.cue", parameters={
+        "program": [{"block": "cue_rest", "strength": {"block": "parameter", "name": "calm"}}], "values": {"calm": 1.0}})
+    spec = ModelSpec(space=SpaceSpec(geometry="square", dims=(6, 6)), state=StateSpec(density=0.5, restchannels=1),
+                     time=TimeSpec(steps=1, seed=1),
+                     dynamics=InteractionPipelineSpec(operators=[growth, ReorientationSpec(terms=[cue])]))
+    changed = vary(spec, {"loss": 0.5, "calm": 3.0})
+    assert changed.dynamics.operators[0]["parameters"]["values"] == {"loss": 0.5}
+    assert changed.dynamics.operators[1].terms[0].parameters["values"] == {"calm": 3.0}
+    table = sweep(spec, {"loss": [0.0, 1.0]}, seeds=[1], measure={"cells": lambda run: int(run.lgca.cell_density.sum())},
+                  showprogress=False)
+    assert table["cells"][0] > 0 and table["cells"][1] == 0

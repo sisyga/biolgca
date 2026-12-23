@@ -505,11 +505,20 @@ def _short_names(spec):
                 for name in dict.fromkeys([*(term.parameters or {}), *sorted(_term_parameters(term.name))]):
                     if name not in own:
                         yield name, f"{term_where}.parameters.{name}"
+                yield from _block_values(term.name, term.parameters, term_where)
             continue
         parameters = operator.get("parameters") or {} if isinstance(operator, Mapping) else \
             getattr(operator, "parameters", None) or {}
         for name in dict.fromkeys([*parameters, *sorted(_operator_parameters(_name_of(operator)))]):
             yield name, f"{where}.parameters.{name}"
+        yield from _block_values(_name_of(operator), parameters, where)
+
+
+def _block_values(name, parameters, where):
+    """The parameters that a rule made of blocks (:mod:`lgca.blocks`) has given itself."""
+    if str(name).startswith("blocks."):
+        for own in (parameters or {}).get("values") or {}:
+            yield own, f"{where}.parameters.values.{own}"
 
 
 def _operator_parameters(name):
