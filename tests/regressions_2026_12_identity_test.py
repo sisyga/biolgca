@@ -14,6 +14,7 @@ from lgca.model import (
     build_model,
 )
 from lgca.pipeline import InteractionPipelineSpec
+from lgca.plots import IdentityColourMapper, PropertyColourMapper
 from lgca.simulation import FamilyPopulationRecorder
 
 pytest.importorskip("matplotlib", reason="requires matplotlib for plotting tests")
@@ -124,3 +125,34 @@ def test_a_model_steps_on_after_a_run_and_plots_the_recorded_times(ve):
     model.lgca.muller_plot()
     population, _ = model.lgca.calc_init_families_pop_t()
     np.testing.assert_array_equal(population.sum(1), model.lgca.fam_pop_t.sum(1))
+
+
+@pytest.mark.parametrize("cmap", [None, ["red", "green", "blue"], [[1, 0, 0], [0, 1, 0], [0, 0, 1]]])
+def test_families_do_not_share_a_colour_with_their_relatives(cmap):
+    """Only the colour of the parent was avoided: 40 sisters got 19 colours of tab20."""
+    # family 1 has 40 daughters, the first of which has a daughter of its own
+    ancestor = [0, 0] + [1] * 40 + [2]
+    descendants = [[1], list(range(2, 42)), [42]] + [[] for _ in range(40)]
+    mapper = IdentityColourMapper(cmap, descendants, ancestor)
+    colours = [mapper.get_colour(family) for family in range(43)]
+    assert len(set(colours[1:42])) == 41
+    assert colours[42] != colours[2] and colours[0] != colours[1]
+    # the random colours after the end of the cycle are the same in the next plot
+    again = IdentityColourMapper(cmap, descendants, ancestor)
+    assert [again.get_colour(family) for family in range(43)] == colours
+
+
+def test_the_colour_of_a_daughter_can_be_asked_for_before_that_of_the_mother():
+    """KeyError of the mother when a second daughter was asked for."""
+    mapper = IdentityColourMapper(["red", "green", "blue"], [[1], [2, 3], [], []], [0, 0, 1, 1])
+    assert len({mapper.get_colour(family) for family in (2, 3, 1)}) == 3
+
+
+@pytest.mark.parametrize("values, limits", [([0, -1.0, 0.5, -0.2], (-1.0, 0.5)), ([0, -1.0, -0.5], (-1.0, 0)),
+                                            ([-2.0, -1.0], (-2.0, 0)), ([0, 0.2, 0.4], (0, 0.4))])
+def test_negative_family_properties_have_colours_of_their_own(values, limits):
+    """The colours ran from 0 to the maximum: one colour for all negative values, and an error without a positive one."""
+    mapper = PropertyColourMapper(values, None, None)
+    _, norm = mapper.get_colour_scale()
+    assert (norm.vmin, norm.vmax) == limits
+    assert len({mapper.get_colour(family) for family in range(len(values))}) == len(set(values))
