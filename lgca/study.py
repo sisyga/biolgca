@@ -32,6 +32,7 @@ import hashlib
 import itertools
 import logging
 import multiprocessing
+import os
 import pickle
 import re
 import sys
@@ -735,9 +736,15 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
             return results
         processes = backend == "processes"
         if processes:
-            if multiprocessing.current_process().name != "MainProcess":
-                # a worker imports the script that called sweep, and the script calls sweep again
+            process = multiprocessing.current_process()
+            if getattr(process, "_inheriting", False):
+                # a worker that starts imports the script that called sweep, and the script calls sweep again
                 raise RuntimeError(_MAIN_GUARD)
+            if process.daemon:
+                raise RuntimeError(f"this process ({process.name}) is daemonic, e.g. a worker of "
+                                   "multiprocessing.Pool, and may not start worker processes; use n_jobs=1 or "
+                                   "backend='threads' here, or start it with "
+                                   "concurrent.futures.ProcessPoolExecutor")
             _check_picklable(spec, measures)
             context = _start_method()
             stopped = context.RawValue("b", 0)  # shared with the workers: whether the sweep ended early
@@ -799,10 +806,15 @@ def _start_worker(stopped):
     _stopped = stopped
 
 
+_IMPORTED_BY = os.getpid()
+
+
 def _start_method():
     """Fresh workers that import what they need, the same on every system (no fork of a threaded process)."""
     methods = multiprocessing.get_all_start_methods()
-    return multiprocessing.get_context("forkserver" if "forkserver" in methods else "spawn")
+    # a process made by fork holds the fork server of its parent, but only the parent can use it
+    forked = os.getpid() != _IMPORTED_BY
+    return multiprocessing.get_context("forkserver" if "forkserver" in methods and not forked else "spawn")
 
 
 def _check_picklable(spec, measures):

@@ -128,6 +128,10 @@ run the sweep under a main guard, or every worker would start the sweep again:
        table = sweep(spec, grid={"kappa": [-4, 0, 4]}, seeds=range(10), n_jobs=4)
        table.to_csv("runs.csv")
 
+A sweep in a process that you started yourself starts its own workers. A
+daemonic process, such as a worker of :class:`multiprocessing.pool.Pool`, may
+not start any: use ``n_jobs=1`` or ``backend="threads"`` there.
+
 A sweep keeps no files by default: observers that only draw or write files
 (plot snapshots, movies, CSV snapshots) do not run, and the files of time
 series are discarded; measure what you need instead. With

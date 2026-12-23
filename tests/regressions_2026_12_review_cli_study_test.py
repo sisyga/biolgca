@@ -121,6 +121,66 @@ def test_an_interrupt_cancels_the_waiting_runs_in_processes(logged):
     assert started() == at_interrupt
 
 
+NESTED = '''
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
+    from lgca.pipeline import InteractionPipelineSpec
+    from lgca.study import sweep
+
+
+    def study(backend="processes"):
+        spec = ModelSpec(space=SpaceSpec(geometry="lin", dims=30), state=StateSpec(density=0.5),
+                         time=TimeSpec(steps=2), dynamics=InteractionPipelineSpec(operators=[
+                             {"name": "birth_death", "parameters": {"birth_rate": 0.2}}]))
+        try:
+            return sweep(spec, seeds=[1, 2], n_jobs=2, backend=backend, showprogress=False).population.tolist()
+        except RuntimeError as exc:
+            return f"RuntimeError: {exc}"
+
+
+    if __name__ == "__main__":
+        print(study())
+'''
+
+
+@pytest.mark.parametrize("method", ["spawn", "forkserver", FORK])
+def test_a_sweep_in_a_process_of_the_user_starts_its_workers(method, tmp_path):
+    """In a process made by fork too, which holds the fork server of its parent but cannot use it."""
+    if method not in multiprocessing.get_all_start_methods():
+        pytest.skip(f"no {method} on this system")
+    lines, errors = _run_script(tmp_path, NESTED + f'''
+        with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("{method}")) as pool:
+            print(pool.submit(study).result())
+    ''')
+    assert len(lines) == 2, errors
+    assert lines[1] == lines[0] and lines[0].startswith("[")
+
+
+def test_a_sweep_in_a_daemonic_process_says_what_works_there(tmp_path):
+    lines, errors = _run_script(tmp_path, NESTED + '''
+        with multiprocessing.get_context("spawn").Pool(1) as pool:
+            print(pool.apply(study))
+            print(pool.apply(study, ("threads",)))
+    ''')
+    assert len(lines) == 3, errors
+    assert "daemonic" in lines[1] and "n_jobs=1" in lines[1] and "__main__" not in lines[1]
+    assert lines[2] == lines[0]
+
+
+def test_a_script_without_a_main_guard_is_told_so(tmp_path):
+    lines, errors = _run_script(tmp_path, """
+        from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
+        from lgca.study import sweep
+
+        spec = ModelSpec(space=SpaceSpec(geometry="lin", dims=30), state=StateSpec(density=0.5), time=TimeSpec(steps=2))
+        print(sweep(spec, seeds=[1, 2], n_jobs=2, showprogress=False).population.tolist())
+    """)
+    assert lines == []
+    assert "put the code that calls sweep under" in errors.splitlines()[-1]
+
+
 def test_worker_processes_know_the_rules_of_the_script_by_their_names(tmp_path):
     """The workers import the script as ``__mp_main__``; its rules have the names they have in the script."""
     lines, errors = _run_script(tmp_path, '''
