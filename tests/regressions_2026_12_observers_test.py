@@ -18,8 +18,10 @@ from lgca.simulation import (
     ChannelDensityRecorder,
     DensityRecorder,
     FamilyPopulationRecorder,
+    Observer,
     PopulationRecorder,
     ScalarTimeSeriesRecorder,
+    Schedule,
 )
 
 FAMILIES = {  # volume exclusion, identities
@@ -142,3 +144,73 @@ def test_the_family_recorder_says_how_to_found_families(family):
     lgca.init_families()
     lgca.timeevo(2, recordfampop=True, showprogress=False)
     assert lgca.fam_pop_t[:, 1].tolist() == [_cells(lgca)] * 3
+
+
+class _FamiliesFounded(Observer):
+    """The number of families founded so far, at every recorded step."""
+
+    def setup(self, lgca, runner):
+        self.values = []
+
+    def on_step(self, lgca, step):
+        self.values.append(int(lgca.maxfamily))
+
+
+_DIVISION = _operator("birth_death", birth_rate=0.5, new_family=True)
+_DEATH = _operator("birth_death", death_rate=0.15)
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+@pytest.mark.parametrize("division", [_DIVISION, _operator("clones_found")], ids=["built-in", "own rule"])
+@pytest.mark.parametrize("options, every", [
+    ({}, 1), ({}, 4), ({"boundary": "absorbing"}, 1)], ids=["every step", "sparse", "absorbing"])
+def test_the_number_of_families_counts_those_that_no_sample_shows(clone_rules, family, division, options, every):
+    """Families that died before a sample, or in the step that founded them, were left out."""
+    schedule = Schedule(every=every)
+    founded = _FamiliesFounded(schedule=schedule)
+    spec = _spec(family, division, _DEATH, "random_walk", steps=8, dims=(8, 8),
+                 observers=[FamilyPopulationRecorder(schedule=schedule), founded], **options)
+    model = build_model(spec)
+    for run in range(2):  # a second run knows the families of the first one
+        lgca = model.run(showprogress=False).lgca
+        never_seen = ~np.any(lgca.fam_pop_t[:, 1:] > 0, axis=0)
+        assert never_seen.any()
+        total = lgca.num_families_total_t()
+        assert total.dtype.kind == "i" and total.tolist() == founded.values
+        assert total[-1] == lgca.num_families_total()
+
+        # with a cutoff: the families above it that exist by then
+        kept = np.any(lgca.fam_pop_t >= 2, axis=0)
+        assert run or 0 < kept.sum() < kept.size
+        expected = [np.count_nonzero(kept[:number + 1]) for number in founded.values]
+        assert lgca.num_families_total_t(cutoff_abs=2).tolist() == expected
+        assert not lgca.num_families_total_t(cutoff_abs=10 ** 6).any()  # raised a ValueError
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+def test_the_number_of_families_of_an_extinct_population(family):
+    spec = _spec(family, _DIVISION, _operator("birth_death", death_rate=1.0), steps=3)
+    lgca = build_model(spec).lgca
+    lgca.timeevo(1, showprogress=False)
+    assert _cells(lgca) == 0
+    lgca.timeevo(3, recordfampop=True, showprogress=False)  # raised a ValueError
+    assert lgca.num_families_total_t().tolist() == [lgca.num_families_total()] * 4
+
+    lgca.fam_pop_t = np.array([[0, 2, 0, 0], [0, 1, 0, 2], [0, 1, 0, 0]])  # a record of one's own
+    assert lgca.num_families_total_t().tolist() == [1, 3, 3]
+
+
+@pytest.mark.parametrize("family", IDENTITY)
+@pytest.mark.parametrize("rule", ["clones_default", "clones_found"])
+def test_the_number_of_families_of_a_failed_run(clone_rules, family, rule):
+    @interaction(kind="field", families=IDENTITY, name="breaks_at_3")
+    def breaks_at_3(state):
+        if state.step == 3:
+            raise ValueError("broken")
+
+    model = build_model(_spec(family, rule, "breaks_at_3", observers=[FamilyPopulationRecorder()]))
+    with pytest.raises(ValueError, match="broken"):
+        model.run(showprogress=False)
+    total = model.lgca.num_families_total_t()
+    assert len(total) == len(model.lgca.fam_pop_t) == 3
+    assert total[-1] == model.lgca.num_families_total()

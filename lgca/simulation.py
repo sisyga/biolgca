@@ -367,7 +367,8 @@ def _forget_recordings(lgca) -> None:
 
     Arrays that the caller took from the model stay as they are.
     """
-    names = {"cells_t", "_nodes_t"}  # the cell tables of identity-based models and the nodes built from them
+    # the cell tables of identity-based models, the nodes built from them and the numbers of families
+    names = {"cells_t", "_nodes_t", "_num_families_t"}
     for attribute, steps_attribute, _, _ in RECORDED.values():
         names.update((attribute, steps_attribute))
     state = vars(lgca)
@@ -570,6 +571,8 @@ class FamilyPopulationRecorder(Observer):
             # the state that the first founded family would start from (cells.divide, cells.found_families)
             lgca.init_families(type="homogeneous", mutation=True)
         length = _setup_sample_indices(self, lgca, runner, "fam_pop_steps")
+        # the families founded so far, also those that no recorded state shows (num_families_total_t)
+        lgca._num_families_t = np.zeros(length, dtype=int)
         self.is_mutating = self._is_mutating_family_interaction(lgca, runner)
         if self.is_mutating:
             lgca.fam_pop_t = []
@@ -577,6 +580,7 @@ class FamilyPopulationRecorder(Observer):
             lgca.fam_pop_t = np.zeros((length, lgca.maxfamily + 1), dtype=int)
 
     def on_step(self, lgca, step: int) -> None:
+        lgca._num_families_t[self._sample_indices[step]] = lgca.maxfamily
         if self.is_mutating:
             lgca.fam_pop_t.append(lgca.calc_family_pop_alive())
         else:
@@ -586,6 +590,10 @@ class FamilyPopulationRecorder(Observer):
             if missing > 0:
                 lgca.fam_pop_t = np.pad(lgca.fam_pop_t, ((0, 0), (0, missing)))
             lgca.fam_pop_t[self._sample_indices[step], :len(populations)] = populations
+
+    def truncate(self, lgca, step: int) -> None:
+        super().truncate(lgca, step)
+        lgca._num_families_t = lgca._num_families_t[:len(lgca.fam_pop_steps)]
 
     def finalize(self, lgca, runner: SimulationRunner) -> None:
         if self.is_mutating:
