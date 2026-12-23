@@ -10,7 +10,7 @@ import numpy as np
 
 from .list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 from .plot_data import resolve_animation_history
-from .simulation import Observer, Schedule, _recorded_density
+from .simulation import Observer, Schedule, _delete_later_files, _recorded_density
 
 __all__ = [
     "AnimationObserver",
@@ -70,6 +70,10 @@ class PlotSnapshotObserver(Observer):
     snapshots: their plots are kymographs of the whole run, drawn after it from
     recordings (e.g. ``result.lgca.plot_density()`` after a ``DensityRecorder``).
 
+    The default file names hold the kind and the step only. Observers of one kind, e.g.
+    for two fields or two species, therefore need a ``filename`` or ``output_dir`` each;
+    a run in which they would overwrite each other's files is refused.
+
     Snapshots of 3D (cubic and Moore) models are rendered with Mayavi. When they
     are closed after saving (the default with `output_dir`), they are rendered
     offscreen without opening windows.
@@ -94,6 +98,7 @@ class PlotSnapshotObserver(Observer):
         self.plot_kwargs = plot_kwargs
         self.results = []
         self.paths = []
+        self._path_steps = []  # the step of every path
 
     def setup(self, lgca, runner) -> None:
         if len(lgca.dims) == 1:
@@ -110,10 +115,33 @@ class PlotSnapshotObserver(Observer):
                                  "to draw, e.g. field='oxygen'")
             if isinstance(field, str):
                 _field_values(lgca, field)
+        self._check_files(runner)
         self.results = []
         self.paths = []
+        self._path_steps = []  # the step of every path
         if self.output_dir is not None:
             self.output_dir.mkdir(parents=True, exist_ok=True)
+
+    def _check_files(self, runner) -> None:
+        """Raise if another snapshot observer of the run writes a file of this one."""
+        others = [observer for observer in getattr(runner, "observers", ())
+                  if isinstance(observer, PlotSnapshotObserver) and observer is not self]
+        if self.output_dir is None or not others:
+            return
+        files = self._files(runner.timesteps)
+        for observer in others:
+            shared = files & observer._files(runner.timesteps)
+            if shared:
+                raise ValueError(f"two PlotSnapshotObservers write the same file {min(shared)}; give each its own "
+                                 "names, e.g. filename='oxygen_{step:05d}.png', or its own output_dir=")
+
+    def _files(self, timesteps: int) -> set[Path]:
+        """The files that this observer writes in a run of ``timesteps`` steps."""
+        if self.output_dir is None:
+            return set()
+        folder = self.output_dir.resolve()
+        return {folder / self.filename.format(kind=self.kind, step=step) for step in range(timesteps + 1)
+                if self.schedule.should_run(step)}
 
     def on_step(self, lgca, step: int) -> None:
         kwargs = dict(self.plot_kwargs)
@@ -128,11 +156,16 @@ class PlotSnapshotObserver(Observer):
 
             if self.output_dir is not None:
                 path = self.output_dir / self.filename.format(kind=self.kind, step=step)
+                self.paths.append(path)  # before it is written: truncate also deletes half a file
+                self._path_steps.append(step)
                 _save_figure(fig, path)
-                self.paths.append(path)
 
             if self.close:
                 _close_figure(fig)
+
+    def truncate(self, lgca, step: int) -> None:
+        self.results = [(at, result) for at, result in self.results if at <= step]
+        _delete_later_files(self, step)
 
 
 class AnimationObserver(Observer):
@@ -190,7 +223,13 @@ class AnimationObserver(Observer):
                                           field=self.field))
         self.frame_steps.append(step)
 
+    def truncate(self, lgca, step: int) -> None:
+        count = sum(at <= step for at in self.frame_steps)
+        self.frames, self.frame_steps = self.frames[:count], self.frame_steps[:count]
+
     def finalize(self, lgca, runner) -> None:
+        if not self.frames:  # the run failed before the first frame
+            return
         with _RENDER_LOCK:
             self._render(lgca)
 

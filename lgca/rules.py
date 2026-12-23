@@ -226,7 +226,8 @@ class FunctionInteractionOperator(InteractionOperator):
 
     def __init__(self, rule: Interaction, parameters=None):
         info = rule.info
-        if (parameters or {}).get("new_family") is True:  # daughters found families: track them
+        default = rule.parameters.get("new_family", {}).get("default")
+        if (parameters or {}).get("new_family", default) is True:  # daughters found families: track them
             info = replace(info, mutates_families=True)
         super().__init__(info=info, parameters=parameters)
         self.rule = rule

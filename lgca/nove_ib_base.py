@@ -18,6 +18,7 @@ from .plot_data import history_steps
 from numpy import random as npr
 
 from .base import (
+    COUNT_DTYPE,
     warn_user,
     plt,
     _validate_count_nodes,
@@ -318,7 +319,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     def update_dynamic_fields(self):
         store = self.__dict__.get("_store")
         if store is not None:
-            self.channel_pop = self._store_counts(store[1]).astype(np.uint)
+            self.channel_pop = self._store_counts(store[1]).astype(COUNT_DTYPE, copy=False)
         else:
             self.channel_pop = self.length_checker(self.nodes)  # population of a channel
         self.cell_density = self.channel_pop.sum(-1)  # population of a node
@@ -330,7 +331,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     @staticmethod
     def length_checker(arr):
         """The number of labels in every list of an array of lists."""
-        return np.fromiter((len(x) for x in arr.flat), dtype=np.uint, count=arr.size).reshape(arr.shape)
+        return np.fromiter((len(x) for x in arr.flat), dtype=COUNT_DTYPE, count=arr.size).reshape(arr.shape)
 
     def _channel_counts(self, nodes, history=False):
         """Return channel populations for label lists; count arrays pass through."""
@@ -377,12 +378,13 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self.update_dynamic_fields()
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, recordchanneldens=False,
-                showprogress=True, recordfampop=False):
+                showprogress=True, recordfampop=False, recordpertype=False):
         from .simulation import (
             ChannelDensityRecorder,
             DensityRecorder,
             FamilyPopulationRecorder,
             NodeRecorder,
+            PerTypeRecorder,
             PopulationRecorder,
             run_timeevo,
         )
@@ -398,6 +400,8 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
             observers.append(ChannelDensityRecorder())
         if recordfampop:
             observers.append(FamilyPopulationRecorder())
+        if recordpertype:
+            observers.append(PerTypeRecorder())
         run_timeevo(self, timesteps=timesteps, observers=observers, showprogress=showprogress)
 
     def init_families(self, type='homogeneous', mutation=True):

@@ -295,7 +295,7 @@ class IBLGCA_base(LGCA_base, ABC):
             self.set_interaction(interaction=self.interaction.__name__, **parameters)
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, showprogress=True,
-                recordfampop=False):
+                recordfampop=False, recordpertype=False):
         """
         Perform a simulation of the LGCA for `timesteps` timesteps.
 
@@ -314,6 +314,9 @@ class IBLGCA_base(LGCA_base, ABC):
             Record the population of all families for each timestep in :py:attr:`self.fam_pop_t`.
         recordN : bool, default=False
             Record the total number of particles in the lattice for each timestep in :py:attr:`self.n_t`.
+        recordpertype : bool, default=False
+            Record the number of particles in velocity channels/resting channels at each lattice site for
+            each timestep in :py:attr:`self.velcells_t` and :py:attr:`self.restcells_t`, respectively.
         showprogress : bool, default=True
             Show a simple progress bar with a percentage of performed timesteps in the standard output.
 
@@ -322,6 +325,7 @@ class IBLGCA_base(LGCA_base, ABC):
             DensityRecorder,
             FamilyPopulationRecorder,
             NodeRecorder,
+            PerTypeRecorder,
             PopulationRecorder,
             run_timeevo,
         )
@@ -335,6 +339,8 @@ class IBLGCA_base(LGCA_base, ABC):
             observers.append(DensityRecorder())
         if recordfampop:
             observers.append(FamilyPopulationRecorder())
+        if recordpertype:
+            observers.append(PerTypeRecorder())
         run_timeevo(self, timesteps=timesteps, observers=observers, showprogress=showprogress)
 
     def calc_flux(self, nodes):
@@ -799,6 +805,10 @@ class IBLGCA_base(LGCA_base, ABC):
         """
         Calculate how many families there are in total at each timestep, including extinct ones.
 
+        Without a cutoff, this counts every family founded up to the timestep, as :py:meth:`self.num_families_total`
+        does, also one that no recorded timestep shows alive. With a cutoff, it counts those of the recorded
+        families above the cutoff that were founded up to the timestep.
+
         Parameters
         ----------
         cutoff_abs : int
@@ -816,26 +826,16 @@ class IBLGCA_base(LGCA_base, ABC):
         """
         # filter families below cutoff
         fam_pop_t = self.filter_family_population_t(cutoff_abs=cutoff_abs, cutoff_rel=cutoff_rel)
-        # remove all-zero families
-        empty_family_ind = np.where(np.all(fam_pop_t == 0, axis=0))[0]
-        fam_filtered = np.delete(fam_pop_t, empty_family_ind, axis=1)
-        # highest index of live family = total families that existed until this point - extinct families
-        # obtain family indices for each timestep
-        fam_indices = np.arange(fam_filtered.shape[1]).reshape(1, fam_filtered.shape[1])
-        fam_indices_t = np.repeat(fam_indices, fam_filtered.shape[0], axis=0)
-        # helper array to indicate existence of a family at a timestep
-        fam_indicator_t = copy(fam_filtered)
-        fam_indicator_t[fam_filtered > 0] = 1
-        # find family alive at each timestep with the highest ID and add 1 for number of families
-        max_fam_alive_t = np.amax(np.multiply(fam_indices_t+1, fam_indicator_t), axis=1)
-        # propagate maximum value forward in time to account for died out families with high indices
-        fam_total_t = [max_fam_alive_t[0]]
-        for i in range(len(max_fam_alive_t) - 1):
-            if max_fam_alive_t[i + 1] >= fam_total_t[i]:
-                fam_total_t.append(max_fam_alive_t[i+1])
-            else:
-                fam_total_t.append(fam_total_t[i])
-        return np.array(fam_total_t)
+        # families founded up to each recorded timestep, also those that died out before they were recorded
+        founded = self.__dict__.get('_num_families_t')
+        if founded is None or len(founded) != len(fam_pop_t):  # a record of one's own: the highest ID seen so far
+            seen = (self.fam_pop_t > 0) * np.arange(self.fam_pop_t.shape[1])
+            founded = np.maximum.accumulate(seen.max(axis=1))
+        if not cutoff_rel and not cutoff_abs:
+            return np.array(founded)
+        kept = np.any(fam_pop_t > 0, axis=0)
+        kept[0] = False  # placeholder 0 family
+        return np.cumsum(kept)[founded]
 
     def filter_family_population_t(self, fam_pop_t=None, cutoff_abs=None, cutoff_rel=None):
         """

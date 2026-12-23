@@ -13,6 +13,8 @@ from typing import Any, Iterable, Mapping
 import numpy as np
 from tqdm.auto import tqdm
 
+from ._warnings import warn_user
+from .base import COUNT_DTYPE
 from .list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 
 
@@ -24,6 +26,8 @@ def estimate_recording_bytes(lgca, timesteps, observers):
 
     Object-state payloads and dynamically growing families are additional to
     this estimate. Sparse schedules count only their selected sample times.
+    The cell tables of identity-based models without volume exclusion are
+    estimated with the present number of cells.
     """
     total = 0
     spatial = math.prod(lgca.dims)
@@ -37,13 +41,16 @@ def estimate_recording_bytes(lgca, timesteps, observers):
         samples = (timesteps // schedule.every + 1 if schedule.steps is None
                    else sum(step <= timesteps for step in schedule.steps))
         if isinstance(observer, NodeRecorder):
-            per_frame = spatial * channels * nodes.dtype.itemsize
+            if _records_cell_tables(lgca):  # label, node and channel of every cell
+                per_frame = 3 * np.dtype(np.int64).itemsize * _total_population(lgca)
+            else:
+                per_frame = spatial * channels * nodes.dtype.itemsize
         elif isinstance(observer, DensityRecorder):
             per_frame = spatial * species * observer.resolve_dtype(lgca).itemsize
         elif isinstance(observer, PopulationRecorder):
-            per_frame = np.dtype(np.uint).itemsize
+            per_frame = COUNT_DTYPE.itemsize
         elif isinstance(observer, ChannelDensityRecorder):
-            per_frame = spatial * channels * np.dtype(np.uint).itemsize
+            per_frame = spatial * channels * COUNT_DTYPE.itemsize
         elif isinstance(observer, PerTypeRecorder):
             per_frame = spatial * species * 2 * np.dtype(float).itemsize
         elif isinstance(observer, OrderParameterRecorder):
@@ -294,24 +301,26 @@ class SimulationRunner:
         self.start_step = int(getattr(self.context, "_step", 0))
         self.end_step = self.start_step + self.timesteps
         check_observers(self.observers)
+        self.lgca.update_dynamic_fields()  # the estimate reads the number of cells
         self.estimated_recording_bytes = estimate_recording_bytes(self.lgca, self.timesteps, self.observers)
         if (self.max_recording_bytes is not None
                 and self.estimated_recording_bytes > self.max_recording_bytes):
-            raise ValueError(f"Recording requires at least {self.estimated_recording_bytes:,} bytes; "
-                             f"limit is {self.max_recording_bytes:,}. Use sparse schedules, "
-                             "a smaller dtype, CSV streaming, or explicitly increase max_recording_bytes.")
+            raise ValueError(f"Recording requires about {self.estimated_recording_bytes:,} bytes; "
+                             f"the limit is {self.max_recording_bytes:,}. Record less often (Schedule(every=...)), "
+                             "use a smaller dtype for densities, write snapshots with CSVSnapshotObserver, or raise "
+                             "max_recording_bytes. timeevo has none of these options: run SimulationRunner(lgca, "
+                             "timesteps, observers, max_recording_bytes=...) instead")
         start = time.perf_counter()
         lgca = self.lgca
         lgca.recording_start_step = self.start_step
         lgca.recording_end_step = self.end_step
-        lgca.update_dynamic_fields()
+        self.completed_step = self.failed_step = None
         _forget_recordings(lgca)
         for observer in self.observers:
             setup = getattr(observer, "setup", None)
             if setup is not None:
                 setup(lgca, self)
 
-        self.completed_step = self.failed_step = None
         step = 0
         try:
             self._notify_observers(0)
@@ -367,7 +376,8 @@ def _forget_recordings(lgca) -> None:
 
     Arrays that the caller took from the model stay as they are.
     """
-    names = {"cells_t", "_nodes_t"}  # the cell tables of identity-based models and the nodes built from them
+    # the cell tables of identity-based models, the nodes built from them and the numbers of families
+    names = {"cells_t", "_nodes_t", "_num_families_t"}
     for attribute, steps_attribute, _, _ in RECORDED.values():
         names.update((attribute, steps_attribute))
     state = vars(lgca)
@@ -415,12 +425,19 @@ class NodeRecorder(Observer):
             lgca.nodes_t[index, ...] = lgca.nodes[lgca.nonborder]
 
 
+def _records_cell_tables(lgca) -> bool:
+    """Whether :class:`NodeRecorder` records ``lgca.cells_t``; asks for no table, which would build one."""
+    from .nove_ib_base import _STORE_BOUNDARIES
+
+    return hasattr(lgca, "_start_cell_history") and lgca.bc in _STORE_BOUNDARIES
+
+
 class PopulationRecorder(Observer):
     """Record total population size in ``lgca.n_t``."""
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
         length = _setup_sample_indices(self, lgca, runner, "n_steps")
-        lgca.n_t = np.zeros(length, dtype=np.uint)
+        lgca.n_t = np.zeros(length, dtype=COUNT_DTYPE)
 
     def on_step(self, lgca, step: int) -> None:
         lgca.n_t[self._sample_indices[step]] = _total_population(lgca)
@@ -432,7 +449,10 @@ class DensityRecorder(Observer):
     By default densities are stored as signed integers: ``int16`` for models
     with volume exclusion, whose nodes hold at most ``K`` particles per species,
     and ``int32`` without volume exclusion, widened to ``int64`` if a node ever
-    exceeds that range. Pass ``dtype=float`` to record floating-point values.
+    exceeds that range. A smaller integer ``dtype``, e.g. ``np.uint8``, saves
+    memory; if a node ever holds more cells than it can store, the recording
+    goes on with a wider one and a warning says so. Pass ``dtype=float`` to
+    record floating-point values (``np.float16`` is exact up to 2048 cells).
     """
 
     def __init__(self, schedule: Schedule | None = None, dtype=None):
@@ -451,14 +471,19 @@ class DensityRecorder(Observer):
         value = self._density(lgca)
         length = _setup_sample_indices(self, lgca, runner, "dens_steps")
         dtype = self.resolve_dtype(lgca)
-        self._widen_on_overflow = self.dtype is None and _has_unbounded_counts(lgca)
         lgca.dens_t = np.zeros((length,) + value.shape, dtype=dtype)
 
     def on_step(self, lgca, step: int) -> None:
         value = self._density(lgca)
-        if (self._widen_on_overflow and value.size
-                and value.max() > np.iinfo(lgca.dens_t.dtype).max):
-            lgca.dens_t = lgca.dens_t.astype(np.int64)
+        dtype = lgca.dens_t.dtype
+        if dtype.kind in "iu" and value.size and value.max() > np.iinfo(dtype).max:
+            largest = int(value.max())
+            wide = np.promote_types(dtype, np.min_scalar_type(-largest - 1))  # signed
+            if self.dtype is not None:
+                warn_user(f"a node holds {largest} cells at step {step}, more than DensityRecorder(dtype={dtype}) "
+                          f"can store: the densities are recorded as {wide}, which takes "
+                          f"{wide.itemsize // dtype.itemsize} times the memory")
+            lgca.dens_t = lgca.dens_t.astype(wide)
         lgca.dens_t[self._sample_indices[step], ...] = value
 
     @staticmethod
@@ -479,7 +504,7 @@ class ChannelDensityRecorder(Observer):
     def setup(self, lgca, runner: SimulationRunner) -> None:
         value = self._cells_per_channel(lgca)
         length = _setup_sample_indices(self, lgca, runner, "channel_pop_steps")
-        lgca.channel_pop_t = np.zeros((length,) + value.shape, dtype=np.uint)
+        lgca.channel_pop_t = np.zeros((length,) + value.shape, dtype=COUNT_DTYPE)
 
     def on_step(self, lgca, step: int) -> None:
         lgca.channel_pop_t[self._sample_indices[step], ...] = self._cells_per_channel(lgca)
@@ -488,9 +513,9 @@ class ChannelDensityRecorder(Observer):
     def _cells_per_channel(lgca):
         if not _has_unbounded_counts(lgca):
             raise RuntimeError("ChannelDensityRecorder records the cells per channel of models without volume "
-                               "exclusion (StateSpec(volume_exclusion=False), get_lgca(ve=False)); with volume "
-                               "exclusion a channel holds one cell at most: record the channels with "
-                               "NodeRecorder")
+                               "exclusion (StateSpec(volume_exclusion=False), get_lgca(ve=False)), as does "
+                               "CSVSnapshotObserver(kind='channel_pop'); with volume exclusion a channel holds "
+                               "one cell at most: record the channels with NodeRecorder, or with kind='nodes'")
         return lgca._channel_populations()[lgca.nonborder]
 
 
@@ -552,17 +577,29 @@ class OrderParameterRecorder(Observer):
 
 
 class FamilyPopulationRecorder(Observer):
-    """Record family populations in ``lgca.fam_pop_t``."""
+    """Record family populations in ``lgca.fam_pop_t``: the cells of every family at every recorded step.
+
+    For identity-based models with a rule that founds families: a built-in rule with ``new_family=True``,
+    or a rule of one's own that calls ``cells.divide(..., new_family=True)`` or ``cells.found_families(...)``.
+    If the model tracks no families yet, all cells belong to family 1 when the run starts.
+    """
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
         if not hasattr(lgca, "props"):
             raise RuntimeError("FamilyPopulationRecorder needs an identity-based model that tracks families "
                                "(StateSpec(identity_based=True) and a rule that founds families)")
         if "family" not in lgca.props:
-            raise RuntimeError(
-                "Interaction does not deal with families, family population can therefore not be recorded."
-            )
+            if not self._may_found_families(runner):
+                raise RuntimeError("FamilyPopulationRecorder: the model tracks no families, and none of its rules "
+                                   "is known to found any. Families are founded by rules with new_family=True, "
+                                   "e.g. birth_death, and by cells.divide(..., new_family=True) or "
+                                   "cells.found_families(...) in a rule of your own; lgca.init_families() starts "
+                                   "the tracking by hand, e.g. for a function passed as the interaction")
+            # the state that the first founded family would start from (cells.divide, cells.found_families)
+            lgca.init_families(type="homogeneous", mutation=True)
         length = _setup_sample_indices(self, lgca, runner, "fam_pop_steps")
+        # the families founded so far, also those that no recorded state shows (num_families_total_t)
+        lgca._num_families_t = np.zeros(length, dtype=int)
         self.is_mutating = self._is_mutating_family_interaction(lgca, runner)
         if self.is_mutating:
             lgca.fam_pop_t = []
@@ -570,6 +607,7 @@ class FamilyPopulationRecorder(Observer):
             lgca.fam_pop_t = np.zeros((length, lgca.maxfamily + 1), dtype=int)
 
     def on_step(self, lgca, step: int) -> None:
+        lgca._num_families_t[self._sample_indices[step]] = lgca.maxfamily
         if self.is_mutating:
             lgca.fam_pop_t.append(lgca.calc_family_pop_alive())
         else:
@@ -579,6 +617,10 @@ class FamilyPopulationRecorder(Observer):
             if missing > 0:
                 lgca.fam_pop_t = np.pad(lgca.fam_pop_t, ((0, 0), (0, missing)))
             lgca.fam_pop_t[self._sample_indices[step], :len(populations)] = populations
+
+    def truncate(self, lgca, step: int) -> None:
+        super().truncate(lgca, step)
+        lgca._num_families_t = lgca._num_families_t[:len(lgca.fam_pop_steps)]
 
     def finalize(self, lgca, runner: SimulationRunner) -> None:
         if self.is_mutating:
@@ -590,17 +632,30 @@ class FamilyPopulationRecorder(Observer):
 
         A function passed as the interaction may do anything, so it counts as founding them.
         """
-        compiled = getattr(runner, "context", None)
-        pipeline = getattr(compiled, "pipeline", None)
-        if pipeline is None:
-            return True
-        operators = list(pipeline.operators)
-        while operators:
-            operator = operators.pop()
-            if operator.info.mutates_families:
+        operators = _pipeline_operators(runner)
+        return operators is None or any(operator.info.mutates_families for operator in operators)
+
+    @staticmethod
+    def _may_found_families(runner) -> bool:
+        """Whether an operator may found families in its body: one that changes cells and is not the library's,
+        whose rules start the tracking themselves if they found families."""
+        for operator in _pipeline_operators(runner) or ():
+            module = str(getattr(operator, "rule", operator).__module__)
+            if (operator.operator_kind in ("phenotype_switch", "birth_death")
+                    and not getattr(operator, "operators", ()) and module.split(".")[0] != __package__):
                 return True
-            operators.extend(getattr(operator, "operators", ()))
         return False
+
+
+def _pipeline_operators(runner):
+    """The operators of a run and those stacked in them, or None if the interaction is a function."""
+    pipeline = getattr(getattr(runner, "context", None), "pipeline", None)
+    if pipeline is None:
+        return None
+    operators = list(pipeline.operators)
+    for operator in operators:  # grows by the stacked ones
+        operators.extend(getattr(operator, "operators", ()))
+    return operators
 
 
 class FieldRecorder(Observer):
@@ -685,14 +740,33 @@ def timeevo_hint(lgca) -> str:
 
 
 def run_timeevo(lgca, timesteps: int, observers, showprogress: bool) -> None:
-    """Compatibility helper for existing ``timeevo`` methods; the recordings become ``lgca.data``."""
+    """Compatibility helper for existing ``timeevo`` methods; the recordings become ``lgca.data``, also those
+    of a run that failed or was interrupted."""
 
-    SimulationRunner(lgca, timesteps=timesteps, observers=observers, showprogress=showprogress).run()
-    lgca._run_data = RunData.from_run(lgca, observers, hint=timeevo_hint(lgca))
+    runner = SimulationRunner(lgca, timesteps=timesteps, observers=observers, showprogress=showprogress)
+    try:
+        runner.run()
+    finally:
+        if hasattr(runner, "completed_step"):  # else refused: the recordings of the run before are still there
+            recorded = observers if runner.completed_step is not None else ()
+            lgca._run_data = RunData.from_run(lgca, recorded, hint=timeevo_hint(lgca))
 
 
 class CSVSnapshotObserver(Observer):
-    """Write lattice snapshots to one CSV file per observed timestep."""
+    """Write lattice snapshots to one CSV file per observed timestep.
+
+    Parameters
+    ----------
+    kind : {"density", "nodes", "channel_pop"}, default="density"
+        What to write: the cells per node (and species), the channel states, or the cells per
+        channel (models without volume exclusion).
+    schedule : Schedule, optional
+        The steps at which snapshots are written. Default: every step.
+    output_dir : str or Path, optional
+        Folder of the files, made if it does not exist. Default: the current one.
+    filename : str
+        Pattern of the file names, with the fields ``kind`` and ``step``.
+    """
 
     def __init__(
         self,
@@ -706,21 +780,35 @@ class CSVSnapshotObserver(Observer):
         self.output_dir = Path("." if output_dir is None else output_dir)
         self.filename = filename
         self.paths: list[Path] = []
+        self._path_steps: list[int] = []  # the step of every path
         self._output_root = None
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
+        self._check(lgca)
         self.paths = []
+        self._path_steps = []
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
+    def _check(self, lgca) -> None:
+        """Raise if the model has no snapshots of this kind (also ``biolgca validate`` and ``run``, before they
+        write a file)."""
+        reader = _snapshot_reader(self.kind)
+        if reader is not _interior_nodes:  # every model has them, but some build lists of labels for them
+            reader(lgca)
+
     def on_step(self, lgca, step: int) -> None:
-        values = _snapshot_values(lgca, self.kind)
+        values = _snapshot_reader(self.kind)(lgca)
         filename = self.filename.format(kind=self.kind, step=step)
         path = (self.output_dir / filename).resolve()
         if self._output_root is not None and (_leaves_its_directory(filename)
                                               or not path.is_relative_to(self._output_root)):
             raise ValueError("Snapshot output path escapes the run directory")
+        self.paths.append(path)  # before it is written: truncate also deletes half a file
+        self._path_steps.append(step)
         _write_array_csv(path, values)
-        self.paths.append(path)
+
+    def truncate(self, lgca, step: int) -> None:
+        _delete_later_files(self, step)
 
 
 class ScalarTimeSeriesRecorder(Observer):
@@ -770,6 +858,9 @@ class ScalarTimeSeriesRecorder(Observer):
             row[name] = _scalar_value(metric(lgca))
         self.records.append(row)
 
+    def truncate(self, lgca, step: int) -> None:
+        self.records = [row for row in self.records if row["step"] <= step]
+
     def finalize(self, lgca, runner: SimulationRunner) -> None:
         if not self.records or self.output_path is None:
             return
@@ -779,15 +870,28 @@ class ScalarTimeSeriesRecorder(Observer):
             writer.writerows(self.records)
 
 
-def _snapshot_values(lgca, kind: str):
+def _delete_later_files(observer, step: int) -> None:
+    """Delete the files that an observer wrote after ``step``, the last completed step of a failed run.
+
+    A file name without the step stands for all steps: it stays if a completed step wrote it.
+    """
+    written = list(zip(observer.paths, observer._path_steps))
+    observer.paths = [path for path, at in written if at <= step]
+    observer._path_steps = [at for _, at in written if at <= step]
+    for path in {path for path, at in written if at > step} - set(observer.paths):
+        path.unlink(missing_ok=True)
+
+
+def _snapshot_reader(kind: str):
+    """The function that reads a CSV snapshot of ``kind`` from a model."""
     key = kind.replace("_", "").lower()
     if key == "density":
-        return _recorded_density(lgca)
+        return _recorded_density
     if key in {"nodes", "config", "configuration"}:
-        return lgca.nodes[lgca.nonborder]
+        return _interior_nodes
     if key in {"channelpop", "channelpopulation"}:
-        return lgca.channel_pop[lgca.nonborder]
-    raise ValueError("Unknown CSV snapshot kind {!r}.".format(kind))
+        return ChannelDensityRecorder._cells_per_channel
+    raise ValueError(f"Unknown CSV snapshot kind {kind!r}. Use one of: 'density', 'nodes', 'channel_pop'.")
 
 
 def _write_array_csv(path: Path, values) -> None:
@@ -808,6 +912,10 @@ def _leaves_its_directory(path) -> bool:
 def _total_population(lgca) -> int:
     """The number of cells on the lattice (``cell_density`` also counts every species)."""
     return int(lgca.cell_density[lgca.nonborder].sum())
+
+
+def _interior_nodes(lgca):
+    return lgca.nodes[lgca.nonborder]
 
 
 def _recorded_density(lgca):
