@@ -1,6 +1,9 @@
 """Regression tests of the December 2026 bug hunt: registration and compilation of operators, terms and cues."""
 
+import subprocess
+import sys
 import types
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -283,3 +286,38 @@ def test_keys_of_reactions_and_effects_are_no_parameters():
         reaction(lambda state, c, name="a": (1.0, 0.0))
     with pytest.raises(TypeError, match="bounds are keys of the effect"):
         mutation_effect(lambda rng, size, bounds=(0, 1): rng.normal(size=size))
+
+
+# Rules of shipped examples and zoo entries, registered on demand
+
+
+def _in_a_new_process(code):
+    """The output of ``code`` in a process that has not imported the zoo (conftest.py has)."""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300, check=False,
+                            cwd=Path(__file__).resolve().parents[1])
+    assert result.returncode == 0, result.stderr
+    return result.stdout.split()
+
+
+@pytest.mark.needs_processes
+@pytest.mark.needs_threads
+def test_a_rule_that_another_thread_is_importing_is_found():
+    names = _in_a_new_process("""
+import threading, time
+from lgca.plugins import create_plugin, default_registry, describe_plugin
+
+register, importing = default_registry.register, threading.Event()
+
+def slow_register(*args, **options):
+    importing.set()  # the module is in sys.modules, its rules are not registered yet
+    time.sleep(0.2)
+    register(*args, **options)
+
+default_registry.register = slow_register
+thread = threading.Thread(target=describe_plugin, args=("jamming.influx",))
+thread.start()
+importing.wait()
+print(describe_plugin("jamming.influx").name, create_plugin("jamming.influx").name)
+thread.join()
+""")
+    assert names == ["jamming.influx", "jamming.influx"]

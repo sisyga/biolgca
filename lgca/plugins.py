@@ -79,7 +79,7 @@ def list_plugins(kind: str | None = None, deprecated: bool = False) -> list[Plug
 
 
 def register_shipped(name) -> bool:
-    """Import the example or zoo entry that defines ``name``; return whether a module was imported.
+    """Import the example or zoo entry that defines ``name``; return whether there is such a module.
 
     The rules that an example or a zoo entry defines for itself are named
     after its module, e.g. ``tumour_spheroid.stir`` or ``jamming.influx``,
@@ -87,10 +87,12 @@ def register_shipped(name) -> bool:
     such a rule therefore runs in a new Python process without ``--plugins``.
     Only modules of ``lgca.examples`` and ``lgca.zoo`` are imported this way;
     rules of other modules still need an import by a trusted launcher.
+
+    After ``True``, look the name up again: the module may have been imported
+    before, or by another thread at the same time, which this call waits for.
     """
     import importlib
     import importlib.util
-    import sys
 
     from .zoo import ENTRIES
 
@@ -99,9 +101,9 @@ def register_shipped(name) -> bool:
         return False
     package = "lgca.zoo" if module in ENTRIES else "lgca.examples"
     target = f"{package}.{module}"
-    if target in sys.modules or importlib.util.find_spec(target) is None:
+    if importlib.util.find_spec(target) is None:
         return False
-    importlib.import_module(target)
+    importlib.import_module(target)  # waits if another thread is importing the module
     return True
 
 
