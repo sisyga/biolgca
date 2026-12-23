@@ -3,7 +3,12 @@
 This file records notable user-facing changes. Changes remain under
 `Unreleased` until a release version and date are selected.
 
-## Unreleased
+## 2.2.0 (2026-12-23)
+
+New: biolgca Studio, a graphical interface in the browser (`biolgca studio`), and
+the notebooks of the documentation run in the browser without an installation.
+A bug hunt corrected many problems; some simulations give other results and some
+wrong input is refused now, see "Changed".
 
 ### Changed
 
@@ -117,6 +122,9 @@ same seed.
   a cell trait, which the living cells keep.
 - `plot_prop_timecourse` opens a new figure and takes `ax=`; plots keep the size
   of a figure they are drawn into.
+- Switching between species with volume exclusion (`phenotype_switch`,
+  `LatticeState.switch_phenotype`) takes about half the time; runs with the same seed
+  are the same as before.
 - `plot_flow` takes `extend=`, `animate_config` takes `vmax=`, and 2D
   `animate_scalarfield` takes `mask=`.
 
@@ -168,6 +176,10 @@ same seed.
   switches with volume exclusion, balanced growth, rules that need a vector
   field) and finds unseeded traits and fields.
 - Models and results of every family can be pickled.
+- Identity-based models need much less memory. The cell tables of earlier steps
+  stayed in memory until Python's garbage collector ran; the zoo's `evolving_front`
+  took up to 3 GB and now takes 0.2 GB. In the browser such models stopped with
+  "Unable to allocate".
 - In the browser (Pyodide), and where packages are installed outside the main
   environment (`pip install --user`, `uv run --with`, Debian packages), errors of a
   model file are reported in one line, as elsewhere, instead of a traceback through
@@ -207,12 +219,6 @@ same seed.
   and corrected claims in the tumour spheroid example and in the zoo entry
   `mutational_meltdown`. The text was revised for clarity.
 
-### Changed
-
-- Switching between species with volume exclusion (`phenotype_switch`,
-  `LatticeState.switch_phenotype`) takes about half the time; runs with the same seed
-  are the same as before.
-
 ### Added
 
 - biolgca Studio, a graphical interface in the browser: `biolgca studio`, or
@@ -233,6 +239,10 @@ same seed.
 - A rule that sets an attribute the state does not have, such as `state.count = new`
   for `state.counts` or `state.cells.r_b = 0.1`, gets a warning that says what may be
   meant. The model ran without the change, and nothing said so.
+- Every tutorial, zoo and example notebook in the documentation has a button "Try it
+  in your browser". It opens the notebook in JupyterLite, where Python runs in the
+  browser: nothing to install and no account. The notebooks there use the version of
+  biolgca that the documentation describes.
 - The first cell of the tutorial, zoo and example notebooks installs biolgca
   in JupyterLite, as it does in Google Colab.
 

@@ -6,7 +6,10 @@ rules of this version so that they can be read, rerun, changed and explored.
 Each entry is a module of :mod:`lgca.zoo` with a notebook. The notebook
 reproduces a result of the paper at a size that runs in about a minute and
 states what differs from the paper. ``build_spec(full=True)`` gives the
-paper's lattice and run length.
+paper's lattice and run length. The button "Try it in your browser" at the top
+of a notebook runs it there without installing anything (:doc:`../tutorials/index`
+says how). The browser uses one core, so a notebook with a sweep takes a few
+minutes there, ``allee_effect`` and ``mutational_meltdown`` about 15.
 
 .. code-block:: python
 

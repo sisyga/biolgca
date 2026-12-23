@@ -1,5 +1,6 @@
 """The code in the README and on the documentation pages runs as written."""
 
+import json
 import re
 import textwrap
 from pathlib import Path
@@ -44,7 +45,7 @@ def test_readme_images_are_committed():
     local = sorted(path.removeprefix(raw) for path in images
                    if path.startswith(raw) or not path.startswith("http"))
     tracked = subprocess.run(["git", "ls-files", "--error-unmatch", *local], cwd=root,
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, check=False)
 
     assert local and tracked.returncode == 0, tracked.stderr
 
@@ -71,3 +72,12 @@ def test_page_code_runs(page, blocks):
         exec(compile(block, str(DOCS / page), "exec"), namespace)  # noqa: S102
 
     assert namespace["result"].lgca.cell_density.sum() > 0
+
+
+@pytest.mark.parametrize("notebook", sorted(path.relative_to(DOCS).as_posix() for folder in ("tutorials", "zoo", "examples")
+                                            for path in (DOCS / folder).glob("*.ipynb")))
+def test_every_notebook_installs_biolgca_where_it_is_not(notebook):
+    """In Colab and in the browser, which the build of the documentation links from the page of the notebook."""
+    cells = json.loads((DOCS / notebook).read_text(encoding="utf-8"))["cells"]
+    assert "](https://colab.research.google.com/" in "".join(cells[0]["source"])
+    assert "%pip install biolgca" in "".join(cells[1]["source"])

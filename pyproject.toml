@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "biolgca"
-version = "2.1.0"
+version = "2.2.0"
 description = "Biological lattice-gas cellular automata simulation tools"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -75,6 +75,8 @@ docs = [
     "alabaster",
     "numpydoc",
     "myst-nb",
+    "jupyterlite-core[contents]>=0.9",
+    "jupyterlite-pyodide-kernel>=0.9",
 ]
 dev = [
     { include-group = "test" },
