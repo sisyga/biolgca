@@ -100,9 +100,9 @@ def test_trait_reorientation_on_one_channel_keeps_labels(channels):
     np.testing.assert_array_equal(model.lgca.nodes[model.lgca.nonborder], nodes)
 
 
-def test_large_channel_subsets_are_rejected_before_enumeration(monkeypatch):
+def test_large_channel_subsets_are_not_enumerated(monkeypatch):
     nodes = np.zeros((2, 2, 2, 27), dtype=bool)
-    nodes[..., :13] = True
+    nodes[..., :13] = nodes[..., 26] = True
     model = build_model(ModelSpec(
         space=SpaceSpec(geometry="moore", dims=(2, 2, 2)),
         state=StateSpec(nodes=nodes, restchannels=1),
@@ -114,8 +114,10 @@ def test_large_channel_subsets_are_rejected_before_enumeration(monkeypatch):
         pytest.fail("enumerating 10,400,600 channel states would exhaust memory")
 
     monkeypatch.setattr("lgca.pipeline.occupations", oversized_enumeration)
-    with pytest.raises(ValueError, match="Candidate states require"):
-        model.step()
+    model.step()
+    after = model.lgca.nodes[model.lgca.nonborder]
+    np.testing.assert_array_equal(after[..., :26].sum(-1), 13)
+    assert after[..., 26].all()
 
 
 @pytest.mark.parametrize("geometry, dims, bc, ve", [  # ve: the two families sum neighbours apart

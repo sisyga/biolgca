@@ -32,6 +32,9 @@ came about and why; they are not updated. Open items from them are in the
   and decisions for its architectural findings (rule contracts and rollback,
   the nonlinear field solver, configuration ownership and provenance), and
   how each was built.
+- `reviews/2026-12-23-bug-hunt.md`: the bug hunt over the whole package in
+  December 2026: method, every change item by item, and what was left for the
+  maintainer.
 
 ## Release notes
 

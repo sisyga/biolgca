@@ -19,7 +19,7 @@ from lgca.model import (
     StateSpec,
     TimeSpec,
 )
-from lgca.pipeline import InteractionPipelineSpec
+from lgca.pipeline import InteractionPipelineSpec, _draw_occupations, _enumerates
 from lgca.plugins import PluginInfo, ReorientationOperator
 from lgca.simulation import DensityRecorder, NodeRecorder, PopulationRecorder
 
@@ -79,13 +79,19 @@ def _apply_rest_or_align(lgca, *, beta: float, alpha: float) -> None:
     coords = [axis[relevant] for axis in lgca.nonborder]
     for coord in zip(*coords):
         n_particles = int(lgca.cell_density[coord])
+        if not _enumerates(lgca.K, n_particles):  # too many states to list: draw from the score per channel
+            channel_scores = np.append(beta * flux[coord] @ lgca.c,
+                                       np.full(lgca.K - lgca.velocitychannels, alpha * resting[coord]))
+            newnodes[coord] = _draw_occupations(channel_scores[None], n_particles, lgca.rng.random(1), lgca.rng)[0]
+            continue
         permutations = lgca.get_permutations(n_particles)
         permutation_flux = lgca.get_flux_permutations(n_particles)
         n_rest = permutations[:, lgca.velocitychannels :].sum(-1)
-        weights = np.exp(
+        scores = (
             beta * np.einsum("i,ij", flux[coord], permutation_flux)
             + alpha * n_rest * resting[coord]
-        ).cumsum()
+        )
+        weights = np.exp(scores - scores.max()).cumsum()  # large scores would overflow
         index = np.searchsorted(weights, lgca.rng.random() * weights[-1])
         newnodes[coord] = permutations[index]
 

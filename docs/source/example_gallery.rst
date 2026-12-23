@@ -298,8 +298,10 @@ multispecies_birth_death
 :Concepts: multispecies, birth, death
 :Source: ``lgca/examples/multispecies_birth_death.py``
 
-Two species compete for free channels with different birth rates; the faster
-one ends up with most of the cells. The rates are explicit model assumptions.
+Two species with different birth rates compete for the capacity of the nodes,
+which they share; the faster one ends up with most of the cells. The slow one is
+down to a few cells after 1000 steps and extinct after about 1100 to 2100 steps.
+The rates are explicit model assumptions.
 
 .. literalinclude:: ../../lgca/examples/multispecies_birth_death.py
    :language: python

@@ -91,7 +91,12 @@ adds them up once per step. With volume exclusion it batches sites by
 occupancy, converts the candidate states of each occupancy once, and scores a
 batch with one matrix product; the candidate matrix and the score batches each
 have a 32 MiB budget, which are temporary array limits, not a total
-process-memory limit. The sampler still makes one categorical uniform draw per
+process-memory limit. An occupancy whose candidate matrix exceeds the budget (on
+the Moore lattice 6 to 21 of 27 channels) is not enumerated: `_draw_occupations`
+decides channel by channel with the conditional probabilities, from elementary
+symmetric polynomials of the Boltzmann weights in log space. Up to 32 channels
+it turns a uniform draw into the same state as the enumeration, up to
+rounding. The sampler still makes one categorical uniform draw per
 nonempty site and species, in spatial order, including fully occupied sites.
 Without volume exclusion it draws one multinomial per node and species from the
 softmax of the weights, which reproduced the legacy `nove.random_walk` and

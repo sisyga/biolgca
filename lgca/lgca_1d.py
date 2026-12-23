@@ -15,6 +15,8 @@ Supported LGCA types:
 - identity-based LGCA without volume exclusion (:py:class:`NoVE_IBLGCA_1D`)
 """
 
+import operator
+
 from .plot_data import history_steps, label_history_axis, select_density_history, select_scalar_field
 
 try:  # optional plotting dependency
@@ -39,7 +41,7 @@ from lgca.base import (
     np,
     plt,
 )
-from lgca.list_utils import get_arr_of_empty_lists
+from lgca.list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 from lgca.plots import colorbar_axes, lattice_axes
 
 
@@ -66,6 +68,7 @@ class LGCA_1D(LGCA_base):
     geometry = 'lin'
     velocitychannels = 2
     c = np.array([1., -1.])[None, ...] #directions of velocity channels; shape: (1,2)
+    c.flags.writeable = False  # shared by all models
 
     def set_dims(self, dims=None, nodes=None, restchannels=0):
         """
@@ -112,8 +115,8 @@ class LGCA_1D(LGCA_base):
         channels in the nodes.
 
         Initializes :py:attr:`self.nodes`. If `nodes` is not provided, the lattice is initialized randomly so that
-        each node contains on average ``density`` particles. For the random initialization there is a choice between
-        a fixed or random number of particles per node.
+        each node contains on average ``density`` particles. For a fixed number of particles
+        per node, pass `nodes`.
 
         Parameters
         ----------
@@ -151,7 +154,7 @@ class LGCA_1D(LGCA_base):
         --------
         set_dims : Set LGCA dimensions.
         init_nodes : Initialize LGCA lattice configuration.
-        set_r_int : Change the interaction radius.
+        set_r_int : Change the number of layers of border nodes.
 
         Notes
         -----
@@ -177,19 +180,19 @@ class LGCA_1D(LGCA_base):
 
         Summing along the last axis means summing over all channels of a node since we are interested in the geometry.
         The first and the last element in the output of ``lgca.nodes.sum(-1)`` are the contents of the border (=shadow)
-        nodes, which reflects the interaction radius of 1. The innermost three elements are the contents of the
+        nodes, one layer on each side (``r_int=1``). The innermost three elements are the contents of the
         non-border nodes. Accordingly we find their indices to be:
 
         >>> lgca.nonborder
         (array([1, 2, 3]),)
 
         In one dimension the y component of the tuple is empty.
-        Changing the interaction radius updates the shape of :py:attr:`self.nodes` by including more border (=shadow)
-        nodes. This also changes the coordinates. With an interaction radius of 3, there is 3 border nodes on each side
+        Changing ``r_int`` updates the shape of :py:attr:`self.nodes` by including more border (=shadow)
+        nodes. This also changes the coordinates. With ``r_int=3`` there are 3 border nodes on each side
         enveloping the non-border nodes whose contents remain the same. Therefore the first non-border node has the
         index 3.
 
-        >>> lgca.set_r_int(3)  # change the interaction radius
+        >>> lgca.set_r_int(3)  # change the number of border layers
         >>> lgca.r_int
         3
         >>> lgca.nodes.sum(-1)  # show contents of the lattice
@@ -260,8 +263,7 @@ class LGCA_1D(LGCA_base):
 
     def apply_pbc(self):
         # documented in parent class
-        self.nodes[:self.r_int, ...] = self.nodes[-2 * self.r_int:-self.r_int, ...]
-        self.nodes[-self.r_int:, ...] = self.nodes[self.r_int:2 * self.r_int, ...]
+        self._wrap_ghosts(0)
 
     def apply_rbc(self):
         # documented in parent class
@@ -286,9 +288,9 @@ class LGCA_1D(LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.dims + x``, where ``x`` is the shape
-            of the quantity for one node, e.g. ``(2,)`` if it is a vector with 2 elements. ``self.dims`` ensures that
-            lattice positions can be indexed the same way as in ``self.nodes``.
+            Array holding some quantity of the LGCA, e.g. a flux. Of shape ``self.cell_density.shape + x``, ghost
+            nodes included, where ``x`` is the shape of the quantity for one node, e.g. ``(2,)`` if it is a vector
+            with 2 elements. Lattice positions are indexed the same way as in ``self.nodes``.
 
         Returns
         -------
@@ -309,6 +311,7 @@ class LGCA_1D(LGCA_base):
         nodes can only be done after the sum calculation in order to preserve boundary conditions.
 
         """
+        self._check_ghosts(qty)
         sum = np.zeros(qty.shape)
         sum[:-1, ...] += qty[1:, ...]
         sum[1:, ...] += qty[:-1, ...]
@@ -318,7 +321,8 @@ class LGCA_1D(LGCA_base):
 
     def gradient(self, qty):
         # documented in parent class
-        return np.gradient(qty, axis=0)[..., None]
+        self._check_ghosts(qty)
+        return np.gradient(np.asarray(qty, dtype=float), axis=0)[..., None]
 
     def channel_weight(self, qty):
         """
@@ -330,20 +334,22 @@ class LGCA_1D(LGCA_base):
         Parameters
         ----------
         qty : :py:class:`numpy.ndarray`
-            Scalar field with the same shape as ``self.cell_density``.
+            Scalar field with the same shape as ``self.cell_density``, ghost nodes included.
 
         Returns
         -------
         :py:class:`numpy.ndarray` of `float`
-            Weights for the velocity channels of shape ``self.dims + (self.velocitychannels,)``.
+            Weights for the velocity channels of shape ``qty.shape + (self.velocitychannels,)``.
 
         """
+        self._check_ghosts(qty)
         weights = np.zeros(qty.shape + (self.velocitychannels,))
         weights[:-1, ..., 0] = qty[1:, ...]
         weights[1:, ..., 1] = qty[:-1, ...]
         return weights
 
-    def setup_figure(self, tmax, figindex=None, figsize=(8, 8), tight_layout=True, ax=None):
+    def setup_figure(self, tmax, figindex=None, figsize=None, tight_layout=True, ax=None,
+                     default_figsize=(8, 8)):
         """
         Create a :py:mod:`matplotlib` figure and manage basic layout.
 
@@ -354,8 +360,9 @@ class LGCA_1D(LGCA_base):
         figindex : int or str, optional
             An identifier for the figure (passed to :py:func:`matplotlib.pyplot.figure`). If it is a string, the
             figure label and the window title is set to this value.
-        figsize : tuple of int or tuple of float with 2 elements, default=(8,8)
-            Desired figure size in inches ``(x, y)``.
+        figsize : tuple of int or tuple of float with 2 elements, optional
+            Desired figure size in inches ``(x, y)``. By default, a new figure has the size `default_figsize` and
+            an existing one keeps its size.
         tight_layout : bool, default=True
             If :py:meth:`matplotlib.figure.Figure.tight_layout` is called for padding between and around subplots.
         tmax : int or float
@@ -363,6 +370,8 @@ class LGCA_1D(LGCA_base):
         ax : :py:class:`matplotlib.axes.Axes`, optional
             Axes to draw into, e.g. one panel of :py:func:`matplotlib.pyplot.subplots`. By default, the plot
             opens a new figure (or uses the current figure if it is still empty).
+        default_figsize : tuple of float, default=(8, 8)
+            Size of a new figure if `figsize` is not given.
 
         Returns
         -------
@@ -377,7 +386,8 @@ class LGCA_1D(LGCA_base):
         plot_flux : Plot flux over time.
 
         """
-        fig, ax = lattice_axes(figindex=figindex, figsize=figsize, tight_layout=tight_layout, ax=ax)
+        fig, ax = lattice_axes(figindex=figindex, figsize=figsize, default_figsize=default_figsize,
+                               tight_layout=tight_layout, ax=ax)
         xmax = self.xcoords.max() + 0.5
         xmin = self.xcoords.min() - 0.5
         ymax = tmax - 0.5
@@ -504,7 +514,7 @@ class LGCA_1D(LGCA_base):
         :py:class:`matplotlib.image.AxesImage` or :py:class:`matplotlib.lines.Line2D`
             The kymograph, or the line of the profile.
         """
-        field = np.asarray(field, dtype=float)
+        field = np.ma.asarray(field, dtype=float)  # masked entries are not drawn
         if field.ndim == 1:
             profile = select_scalar_field(self, field)
             fig, ax = lattice_axes(figindex=kwargs.get("figindex"), figsize=kwargs.get("figsize"),
@@ -678,7 +688,7 @@ class IBLGCA_1D(IBLGCA_base, LGCA_1D):
         implicit_history = nodes_t is None
         sample_steps = kwargs.pop("steps", None)
         if nodes_t is None:
-            nodes_t = self.nodes_t
+            nodes_t = self._recorded_nodes()
 
         if props is None:
             props = self.props
@@ -694,7 +704,7 @@ class IBLGCA_1D(IBLGCA_base, LGCA_1D):
         if cbar:
             cax = colorbar_axes(ax, size=0.3, pad=0.1)
             cbar = fig.colorbar(plot, use_gridspec=True, cax=cax)
-            cbar.set_label(r'Property ${}$'.format(propname) if cbarlabel is None else cbarlabel)
+            cbar.set_label('Property {}'.format(propname) if cbarlabel is None else cbarlabel)
         plt.sca(ax)
         times = history_steps(self, len(nodes_t), "nodes_steps", sample_steps, implicit=implicit_history)
         label_history_axis(ax, times)
@@ -740,7 +750,7 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
     def init_nodes(self, density, nodes=None):
         """
         Initialize nodes for the instance.
-        :param density: desired particle density in the lattice: number of particles/(dimensions*number of channels)
+        :param density: mean number of particles per node of the random start, used if no nodes are given
         :param nodes: existing lattice to use, optionally containing particles (ndarray)
         """
         # create lattice according to size specified earlier
@@ -755,47 +765,81 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
             self.apply_boundaries()
 
     def plot_density(self, density_t=None, figindex=None, figsize=None, cmap='hot_r', relative_max=None, cbar=True,
-                     absolute_max=None, offset_t=0, offset_x=0, cbarlabel=None, species=None, ax=None, **kwargs):
+                     absolute_max=None, offset_t=0, offset_x=0, cbarlabel=None, species=None, ax=None, vmax='auto',
+                     colorbarwidth=0.2, **kwargs):
         """
-        Create a plot showing the number of particles per lattice site.
-        :param density_t: particle number per lattice site (ndarray of dimension (timesteps + 1,) + self.dims)
-        :param figindex: number of the figure to create/activate
-        :param figsize: desired figure size
-        :param cmap: matplotlib color map for encoding the number of particles
-        :return: plot as a matplotlib.image
+        Plot the number of particles at every node over time. X axis: 1D lattice, y axis: time.
+
+        Parameters
+        ----------
+        density_t : :py:class:`numpy.ndarray`, optional
+            Particle numbers over time, of shape ``(timesteps + 1,) + self.dims``, with a species axis at the end for
+            several species, e.g. ``lgca.dens_t``. Default: the density recorded in the last run.
+        figindex : int or str, optional
+            Identifier of the figure to draw into.
+        figsize : tuple of float, optional
+            Figure size in inches. Default: estimated from the data.
+        cmap : str or :py:class:`matplotlib.colors.Colormap`, default='hot_r'
+            Colour map for the number of particles.
+        vmax : int or 'auto', default='auto'
+            Particle number at the end of the colour scale. ``'auto'`` is the largest one in the data, None the
+            number of channels ``self.K``.
+        relative_max : float, optional
+            Fraction of the largest particle number at which the scale ends for ``vmax='auto'``.
+        absolute_max : int, optional
+            Older name of `vmax`.
+        offset_t, offset_x : int, default=0
+            First time step and first node to plot. A given `density_t` is not cut: it holds the data from these
+            on, and `steps` gives its times.
+        cbar : bool, default=True
+            Whether to draw a colour bar.
+        cbarlabel : str, optional
+            Label of the colour bar.
+        colorbarwidth : float, default=0.2
+            Width of the colour bar in inches.
+        species : int, optional
+            For multi-species LGCA, plot only this species. By default all species are summed.
+        ax : :py:class:`matplotlib.axes.Axes`, optional
+            Axes to draw into.
+        **kwargs
+            ``steps``, the time step of each row of `density_t`; others are passed on to :py:meth:`setup_figure`.
+
+        Returns
+        -------
+        :py:class:`matplotlib.image.AxesImage`
         """
-        # construct conditions
-        x_has_offset = offset_x != 0 and isinstance(offset_x, int)
-        t_has_offset = offset_t != 0 and isinstance(offset_t, int)
+        offset_t, offset_x = operator.index(offset_t), operator.index(offset_x)
         # set values for unused arguments
         implicit_history = density_t is None
         sample_steps = kwargs.pop("steps", None)
         if density_t is None:
             if hasattr(self, 'dens_t'):
-                density_t = select_density_history(self, self.dens_t, species=species)
+                density_t = self.dens_t
             else:
                 raise RuntimeError("Node-wise state of the lattice required for density plotting but not recorded " +
                                    "in past LGCA run, call lgca.timeevo with keyword recorddens=True")
-            if x_has_offset:
-                density_t = density_t[:, offset_x:]
-            if t_has_offset:
+        density_t = np.asarray(density_t)
+        if implicit_history or species is not None or density_t.ndim != 2:  # a given one may be cut already
+            density_t = select_density_history(self, density_t, species=species)
+        if implicit_history:
+            density_t = density_t[:, offset_x:]
+            if offset_t:
                 sample_steps = history_steps(self, len(density_t), "dens_steps", sample_steps,
                                              implicit=True)[offset_t:]
                 density_t = density_t[offset_t:, :]
-        if figsize is None:
-            figsize = estimate_figsize(density_t.T, cbar=True)
+        default_figsize = estimate_figsize(density_t.T, cbar=True)
 
         # set up figure
-        fig, ax = self.setup_figure(density_t.shape[0], figindex=figindex, figsize=figsize, ax=ax)
+        fig, ax = self.setup_figure(density_t.shape[0], figindex=figindex, figsize=figsize,
+                                    default_figsize=default_figsize, ax=ax, **kwargs)
         # set up color scaling
-        if relative_max is not None:
-            scale = relative_max
-        else:
-            scale = 1.0
-        max_part_per_cell = int(scale * density_t.max())
         if absolute_max is not None:
-            max_part_per_cell = int(absolute_max)
-
+            vmax = absolute_max
+        if vmax is None:
+            vmax = self.K
+        elif isinstance(vmax, str) and vmax == 'auto':
+            vmax = (1.0 if relative_max is None else relative_max) * density_t.max()
+        max_part_per_cell = int(vmax)
 
         cmap = cmap_discretize(cmap, max_part_per_cell+1)
         # create plot with color bar, axis labels, title and layout
@@ -807,7 +851,7 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
         loc = mticker.MaxNLocator(nbins='auto', steps=[1, 2, 5, 10], integer=True)
         ax.yaxis.set_major_locator(loc)
         if cbar:
-            cax = colorbar_axes(ax, size=0.2, pad=0.1)
+            cax = colorbar_axes(ax, size=colorbarwidth, pad=0.1)
             cbar = colorbar_index(ncolors=max_part_per_cell + 1, cmap=cmap, use_gridspec=True, cax=cax)
             cbar.set_label(cbarlabel)
             plt.sca(ax)
@@ -825,10 +869,11 @@ class NoVE_LGCA_1D(LGCA_1D, NoVE_LGCA_base):
         Calculate sum of values in neighboring lattice sites of each lattice site.
 
         :param qty: ndarray in which neighboring values have to be added
-                  first dimension indexes lattice sites
+                  first dimension indexes lattice sites, ghost nodes included
         :param addCenter: toggle adding central value
         :return: sum as ndarray
         """
+        self._check_ghosts(qty)
         sum = np.zeros(qty.shape)
         # shift to left padding 0 and add to shift to the right padding 0
         sum[:-1, ...] += qty[1:, ...]
@@ -853,7 +898,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
         newnodes[:-1, 1] = self.nodes[1:, 1]
 
         # resting cells stay
-        newnodes[:, -1] = self.nodes[:, -1]
+        newnodes[:, 2:] = self.nodes[:, 2:]
 
         self.nodes = newnodes
 
@@ -870,8 +915,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
         Parameters
         ----------
         density : float
-            Average number of cells in each channel when ``nodes`` is not
-            supplied.
+            Mean number of cells per node when ``nodes`` is not supplied.
         nodes : numpy.ndarray, optional
             Custom initial state. Integer arrays are interpreted as cell counts
             per channel. Object arrays must contain lists of unique cell labels.
@@ -882,7 +926,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
 
         elif nodes.dtype == object:
             self._warn_nodes_shape(nodes)
-            self.nodes[self.nonborder] = nodes
+            self.nodes[self.nonborder] = _copy_arr_of_lists(nodes)
 
         else:
             self._warn_nodes_shape(nodes)
@@ -929,7 +973,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
         implicit_history = nodes_t is None
         sample_steps = kwargs.pop("steps", None)
         if nodes_t is None:
-            nodes_t = self.nodes_t
+            nodes_t = self._recorded_nodes()
         if props is None:
             props = self.props
         if propname is None:
@@ -944,7 +988,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
             cax = colorbar_axes(ax, size=0.2, pad=0.1)
             cbar = fig.colorbar(plot, use_gridspec=True, cax=cax)
             if cbarlabel is None:
-                cbar.set_label(r'Property ${}$'.format(propname))
+                cbar.set_label('Property {}'.format(propname))
             else:
                 cbar.set_label(cbarlabel)
         plt.sca(ax)

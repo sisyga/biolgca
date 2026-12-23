@@ -123,8 +123,9 @@ an array file next to the model file: ``save_model_spec(spec, "model.json")``
 also writes ``model.arrays.npz``, and the model file refers to its arrays by
 name. Keep the two files together; ``load_model_spec("model.json")`` reads the
 arrays from the file next to it. ``save_model_spec(...,
-max_inline_array=None)`` writes every array into the model file. Tuples are
-written as lists.
+max_inline_array=None)`` writes every array into the model file. Saving
+``model.json`` again without large arrays removes its old array file, unless
+another model file of the folder refers to it. Tuples are written as lists.
 
 Model files that use your own rules run from the command line with
 ``--plugins``, which imports trusted modules before the model is built:
@@ -145,9 +146,18 @@ conditions; without any, cells are placed at random with a mean of 0.1 cells
 per node.
 
 ``density``
-   The mean number of cells per node, everywhere. With volume exclusion each
-   channel is occupied with probability ``density / K``; without it, channel
-   populations are Poisson distributed.
+   The mean number of cells per node, of all species together, everywhere.
+   With volume exclusion each channel is occupied with probability
+   ``density / (n_species * K)``, so the density is at most
+   ``n_species * K``; without it, channel populations are Poisson distributed.
+
+   In models without volume exclusion the channels are alike, with one
+   exception: without identities, with rest channels and with a ``capacity``
+   above ``K``, the means of the channels are ``density / capacity`` and the last
+   rest channel gets the remainder, so that a share
+   ``1 - velocity channels / capacity`` of the cells starts at rest (0.88 on a
+   hexagonal lattice with capacity 50). Identity-based models start with all
+   channels alike at every capacity. Give ``nodes`` for another start.
 
 ``initializer``
    A named initial condition (:func:`lgca.initializers.list_initializers`):
@@ -157,11 +167,14 @@ per node.
      ``density`` cells per node (default 1) and leaves the rest empty.
      ``"placement"`` puts the block in the ``"center"`` (default), at the
      ``"left"`` edge of the first axis, or in the ``"corner"`` at the
-     origin. The region fills all channels of all species at random; for
-     cells in particular channels or of one species, give ``nodes``.
+     origin. The region fills all channels of all species at random, as
+     ``density`` does; for cells in particular channels or of one species,
+     give ``nodes``.
    - ``{"name": "from_npz", "parameters": {"path": "state.npz", "key":
-     "nodes"}}`` reads a ``nodes`` array (see below) from an NPZ file, found
-     relative to the model file. Not yet for identity-based models.
+     "nodes"}}`` reads a ``nodes`` array (see below) from an NPZ file. The
+     ``biolgca`` command finds it relative to the model file, Python relative
+     to the working directory (see `Configuration, outputs and checkpoints`_).
+     Not yet for identity-based models.
 
 ``nodes``
    The channels of every node, without ghost nodes:
@@ -184,7 +197,8 @@ per node.
         - the label of the cell, 0 for an empty channel; labels start at 1
       * - identity-based, no volume exclusion
         - ``dims + (K,)``, one rest channel
-        - cells per channel; the cells get labels from 0
+        - cells per channel, and the cells get labels from 0; or an object
+          array with a list of labels per channel
 
    ``K`` is the number of velocity channels of the geometry plus
    ``restchannels``; the velocity channels come first. In the two-species
@@ -217,8 +231,17 @@ Configuration, outputs and checkpoints
 A ModelSpec is configuration, not a serialized simulator or trajectory. Keep
 it small enough to review and to keep under version control. Initial channel
 states can live in an NPZ file next to it, read by the ``from_npz``
-initializer. Such paths are relative to the model file and cannot leave its
-directory unless trusted paths are enabled explicitly.
+initializer. For the ``biolgca`` command such paths are relative to the model
+file and cannot leave its directory unless you give ``--trusted-paths``. In
+Python they are relative to the working directory, as for ``np.load``, unless
+you name the directory of the model file:
+
+.. code-block:: python
+
+   from pathlib import Path
+
+   path = Path("models/model.json")
+   result = run_model(load_model_spec(path), resource_base=path.parent)
 
 ``biolgca run`` writes ``model.resolved.json``, ``metadata.json`` and the
 outputs of the observers into the run directory you name. The resolved model
@@ -334,8 +357,9 @@ clones with a higher birth rate and a new switch steepness
    )
 
    result = run_model(spec, showprogress=False)
-   birth_rates = result.lgca.props["r_b"]  # one value per cell label
+   birth_rates = result.lgca.props["r_b"]  # one value per cell label, dead cells included
    families = result.lgca.props["family"]
+   living = result.lgca.list_families_alive()  # the clones with a living cell
 
 Growth rules of identity-based models combine freely: every daughter inherits
 all traits of its mother, whichever rule made it.
@@ -400,11 +424,25 @@ before the run, runs from the copy, and points the archived model to it. Move
 the run directory as a whole; its model can then be validated or rerun into a
 new output directory without ``--trusted-paths``.
 
+With ``--overwrite`` a run may write into an existing directory. Files with the
+names that the run writes are replaced; if the model, one of its inputs or
+``measurements.npz`` is a link there, the link is replaced and the file it
+leads to stays as it is. The other files of an earlier run
+there, also those of its observers, are removed first, so that they do not mix
+with the new results: ``metadata.json`` lists the files that a run wrote in its
+directory, with their hashes, under ``written_files``. Everything else stays:
+files that are not listed, listed files that changed after the run, and all
+files of a directory without the ``metadata.json`` of a run. A run that stops
+with an error or with Ctrl+C writes ``metadata.json`` too, with the error under
+``failed``; a run that is killed cannot, so clean its directory yourself.
+
 ``metadata["provenance"]`` of every model (and ``metadata.json``) records where
 a result came from: the versions of Python and the packages, the platform, the
 operators with their parameters including defaults, the SHA-256 hashes of the
-source code of every rule, term and reaction the model runs (rules change more
-often than versions), and of the files it read. The command line adds the hash
+source code of every rule, term, reaction, switch cue and mutation effect the
+model runs (rules change more often than versions; the hash is taken when the
+function is defined, so later edits of its file do not change it), and of the
+files it read. The command line adds the hash
 of the model file, the git commit of biolgca when it runs from a checkout, and
 the hashes of the archived files. ``biolgca run`` and ``biolgca validate`` warn
 when an archived model has changed since the run that wrote it, as its results
@@ -442,6 +480,9 @@ Between runs, ``compiled.reconfigure({"birth_rate": 0.3})`` changes the
 dynamics of the running model, e.g. a rate after a burn-in, as the sliders of
 :func:`lgca.explore` do; paths are those of :func:`lgca.study.vary`. The change
 is tried on a copy of the model first and is applied only if that works.
+The living cells keep their traits: a parameter that gives the first cells a
+trait, e.g. ``r_b`` of ``evo_steric``, has no effect on them, and a warning
+says so; change them with ``compiled.lgca.props["r_b"][:] = value``.
 ``metadata["reconfigurations"]`` records the step and the old and new values,
 and ``compiled.initial_spec`` keeps the spec the model was built from, so the
 run can be repeated. A step that raises is rolled back: the model is then as
@@ -456,8 +497,10 @@ optional soft limit on all cells of a node in addition to the channels. An
 operator capacity that conflicts with it is rejected. With volume exclusion,
 a node still holds at most ``K`` cells per species. The metadata record
 the number of channels as ``channel_capacity``, apart from the capacities of
-the growth operators, ``growth_capacities``; with one ``birth_death``
-operator, ``capacity`` is the one it uses.
+the ``birth_death`` operators, ``growth_capacities``; with one of them,
+``capacity`` is the one it uses. Every other rule, e.g. ``go_or_grow.growth``,
+reads ``state.capacity``. The capacity can also change the random start of a
+model without volume exclusion, see `Initial conditions`_.
 
 Recording and temporary-memory budgets
 --------------------------------------
@@ -467,11 +510,17 @@ estimates the memory the recordings need (their numeric buffers and arrays
 of sample times) before any of it is allocated. A run whose estimate exceeds
 512 MiB is rejected before its observers are set up. To fit, shorten the run,
 record less often (``Schedule(every=...)`` or explicit sample steps), choose a
-smaller dtype for densities, or write snapshots to files with
-``CSVSnapshotObserver``; no sample is dropped silently. To allow more
+smaller dtype for densities (a recording goes on with a wider one, and a
+warning, if a node holds more cells than it can store), or write snapshots to
+files with ``CSVSnapshotObserver``; no sample is dropped silently. To allow more
 memory on purpose, pass ``compiled.run(max_recording_bytes=your_budget)`` or
 the same keyword to ``SimulationRunner``; ``None`` turns the check off.
+``lgca.timeevo`` has no such options: use ``SimulationRunner`` instead.
 
-The estimate is a lower bound: Python maps of sample indices, object and list
+The estimate leaves out Python maps of sample indices, object and list
 payloads, family histories that grow during the run, the model state and the
-buffers of renderers cost extra.
+buffers of renderers, which cost extra. ``NodeRecorder`` stores three integers
+per cell for identity-based models without volume exclusion; the estimate
+takes the number of cells at the start of the run, so a growing population
+needs more. The lists of labels that ``lgca.nodes_t`` builds from this record
+when it is read take many times its memory; ``lgca.cells_t`` does not.

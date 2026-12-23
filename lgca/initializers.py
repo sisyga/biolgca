@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import contextvars
 import io
+import zipfile
+import zlib
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Mapping
 
@@ -46,6 +49,10 @@ def apply_initializer(
         raise ValueError(
             f"model.state.initializer.name must be one of: {valid}"
         ) from exc
+    unknown = sorted((key for key in declaration if key not in ("name", "parameters")), key=str)
+    if unknown:
+        raise ValueError(f"model.state.initializer has unknown keys {unknown}; it has a 'name' and "
+                         f"'parameters', and the parameters of {name!r} go into 'parameters'")
     parameters = declaration.get("parameters", {})
     if not isinstance(parameters, Mapping):
         raise ValueError("model.state.initializer.parameters must be a mapping")
@@ -132,13 +139,32 @@ def _region_initializer(lgca, parameters, **_) -> None:
                 node[channel] = []
     else:
         lgca.nodes[outside] = 0
-        if hasattr(lgca, "props"):  # identity-based: the cells of the region get the labels 1..n
-            interior = lgca.nodes[lgca.nonborder]
-            interior[interior > 0] = np.arange(1, np.count_nonzero(interior) + 1)
-            lgca.nodes[lgca.nonborder] = interior
-            lgca.calc_max_label()
-    lgca.apply_boundaries()
-    lgca.update_dynamic_fields()
+    if not hasattr(lgca, "props"):
+        lgca.apply_boundaries()
+        lgca.update_dynamic_fields()
+        return
+    # identity-based: the cells of the region get the first labels, along the lattice, and their own traits
+    interior = lgca.nodes[lgca.nonborder]
+    if interior.dtype == object:
+        interior = lgca.convert_int_to_ib(lgca.length_checker(interior).astype(int))
+    else:
+        interior = lgca.convert_bool_to_ib(interior > 0)
+    lgca.nodes[lgca.nonborder] = interior
+    lgca.apply_boundaries()  # before the labels are counted: the ghost nodes hold cells of the full lattice
+    lgca.calc_max_label()
+    lgca._cells_replaced()
+
+
+@contextmanager
+def _npz_errors(path):
+    """Name the file if numpy cannot read it as NPZ, e.g. because it is damaged; numpy names only the problem.
+
+    numpy reads the arrays of the file when they are used: put that inside as well.
+    """
+    try:
+        yield
+    except (zipfile.BadZipFile, zlib.error, EOFError, ValueError) as exc:
+        raise ValueError(f"cannot read {path} as an NPZ file (is it damaged or incomplete?): {exc}") from exc
 
 
 def _from_npz_initializer(
@@ -174,10 +200,13 @@ def _from_npz_initializer(
                      else f"relative paths are found from {Path(resource_base).resolve()}")
             raise FileNotFoundError(f"Initializer NPZ file not found: {path} ({where})")
         data = path.read_bytes()  # read once: the hash describes what the model starts from
-    with np.load(io.BytesIO(data), allow_pickle=False) as archive:
-        if key not in archive:
+    with _npz_errors(path):
+        archive = np.load(io.BytesIO(data), allow_pickle=False)
+    with archive:
+        if key not in {*archive.files, *archive.zip.namelist()}:  # `key in archive` reads the array in NumPy 1.24
             raise ValueError(f"Initializer NPZ file has no array {key!r}")
-        nodes = np.asarray(archive[key])
+        with _npz_errors(path):
+            nodes = np.asarray(archive[key])
     expected = lgca.nodes[lgca.nonborder].shape
     if nodes.shape != expected:
         raise ValueError(

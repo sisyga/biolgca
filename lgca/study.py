@@ -32,6 +32,7 @@ import hashlib
 import itertools
 import logging
 import multiprocessing
+import os
 import pickle
 import re
 import sys
@@ -47,8 +48,10 @@ from typing import Any
 
 import numpy as np
 
-from ._warnings import warn_user
+from ._warnings import is_error, raised_in_user_code, warn_user
+from .lattice_state import ContractWarning
 from .model import _draw_seed
+from .provenance import session_hashes
 
 __all__ = ["final_population", "resolve_path", "sweep", "vary"]
 
@@ -159,6 +162,8 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         Number of runs at the same time. With more than one, runs go to worker processes (or
         threads, see ``backend``); the results do not depend on ``n_jobs``. Python in the
         browser (Pyodide) starts neither: there the runs go one after another, with a warning.
+        Worker processes import the rules themselves: if the file of a rule changed after Python
+        had imported it, they can run another version than this session, which gives a warning.
     backend : {"processes", "threads"}, default="processes"
         Worker processes run in parallel; they need functions that can be sent to them (defined
         with ``def`` in a module, not lambdas) and rules they can import (``plugins``). Threads
@@ -185,19 +190,23 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         e.g. ``snapshots/kappa=2_seed=1/density_00010.png``.
     errors : {"raise", "record"}, default="raise"
         What a run that fails does. ``"raise"`` stops the sweep with the run's error, naming its
-        values and seed; runs that have not started are cancelled. ``"record"`` goes on: the
-        failed run gets a row with its values, its seed and the error (type and message) in a
-        column ``error``, without measures, and a warning counts the failed runs; the other
-        rows have ``None`` there. Interrupting the sweep (Ctrl-C) always stops it.
+        values and seed; runs that have not started are cancelled, and those under way finish
+        first. ``"record"`` goes on: the failed run gets a row with its values, its seed and the
+        error (type and message) in a column ``error``, without measures (NaN), and a warning
+        counts the failed runs; the other rows have ``None`` there (``table[table.error.isna()]``
+        selects them). If a worker process ends abruptly, e.g. because memory ran out, the runs
+        that had not finished count as failed.
+        Interrupting the sweep (Ctrl-C) always stops it, in the same way.
 
     Returns
     -------
     pandas.DataFrame
         A column per varied value (named by its last name, e.g. ``beta``, or by the shortest end of
         its path that tells it from the others, e.g. ``chemotaxis.beta``),
-        ``seed`` and a column per measure; with ``long=True`` also ``step``. ``table.attrs`` holds
-        the biolgca version, the paths of the varied values and the provenance of the runs (see
-        Notes).
+        ``seed`` and a column per measure; with ``long=True`` also ``step``. A value that a
+        combination in a list does not name is empty (NaN): that run has the model's own value.
+        ``table.attrs`` holds the biolgca version, the paths of the varied values and the
+        provenance of the runs (see Notes).
 
     Notes
     -----
@@ -277,7 +286,7 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         jobs = [(combination, seed, None) for combination, seed in jobs]
     preloaded, inputs = _read_inputs(spec, jobs, resources)
     results = _execute(spec, jobs, measures, n_jobs, backend, tuple(plugins), showprogress, columns, resources,
-                       errors, preloaded)
+                       errors, preloaded, long)
     rows, rules = [], {}
     for (combination, seed, _), outcome in zip(jobs, results):
         base = {columns[path]: value for path, value in combination.items()}
@@ -296,6 +305,10 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
     from .provenance import environment
 
     table = pd.DataFrame(rows)
+    if errors == "record":  # as given: next to texts, pandas stores None as NaN
+        table["error"] = pd.Series([row["error"] for row in rows], index=table.index, dtype=object)
+        if failed == len(results):  # no run gave the columns of the measures
+            table = table.reindex(columns=[*table.columns, *(["step"] if long else []), *measures])
     table.attrs["biolgca_version"] = _package_version()
     table.attrs["paths"] = {columns[path]: path for path in paths}
     table.attrs["provenance"] = {**environment(), "plugins": list(plugins), "rules": rules, "inputs": inputs}
@@ -441,15 +454,17 @@ def _parameter(entry, parameters, tokens, where, parent):
     (_, key), rest = tokens[0], tokens[1:]
     if key in parameters:
         return _get(parameters[key], rest, f"{where}.parameters.{key}", key)
-    from .pipeline import _REORIENTATION_TERMS, _TERM_ALIASES
+    from .pipeline import _BOLTZMANN_INFO, ReorientationSpec, _term_definition
     from .plugins import describe_plugin
 
-    name = _name_of(entry)
     try:
         if parent == "terms":
-            specs = _REORIENTATION_TERMS[_TERM_ALIASES.get(name, name)].info.parameter_specs
+            definition = _term_definition(_name_of(entry))
+            specs = {} if definition is None else definition.info.parameter_specs
+        elif isinstance(entry, ReorientationSpec):  # which has no name
+            specs = _BOLTZMANN_INFO.parameter_specs
         else:
-            specs = describe_plugin(name).parameter_specs
+            specs = describe_plugin(_name_of(entry)).parameter_specs
     except (KeyError, ValueError, TypeError):
         specs = {}
     if key not in specs or rest:
@@ -485,7 +500,7 @@ def _places(spec, name):
 def _short_names(spec):
     """(short name, full path) of every place of the model that a short name can select."""
     from .operator_base import InteractionOperator
-    from .pipeline import ReorientationSpec
+    from .pipeline import _BOLTZMANN_INFO, ReorientationSpec
 
     for part in ("space", "state", "time"):
         for item in fields(getattr(spec, part)):
@@ -495,7 +510,7 @@ def _short_names(spec):
             continue
         where = f"dynamics.operators[{index}]"
         if isinstance(operator, ReorientationSpec):
-            for name in dict.fromkeys([*(operator.parameters or {}), "sweeps", "channels", "species"]):
+            for name in dict.fromkeys([*(operator.parameters or {}), *_BOLTZMANN_INFO.parameter_specs]):
                 yield name, f"{where}.parameters.{name}"
             for position, term in enumerate(operator.terms):
                 term_where = f"{where}.terms[{position}]"
@@ -522,9 +537,9 @@ def _operator_parameters(name):
 
 
 def _term_parameters(name):
-    from .pipeline import _REORIENTATION_TERMS, _TERM_ALIASES
+    from .pipeline import _term_definition
 
-    definition = _REORIENTATION_TERMS.get(_TERM_ALIASES.get(name, name))
+    definition = _term_definition(name)
     return set(definition.info.parameter_specs) if definition is not None else set()
 
 
@@ -703,7 +718,7 @@ def _with_recorders(spec, measures):
 
 
 def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, columns, resources, errors="raise",
-             preloaded=None):
+             preloaded=None, long=False):
     from tqdm.auto import tqdm
 
     if isinstance(n_jobs, bool) or not isinstance(n_jobs, (int, np.integer)) or n_jobs < 1:
@@ -719,46 +734,111 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
         if n_jobs == 1 or len(jobs) == 1:
             for index, job in enumerate(jobs):
                 results[index] = _guarded(spec, job, measures, (), columns, None, resources, errors,
-                                          preloaded[index] if preloaded else None)
+                                          preloaded[index] if preloaded else None, long)
                 progress.update()
             return results
         processes = backend == "processes"
         if processes:
-            if multiprocessing.current_process().name != "MainProcess":
-                # a worker imports the script that called sweep, and the script calls sweep again
+            process = multiprocessing.current_process()
+            if getattr(process, "_inheriting", False) or _stopped is not None:
+                # a worker that starts imports the script that called sweep, or later a module of plugins=, and
+                # that calls sweep again: every worker would start workers of its own, without end
                 raise RuntimeError(_MAIN_GUARD)
+            if process.daemon:
+                raise RuntimeError(f"this process ({process.name}) is daemonic, e.g. a worker of "
+                                   "multiprocessing.Pool, and may not start worker processes; use n_jobs=1 or "
+                                   "backend='threads' here, or start it with "
+                                   "concurrent.futures.ProcessPoolExecutor")
             _check_picklable(spec, measures)
-            pool = ProcessPoolExecutor(n_jobs, mp_context=_start_method())
+            session = session_hashes([spec.dynamics, *{id(job[0]): job[0] for job in jobs}.values()])
+            context = _start_method()
+            stopped = context.RawValue("b", 0)  # shared with the workers: whether the sweep ended early
+            pool = ProcessPoolExecutor(n_jobs, mp_context=context, initializer=_start_worker, initargs=(stopped,))
         else:
+            session = None  # threads run the rules of this session
             pool = ThreadPoolExecutor(n_jobs)
+        run = _guarded_strictly if processes and is_error(ContractWarning) else _guarded
         try:
-            with pool:
-                futures = {pool.submit(_guarded, spec, job, measures, plugins if processes else (), columns,
-                                       backend, resources, errors, preloaded[index] if preloaded else None): index
+            try:
+                futures = {pool.submit(run, spec, job, measures, plugins if processes else (), columns,
+                                       backend, resources, errors, preloaded[index] if preloaded else None,
+                                       long): index
                            for index, job in enumerate(jobs)}
-                try:
-                    for future in as_completed(futures):
+                broken = None
+                for future in as_completed(futures):
+                    try:
                         results[futures[future]] = future.result()
-                        progress.update()
-                except BaseException:
-                    pool.shutdown(wait=False, cancel_futures=True)  # the runs that have not started do not
-                    raise
-        except (BrokenProcessPool, EOFError) as exc:
+                    except BrokenProcessPool as exc:  # the error of every run that has not finished
+                        if errors == "raise":
+                            raise
+                        broken = exc
+                    progress.update()
+                    if session and _warn_of_other_code(session, results[futures[future]]):
+                        session = None  # one warning per sweep
+                if broken is not None:
+                    if all(result is None for result in results):
+                        raise broken  # perhaps the script has no main guard
+                    results = [_RunError(f"the run did not finish: {_WORKER_ENDED}.") if result is None
+                               else result for result in results]
+            finally:
+                # after an error or Ctrl-C the runs that have not started do not: the pool cancels those it still
+                # holds, and the flag stops those it has handed to the workers already. One call: a second
+                # shutdown, as at the end of "with pool", would take the cancelling back
+                if processes:
+                    stopped.value = 1
+                pool.shutdown(wait=True, cancel_futures=True)
+        except BrokenProcessPool as exc:
+            raise RuntimeError(f"{_WORKER_ENDED}, or the script that runs the sweep has no main guard. "
+                               f"{_MAIN_GUARD}") from exc
+        except (EOFError, ConnectionError) as exc:  # the fork server ended while the pool asked it for a worker
             raise RuntimeError(f"the worker processes stopped ({type(exc).__name__}). {_MAIN_GUARD}") from exc
     finally:
         progress.close()
     return results
 
 
+_WORKER_ENDED = ("a worker process ended abruptly: it crashed or the system killed it, often because memory ran "
+                 "out (use a smaller n_jobs)")
+
 _MAIN_GUARD = ("Worker processes import the script that runs the sweep; in a script, put the code that "
                "calls sweep under  if __name__ == \"__main__\":  so that it runs only once. In a notebook, "
                "define measures and rules in a module, or use backend=\"threads\".")
 
 
+def _warn_of_other_code(session, outcome) -> bool:
+    """Warn if a run in a worker process ran other code than this session has (``session_hashes``)."""
+    if outcome is None or isinstance(outcome, _RunError):
+        return False
+    # a hash is None for code without a source file: nothing to compare
+    other = [name for name, source in outcome[1]["rules"].items()
+             if source["sha256"] is not None and None not in session.get(name, {None})
+             and source["sha256"] not in session[name]]
+    if other:
+        warn_user(f"the worker processes run another version of {', '.join(map(repr, sorted(other)))} than this "
+                  "session, so the results can differ from those with n_jobs=1: a file changed after Python had "
+                  "imported it, or a rule was defined again here. Save the rules in their module, restart Python "
+                  "(in a notebook, the kernel) and repeat the sweep")
+    return bool(other)
+
+
+_stopped = None  # only in a worker process of a sweep: the flag of the sweep (see _start_worker)
+
+
+def _start_worker(stopped):
+    """Keep the flag that the sweep ended early, for the runs that a worker process takes up after that."""
+    global _stopped
+    _stopped = stopped
+
+
+_IMPORTED_BY = os.getpid()
+
+
 def _start_method():
     """Fresh workers that import what they need, the same on every system (no fork of a threaded process)."""
     methods = multiprocessing.get_all_start_methods()
-    return multiprocessing.get_context("forkserver" if "forkserver" in methods else "spawn")
+    # a process made by fork holds the fork server of its parent, but only the parent can use it
+    forked = os.getpid() != _IMPORTED_BY
+    return multiprocessing.get_context("forkserver" if "forkserver" in methods and not forked else "spawn")
 
 
 def _check_picklable(spec, measures):
@@ -782,8 +862,11 @@ class _RunError:
     message: str
 
 
-def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="raise", preloaded=None):
+def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="raise", preloaded=None,
+             long=False):
     """One run, with the run named in errors; with ``errors="record"`` a failure gives a :class:`_RunError`."""
+    if backend == "processes" and _stopped.value:
+        return None  # nobody waits for the run
     combination, seed, folder = job
     try:
         for module in plugins:
@@ -792,7 +875,7 @@ def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="
 
         token = _PRELOADED.set(preloaded or None)  # the files as the sweep read them before the first run
         try:
-            return _run_one(spec, combination, seed, measures, resources, folder)
+            return _run_one(spec, combination, seed, measures, resources, folder, long)
         finally:
             _PRELOADED.reset(token)
     except Exception as exc:
@@ -805,10 +888,20 @@ def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="
                     "module and pass plugins=['my_module'], or use backend='threads'.")
         if errors == "record":
             return _RunError(f"{type(exc).__name__}: {exc}.{hint}")
-        raise RuntimeError(f"the run with {label} failed: {type(exc).__name__}: {exc}.{hint}") from exc
+        error = RuntimeError(f"the run with {label} failed: {type(exc).__name__}: {exc}.{hint}")
+        error._in_user_code = raised_in_user_code(exc)  # a worker process sends back no frames
+        raise error from exc
 
 
-def _run_one(spec, combination, seed, measures, resources, folder=None):
+def _guarded_strictly(*args):
+    """``_guarded`` in a worker process, which does not inherit that ContractWarning is an error in the caller."""
+    from .testing import strict_contracts
+
+    with strict_contracts():
+        return _guarded(*args)
+
+
+def _run_one(spec, combination, seed, measures, resources, folder=None, long=False):
     from .model import AnalysisSpec, run_model
 
     # the run's model copies the operator objects of the model and of the grid, so runs in threads do not
@@ -825,8 +918,10 @@ def _run_one(spec, combination, seed, measures, resources, folder=None):
         if isinstance(what, str):
             measured[name] = _Series(result.data.steps(what), result.data[what])
         else:
-            value = what(result)
-            measured[name] = _as_series(value)
+            value = measured[name] = _as_series(what(result))
+            if long and not isinstance(value, (_Series, str)) and np.ndim(value) > 0:
+                raise ValueError(f"measure {name!r} gave an array; for long=True give time series as the name of "
+                                 f"a recording or as a pandas.Series indexed by step")
     return measured, {"rules": result.metadata.get("provenance", {}).get("rules", {})}
 
 
@@ -908,10 +1003,6 @@ def _rows(base, measured, long):
         return [row]
     series = {name: value for name, value in measured.items() if isinstance(value, _Series)}
     constants = {name: value for name, value in measured.items() if not isinstance(value, _Series)}
-    for name, value in constants.items():
-        if np.ndim(value) > 0 and not isinstance(value, str):
-            raise ValueError(f"measure {name!r} gave an array; for long=True give time series as the name of "
-                             f"a recording or as a pandas.Series indexed by step")
     if not series:
         return [{**base, **constants}]
     steps = sorted(set().union(*[value.steps.tolist() for value in series.values()]))

@@ -15,7 +15,7 @@ import logging
 import numpy as np
 from lgca.base import COUNT_DTYPE, normalize_dims, warn_user, plt
 from lgca.ib_base import IBLGCA_base
-from lgca.list_utils import get_arr_of_empty_lists
+from lgca.list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 from lgca.nove_base import NoVE_LGCA_base
 from lgca.nove_ib_base import NoVE_IBLGCA_base
 from lgca.lgca_square import LGCA_Square
@@ -71,6 +71,7 @@ class IBLGCA_Square(IBLGCA_base, LGCA_Square):
 
         empty = ~np.any(nodes, axis=-1)
         meanprop = self.calc_prop_mean(propname=propname, props=props, nodes=nodes)
+        kwargs.setdefault('cbarlabel', str(propname))
         fig, pc, cmap = self.plot_scalarfield(meanprop, mask=empty, **kwargs)
         return fig, pc, cmap
 
@@ -125,10 +126,10 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
 
         density = select_density(self, density=density, channels=channels, species=species)
 
-        if figsize is None:
-            figsize = estimate_figsize(density, cbar=cbar, dy=self.dy)
+        default_figsize = estimate_figsize(density, cbar=cbar, dy=self.dy)
 
-        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, tight_layout=tight_layout, ax=ax)
+        fig, ax = self.setup_figure(figindex=figindex, figsize=figsize, default_figsize=default_figsize,
+                                    tight_layout=tight_layout, ax=ax)
 
 
         cmap = get_cmap(density, ax=ax, vmax=vmax, cmap=cmap, cbarlabel=cbarlabel, cbar=cbar)
@@ -144,32 +145,9 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
 
     def animate_flux(self, nodes_t=None, figindex=None, figsize=None, interval=200, tight_layout=True,
                      edgecolor='None', cbar=True, steps=None, save_path=None, save_kwargs=None, ax=None):
-        nodes_t, steps = resolve_animation_history(self, "nodes_t", nodes_t, steps)
-
-        nodes = nodes_t.astype(float)
-        density = nodes.sum(-1) / self.K
-        jx, jy = np.moveaxis(self.calc_flux(nodes), -1, 0)
-
-        angle = np.zeros(density.shape, dtype=complex)
-        angle.real = jx
-        angle.imag = jy
-        angle = np.angle(angle, deg=True) % 360.
-        fig, pc, cmap = self.plot_flux(nodes=nodes[0], figindex=figindex, figsize=figsize, tight_layout=tight_layout,
-                                       edgecolor=edgecolor, cbar=cbar, ax=ax)
-        angle = cmap.to_rgba(angle[None, ...])[0]
-        angle[..., -1] = np.sign(density)
-
-        angle[(jx ** 2 + jy ** 2) < 1e-6, :3] = 0.
-        title = pc.axes.set_title(f'Time $k =${steps[0]}')
-
-        def update(n):
-            title.set_text('Time $k =${}'.format(steps[n]))
-            pc.set(facecolor=angle[n, ...].reshape(-1, 4))
-            return pc, title
-
-        ani = make_animation(fig, update, interval=interval, frames=nodes_t.shape[0],
-                             save_path=save_path, save_kwargs=save_kwargs)
-        return ani
+        return super().animate_flux(nodes_t, interval=interval, steps=steps, save_path=save_path,
+                                    save_kwargs=save_kwargs, figindex=figindex, figsize=figsize,
+                                    tight_layout=tight_layout, edgecolor=edgecolor, cbar=cbar, ax=ax)
 
 
     def animate_density(self, density_t=None, figindex=None, figsize=None, cmap='viridis', interval=200, vmax=None,
@@ -179,10 +157,7 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
 
         density_t = select_density_history(self, density_t, species=species)
 
-        if vmax is not None:
-            vmax_val = vmax
-        else:
-            vmax_val = int(density_t.max())
+        vmax_val = density_t.max() if vmax is None else vmax
 
         fig, pc, cmap = self.plot_density(density_t[0], figindex=figindex, figsize=figsize, cmap=cmap, vmax=vmax_val,
                                           tight_layout=tight_layout, edgecolor=edgecolor, ax=ax)
@@ -202,6 +177,10 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
         # colourbar update is an issue
         warn_user("Live density animation not available for LGCA without volume exclusion yet.")
 
+    def live_animate_flow(self, interval=100, extend='both', **kwargs):
+        # the largest number of cells is not known: a colour bar ends in an arrow
+        return super().live_animate_flow(interval=interval, extend=extend, **kwargs)
+
     def plot_config(self, nodes=None, figsize=None, grid=False, ec='none', rel_arrowlen=0.6, cmap='viridis', cbar=True,
                     cbarlabel='Particle number $n$', vmax=None, **kwargs):
         r_circle = self.r_poly * 0.25
@@ -210,10 +189,9 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
         nodes = self._channel_counts(nodes)
 
         density = nodes.sum(-1)
-        if figsize is None:
-            figsize = estimate_figsize(density, cbar=False, dy=self.dy)
+        default_figsize = estimate_figsize(density, cbar=False, dy=self.dy)
 
-        fig, ax = self.setup_figure(figsize=figsize, **kwargs)
+        fig, ax = self.setup_figure(figsize=figsize, default_figsize=default_figsize, **kwargs)
 
         xx, yy = self.xcoords, self.ycoords
         x1, y1 = ax.transData.transform((0, 1.5 * r_circle))
@@ -224,8 +202,7 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
         lw_arrow = 0.5 * lw_circle
 
         # colors = 'none', 'k'
-        vmax = nodes.max() if vmax is None else vmax
-        cmap = get_cmap(density, ax=ax, vmax=vmax, cmap=cmap, cbar=cbar, cbarlabel=cbarlabel)
+        cmap = get_cmap(self._drawn_counts(nodes), ax=ax, vmax=vmax, cmap=cmap, cbar=cbar, cbarlabel=cbarlabel)
         arrows = []
         for i in range(self.velocitychannels):
             cx = self.c[0, i] * 0.5
@@ -260,12 +237,19 @@ class NoVE_LGCA_Square(LGCA_Square, NoVE_LGCA_base):
 
         return fig, arrows, circles, cmap
 
-    def animate_config(self, nodes_t=None, interval=100, steps=None, save_path=None, save_kwargs=None, **kwargs):
+    def _drawn_counts(self, counts):
+        """The numbers plot_config shows: the cells in each velocity channel, and all resting cells together."""
+        moving, resting = counts[..., :self.velocitychannels], counts[..., self.velocitychannels:]
+        return np.concatenate((moving, resting.sum(-1, keepdims=True)), axis=-1)
+
+    def animate_config(self, nodes_t=None, interval=100, steps=None, save_path=None, save_kwargs=None, vmax=None,
+                       **kwargs):
         nodes_t, steps = resolve_animation_history(self, "nodes_t", nodes_t, steps)
 
         counts_t = self._channel_counts(nodes_t, history=True)
         tmax = counts_t.shape[0]
-        fig, arrows, circles, cmap = self.plot_config(nodes=nodes_t[0], vmax=counts_t.max(), **kwargs)
+        vmax = self._drawn_counts(counts_t).max() if vmax is None else vmax  # one scale for all frames
+        fig, arrows, circles, cmap = self.plot_config(nodes=nodes_t[0], vmax=vmax, **kwargs)
         title = arrows.axes.set_title(f'Time $k =${steps[0]}')
         arrow_color = cmap.to_rgba(np.moveaxis(counts_t[..., :self.velocitychannels], -1, 1)[None, ...]).reshape(tmax, -1, 4)
 
@@ -308,7 +292,7 @@ class NoVE_IBLGCA_Square(NoVE_IBLGCA_base, NoVE_LGCA_Square):
 
         elif nodes.dtype == object:
             self._warn_nodes_shape(nodes)
-            self.nodes[self.nonborder] = nodes
+            self.nodes[self.nonborder] = _copy_arr_of_lists(nodes)
 
         else:
             self._warn_nodes_shape(nodes)
@@ -347,10 +331,6 @@ class NoVE_IBLGCA_Square(NoVE_IBLGCA_base, NoVE_LGCA_Square):
     def _apply_abcy(self):
         self.nodes[:, :self.r_int, :] = get_arr_of_empty_lists(self.nodes[:, :self.r_int, :].shape)
         self.nodes[:, -self.r_int:, :] = get_arr_of_empty_lists(self.nodes[:, -self.r_int:, :].shape)
-
-    def animate_flux(self, nodes_t=None, steps=None, **kwargs):
-        nodes_t, steps = resolve_animation_history(self, "nodes_t", nodes_t, steps)
-        return super().animate_flux(nodes_t=self.length_checker(nodes_t), steps=steps, **kwargs)
 
     def plot_prop_spatial(self, nodes=None, props=None, propname=None, **kwargs):
         if nodes is None:

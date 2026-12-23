@@ -50,7 +50,7 @@ classical. They suit dense populations whose cells need not be distinguished. A
 which growth rules count a node as crowded; by default it is the number of
 channels, velocity channels plus ``restchannels``. The alignment rules, such as
 ``dd_alignment`` and ``di_alignment``, need no rest channels, so the example
-leaves them out.
+leaves them out. With rest channels, which score 0, some cells rest.
 
 .. code-block:: python
 

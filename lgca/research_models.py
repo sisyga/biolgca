@@ -148,7 +148,8 @@ def evo_steric(state, r_b=0.1, r_d=None, r_m=1e-3, fitness_increase=1.1, alpha=2
     r_b : float
         Initial birth rate of the cells (the trait ``r_b``).
     r_d : float
-        Death rate. Default: ``0.98 * r_b``.
+        Death rate. Default: ``0.98 * r_b``; it follows a change of ``r_b`` in a running model, whose
+        living cells keep their birth rates.
     r_m : float
         Probability that a daughter acquires a driver mutation, which founds
         a new family and multiplies its birth rate by ``fitness_increase``.
@@ -174,10 +175,10 @@ def go_or_grow_kappa(state, r_b=0.2, r_d=0.01, kappa=5.0, theta=0.5, kappa_std=0
     """Go-or-grow with a switch steepness kappa per cell that mutates, sensing the neighbourhood density.
 
     Cells rest with probability ``(1 + tanh(kappa * (rho - theta))) / 2``,
-    with ``rho`` the mean density of the node and its neighbours over the
-    capacity; then they die; resting cells divide, and their daughters rest
-    and inherit kappa with a normal change; moving cells pick new velocity
-    channels.
+    with ``rho`` the mean density of the node and its neighbours (places beyond
+    a wall count as empty nodes) over the capacity; then they die; resting cells
+    divide, and their daughters rest and inherit kappa with a normal change;
+    moving cells pick new velocity channels.
 
     Parameters
     ----------

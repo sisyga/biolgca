@@ -33,9 +33,9 @@ with rates that respond to the local oxygen, proliferating cells divide
 where they have room, and cells of full nodes move to neighbouring nodes,
 which is how the spheroid expands. On a hexagonal lattice the model is a
 cross-section (a cylinder rather than a ball of cells); on the 3D Moore
-lattice it is the spheroid. A model file of the example needs this module
-imported first, e.g. ``biolgca run model.json --plugins
-lgca.examples.tumour_spheroid``.
+lattice it is the spheroid. A model file of the example runs as it is
+(``biolgca run model.json``): the rules of the shipped examples are found by
+their names.
 
 :func:`mean_uptake` gives every node the mean oxygen uptake of its cells, a
 property of their classes (1 proliferating, 0.4 quiescent, 0 necrotic), and
@@ -67,6 +67,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from lgca.examples._helpers import main, run_spec
@@ -112,7 +113,7 @@ class Parameters:
     ----------
     node_size : float, default=30
         Distance between neighbouring nodes. A node is a voxel of tissue
-        with ``capacity`` cells, about 12 for this size (below).
+        with ``capacity`` cells, about a dozen for this size (below).
     cell_volume : float, default=1.4
         Volume of a cell in pL: DLD1 cells of radius 7 µm (Grimes et al.
         2014a); HCT116 1.2 pL (Mao et al. 2018).
@@ -205,7 +206,7 @@ class Parameters:
         return area * self.node_size * 1e-3
 
     def capacity(self, geometry: str) -> int:
-        """Cells per node in tissue: about 12 on the Moore and 11 on the hexagonal lattice."""
+        """Cells per node in tissue: with the default parameters 13 on the Moore and 11 on the hexagonal lattice."""
         return max(1, round(self.packing * self.node_volume(geometry) / self.cell_volume))
 
 
@@ -213,7 +214,7 @@ DEFAULT = Parameters()
 
 
 def probability(time: float, step: float = 1.0) -> float:
-    """The probability per step of an event with mean waiting time ``time``."""
+    """The probability per step of an event that a cell undergoes once, with mean waiting time ``time``."""
     return -math.expm1(-step / time)
 
 
@@ -222,6 +223,9 @@ def lattice_parameters(parameters: Parameters = DEFAULT, geometry: str = "hex") 
     relative to the medium."""
     capacity = parameters.capacity(geometry)
     oxygen = parameters.medium_oxygen
+    if not parameters.doubling_time >= 1:
+        raise ValueError("doubling_time must be at least 1 hour, one step, in which a cell divides at most once; "
+                         f"got {parameters.doubling_time!r}")
     return {
         "capacity": capacity,
         # nodes² per step
@@ -231,7 +235,8 @@ def lattice_parameters(parameters: Parameters = DEFAULT, geometry: str = "hex") 
         "michaelis_constant": parameters.michaelis_constant / oxygen,
         "quiescence_oxygen": parameters.quiescence_oxygen / oxygen,
         "necrosis_oxygen": parameters.necrosis_oxygen / oxygen,
-        "division": probability(parameters.doubling_time / math.log(2)),
+        # a division adds a cell, so the cells grow by the factor 1 + p per step
+        "division": 2 ** (1 / parameters.doubling_time) - 1,
         "quiescence": probability(parameters.quiescence_time),
         "recovery": probability(parameters.recovery_time),
         "necrosis": probability(parameters.necrosis_time),
@@ -242,10 +247,12 @@ def lattice_parameters(parameters: Parameters = DEFAULT, geometry: str = "hex") 
 @interaction(kind="field", families=("classical", "nove"), name="tumour_spheroid.stir")
 def stir(state, field="medium", layer=3.0):
     """Mark the stirred medium in ``field``: 1 at the nodes farther than ``layer`` node spacings from any
-    cell, 0 elsewhere.
+    cell and connected to the edge of the lattice through such nodes, 0 elsewhere.
 
     The nodes in between are an unstirred layer around the spheroid, through which oxygen diffuses (in
-    culture up to about 100 µm thick; Mueller-Klieser & Sutherland 1982), and gaps within the tissue are not medium.
+    culture up to about 100 µm thick; Mueller-Klieser & Sutherland 1982), and gaps within the tissue are not
+    medium, however wide: a hollow that is left where necrotic material has dissolved gets its oxygen through
+    the tissue.
 
     Parameters
     ----------
@@ -265,17 +272,37 @@ def medium(state, c, rate=1e6, field="medium"):
 
 
 def _stirred(geometry, dims, occupied, layer):
-    """1 at the nodes farther than ``layer`` from every occupied node, else 0."""
+    """1 at the nodes farther than ``layer`` from every occupied node and open to the edge of the lattice, else 0."""
     occupied = np.asarray(occupied, dtype=bool).ravel()
     stirred = np.ones(occupied.shape)
     if occupied.any():
         positions = _flat_positions(geometry, tuple(dims))
-        # the bound is exclusive: nodes at exactly ``layer`` are in the unstirred layer
-        bound = np.nextafter(layer, np.inf)
+        # the bound is exclusive, and nodes at exactly ``layer`` are in the unstirred layer, also where the
+        # hexagonal lattice's distances are off by rounding
+        bound = layer + 1e-9
         distance, _ = cKDTree(positions[occupied]).query(positions[~occupied], distance_upper_bound=bound)
         stirred[occupied] = 0.0
         stirred[~occupied] = np.isinf(distance)
-    return stirred.reshape(tuple(dims))
+    stirred = stirred.reshape(tuple(dims))
+    return np.where(_open_to_the_edge(geometry, stirred > 0), stirred, 0.0)
+
+
+def _open_to_the_edge(geometry, marked):
+    """The marked nodes that are connected to the edge of the lattice through marked neighbours."""
+    index = np.indices(marked.shape)
+    edge = np.any([(axis == 0) | (axis == size - 1) for axis, size in zip(index, marked.shape)], axis=0)
+    if geometry == "hex":
+        # shear the lattice so that the neighbours of every node, in shifted and unshifted rows, lie at the
+        # same offsets
+        x, y = index
+        place = x - (y + 1) // 2 + marked.shape[1] // 2, y
+        sheared = np.zeros((marked.shape[0] + marked.shape[1] // 2, marked.shape[1]), dtype=bool)
+        sheared[place] = marked
+        parts = ndimage.label(sheared, structure=[[0, 1, 1], [1, 1, 1], [1, 1, 0]])[0][place]
+    else:
+        connectivity = marked.ndim if geometry == "moore" else 1  # with or without the diagonals
+        parts = ndimage.label(marked, structure=ndimage.generate_binary_structure(marked.ndim, connectivity))[0]
+    return marked & np.isin(parts, parts[edge & marked])
 
 
 @functools.lru_cache(maxsize=4)
@@ -390,8 +417,8 @@ def _positions(geometry, dims):
     """The positions of the nodes, one array per axis, in node spacings: hexagonal rows are offset by half a
     node and sqrt(3)/2 apart.
 
-    They are ``lgca.xcoords`` and ``lgca.ycoords`` of the lattice (interaction radius 1), where the even rows
-    are the shifted ones; lattice neighbours are one node spacing apart.
+    They are ``lgca.xcoords`` and ``lgca.ycoords`` of the lattice, where the even rows are the shifted ones;
+    lattice neighbours are one node spacing apart.
     """
     index = np.indices(dims, dtype=float)
     if geometry == "hex":

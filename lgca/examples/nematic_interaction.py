@@ -3,7 +3,8 @@
 Neighbouring cells prefer to share an axis of movement but not a direction:
 moving left and moving right count the same. Within 100 steps the cells form
 lanes of opposite traffic. The nematic order (alignment of axes) rises from
-about 0.02 to about 0.3 while the polarization (alignment of directions) stays
+about 0.02 to between 0.05 and 0.57, depending on the seed, on average to about
+0.3, while the polarization (alignment of directions) stays
 near zero, unlike in the polar alignment example.
 """
 

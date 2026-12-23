@@ -1,11 +1,14 @@
 """Identity-based tumor growth example.
 
-A small tumour of 64 cells grows without volume exclusion (up to 8 cells per
-node). Every cell carries its own switching steepness ``kappa``; daughters
-inherit it with a small random change (``kappa_std``). With ``kappa < 0``,
+A small tumour of 64 cells grows without volume exclusion. The capacity of 8
+cells per node is not a hard limit: divisions become rarer towards it and stop
+there, but cells that move in can crowd a node beyond it (up to about 20 cells).
+Every cell carries its own switching steepness ``kappa``; daughters inherit it
+with a small random change (``mutation``). With ``kappa < 0``,
 crowded cells migrate and resting cells divide, so the tumour invades its
 surroundings and grows to about 3000 cells in 100 steps. Inspect the inherited
-trait with ``result.lgca.props["kappa"]``.
+trait with ``result.lgca.props["kappa"]`` (one value per cell label, dead cells
+included).
 """
 
 from __future__ import annotations
@@ -51,7 +54,7 @@ def build_spec() -> ModelSpec:
             identity_based=True,
             capacity=8,
             traits={"kappa": -5.0, "theta": 0.5},
-            # a 3 x 3 block of fully occupied nodes in the centre
+            # a 3 x 3 block in the centre with 8 cells per node on average
             initializer={"name": "region", "parameters": {"extent": 3, "density": 8}},
         ),
         time=TimeSpec(steps=100, seed=105),
