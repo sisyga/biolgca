@@ -97,13 +97,18 @@ rule therefore works for one and for several species.
    * - ``state.flux``
      - Sum of the cell velocities per node, shape ``dims + (d,)``.
    * - ``state.neighbor_sum(a)``, ``state.gradient(a)``
-     - Sum over the neighbours and centred gradient of ``a``; the boundary
-       conditions supply the values beyond the edge.
+     - Sum over the neighbours and centred gradient of ``a``. Beyond the edge
+       an array wraps around with periodic boundaries and is 0 beyond walls,
+       where there are no cells.
    * - ``state.neighbor_values(a)``
      - ``a`` at the neighbour each velocity channel points to, shape
-       ``dims + (velocitychannels,)``.
+       ``dims + (velocitychannels,)``; beyond the edge as above.
    * - ``state.field(name)``
      - A field from ``StateSpec.fields``.
+   * - ``state.gradient(name)``
+     - Gradient of a field, with the field's own boundary condition. Pass the
+       name: ``state.gradient(state.field(name))`` takes the field as 0 beyond
+       walls, a steep false gradient there.
    * - ``state.capacity``, ``state.has_capacity``
      - Cells per node at which a node counts as crowded, and whether the
        model sets it (``StateSpec.capacity``; always without volume

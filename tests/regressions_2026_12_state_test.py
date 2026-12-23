@@ -3,6 +3,8 @@
 import numpy as np
 import pytest
 
+from lgca.fields import PDESpec
+from lgca.lattice_state import LatticeState
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
 from lgca.rules import interaction
@@ -207,3 +209,33 @@ def test_a_wrong_channel_set_is_refused_with_its_own_reason(channels, message):
 
     with pytest.raises(ValueError, match=message):
         channel_mask(channels, 5, 4)
+
+
+@pytest.mark.parametrize("boundary", ["periodic", "reflecting", "pde"])
+@pytest.mark.parametrize("geometry", DIMS)
+def test_the_gradient_follows_a_field_written_through_nonborder(geometry, boundary):
+    pde = PDESpec(field="signal", diffusion=0.1, decay=0.1, boundary={"value": 2.0})
+    model = build_model(_spec([pde] if boundary == "pde" else [{"name": "random_walk"}], geometry=geometry,
+                              boundary="periodic" if boundary == "periodic" else "reflecting",
+                              fields={"signal": 0.0}))
+    lgca, dims = model.lgca, DIMS[geometry]
+    for values in (np.random.default_rng(5).random(dims), np.full(dims, 2.0)):
+        lgca.signal[lgca.nonborder] = values  # the ghost nodes keep the initial values
+        reference = LatticeState(lgca)
+        reference.set_field("signal", values)
+        gradient = LatticeState(lgca).gradient("signal")
+        np.testing.assert_allclose(gradient, reference.gradient("signal"), atol=1e-12)
+    np.testing.assert_allclose(gradient, 0, atol=1e-12)  # of the uniform field
+
+
+@pytest.mark.parametrize("boundary", ["periodic", "reflecting"])
+def test_chemotaxis_does_not_follow_the_edge_of_a_uniform_field_written_between_steps(boundary):
+    """With a uniform signal no cell prefers a direction, also next to the edge."""
+    operator = ReorientationSpec(terms=[ReorientationTermSpec("chemotaxis", beta=2.0, parameters={"field": "signal"})])
+    model = build_model(_spec([operator], geometry="lin", dims=(4,), density=0.5, boundary=boundary,
+                              fields={"signal": 0.0}))
+    lgca = model.lgca
+    lgca.signal[lgca.nonborder] = 1.0
+    term = model.pipeline.operators[0].terms[0]
+    term.prepare(lgca)
+    np.testing.assert_allclose(term.weights, 0, atol=1e-12)

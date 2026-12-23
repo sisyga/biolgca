@@ -186,8 +186,9 @@ def chemotaxis(state, field):
     ----------
     field : str
         Name of a scalar field in StateSpec.fields. Its gradient is centred
-        everywhere; beyond the lattice edge the field keeps the ghost values
-        the model stores for it (the edge values unless changed).
+        everywhere; beyond the lattice edge the field follows the boundary
+        condition of its pde operator, otherwise the lattice's (it wraps
+        around a periodic lattice and takes the edge values beyond walls).
     """
     values = state.field(field)
     if values.shape != state.dims:

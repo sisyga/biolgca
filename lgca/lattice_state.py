@@ -261,7 +261,8 @@ class LatticeState:
 
         ``values`` has shape ``dims`` or ``dims + (...)``. Outside the lattice,
         values wrap around with periodic boundaries and are zero otherwise,
-        as there are no cells beyond reflecting or absorbing walls.
+        as there are no cells beyond reflecting or absorbing walls. That holds
+        for the values of a field too, whatever its boundary condition.
         """
         values = np.asarray(values)
         if values.shape[:len(self._dims)] != self._dims:
@@ -297,11 +298,17 @@ class LatticeState:
         beyond the lattice edge: an array gets the ghost values of
         :meth:`neighbor_sum` (wrapped with periodic boundaries, zero
         otherwise), a named field those of its boundary condition (see
-        :meth:`set_field`). This is the convention of the model's own
-        ``gradient`` method.
+        :meth:`set_field`), so pass a field by name:
+        ``state.gradient(state.field(name))`` takes it as 0 beyond walls. This
+        is the convention of the model's own ``gradient`` method.
         """
         if isinstance(values, str):
-            padded = np.asarray(self._padded_field(values), dtype=float)
+            name, padded = values, np.asarray(self._padded_field(values), dtype=float)
+            stored = np.shape(getattr(self._lgca, name))[:len(self._dims)]
+            if stored != self._dims and name not in self._fields_written:
+                # stored with ghost nodes, which a write to the interior alone, lgca.<name>[lgca.nonborder],
+                # leaves as they were
+                padded = _pad_field(self._lgca, name, padded[self._interior])
         else:
             values = np.asarray(values, dtype=float)
             if values.shape != self._dims:
