@@ -750,6 +750,7 @@ class LGCA_base(ABC):
         interaction = kwargs.get('interaction')
         if not callable(interaction):
             return False
+        self.__dict__.pop("_compiled_model", None)
         self.interaction = interaction
         self.interaction_params.update({key: value for key, value in kwargs.items() if key != 'interaction'})
         return True
@@ -765,6 +766,16 @@ class LGCA_base(ABC):
         defaults. The model then runs a compiled pipeline, as a model built
         from a :class:`~lgca.model.ModelSpec` does.
 
+        In identity-based models some parameters are the initial value of a
+        cell trait, e.g. ``r_b`` of ``'birthdeath'``. A given one is set for all
+        cells and replaces the values they have. Without it, cells that have the
+        trait already, e.g. because the population has evolved, keep theirs, and
+        ``self.interaction_params`` shows the default, which only cells of a new
+        population (``random_reset``) get.
+
+        If the interaction cannot be set, e.g. because of a wrong value, the
+        error is raised and the model stays as it was.
+
         Parameters
         ----------
         kwargs['interaction'] : str or callable, optional
@@ -779,7 +790,6 @@ class LGCA_base(ABC):
         """
         from .legacy_names import compile_legacy_interaction
 
-        self.__dict__.pop("_compiled_model", None)
         if self._set_callable_interaction(kwargs):
             return
         interaction = kwargs.get("interaction")

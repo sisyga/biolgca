@@ -406,6 +406,15 @@ class StackOperator(InteractionOperator):
     def dependencies(self) -> set[str]:
         return set().union(*(operator.dependencies() for operator in self.operators))
 
+    def _initial_traits(self) -> dict:
+        """The cell traits that parameters of this stack or of a nested one give their initial value."""
+        values = {**self.rule.defaults(), **self.parameters}
+        traits = {name: values[name] for name in self.rule.traits}
+        for operator in self.operators:
+            if isinstance(operator, StackOperator):
+                traits.update(operator._initial_traits())
+        return traits
+
     @property
     def stacked_names(self) -> list[str]:
         """Names of the stacked operators, in order."""

@@ -34,6 +34,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -157,12 +158,12 @@ def compile_legacy_interaction(lgca, name, parameters) -> None:
     ``parameters`` are the keyword arguments of get_lgca; those the stack
     takes are its parameters. Sets ``lgca.interaction``,
     ``lgca.interaction_params`` and the compiled model that
-    ``lgca.timestep()`` runs.
+    ``lgca.timestep()`` runs. Parameters that are initial values of a cell
+    trait are set for all cells if they are given; without one, cells that
+    have the trait keep it. If this fails, the model stays as it was.
     """
-    from .model import CompiledModel, ModelContext, ModelSpec, SpaceSpec, StateSpec
+    from .model import CompiledModel, _attach_traits
     from .nove_base import NoVE_LGCA_base
-    from .pipeline import InteractionPipelineSpec, compile_pipeline
-    from .rules import StackOperator
 
     family = legacy_family(lgca)
     ve = not isinstance(lgca, NoVE_LGCA_base)
@@ -177,26 +178,59 @@ def compile_legacy_interaction(lgca, name, parameters) -> None:
     # defaults of None stand for values derived from other parameters
     defaults = {key: value for key, value in legacy.stack.defaults().items()
                 if key != "capacity" and value is not None}
+    kept = set(getattr(lgca, "props", ()))  # traits that the cells have already
+    with _unchanged_on_error(lgca):
+        lgca.interaction_params = {**defaults, **given}
+        capacity = None
+        if not ve:
+            capacity = _model_capacity(lgca, legacy, parameters.get("capacity"))
+            lgca.interaction_params["capacity"] = capacity
+        lgca._validate_interaction_params()
+        spec, context, pipeline = _compile_stack(lgca, legacy.stack, given, capacity)
+        traits = pipeline.operators[0]._initial_traits()
+        _attach_traits(lgca, {key: value for key, value in traits.items() if key in given})
+        lgca._compiled_model = CompiledModel(lgca=lgca, spec=spec, context=context, pipeline=pipeline,
+                                             metadata={"operator_names": pipeline.operator_names})
+        lgca.interaction = LegacyInteraction(name, lgca._compiled_model)
     for key in sorted(set(defaults) - set(given)):
-        logger.info("%s: %s set to %r (default)", name, key, defaults[key])
-    lgca.interaction_params = {**defaults, **given}
-    capacity = None
-    if not ve:
-        capacity = _model_capacity(lgca, legacy, parameters.get("capacity"))
-        lgca.interaction_params["capacity"] = capacity
-    lgca._validate_interaction_params()
+        if key in traits and key in kept:
+            logger.info("%s: the cells keep their trait %s; give %s to set it for all of them", name, key, key)
+        else:
+            logger.info("%s: %s set to %r (default)", name, key, defaults[key])
+
+
+def _compile_stack(lgca, stack, given, capacity):
+    """The spec, context and compiled pipeline of ``stack`` with the parameters ``given`` for a get_lgca model."""
+    from .model import ModelContext, ModelSpec, SpaceSpec, StateSpec
+    from .nove_base import NoVE_LGCA_base
+    from .pipeline import InteractionPipelineSpec, compile_pipeline
+    from .rules import StackOperator
+
     spec = ModelSpec(
         space=SpaceSpec(geometry=lgca.geometry, dims=tuple(lgca.dims), boundary=lgca.bc),
-        state=StateSpec(restchannels=lgca.restchannels, volume_exclusion=ve,
-                        identity_based=family in ("ib", "nove_ib"), n_species=getattr(lgca, "n_species", 1),
+        state=StateSpec(restchannels=lgca.restchannels, volume_exclusion=not isinstance(lgca, NoVE_LGCA_base),
+                        identity_based=legacy_family(lgca) in ("ib", "nove_ib"), n_species=getattr(lgca, "n_species", 1),
                         capacity=capacity),
-        dynamics=InteractionPipelineSpec(operators=[StackOperator(legacy.stack, given)],
+        dynamics=InteractionPipelineSpec(operators=[StackOperator(stack, given)],
                                          propagation=getattr(lgca, "enable_propagation", True)))
     context = ModelContext(lgca=lgca, spec=spec, fields={}, metadata={})
-    pipeline = compile_pipeline(spec.dynamics, context)
-    lgca._compiled_model = CompiledModel(lgca=lgca, spec=spec, context=context, pipeline=pipeline,
-                                         metadata={"operator_names": pipeline.operator_names})
-    lgca.interaction = LegacyInteraction(name, lgca._compiled_model)
+    return spec, context, compile_pipeline(spec.dynamics, context)
+
+
+@contextmanager
+def _unchanged_on_error(lgca):
+    """Put the model back as it was if its interaction cannot be set, e.g. because of a wrong value."""
+    attributes = dict(lgca.__dict__)
+    traits = dict(getattr(lgca, "props", None) or {})
+    try:
+        yield
+    except BaseException:
+        lgca.__dict__.clear()
+        lgca.__dict__.update(attributes)
+        if getattr(lgca, "props", None) is not None:
+            lgca.props.clear()
+            lgca.props.update(traits)
+        raise
 
 
 def _model_capacity(lgca, legacy, given):

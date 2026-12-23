@@ -1227,7 +1227,9 @@ class CompiledModel:
         anew from the changed spec, as :func:`build_model` does (a steady
         field is solved again). The change is tried first: the new pipeline
         runs one step on a copy of the model. If that fails, the error is
-        raised and the model is unchanged.
+        raised and the model is unchanged. A parameter that is the initial
+        value of a cell trait, e.g. ``r_b`` of ``birthdeath_discrete``, does
+        not reach the living cells either, and changing it warns.
 
         Parameters
         ----------
@@ -1274,6 +1276,7 @@ class CompiledModel:
         context = replace(self.context, spec=spec, metadata=metadata)  # earlier results keep their context
         pipeline = _compile_running(context)
         _pipeline_metadata(metadata, spec, pipeline, self.lgca)
+        _warn_about_initial_traits(self.pipeline, pipeline)
         if self._initial_spec is None:
             self._initial_spec = self.spec
         self.context, self.pipeline, self.spec, self.metadata = context, pipeline, spec, metadata
@@ -1498,6 +1501,20 @@ def _compile_running(context):
     pipeline = compile_pipeline(context.spec.dynamics, context)
     _attach_field_operators(context.lgca, pipeline)
     return pipeline
+
+
+def _warn_about_initial_traits(old, new):
+    """Warn if a reconfigured parameter is only the initial value of a trait, which the cells have already."""
+    from .rules import StackOperator
+
+    for before, operator in zip(old.operators, new.operators):
+        if not (isinstance(before, StackOperator) and isinstance(operator, StackOperator)):
+            continue
+        values = before._initial_traits()
+        for name, value in operator._initial_traits().items():
+            if not np.array_equal(value, values.get(name, value)):
+                warn_user(f"{name} of {operator.name} is the initial value of a cell trait: the change does not "
+                          f"reach the living cells, which keep theirs; build a new model to start with {name}={value!r}")
 
 
 def _attach_field_operators(lgca, pipeline):
