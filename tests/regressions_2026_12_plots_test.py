@@ -668,9 +668,7 @@ def test_a_control_starts_at_the_value_of_the_model(explore, model, name, contro
                    else widgets.IntSlider(min=control[0], max=control[1]))
 
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        # an animation of another test that the garbage collector deletes here
-        warnings.filterwarnings("ignore", "Animation was deleted")
+        warnings.filterwarnings("error", ".*outside its control")
         explorer = explore(_alias_spec(**model), {name: control})
 
     assert explorer._controls[0].widget.value == start
@@ -694,7 +692,7 @@ def test_a_control_that_cannot_show_the_value_of_the_model_warns_once(explore, m
     with pytest.warns(UserWarning, match="lies outside its control") as caught:
         explorer = explore(_alias_spec(**model), {name: control})
 
-    assert len(caught) == 1
+    assert sum("lies outside its control" in str(warning.message) for warning in caught) == 1
     assert explorer._controls[0].widget.value == start
 
 

@@ -203,7 +203,7 @@ def _from_npz_initializer(
     with _npz_errors(path):
         archive = np.load(io.BytesIO(data), allow_pickle=False)
     with archive:
-        if key not in archive:
+        if key not in {*archive.files, *archive.zip.namelist()}:  # `key in archive` reads the array in NumPy 1.24
             raise ValueError(f"Initializer NPZ file has no array {key!r}")
         with _npz_errors(path):
             nodes = np.asarray(archive[key])

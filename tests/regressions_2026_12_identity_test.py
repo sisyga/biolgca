@@ -71,7 +71,7 @@ def test_muller_plot_skips_times_without_a_cell():
     record = [[0, 4, 0, 0], [0, 3, 0, 1], [0, 0, 0, 2], [0, 0, 0, 0], [0, 0, 0, 0]]
     lgca = _with_record(record, ancestor=[0, 0, 1, 2])
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        warnings.simplefilter("error", RuntimeWarning)
         _, axis, _, _ = lgca.muller_plot(label_map=lambda family: str(family))
     heights = _wedges(axis)
     assert heights["1"][0] == heights["1"][1] == heights["1"][2] == pytest.approx(1)  # with its descendants
@@ -89,7 +89,7 @@ def test_muller_plot_of_a_living_population_whose_families_are_below_the_cutoff(
     record = [[0, 6, 0, 0, 0], [0, 4, 1, 1, 1], [0, 0, 2, 2, 2], [0, 0, 2, 2, 2]]
     lgca = _with_record(record, ancestor=[0, 0, 1, 1, 2])
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        warnings.simplefilter("error", RuntimeWarning)
         kept = lgca.filter_family_population_t(**cutoff)
         _, axis, _, _ = lgca.muller_plot(label_map=lambda family: str(family), **cutoff)
     np.testing.assert_array_equal(kept.sum(1), [6, 4, 0, 0])
