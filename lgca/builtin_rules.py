@@ -472,9 +472,16 @@ def _per_species(value, name, n_species, probability=True):
         rates = np.full(n_species, float(rates))
     if rates.shape != (n_species,):
         raise ValueError(f"{name} must be one number or one per species ({n_species}), got {value!r}")
-    if probability and np.any((rates < 0) | (rates > 1)):
-        raise ValueError(f"{name} must be probabilities, got {value!r}")
+    if probability:
+        _check_probabilities(value, name)
     return rates
+
+
+def _check_probabilities(value, name):
+    """Refuse constants outside [0, 1], NaN and None (which NumPy reads as NaN)."""
+    rates = np.asarray(value, dtype=float)
+    if not np.all((rates >= 0) & (rates <= 1)):
+        raise ValueError(f"{name} must be probabilities, got {value!r}")
 
 
 def _species_rates(state, value, name):
@@ -499,6 +506,8 @@ def _cell_rates(state, value, name):
     cells = state.cells
     if isinstance(value, (Mapping, Probability)):
         return np.broadcast_to(parse_probability(value, name).cells(state, np.arange(len(cells))), len(cells))
+    if not isinstance(value, str):  # a trait may mutate beyond [0, 1], where it acts as 0 or 1
+        _check_probabilities(value, name)
     return _per_cell(cells, value, name)
 
 
@@ -866,7 +875,8 @@ def go_or_grow_growth(state, r_b=0.2, r_d=0.01, r_d_resting=None, when_full="leg
     r_b : float or str
         Division probability of a resting cell. Without volume exclusion it is
         scaled by 1 - density / capacity. In identity-based models, the name
-        of a cell trait gives every cell its own value.
+        of a cell trait gives every cell its own value (one that mutates
+        beyond 0 or 1 acts as 0 or 1).
     r_d : float or str
         Death probability of a moving cell, and of a resting cell unless
         r_d_resting is given; or the name of a cell trait.
@@ -886,9 +896,15 @@ def go_or_grow_growth(state, r_b=0.2, r_d=0.01, r_d_resting=None, when_full="leg
         without ``mutation``, every daughter founds one.
     """
     _check_mode(when_full)
+    for name, rate in (("r_b", r_b), ("r_d", r_d), ("r_d_resting", r_d if r_d_resting is None else r_d_resting)):
+        if not isinstance(rate, str):
+            _check_probabilities(rate, name)
     if state.identity_based:
         _growth_cells(state, r_b, r_d, r_d_resting, when_full, mutation, new_family)
         return
+    if mutation or new_family:
+        raise ValueError("mutation and new_family change cell traits and families, which only "
+                         "identity-based models have")
     r_b, r_d = _number(r_b, "r_b"), _number(r_d, "r_d")
     r_d_resting = None if r_d_resting is None else _number(r_d_resting, "r_d_resting")
     if state.n_species == 1:

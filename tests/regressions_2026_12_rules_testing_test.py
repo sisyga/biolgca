@@ -92,3 +92,38 @@ def test_rare_deaths_with_volume_exclusion_happen_at_their_rate():
     model.lgca.rng = Zeros(model.lgca.rng)
     model.step()
     assert np.all(_species_cells(model) == 5)
+
+
+# parameters that make no sense
+
+_RATES = [("birth_death", "birth_rate"), ("birth_death", "death_rate"), ("go_or_grow.growth", "r_b"),
+          ("go_or_grow.growth", "r_d"), ("go_or_grow.growth", "r_d_resting")]
+
+
+@pytest.mark.parametrize("value", [1.5, -0.2, float("nan"), None])
+@pytest.mark.parametrize("rule, name", _RATES)
+@pytest.mark.parametrize("family", list(_FAMILIES))
+def test_constant_rates_that_are_no_probabilities_are_refused(family, rule, name, value):
+    if name == "r_d_resting" and value is None:
+        pytest.skip("None is the default: the rate of the moving cells")
+    with pytest.raises(ValueError, match=f"{name} must be"):
+        _model({"name": rule, "parameters": {name: value}}, density=2, restchannels=1, **_FAMILIES[family]).step()
+
+
+@pytest.mark.parametrize("family", ["ib", "nove_ib"])
+def test_rates_read_from_a_trait_may_drift_beyond_probabilities(family):
+    """Mutations may carry a trait beyond 0 or 1; it then acts as probability 0 or 1."""
+    for rule in (_birth_death(death_rate="r"), {"name": "go_or_grow.growth", "parameters": {"r_b": 0.0, "r_d": "r"}}):
+        for rate, left in ((1.5, False), (-0.2, True)):
+            model = _model(rule, density=2, restchannels=1, traits={"r": rate}, **_FAMILIES[family])
+            model.step()
+            assert bool(model.lgca.cell_density[model.lgca.nonborder].sum()) is left
+
+
+@pytest.mark.parametrize("parameters", [{"mutation": {"kappa": 0.2}}, {"new_family": True}])
+@pytest.mark.parametrize("rule", ["birth_death", "go_or_grow.growth"])
+@pytest.mark.parametrize("family", ["classical", "nove"])
+def test_mutations_need_identities(family, rule, parameters):
+    """go_or_grow.growth ignored mutation=, and new_family=True ended in an AttributeError about lgca.props."""
+    with pytest.raises(ValueError, match="only identity-based models have"):
+        _model({"name": rule, "parameters": parameters}, density=2, restchannels=1, **_FAMILIES[family]).step()
