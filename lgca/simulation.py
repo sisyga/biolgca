@@ -12,6 +12,7 @@ from typing import Any, Iterable, Mapping
 import numpy as np
 from tqdm.auto import tqdm
 
+from .base import COUNT_DTYPE
 from .list_utils import _copy_arr_of_lists, get_arr_of_empty_lists
 
 
@@ -40,9 +41,9 @@ def estimate_recording_bytes(lgca, timesteps, observers):
         elif isinstance(observer, DensityRecorder):
             per_frame = spatial * species * observer.resolve_dtype(lgca).itemsize
         elif isinstance(observer, PopulationRecorder):
-            per_frame = np.dtype(np.uint).itemsize
+            per_frame = COUNT_DTYPE.itemsize
         elif isinstance(observer, ChannelDensityRecorder):
-            per_frame = spatial * channels * np.dtype(np.uint).itemsize
+            per_frame = spatial * channels * COUNT_DTYPE.itemsize
         elif isinstance(observer, PerTypeRecorder):
             per_frame = spatial * species * 2 * np.dtype(float).itemsize
         elif isinstance(observer, OrderParameterRecorder):
@@ -419,7 +420,7 @@ class PopulationRecorder(Observer):
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
         length = _setup_sample_indices(self, lgca, runner, "n_steps")
-        lgca.n_t = np.zeros(length, dtype=np.uint)
+        lgca.n_t = np.zeros(length, dtype=COUNT_DTYPE)
 
     def on_step(self, lgca, step: int) -> None:
         lgca.n_t[self._sample_indices[step]] = _total_population(lgca)
@@ -478,7 +479,7 @@ class ChannelDensityRecorder(Observer):
     def setup(self, lgca, runner: SimulationRunner) -> None:
         value = self._cells_per_channel(lgca)
         length = _setup_sample_indices(self, lgca, runner, "channel_pop_steps")
-        lgca.channel_pop_t = np.zeros((length,) + value.shape, dtype=np.uint)
+        lgca.channel_pop_t = np.zeros((length,) + value.shape, dtype=COUNT_DTYPE)
 
     def on_step(self, lgca, step: int) -> None:
         lgca.channel_pop_t[self._sample_indices[step], ...] = self._cells_per_channel(lgca)

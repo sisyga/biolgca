@@ -18,6 +18,7 @@ from .plot_data import history_steps
 from numpy import random as npr
 
 from .base import (
+    COUNT_DTYPE,
     warn_user,
     plt,
     _validate_count_nodes,
@@ -263,7 +264,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self.r_int = _validate_positive_int(kwargs.pop("r_int", 1), "r_int")
         self.rng = npr.default_rng(seed=seed)
         self.props = {}
-        self.length_checker = lambda arr: np.fromiter((len(x) for x in arr.flat), dtype=np.uint,
+        self.length_checker = lambda arr: np.fromiter((len(x) for x in arr.flat), dtype=COUNT_DTYPE,
                                                       count=arr.size).reshape(arr.shape)
         self.set_bc(bc)
         self.interaction_params = {}
@@ -306,7 +307,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     def update_dynamic_fields(self):
         store = self.__dict__.get("_store")
         if store is not None:
-            self.channel_pop = self._store_counts(store[1]).astype(np.uint)
+            self.channel_pop = self._store_counts(store[1]).astype(COUNT_DTYPE, copy=False)
         else:
             self.channel_pop = self.length_checker(self.nodes)  # population of a channel
         self.cell_density = self.channel_pop.sum(-1)  # population of a node
