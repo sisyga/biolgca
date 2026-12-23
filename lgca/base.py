@@ -750,6 +750,14 @@ class LGCA_base(ABC):
         interaction = kwargs.get('interaction')
         if not callable(interaction):
             return False
+        from .rules import Interaction, ReorientationCue
+
+        if isinstance(interaction, (Interaction, ReorientationCue)):  # they are called with parameters, not a model
+            entry = f"{interaction.__name__}(...)"
+            if isinstance(interaction, ReorientationCue):
+                entry = f"ReorientationSpec(terms=[{entry}])"
+            raise TypeError(f"interaction must be a name or a function f(lgca), not the {interaction!r}; run it in a "
+                            f"model built from a ModelSpec, with dynamics=InteractionPipelineSpec(operators=[{entry}])")
         self.__dict__.pop("_compiled_model", None)
         self.interaction = interaction
         self.interaction_params.update({key: value for key, value in kwargs.items() if key != 'interaction'})

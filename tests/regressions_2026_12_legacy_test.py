@@ -316,3 +316,51 @@ def test_a_changed_parameter_keeps_the_families():
     np.testing.assert_array_equal(_trait(model.lgca, "family"), families)
     lgca.random_reset(1.0)  # a new population
     assert len(set(_trait(lgca, "family"))) == len(_labels(lgca))
+
+
+# ------------------------------------------------------------------------- what get_lgca takes as interaction
+
+
+def _decorated():
+    import lgca as package
+    from lgca.builtin_rules import polar_alignment, random_walk
+    from lgca.legacy_names import _NAMES
+
+    @package.reorientation_term(coupling="flux", register=False)
+    def own_term(state):
+        return state.gradient(state.density)
+
+    return {"built-in term": polar_alignment, "own term": own_term, "rule": random_walk,
+            "stack": _NAMES["classical"]["alignment"].stack}
+
+
+@pytest.mark.parametrize("family", ["classical", "nove_ib", "species"])
+@pytest.mark.parametrize("kind", ["built-in term", "own term", "rule", "stack"])
+def test_a_decorated_rule_or_term_is_refused_as_interaction(kind, family):
+    """A term was accepted and did nothing, a rule failed at the first step with a message about its call."""
+    decorated = _decorated()[kind]
+    message = r"ReorientationSpec\(terms" if "term" in kind else r"operators=\["
+    with pytest.raises(TypeError, match=message):
+        _model(decorated, family)
+    lgca, unchanged = (_model("random_walk", family) for _ in range(2))
+    with pytest.raises(TypeError, match=message):
+        lgca.set_interaction(interaction=decorated)
+    for model in (lgca, unchanged):
+        model.timeevo(2, showprogress=False)
+    np.testing.assert_array_equal(lgca._channel_counts(lgca.nodes), unchanged._channel_counts(unchanged.nodes))
+
+
+def test_functions_and_callable_objects_are_still_interactions():
+    import functools
+
+    class Emptying:
+        def __call__(self, lgca):
+            lgca.nodes[...] = 0
+
+    def empty(lgca, value):
+        lgca.nodes[...] = value
+
+    for interaction in (Emptying(), functools.partial(empty, value=0), lambda lgca: empty(lgca, 0)):
+        lgca = _model(interaction)
+        lgca.timestep()
+        assert not lgca.nodes.any()
