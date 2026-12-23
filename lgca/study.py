@@ -520,11 +520,20 @@ def _short_names(spec):
                 for name in dict.fromkeys([*(term.parameters or {}), *sorted(_term_parameters(term.name))]):
                     if name not in own:
                         yield name, f"{term_where}.parameters.{name}"
+                yield from _block_values(term.name, term.parameters, term_where)
             continue
         parameters = operator.get("parameters") or {} if isinstance(operator, Mapping) else \
             getattr(operator, "parameters", None) or {}
         for name in dict.fromkeys([*parameters, *sorted(_operator_parameters(_name_of(operator)))]):
             yield name, f"{where}.parameters.{name}"
+        yield from _block_values(_name_of(operator), parameters, where)
+
+
+def _block_values(name, parameters, where):
+    """The parameters that a rule made of blocks (:mod:`lgca.blocks`) has given itself."""
+    if str(name).startswith("blocks."):
+        for own in (parameters or {}).get("values") or {}:
+            yield own, f"{where}.parameters.values.{own}"
 
 
 def _operator_parameters(name):
@@ -790,10 +799,7 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
         except BrokenProcessPool as exc:
             raise RuntimeError(f"{_WORKER_ENDED}, or the script that runs the sweep has no main guard. "
                                f"{_MAIN_GUARD}") from exc
-        except (EOFError, ConnectionError, RuntimeError) as exc:
-            # the fork server ended while the pool asked it for a worker; macOS waits for its answer (_FD_LOST)
-            if isinstance(exc, RuntimeError) and _FD_LOST not in str(exc):
-                raise
+        except (EOFError, ConnectionError) as exc:  # the fork server ended while the pool asked it for a worker
             raise RuntimeError(f"the worker processes stopped ({type(exc).__name__}). {_MAIN_GUARD}") from exc
     finally:
         progress.close()
@@ -802,8 +808,6 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
 
 _WORKER_ENDED = ("a worker process ended abruptly: it crashed or the system killed it, often because memory ran "
                  "out (use a smaller n_jobs)")
-
-_FD_LOST = "did not receive acknowledgement of fd"  # RuntimeError of multiprocessing.reduction.sendfds
 
 _MAIN_GUARD = ("Worker processes import the script that runs the sweep; in a script, put the code that "
                "calls sweep under  if __name__ == \"__main__\":  so that it runs only once. In a notebook, "

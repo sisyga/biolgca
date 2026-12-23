@@ -1,0 +1,55 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {
+  "question": "Which cells win when daughters differ a little from their mothers?",
+  "level": "intermediate",
+  "order": 13
+ },
+ "model": {
+  "description": {
+   "title": "Evolution at work",
+   "details": "Every cell passes on its division probability with a small random change. Fast-dividing cells take over.",
+   "tags": ["evolution", "mutation", "traits"]
+  },
+  "space": {"geometry": "hex", "dims": [90, 90], "boundary": "reflecting"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [{"shape": "disc", "species": 0, "density": 3, "channels": "all", "center": [0.5, 0.5], "radius": 0.08}]
+   },
+   "restchannels": 1,
+   "volume_exclusion": true,
+   "identity_based": true,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {"r_b": 0.05}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {
+     "_id": "r0",
+     "name": "birth_death",
+     "parameters": {
+      "birth_rate": "r_b",
+      "death_rate": 0.01,
+      "mutation": {"probability": 0.3, "traits": {"r_b": {"distribution": "normal", "scale": 0.03, "bounds": [0, 0.6]}}}
+     }
+    },
+    {"_id": "r1", "name": "random_walk", "parameters": {}}
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "cells", "color": "#3ddc84"}],
+  "view": {"mode": "trait", "trait": "r_b"},
+  "notes": "Colour is the mean division probability at each node.\n\nTry:\n- Mutation of daughters > typical size = 0: nothing evolves.\n- Death probability d = 0.05: only fast cells are left.\n- Watch the distribution of r_b move to the right."
+ }
+}

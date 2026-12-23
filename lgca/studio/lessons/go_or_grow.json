@@ -1,0 +1,476 @@
+{
+ "order": 4,
+ "title": "Go or grow",
+ "minutes": 9,
+ "level": "intermediate",
+ "summary": "Tumour cells either move or divide. Which way of switching invades fastest?",
+ "learn": [
+  "Two states of a cell",
+  "A switch with a threshold",
+  "An invasion front",
+  "Comparing parameter values"
+ ],
+ "document": {
+  "format": "biolgca-studio",
+  "version": 1,
+  "model": {
+   "description": {
+    "title": "Go or grow",
+    "details": "A small tumour; the rule for its cells is built in the lesson.",
+    "tags": []
+   },
+   "space": {
+    "geometry": "hex",
+    "dims": [
+     60,
+     60
+    ],
+    "boundary": "reflecting"
+   },
+   "state": {
+    "density": null,
+    "nodes": {
+     "$pattern": "cells",
+     "regions": [
+      {
+       "shape": "disc",
+       "species": 0,
+       "density": 4,
+       "channels": "all",
+       "center": [
+        0.5,
+        0.5
+       ],
+       "radius": 0.1
+      }
+     ]
+    },
+    "restchannels": 4,
+    "volume_exclusion": true,
+    "identity_based": false,
+    "n_species": 1,
+    "fields": {},
+    "traits": {}
+   },
+   "time": {
+    "steps": 200,
+    "seed": 1
+   },
+   "dynamics": {
+    "operators": []
+   }
+  },
+  "studio": {
+   "species": [
+    {
+     "name": "cells",
+     "color": "#3ddc84"
+    }
+   ],
+   "view": {
+    "mode": "cells"
+   },
+   "notes": "",
+   "charts": [
+    "occupied",
+    "moving"
+   ]
+  }
+ },
+ "steps": [
+  {
+   "title": "Two places on a node",
+   "text": "Some brain tumour cells do not divide while they migrate: **go or grow**.\n\nEach node has six channels for moving cells and four **rest channels** in the middle. A cell either moves or rests.",
+   "where": {
+    "at": [
+     ".stage-box"
+    ]
+   },
+   "question": "How many cells fit on a node?",
+   "answer": "Ten: six that move and four that rest."
+  },
+  {
+   "title": "Start a rule of your own",
+   "text": "Press **Create your own interaction** on the left. The block builder opens.",
+   "where": {
+    "tab": "rules",
+    "at": [
+     "[data-tour=\"own-rule\"]",
+     {
+      "selector": ".library .own button"
+     },
+     "[data-tour=\"add-rule\"]",
+     {
+      "selector": "#panel-rules button",
+      "text": "Add a rule"
+     }
+    ]
+   },
+   "brief": "Choose “Start with an empty rule”",
+   "check": {
+    "all": [
+     {
+      "rule": "blocks"
+     },
+     {
+      "screen": "builder"
+     }
+    ]
+   },
+   "hint": "In the left panel, tab Rules. If the rule is there already, press **Build it from blocks**.",
+   "do": [
+    {
+     "own_rule": "My rule"
+    },
+    {
+     "screen": "builder"
+    }
+   ]
+  },
+  {
+   "title": "Rest or move",
+   "text": "Drag in **each cell rests with probability … and moves otherwise** (under Movement). Its **switch** raises the probability to rest from 0 to 1 as crowding passes a threshold. Set the threshold to 0.3.",
+   "where": {
+    "screen": "builder",
+    "block": "rest_or_move"
+   },
+   "check": {
+    "block": "rest_or_move",
+    "p": {
+     "block": "switch",
+     "threshold": {
+      "number": {
+       "between": [
+        0.2,
+        0.4
+       ]
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "rest_or_move",
+       "species": null,
+       "p": {
+        "block": "switch",
+        "x": {
+         "block": "crowding",
+         "where": "here"
+        },
+        "threshold": 0.3,
+        "steepness": 5
+       }
+      }
+     ],
+     "kind": "reorientation",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Type 0.3 after “above”. The steepness says how sharp the switch is; leave it at 5.",
+   "question": "Where will cells rest, and where will they move?",
+   "answer": "They rest in the crowded middle and move at the thin edge."
+  },
+  {
+   "title": "Only resting cells divide",
+   "text": "Add **each cell divides** below. Choose **resting** in its first list, set the probability to 0.2, and send the daughter to a **rest** channel.",
+   "where": {
+    "screen": "builder",
+    "block": "divide"
+   },
+   "check": {
+    "all": [
+     {
+      "block": "rest_or_move"
+     },
+     {
+      "block": "divide",
+      "channels": "rest",
+      "p": {
+       "number": {
+        "between": [
+         0.1,
+         0.3
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "rest_or_move",
+       "species": null,
+       "p": {
+        "block": "switch",
+        "x": {
+         "block": "crowding",
+         "where": "here"
+        },
+        "threshold": 0.3,
+        "steepness": 5
+       }
+      },
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "rest",
+       "p": 0.2,
+       "into": "rest"
+      }
+     ],
+     "kind": "birth_death",
+     "values": {},
+     "ranges": {}
+    }
+   ],
+   "hint": "Click the word “all” in front of “cell”."
+  },
+  {
+   "title": "Watch the front",
+   "text": "Run until the tumour covers a quarter of the tissue. **Occupied nodes** measures the invasion. **Done** leads to the charts, **Edit blocks** back.",
+   "numbers": [
+    {
+     "label": "Occupied nodes now",
+     "measure": "occupied",
+     "last": 1,
+     "percent": true
+    }
+   ],
+   "where": {
+    "at": [
+     "[data-tour=\"play\"]"
+    ]
+   },
+   "check": {
+    "measure": "occupied",
+    "above": 0.25
+   },
+   "do": [
+    {
+     "play": true
+    }
+   ],
+   "hint": "It takes about 50 steps.",
+   "question": "Which cells carry the invasion?",
+   "answer": "Both. Moving cells open new ground; where they meet, they rest, divide and form the next crowded place."
+  },
+  {
+   "title": "Name the numbers",
+   "text": "Turn the two numbers of the switch into parameters. Click the 0.3, type `threshold` and press Enter. Then make the 5 a parameter called `steepness`.",
+   "brief": "threshold with the value 0.3, then steepness with the value 5 and a slider from −10 to 10",
+   "where": {
+    "screen": "builder",
+    "block": [
+     {
+      "block": "parameter",
+      "until": {
+       "parameter": "threshold"
+      }
+     },
+     {
+      "block": "parameter"
+     }
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "block": "rest_or_move",
+      "p": {
+       "has": [
+        {
+         "block": "parameter",
+         "name": "threshold"
+        },
+        {
+         "block": "parameter",
+         "name": "steepness"
+        }
+       ]
+      }
+     },
+     {
+      "block": "divide",
+      "channels": "rest"
+     }
+    ]
+   },
+   "do": [
+    {
+     "program": [
+      {
+       "block": "rest_or_move",
+       "species": null,
+       "p": {
+        "block": "switch",
+        "x": {
+         "block": "crowding",
+         "where": "here"
+        },
+        "threshold": {
+         "block": "parameter",
+         "name": "threshold"
+        },
+        "steepness": {
+         "block": "parameter",
+         "name": "steepness"
+        }
+       }
+      },
+      {
+       "block": "divide",
+       "species": null,
+       "channels": "rest",
+       "p": 0.2,
+       "into": "rest"
+      }
+     ],
+     "kind": "birth_death",
+     "values": {
+      "threshold": 0.3,
+      "steepness": 5
+     },
+     "ranges": {
+      "threshold": [
+       0,
+       1
+      ],
+      "steepness": [
+       -10,
+       10
+      ]
+     }
+    }
+   ],
+   "hint": "Or press **New parameter…** under Numbers and drag its block into place: threshold 0.3, steepness 5."
+  },
+  {
+   "title": "A sharper switch",
+   "text": "Set the steepness to 10: below the threshold cells now hardly ever rest. Restart and run 80 steps.",
+   "numbers": [
+    {
+     "label": "Occupied nodes now",
+     "measure": "occupied",
+     "last": 1,
+     "percent": true
+    }
+   ],
+   "where": {
+    "screen": "builder",
+    "at": [
+     ".blk-parameters",
+     ".blk-body"
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "parameter": "steepness",
+      "above": 9
+     },
+     {
+      "restarted": true
+     },
+     {
+      "steps": 80
+     }
+    ]
+   },
+   "do": [
+    {
+     "parameter": "steepness",
+     "value": 10
+    },
+    {
+     "wait": 400
+    },
+    {
+     "restart": true
+    },
+    {
+     "play": true
+    }
+   ],
+   "hint": "The sliders are below the blocks.",
+   "question": "The tumour spreads far more slowly although its cells move more. Why?",
+   "answer": "A cell that has left the crowd never senses enough crowding to rest, so it never divides. An invasion needs division at the front."
+  },
+  {
+   "title": "Which switch is fastest?",
+   "text": "Press **Done** and open **Compare parameter values** below the charts. Vary the steepness from −10 to 10 over 80 steps and look at **Occupied nodes**.\n\nBelow 0 the switch is reversed: crowded cells move, lonely cells rest.",
+   "where": {
+    "screen": "model",
+    "at": [
+     ".sweep-form",
+     {
+      "selector": ".plots-foot button",
+      "text": "Compare"
+     }
+    ]
+   },
+   "check": {
+    "all": [
+     {
+      "clicked": ".sweep-form .btn.primary",
+      "text": "Run"
+     },
+     {
+      "shown": ".sweep-figure svg"
+     }
+    ]
+   },
+   "do": [
+    {
+     "screen": "model"
+    },
+    {
+     "click": ".plots-foot button",
+     "text": "Compare"
+    },
+    {
+     "choose": ".sweep-axis select",
+     "text": "steepness"
+    },
+    {
+     "fill": ".sweep-axis .cols-3 > :nth-child(1) input",
+     "value": "-10"
+    },
+    {
+     "fill": ".sweep-axis .cols-3 > :nth-child(2) input",
+     "value": "10"
+    },
+    {
+     "fill": ".sweep-form > .cols-3 > :nth-child(1) input",
+     "value": "80"
+    },
+    {
+     "click": ".sweep-form .btn.primary",
+     "text": "Run"
+    },
+    {
+     "choose": ".sweep-head select",
+     "text": "Occupied"
+    }
+   ],
+   "brief": "Vary the steepness from −10 to 10 over 80 steps, then look at Occupied nodes",
+   "hint": "Choose the parameter in the first list. After the runs, choose Occupied nodes above the diagram.",
+   "question": "Which steepness invades fastest, and why not the extremes?",
+   "answer": "One in the middle, between about 0 and 5. With a sharp switch (10) cells at the front do not divide. With a reversed one (−10) they rest and the front hardly moves. An invasion needs both states at the front."
+  },
+  {
+   "title": "What you have now",
+   "text": "You gave cells two states and a switch, and answered a question with many runs.\n\n- Compare the threshold: does the best steepness change?\n- Let cells die: at which death rate does a small tumour vanish?\n- The example “A tumour that moves or grows” uses two cell types for the two states.",
+   "where": {
+    "at": [
+     "[data-tour=\"examples\"]"
+    ]
+   }
+  }
+ ]
+}

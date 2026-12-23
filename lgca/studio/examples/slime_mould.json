@@ -1,0 +1,94 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {
+  "question": "How do scattered cells find each other when nobody is in the middle?",
+  "level": "intermediate",
+  "order": 10
+ },
+ "model": {
+  "description": {
+   "title": "Slime mould cells call each other",
+   "details": "Every cell releases a signal and turns towards more of it. Mounds appear, as when Dictyostelium runs out of food.",
+   "tags": ["aggregation", "chemotaxis", "blocks", "pattern formation"]
+  },
+  "space": {"geometry": "hex", "dims": [100, 100], "boundary": "periodic"},
+  "state": {
+   "density": 0.8,
+   "nodes": null,
+   "restchannels": 0,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 1,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {"signal": {"$pattern": "constant", "value": 0.0}},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {
+     "_id": "r0",
+     "name": "blocks.field",
+     "parameters": {
+      "title": "Call",
+      "program": [
+       {
+        "block": "change_field",
+        "field": "signal",
+        "by": {
+         "block": "arithmetic",
+         "op": "*",
+         "a": {"block": "parameter", "name": "release"},
+         "b": {"block": "count", "species": null, "channels": "all", "where": "here"}
+        },
+        "low": 0
+       }
+      ],
+      "values": {"release": 0.5},
+      "ranges": {"release": [0, 2]}
+     }
+    },
+    {
+     "_id": "r1",
+     "name": "pde",
+     "parameters": {"field": "signal", "diffusion": 0.3, "decay": 0.1},
+     "_label": "Signal"
+    },
+    {
+     "_id": "r2",
+     "name": "blocks.reorientation",
+     "parameters": {
+      "title": "Follow the call",
+      "program": [
+       {
+        "block": "choose_direction",
+        "species": null,
+        "channels": "all",
+        "cues": [
+         {
+          "block": "cue_along",
+          "vector": {"block": "field_gradient", "field": "signal"},
+          "strength": {"block": "parameter", "name": "attraction"}
+         },
+         {"block": "cue_keep", "strength": {"block": "parameter", "name": "persistence"}}
+        ]
+       }
+      ],
+      "values": {"attraction": 1.5, "persistence": 2.0},
+      "ranges": {"attraction": [0, 5], "persistence": [0, 4]}
+     }
+    }
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "cells", "color": "#ffc845"}],
+  "view": {"mode": "cells", "field": "signal", "overlay": "field"},
+  "notes": "Try:\n- release = 0: the cells stay scattered.\n- Signal > decay = 0.4: the call fades before anyone hears it.\n- Signal > diffusion D = 0.02: many small mounds.\n- In “Follow the call”, turn “way to more signal” by 45 degrees."
+ }
+}

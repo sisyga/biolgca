@@ -114,6 +114,12 @@ Practical notes:
   `lgca_hex.py`, `lgca_cubic.py`, `lgca_3dmoore.py` and `ms_*.py`.
 - Plotting: `plots.py`, `plot_data.py`, `square_plotting.py`, `plotting.py`,
   `mayavi_style.py` (optional 3D).
+- biolgca Studio, the graphical interface in the browser (`biolgca studio`):
+  `blocks/` (rules built from blocks: catalogue, checks, compiler to Python,
+  description in words; needs no server), `studio/` (server, sessions,
+  documents, gallery, and the page in `static/`, plain ES modules without a
+  build step). The contracts between its parts are in
+  `docs/development/studio.md`: change them together with the code.
 - `examples/`: curated runnable models (`lgca.examples.run_example`); the
   advanced ones have a notebook in `docs/source/examples/`;
   `zoo/`: the model zoo (one module per paper, `_card.py` for the cards).
@@ -127,7 +133,7 @@ Elsewhere:
   build; `zoo/` and `examples/` notebooks keep their outputs, saved by
   `docs/execute_notebooks.py`). `docs/development/`: maintainer notes, not built:
   `roadmap.md` (the open work and the decisions that hold),
-  `architecture.md`, and `archive/` (finished plans, specs, reviews and
+  `architecture.md`, `studio.md` (biolgca Studio), and `archive/` (finished plans, specs, reviews and
   reports, kept for reference).
 - `benchmarks/`: profiling and benchmark scripts.
 - `notebooks/legacy/`: historical notebooks, not maintained.

@@ -52,6 +52,10 @@ yaml = [
 notebooks = [
     "jupyterlab>=4.0",
 ]
+# biolgca Studio, the graphical interface in the browser (`biolgca studio`). JupyterLab installs it too.
+gui = [
+    "tornado>=6.4",
+]
 plot3d = [
     "mayavi>=4.9",
     # Mayavi needs a Qt binding for on-screen windows and animations.
@@ -89,10 +93,12 @@ Changelog = "https://github.com/sisyga/biolgca/blob/master/CHANGELOG.md"
 biolgca = "lgca.cli:main"
 
 [tool.setuptools]
-packages = ["lgca", "lgca.examples", "lgca.schemas", "lgca.zoo"]
+packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.schemas", "lgca.studio", "lgca.zoo"]
 
 [tool.setuptools.package-data]
 "lgca.schemas" = ["*.json"]
+# the page with its scripts, styles, bundled JavaScript libraries and fonts; the examples and the lessons
+"lgca.studio" = ["static/**/*", "examples/*.json", "lessons/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]  # not the ignored outputs/ (probe scripts, pytest temp folders)
@@ -101,5 +107,5 @@ filterwarnings = ["error::lgca.ContractWarning"]
 markers = [
     "slow: the zoo's paper reproductions and the 3D explorer views; run only with --run-slow",
     "needs_processes: starts processes (CLI in a subprocess, process sweeps); skipped under Pyodide",
-    "needs_threads: needs threads (the explorer's play thread, thread sweeps); skipped under Pyodide",
+    "needs_threads: needs threads (the explorer's play thread, thread sweeps, biolgca Studio); skipped under Pyodide",
 ]

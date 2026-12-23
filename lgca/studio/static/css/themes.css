@@ -1,0 +1,97 @@
+/* The designs beside the two of Studio (tokens.css), listed in js/app/themes.js. The editors lend their colours; where
+   one of them is too faint to read, it is lighter or darker here until text has a contrast of 4.5 (WCAG AA), which
+   tests/studio_themes_test.py checks. --st-... is the lattice view: dark also between light panels, but for Atelier. */
+[data-theme="nocturne"] {
+  color-scheme: dark;
+  --bg: #141118; --panel: #1e1a23; --panel-2: #28232e; --panel-3: #362f3d; --line: #312a38; --line-2: #5d5266;
+  --ink: #f3ebdf; --ink-2: #cfc3b8; --ink-3: #a3978f;
+  --accent: #e8b98a; --accent-ink: #2a1c12; --accent-soft: #463a38; --accent-line: #8d715c; --data: #d3c2b1; --data-soft: #423c3f;
+  --ok: #9cc79a; --danger: #f29a8b; --danger-soft: #402e34; --warn: #e9c46a; --warn-soft: #3e352e; --info: #9db8e0; --info-soft: #323341;
+  --movement: #9db8e0; --growth: #ee9a8c; --switching: #c3a6e0; --fields: #e5bd6b; --custom: #9cc79a; --evolution: #e6a0c0;
+  --sensing: #84c5c4; --logic: #c4b9b0; --maths: #b0a69f; --directions: #9db8e0;
+  --stage: #17131a; --st-field: #17131a; --st-on: #f3ebdf; --st-on-2: #cfc3b8; --st-on-3: #a3978f; --st-bar: #1b171f; --st-lit: #e8b98a;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35); --shadow-2: 0 8px 30px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .05);
+}
+[data-theme="darcula"] {
+  color-scheme: dark;
+  --bg: #2b2b2b; --panel: #313335; --panel-2: #3c3f41; --panel-3: #4b4f51; --line: #44484a; --line-2: #74797c;
+  --ink: #dcdcdc; --ink-2: #bfc4c8; --ink-3: #a8acb0;
+  --accent: #f0a45d; --accent-ink: #2b1a0c; --accent-soft: #4e443b; --accent-line: #9a714b; --data: #c6bfb8; --data-soft: #4f4f4f;
+  --ok: #8fc07a; --danger: #ff9e8f; --danger-soft: #524343; --warn: #ffc66d; --warn-soft: #524b3e; --info: #8fbbf1; --info-soft: #3f4853;
+  --movement: #8ab8f0; --growth: #f58f84; --switching: #c8a2e0; --fields: #ffc66d; --custom: #8fc07a; --evolution: #e39bc8;
+  --sensing: #74c0c8; --logic: #a9b7c6; --maths: #a3aebb; --directions: #8ab8f0;
+  --stage: #1e1f21; --st-field: #1e1f21; --st-on: #dcdcdc; --st-on-2: #bfc4c8; --st-on-3: #a8acb0; --st-bar: #282a2c; --st-lit: #f0a45d;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35); --shadow-2: 0 8px 30px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .05);
+}
+[data-theme="vscode-dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e; --panel: #252526; --panel-2: #2d2d30; --panel-3: #3a3a3e; --line: #38383b; --line-2: #6a6a70;
+  --ink: #e4e4e4; --ink-2: #c5c5c5; --ink-3: #9d9d9d;
+  --accent: #4daafc; --accent-ink: #06182b; --accent-soft: #2c3c4a; --accent-line: #3b6e9c; --data: #b3c1cd; --data-soft: #414447;
+  --ok: #89d185; --danger: #f48771; --danger-soft: #463532; --warn: #dcdcaa; --warn-soft: #42423b; --info: #75beff; --info-soft: #323d49;
+  --movement: #569cd6; --growth: #f48771; --switching: #c586c0; --fields: #d7ba7d; --custom: #4ec9b0; --evolution: #e08fcf;
+  --sensing: #9cdcfe; --logic: #c5c5c5; --maths: #b2b2b2; --directions: #569cd6;
+  --stage: #141414; --st-field: #141414; --st-on: #e4e4e4; --st-on-2: #c5c5c5; --st-on-3: #9d9d9d; --st-bar: #1d1d1e; --st-lit: #4daafc;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35); --shadow-2: 0 8px 30px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .05);
+}
+[data-theme="vscode-light"] {
+  color-scheme: light;
+  --bg: #ececec; --panel: #ffffff; --panel-2: #f5f5f5; --panel-3: #e6e6e6; --line: #e2e2e2; --line-2: #b8b8b8;
+  --ink: #1f1f1f; --ink-2: #3b3b3b; --ink-3: #616161;
+  --accent: #005fb8; --accent-ink: #ffffff; --accent-soft: #dbe9f5; --accent-line: #73a7d8; --data: #32404e; --data-soft: #d6d9dc;
+  --ok: #1a7f37; --danger: #bf2c0e; --danger-soft: #f8e6e2; --warn: #895503; --warn-soft: #f1ebe1; --info: #005fb8; --info-soft: #e0ecf6;
+  --movement: #0451a5; --growth: #b5200d; --switching: #8a2f9b; --fields: #795e26; --custom: #0f7a63; --evolution: #a31576;
+  --sensing: #0a6f85; --logic: #4b4b4b; --maths: #616161; --directions: #0451a5;
+}
+[data-theme="monokai"] {
+  color-scheme: dark;
+  --bg: #1e1f1a; --panel: #272822; --panel-2: #33342c; --panel-3: #42433a; --line: #38392f; --line-2: #75715e;
+  --ink: #f8f8f2; --ink-2: #d4d4c8; --ink-3: #a8a591;
+  --accent: #a6e22e; --accent-ink: #1a230a; --accent-soft: #404d24; --accent-line: #6d8e29; --data: #cdd6b1; --data-soft: #484b3f;
+  --ok: #a6e22e; --danger: #ff7a9f; --danger-soft: #4a3536; --warn: #e6db74; --warn-soft: #46452f; --info: #66d9ef; --info-soft: #314443;
+  --movement: #66d9ef; --growth: #ff6d98; --switching: #b795ff; --fields: #fd9f3a; --custom: #a6e22e; --evolution: #ff9fe0;
+  --sensing: #6fe0c6; --logic: #cfcfc2; --maths: #bbbbaf; --directions: #66d9ef;
+  --stage: #191a16; --st-field: #191a16; --st-on: #f8f8f2; --st-on-2: #d4d4c8; --st-on-3: #a8a591; --st-bar: #21221d; --st-lit: #a6e22e;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35); --shadow-2: 0 8px 30px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .05);
+}
+[data-theme="nord"] {
+  color-scheme: dark;
+  --bg: #2a303c; --panel: #2e3440; --panel-2: #3b4252; --panel-3: #4a5367; --line: #3f4757; --line-2: #6d7a93;
+  --ink: #eceff4; --ink-2: #d8dee9; --ink-3: #aeb8ca;
+  --accent: #88c0d0; --accent-ink: #1c2733; --accent-soft: #3c4956; --accent-line: #60818f; --data: #ccdae5; --data-soft: #4e5561;
+  --ok: #a3be8c; --danger: #e8a6ab; --danger-soft: #4b444f; --warn: #ebcb8b; --warn-soft: #4c4c4c; --info: #9bbddf; --info-soft: #3e4859;
+  --movement: #8fb4dc; --growth: #e49ea5; --switching: #c7a9c3; --fields: #ebcb8b; --custom: #a3be8c; --evolution: #dba3c4;
+  --sensing: #8fbcbb; --logic: #c6cfdd; --maths: #b4bcca; --directions: #8fb4dc;
+  --stage: #1f242e; --st-field: #1f242e; --st-on: #eceff4; --st-on-2: #d8dee9; --st-on-3: #aeb8ca; --st-bar: #272d38; --st-lit: #88c0d0;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35); --shadow-2: 0 8px 30px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .05);
+}
+[data-theme="solarized-dark"] {
+  color-scheme: dark;
+  --bg: #00212b; --panel: #073642; --panel-2: #0f4250; --panel-3: #1b5261; --line: #124656; --line-2: #5a7b83;
+  --ink: #eee8d5; --ink-2: #b9c5c4; --ink-3: #9eaeaf;
+  --accent: #5ab0ea; --accent-ink: #00212b; --accent-soft: #0f4253; --accent-line: #35799e; --data: #abc2ca; --data-soft: #28525d;
+  --ok: #a8ba1c; --danger: #f5938e; --danger-soft: #2d434d; --warn: #dcaa26; --warn-soft: #29493e; --info: #73bcee; --info-soft: #144a5d;
+  --movement: #5ab0ea; --growth: #f58a84; --switching: #a5a9ee; --fields: #dcaa26; --custom: #4fc2b8; --evolution: #ef8bbd;
+  --sensing: #4fc2b8; --logic: #a9b8b8; --maths: #9eaeb0; --directions: #5ab0ea;
+  --stage: #001f27; --st-field: #001f27; --st-on: #eee8d5; --st-on-2: #b9c5c4; --st-on-3: #9eaeaf; --st-bar: #042c36; --st-lit: #5ab0ea;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35); --shadow-2: 0 8px 30px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .05);
+}
+[data-theme="solarized-light"] {
+  color-scheme: light;
+  --bg: #eee8d5; --panel: #fdf6e3; --panel-2: #f5eed9; --panel-3: #e9e1ca; --line: #e6dec8; --line-2: #b5b5a5;
+  --ink: #073642; --ink-2: #3c5a63; --ink-3: #546a70;
+  --accent: #1a6fae; --accent-ink: #ffffff; --accent-soft: #efeee0; --accent-line: #80acc6; --data: #375d6e; --data-soft: #d5d7cc;
+  --ok: #5f6d00; --danger: #ba2825; --danger-soft: #f6decc; --warn: #7f5d00; --warn-soft: #efe5c8; --info: #1867a0; --info-soft: #e2e6dd;
+  --movement: #1f6fab; --growth: #c22a27; --switching: #5a5fb8; --fields: #846100; --custom: #19756d; --evolution: #b72a72;
+  --sensing: #13757d; --logic: #4d646c; --maths: #5a6c70; --directions: #1f6fab;
+}
+[data-theme="atelier"] {
+  color-scheme: light;
+  --bg: #e9dfcd; --panel: #f8f2e6; --panel-2: #f1e8d8; --panel-3: #e5d9c4; --line: #dfd2bd; --line-2: #b7a68e;
+  --ink: #2a211b; --ink-2: #544438; --ink-3: #6f5c4e;
+  --accent: #a8472a; --accent-ink: #fff8ee; --accent-soft: #f0e1d3; --accent-line: #cc947f; --data: #614436; --data-soft: #dacfc3;
+  --ok: #4d6b3c; --danger: #a5301f; --danger-soft: #eedbce; --warn: #875708; --warn-soft: #eadfcb; --info: #3c5f7d; --info-soft: #e1e0d9;
+  --movement: #3c5f86; --growth: #a5402f; --switching: #75508a; --fields: #8a5a10; --custom: #52703f; --evolution: #94436a;
+  --sensing: #2f6d6c; --logic: #5d5046; --maths: #706359; --directions: #3c5f86;
+  --stage: #efe6d6; --stage-ink: #2a211b; --stage-ink-2: #544438; --stage-line: rgba(90, 66, 44, .22); --st-field: #fbf6ec; --st-on: #2a211b; --st-on-2: #544438; --st-on-3: #6f5c4e; --st-bar: #f8f2e6; --st-lit: #a8472a;
+}

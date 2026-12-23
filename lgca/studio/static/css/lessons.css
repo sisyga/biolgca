@@ -1,0 +1,63 @@
+/* Guided lessons: the panel with the step, the light of "Show me where", the list of lessons. */
+.lesson { display: flex; flex: none; flex-direction: column; min-height: 0; max-height: 62%; border-bottom: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.lesson.at-right { box-shadow: 0 4px 14px -10px rgba(8, 15, 20, .5); }
+.lesson.at-stage { max-height: 50%; border-left: 1px solid var(--line); }
+.lesson > header { flex: none; padding: var(--s2) var(--s4) 0; }
+.lesson-head { display: flex; align-items: center; gap: 6px; margin-right: -8px; color: var(--ink-2); font-size: var(--text-s); }
+.lesson-head > .icon { color: var(--accent); }
+.lesson-title { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.lesson-steps { display: flex; gap: 3px; margin: 2px 0 0; padding: 0; list-style: none; }
+.lesson-steps li { flex: 1; }
+.lesson-steps button { position: relative; display: block; width: 100%; height: 24px; margin: -3px 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.lesson-steps button::after { content: ""; position: absolute; inset: 10px 0 auto; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 24%, var(--panel)); }
+.lesson-steps button:hover::after { inset: 9px 0 auto; height: 6px; }
+.lesson-steps .done::after { background: var(--accent); }
+.lesson-steps .now::after { background: color-mix(in srgb, var(--accent) 24%, var(--panel)); box-shadow: 0 0 0 1.5px var(--accent); }
+.lesson-steps .now.done::after { background: var(--accent); }
+.lesson-body { flex: 1 1 auto; min-height: 0; padding: var(--s3) var(--s4); }
+.lesson-body h3 { margin-bottom: 4px; font-size: var(--text-l); font-weight: 600; }
+.lesson-body p, .lesson-body li { color: var(--ink-2); } .lesson-body strong { color: var(--ink); font-weight: 600; }
+.lesson-body p + p, .lesson-body ul + p { margin-top: var(--s2); }
+.lesson-body ul { margin: var(--s1) 0 0; padding-left: 18px; } .lesson-body li + li { margin-top: 2px; }
+.lesson-body code { padding: 0 3px; border-radius: 3px; background: var(--panel-3); overflow-wrap: anywhere; }
+.lesson-hint { margin-top: var(--s3); padding: var(--s2) var(--s3); border-radius: var(--r2); background: var(--info-soft); }
+.lesson-hint p { color: var(--ink); }
+.lesson-question { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.lesson-question .notes-text { margin-top: var(--s2); padding-left: var(--s3); border-left: 2px solid var(--accent-line); }
+.lesson-question .text-link { margin-top: var(--s1); }
+.lesson-numbers { width: 100%; margin-top: var(--s3); border-collapse: collapse; }
+.lesson-numbers th { padding: 5px 0; border-top: 1px solid var(--line); color: var(--ink-2); font-weight: 400; text-align: left; }
+.lesson-numbers th span { display: block; color: var(--ink-3); font-family: var(--mono); font-size: var(--text-xs); }
+.lesson-numbers td { padding: 5px 0 5px var(--s2); border-top: 1px solid var(--line); color: var(--ink); font-weight: 600; text-align: right; }
+.lesson-foot { flex: none; padding: var(--s2) var(--s4) var(--s3); }
+.lesson-help { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: var(--s2); } .lesson-help .text-link { margin-left: auto; }
+.lesson-nav { display: flex; align-items: center; gap: 4px; }
+.lesson-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-3); font-size: var(--text-s); font-weight: 500; }
+.lesson-state i { flex: none; width: 7px; height: 7px; border: 1.5px solid currentColor; border-radius: 50%; }
+.lesson-state.done { color: var(--ok); animation: lesson-done .5s var(--ease); }
+@keyframes lesson-done { from { transform: scale(.8); opacity: 0; } 60% { transform: scale(1.08); } }
+.lesson-actions { display: flex; gap: 6px; margin-top: var(--s3); }
+
+.lesson-light { position: fixed; z-index: 145; border-radius: 9px; box-shadow: 0 0 0 2px var(--accent); pointer-events: none; transition: left .22s var(--ease), top .22s var(--ease), width .22s var(--ease), height .22s var(--ease); }
+.lesson-light::after { content: ""; position: absolute; inset: -5px; border: 4px solid var(--accent); border-radius: 13px; opacity: .3; animation: beckon 1s infinite alternate ease-in-out; }
+.lesson-strip { position: fixed; z-index: 146; bottom: 14px; left: 50%; display: flex; align-items: center; gap: 8px; max-width: min(720px, calc(100vw - 24px)); padding: 8px 14px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--panel); box-shadow: var(--shadow-2); transform: translateX(-50%); }
+.lesson-strip[hidden] { display: none; } .lesson-strip .icon { color: var(--accent); } .lesson-strip span { color: var(--ink-3); white-space: nowrap; } .lesson-strip strong { font-weight: 600; }
+
+.lesson-list { display: flex; flex-direction: column; margin: var(--s4) 0 0; padding: 0; list-style: none; }
+.lesson-card { display: grid; grid-template-columns: 30px minmax(0, 1fr) 150px; gap: var(--s4); padding: var(--s4) var(--s3); border-top: 1px solid var(--line); }
+.lesson-card.next { border-radius: var(--r3); border-top-color: transparent; background: var(--accent-soft); } .lesson-card.next + .lesson-card { border-top-color: transparent; }
+.lesson-number { display: grid; place-items: center; width: 28px; height: 28px; border: 1.5px solid var(--line-2); border-radius: 50%; color: var(--ink-2); font-weight: 600; }
+.lesson-card.next .lesson-number { border-color: var(--accent); color: var(--accent); } .lesson-card.finished .lesson-number { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.lesson-words h3 { font-size: var(--text-l); font-weight: 600; } .lesson-words p { margin-top: 2px; color: var(--ink-2); }
+.lesson-words ul { display: flex; flex-wrap: wrap; gap: 2px 0; margin: 6px 0 0; padding: 0; color: var(--ink-3); font-size: var(--text-s); list-style: none; }
+.lesson-card.next .lesson-words ul { color: var(--ink-2); }
+.lesson-words li:not(:last-child)::after { content: "·"; margin: 0 7px; }
+.lesson-go { display: flex; flex-direction: column; align-items: stretch; gap: 6px; } .lesson-go > .num { color: var(--ink-2); font-size: var(--text-s); text-align: center; } .lesson-go .btn { justify-content: center; } .lesson-go .text-link { align-self: center; }
+.lessons-line { display: flex; align-items: center; gap: var(--s3); margin: var(--s3) 0 var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r3); background: var(--panel-2); }
+.lessons-line > .icon { color: var(--accent); } .lessons-line strong { display: block; font-size: var(--text-l); font-weight: 600; } .lessons-line span { color: var(--ink-2); }
+.lessons-hint { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); color: var(--ink-2); } .lessons-hint .icon { color: var(--accent); }
+@media (max-width: 700px) { .lesson-card { grid-template-columns: 30px minmax(0, 1fr); } .lesson-go { grid-column: 2; align-items: flex-start; } .lessons-line { flex-wrap: wrap; } }
+.lesson-code { position: relative; margin-top: var(--s2); border-radius: var(--r2); background: var(--panel-3); color: var(--ink); }
+.lesson-code pre { margin: 0; padding: var(--s2) var(--s3) var(--s3); font-size: var(--text-s); line-height: 1.5; }
+.lesson-code .btn { position: absolute; top: 3px; right: 3px; background: var(--panel-3); }
+.lesson-body .lesson-code code { padding: 0; background: none; font-size: 1em; overflow-wrap: normal; white-space: pre; }

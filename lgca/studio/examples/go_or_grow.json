@@ -1,0 +1,51 @@
+{
+ "format": "biolgca-studio",
+ "version": 1,
+ "gallery": {
+  "question": "How does a tumour invade when its cells cannot move and divide at the same time?",
+  "level": "intermediate",
+  "order": 2
+ },
+ "model": {
+  "description": {
+   "title": "A tumour that moves or grows",
+   "details": "Tumour cells rest and divide in crowded places and move at the edge.",
+   "tags": ["tumour", "go-or-grow", "invasion"]
+  },
+  "space": {"geometry": "hex", "dims": [80, 80], "boundary": "reflecting"},
+  "state": {
+   "density": null,
+   "nodes": {
+    "$pattern": "cells",
+    "regions": [
+     {"shape": "disc", "species": 0, "density": 2, "channels": "velocity", "center": [0.5, 0.5], "radius": 0.07},
+     {"shape": "disc", "species": 1, "density": 3, "channels": "rest", "center": [0.5, 0.5], "radius": 0.07}
+    ]
+   },
+   "restchannels": 4,
+   "volume_exclusion": true,
+   "identity_based": false,
+   "n_species": 2,
+   "capacity": null,
+   "initializer": null,
+   "parameters": {},
+   "fields": {},
+   "traits": {}
+  },
+  "time": {"steps": 200, "seed": 1},
+  "dynamics": {
+   "operators": [
+    {"_id": "r0", "name": "go_or_grow.switch", "parameters": {"kappa": 5.0, "theta": 0.25}},
+    {"_id": "r1", "name": "go_or_grow.growth", "parameters": {"r_b": 0.2, "r_d": 0.01}},
+    {"_id": "r2", "name": "random_walk", "parameters": {"channels": "velocity", "species": [0]}}
+   ],
+   "propagation": "default",
+   "field_updates": "simultaneous"
+  }
+ },
+ "studio": {
+  "species": [{"name": "moving cells", "color": "#3ddc84"}, {"name": "resting cells", "color": "#ff5d73"}],
+  "view": {"mode": "species"},
+  "notes": "Green cells move, red cells rest and divide.\n\nTry:\n- Threshold θ = 0.6: cells rest only in dense crowds, and this small tumour dies out.\n- Steepness κ = -5: crowded cells flee, and the tumour spreads much faster.\n- Death probability r_d = 0.05, a treatment: does the tumour survive?"
+ }
+}

@@ -23,10 +23,6 @@ _LIBRARY_DIRS = tuple({_absolute(path) for path in (
     *(sysconfig.get_paths().get(key) for key in ("stdlib", "platstdlib", "purelib", "platlib")))
     if path})
 
-# packages also lie outside the folder that sysconfig names: pip install --user, a virtual environment on top of
-# another one (uv run --with), packages of Debian and Ubuntu
-_PACKAGE_FOLDERS = frozenset({"site-packages", "dist-packages"})
-
 
 def raised_in_user_code(exc) -> bool:
     """Whether ``exc``, or an exception it was raised from, was raised by the user's own code.
@@ -55,8 +51,6 @@ def is_user_code(filename) -> bool:
     if filename.startswith("<"):  # <frozen importlib._bootstrap>, <string>
         return False
     path = _absolute(filename)
-    if _PACKAGE_FOLDERS.intersection(path.split(os.sep)):
-        return False
     return not any(path == root or path.startswith(root + os.sep) for root in _LIBRARY_DIRS)
 
 

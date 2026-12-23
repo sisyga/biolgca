@@ -1,0 +1,178 @@
+/* The block builder (js/blocks). First the screen around the workspace, then the look of Blockly, whose
+   colours come from js/blocks/theme.js. */
+.blk { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; min-width: 0; background: var(--panel); }
+
+/* ---------------------------------------------------------------- header */
+.blk-head { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 var(--s3); border-bottom: 1px solid var(--line); }
+.blk-head > .icon { color: var(--custom); margin-right: 4px; }
+.blk-head .blk-title { flex: 0 1 260px; border-color: transparent; background: none; font-size: var(--text-l); font-weight: 600; text-overflow: ellipsis; }
+.blk-head .blk-title:hover { border-color: var(--line-2); }
+.blk-head .blk-title:focus { border-color: var(--accent); background: var(--panel); }
+.blk-head .btn.primary { margin-left: var(--s2); }
+
+/* ------------------------------------------------------------- workspace */
+.blk-space { position: relative; min-height: 0; overflow: hidden; background: var(--panel-2); }
+.blk-host { position: absolute; inset: 0; }
+.blk-search { position: absolute; z-index: 75; top: 8px; left: 8px; display: flex; align-items: center; width: 156px; height: 28px; border: 1px solid var(--line-2); border-radius: var(--r2); background: var(--panel); }
+.blk-search .icon { position: absolute; left: 8px; color: var(--ink-3); pointer-events: none; }
+.blk-search input { width: 100%; height: 100%; padding: 0 6px 0 27px; border: 0; border-radius: inherit; background: none; outline: none; font-size: var(--text-s); }
+.blk-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.blk-search input:focus-visible { box-shadow: none; }
+.blk-search input::placeholder { color: var(--ink-3); }
+.blk-search input::-webkit-search-cancel-button { appearance: none; width: 12px; height: 12px; background: var(--ink-3); clip-path: polygon(15% 0, 50% 35%, 85% 0, 100% 15%, 65% 50%, 100% 85%, 85% 100%, 50% 65%, 15% 100%, 0 85%, 35% 50%, 0 15%); cursor: pointer; }
+
+.blk-zoom { position: absolute; z-index: 21; right: 14px; bottom: 14px; display: flex; padding: 2px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--panel); box-shadow: var(--shadow-1); }
+.blk-zoom .btn { width: 26px; height: 26px; }
+.blk-loose { position: absolute; z-index: 21; left: 186px; right: 124px; bottom: 14px; display: flex; align-items: center; gap: 6px; width: fit-content; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--panel); color: var(--ink-2); font-size: var(--text-s); box-shadow: var(--shadow-1); }
+.blk-loose .icon { color: var(--info); }
+
+.blk-explain { position: absolute; z-index: 23; right: 14px; bottom: 56px; display: grid; gap: var(--s2); width: 320px; max-width: calc(100% - 200px); padding: var(--s3) var(--s4); border: 1px solid var(--accent-line); border-radius: var(--r3); background: var(--panel); box-shadow: var(--shadow-2); animation: rise .2s var(--ease); }
+.blk-explain .what { font-size: var(--text-l); line-height: 1.4; }
+
+.blk-skeleton { position: absolute; inset: 0; display: grid; grid-template-columns: 172px 1fr; background: var(--panel-2); }
+.blk-skeleton .rail { display: grid; align-content: start; gap: 20px; padding: 58px 16px; border-right: 1px solid var(--line); background: var(--panel); }
+.blk-skeleton .area { display: grid; align-content: start; gap: 8px; padding: 24px; }
+.blk-skeleton i { height: 14px; border-radius: var(--r2); background: linear-gradient(90deg, var(--panel-3) 25%, var(--line) 50%, var(--panel-3) 75%) 0 0 / 300% 100%; animation: blk-wait 1.4s linear infinite; }
+.blk-skeleton .area i { height: 36px; }
+@keyframes blk-wait { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+
+/* ------------------------------------------------------------- inspector */
+.blk-inspector { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; border-top: 1px solid var(--line); background: var(--panel); }
+.blk-inspector.wide { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.blk-inspector.wide > .blk-pane + .blk-pane { border-left: 1px solid var(--line); }
+.blk-grip { position: absolute; z-index: 5; top: -4px; left: 0; right: 0; height: 8px; cursor: ns-resize; touch-action: none; }
+.blk-grip:hover, .blk-grip:focus-visible { background: linear-gradient(var(--accent), var(--accent)) center / 100% 2px no-repeat; box-shadow: none; }
+.blk-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.blk-tabs { display: flex; flex: none; align-items: center; gap: var(--s4); height: 36px; padding: 0 var(--s4); }
+.blk-tabs h3 { color: var(--ink-2); font-size: var(--text-s); font-weight: 600; }
+.blk-tabs button { height: 100%; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-2); font-size: var(--text-s); font-weight: 600; cursor: pointer; }
+.blk-tabs button:hover { color: var(--ink); }
+.blk-tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--ink); }
+.blk-tabs button .num { color: var(--ink-3); font-weight: 500; }
+.blk-state { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: var(--text-s); white-space: nowrap; }
+.blk-state.ok { color: var(--ok); } .blk-state.warning { color: var(--warn); }
+.blk-body { flex: 1; min-height: 0; padding: var(--s2) var(--s4) var(--s4); }
+.blk-words { display: grid; gap: 8px; max-width: 68ch; line-height: 1.55; }
+.blk-words span { border-radius: 4px; cursor: pointer; }
+.blk-words span:hover { background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }
+.studio-marked > .blocklyPath { stroke: var(--accent); stroke-width: 3px; }
+.blk-problems { display: grid; flex: none; gap: 3px; max-height: 96px; margin: 0; padding: 2px var(--s4) 6px; overflow: auto; list-style: none; }
+.blk-problems button { display: flex; align-items: flex-start; gap: var(--s2); width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r2); background: var(--danger-soft); text-align: left; font-size: var(--text-s); cursor: pointer; }
+.blk-problems .warning button { background: var(--warn-soft); }
+.blk-problems span { flex: 1; }
+.blk-problems .icon { margin-top: 2px; color: var(--ink-3); }
+.blk-problems .error .icon:first-child { color: var(--danger); } .blk-problems .warning .icon:first-child { color: var(--warn); }
+/* the start: three examples instead of words and parameters */
+.blk-inspector .blk-start { grid-column: 1 / -1; padding: var(--s4); }
+.blk-start h3 { font-size: var(--text-l); font-weight: 600; }
+.blk-start p { margin: 2px 0 var(--s3); color: var(--ink-2); }
+.blk-examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--s3); }
+.blk-examples button { display: grid; align-content: start; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--r2); background: var(--panel-2); text-align: left; cursor: pointer; }
+.blk-examples button:hover { border-color: var(--accent); background: var(--accent-soft); }
+.blk-examples strong { display: block; margin-bottom: 2px; font-weight: 600; }
+.blk-examples small { display: block; color: var(--ink-2); font-size: var(--text-s); line-height: 1.4; }
+.blk-python { display: grid; grid-template-columns: 1fr auto; gap: var(--s2); align-items: center; }
+.blk-python > .python-code { grid-column: 1 / -1; width: 100%; max-height: none; }
+.blk-none { display: grid; justify-items: start; gap: var(--s3); max-width: 56ch; }
+.blk-parameters { display: grid; justify-items: start; gap: 10px; }
+.blk-parameter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 4px; align-items: center; width: 100%; }
+.blk-parameter .slider-field .label { font-family: var(--mono); color: var(--ink); }
+.blk-parameter .slider-field em { margin-left: 8px; color: var(--ink-3); font: 400 var(--text-xs) var(--font); }
+.blk-parameter-more { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(80px, 1.4fr) 1fr 1fr auto; gap: var(--s2); align-items: end; padding: var(--s2); border-radius: var(--r2); background: var(--panel-2); }
+.blk-parameter-more .btn { height: var(--control); }
+.blk-parameter-more label { display: grid; gap: 3px; color: var(--ink-2); font-size: var(--text-xs); }
+.blk-wrong { color: var(--danger); }
+
+/* --------------------------------------------------------------- Blockly */
+.blk .injectionDiv { --blockly-active-node-color: var(--accent); --blockly-active-tree-color: var(--accent-line); --blockly-selection-width: 2px; }
+.blk .blocklySvg { background: none; font-family: var(--font); }
+.blk .injectionDiv text { text-rendering: geometricPrecision; }
+.blk .blocklyMainBackground { stroke: none; }
+.blk .blocklyToolbox { width: 172px; padding: 44px 0 8px; border-right: 1px solid var(--line); overflow: hidden auto; scrollbar-width: thin; }
+.blk .blocklyToolboxCategoryGroup { display: block; }
+.blk .blocklyToolboxCategoryContainer { outline: none; }
+.blk .blocklyToolboxCategory { display: flex; align-items: center; min-height: 34px; margin: 1px 6px; padding: 4px 8px !important; border: 0; border-radius: var(--r2); color: var(--ink-2); line-height: 1; cursor: pointer; }
+.blk .blocklyToolboxCategory:not(.blocklyToolboxSelected):hover { background: var(--panel-3); color: var(--ink); }
+.blk .blocklyTreeRowContentContainer { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.blk .studio-category-icon { display: inline-flex !important; color: var(--category); }
+.blk .studio-category-label { font: 500 var(--text-m)/1.2 var(--font); text-wrap: balance; cursor: pointer; }
+.blk .blocklyToolboxCategory.blocklyToolboxSelected { background: color-mix(in srgb, var(--category) 16%, transparent); color: var(--ink); box-shadow: inset 2px 0 0 var(--category); }
+.blk .blocklyToolboxCategoryContainer:focus-visible .blocklyToolboxCategory { box-shadow: var(--focus); }
+.blk .blocklyToolboxDelete { background: var(--danger-soft) !important; }
+.blk .blocklyFlyoutBackground { stroke: var(--line); }
+.blk .blocklyFlyout { filter: drop-shadow(6px 0 14px rgba(10, 20, 28, .12)); }
+.blk .blocklyFlyoutLabel { cursor: default; }
+.blk .studio-flyout-head .blocklyFlyoutLabelText { fill: var(--ink) !important; font-size: 13.5px; font-weight: 600; }
+.blk .studio-flyout-title .blocklyFlyoutLabelText { fill: var(--ink) !important; font-size: 12.5px; font-weight: 500; }
+.blk .studio-flyout-help .blocklyFlyoutLabelText { fill: var(--ink-3) !important; font-size: 12px; font-weight: 400; }
+.blk .blocklyFlyoutButton { cursor: pointer; }
+.blk .blocklyFlyoutButton .blocklyFlyoutButtonBackground { fill: var(--panel); stroke: var(--line-2); rx: 6px; }
+.blk .blocklyFlyoutButton .blocklyFlyoutButtonShadow { fill: none; }
+.blk .blocklyFlyoutButton:hover .blocklyFlyoutButtonBackground { fill: var(--panel-3); }
+.blk .blocklyFlyoutButton .blocklyText { fill: var(--ink); font-size: 13px; }
+
+.blk .blocklyText, .blk .blocklyDropdownText, .blk .blocklyEditableField > text, .blk .blocklyNonEditableField > text { fill: var(--ink) !important; font-variant-numeric: tabular-nums; }
+.blk .blocklyPath { stroke-width: 1.2px; }
+.blk .blocklyShadow > .blocklyPath { stroke-width: 1px; }
+.blk .blocklyOutlinePath { fill: var(--panel); fill-opacity: .55; stroke: var(--line-2); stroke-width: 1px; stroke-dasharray: 3 2.5; }
+.blk .blocklyDropdownRect, .blk .blocklyEditableField > rect { fill: var(--panel) !important; fill-opacity: .82; stroke-opacity: .55; }
+.blk .blocklyDraggable:not(.blocklyDisabled) .blocklyEditableField:not(.blocklyEditing):hover > rect { stroke: var(--accent); stroke-opacity: 1; stroke-width: 1.4; }
+.blk .studio-missing > rect { stroke: var(--danger) !important; stroke-opacity: 1; stroke-dasharray: 3 2; }
+.blk .studio-loose:not(.blocklyDragging) { opacity: .45; }
+.blk .studio-loose:not(.blocklyDragging):hover { opacity: .8; }
+.blk .blocklySelected > .blocklyPath.blocklyPathSelected { fill: none; stroke: var(--accent); stroke-width: 2px; filter: none !important; }
+.blk .blocklyDragging > .blocklyPath { fill-opacity: 1; stroke-opacity: 1; }
+.blk .blocklyDragging { filter: drop-shadow(0 5px 10px rgba(10, 20, 28, .28)); }
+.blk .blocklyIconGroup { opacity: 1 !important; }
+.blk .blocklyIconShape { fill: var(--warn); stroke: none; }
+.blk .blocklyIconSymbol { fill: var(--panel); }
+.blk .blocklyBubble .blocklyDraggable { fill: var(--panel); stroke: var(--line-2); }
+.blk .blocklyBubble .blocklyEmboss { filter: none; }
+.blk .blocklyHighlightedConnectionPathVisible { stroke: var(--accent); stroke-width: 4px; }
+.blk .studio-flash > .blocklyPath { animation: blk-flash 1.1s var(--ease); }
+@keyframes blk-flash { 0%, 50% { stroke: var(--accent); stroke-width: 5px; } }
+
+/* Lists, editors and menus are drawn beside the workspace, at the end of the page. */
+.blocklyDropDownDiv { padding: 4px !important; border: 1px solid var(--line) !important; border-radius: var(--r2) !important; background: var(--panel) !important; box-shadow: var(--shadow-2) !important; color: var(--ink); }
+.blocklyDropDownDiv .blocklyDropDownArrow { border-color: var(--line); background: var(--panel); }
+.blocklyDropDownDiv .blocklyMenu:focus-visible, .blocklyDropDownDiv:focus-visible { box-shadow: none; }
+.blocklyDropDownDiv .blocklyMenu, .blocklyWidgetDiv .blocklyMenu { font: 400 var(--text-m)/1.3 var(--font) !important; outline: none; }
+.blocklyWidgetDiv .blocklyMenu { padding: 4px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--panel); box-shadow: var(--shadow-2) !important; }
+.blocklyMenuItem { min-width: 6em; padding: 6px 12px; border-radius: var(--r1); color: var(--ink) !important; }
+.blocklyDropdownMenu .blocklyMenuItem { padding-left: 26px; }
+.blocklyMenuItem .blocklyMenuItemContent { color: inherit !important; font: 400 var(--text-m)/1.3 var(--font) !important; }
+.blocklyMenuItemHighlight { background: var(--panel-3); }
+.blocklyMenuItemDisabled { color: var(--ink-3) !important; opacity: .6; }
+.blocklyMenuItemSelected .blocklyMenuItemCheckbox { width: 12px; height: 12px; margin: 2px 0 0 -19px; background: var(--accent); clip-path: polygon(14% 46%, 0 62%, 38% 98%, 100% 20%, 85% 6%, 37% 68%); }
+.blocklyMenuSeparator { background: var(--line); }
+.blocklyMenuItemContent .blocklyShortcutContainer .blocklyShortcut { color: var(--ink-3); }
+.studio-entry { display: inline-flex; align-items: center; gap: 8px; }
+.studio-entry i { width: 9px; height: 9px; border-radius: 50%; }
+.studio-entry.create { color: var(--accent); font-weight: 500; }
+/* Blockly's rule for the text colour names its theme and is stronger than this one */
+.blocklyWidgetDiv .blocklyHtmlInput { border: 0 !important; background: var(--panel); color: var(--ink) !important; box-shadow: 0 0 0 2px var(--accent); font: 500 1em var(--font); font-variant-numeric: tabular-nums; }
+.blocklyWidgetDiv .blocklyHtmlInput.blocklyInvalidInput { background: var(--danger-soft); box-shadow: 0 0 0 2px var(--danger); }
+.blocklyWidgetDiv { box-shadow: none !important; }
+/* a context menu near the lower edge goes on above the panel below */
+.builder-area:has(.blocklyContextMenu), .blk-space:has(.blocklyContextMenu), .injectionDiv:has(.blocklyContextMenu) { overflow: visible; }
+.blocklyWidgetDiv .blocklyInputWarning { display: none; }
+.blocklyWidgetDiv .blocklyHtmlInput.names-parameter { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+.studio-number-name { margin: 0; padding: 2px 8px 7px; color: var(--ink); font: 500 var(--text-s)/1.35 var(--font); }
+.studio-number-slider { display: grid; grid-template-columns: auto 160px auto; gap: 8px; align-items: center; padding: 6px 8px; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.blocklyTooltipDiv { max-width: 300px; padding: 7px 10px; border: 0; border-radius: var(--r2); background: var(--tip); color: var(--tip-ink); opacity: 1; font: 400 var(--text-s)/1.4 var(--font); box-shadow: var(--shadow-2); }
+.blocklyTooltipDiv .example { margin-top: 4px; color: #9fb3bf; }
+.studio-number-slider button { grid-column: 1 / -1; justify-self: center; height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--r2); background: var(--panel-2); color: var(--ink); font: 500 var(--text-s)/1 var(--font); cursor: pointer; }
+.studio-number-slider button:hover { border-color: var(--accent); }
+.studio-number-slider button:focus-visible { box-shadow: var(--focus); outline: none; }
+.blocklyToast { padding: 8px 8px 8px 14px !important; border: 1px solid var(--line-2) !important; border-radius: var(--r2) !important; background: var(--panel) !important; color: var(--ink) !important; font: 500 var(--text-m)/1.4 var(--font) !important; box-shadow: var(--shadow-2); }
+.blocklyToastCloseButton svg { width: 14px; height: 14px; }
+.blocklyToastCloseButton { width: 26px !important; height: 26px !important; margin: 0 !important; padding: 5px !important; color: var(--ink-2) !important; }
+
+/* the number that a block gives now, on its upper right corner */
+.studio-value { pointer-events: none; }
+.studio-value rect { fill: var(--ink); stroke: var(--panel); stroke-width: 1.5px; }
+.studio-value text { fill: var(--panel) !important; font: 600 11px/1 var(--font); font-variant-numeric: tabular-nums; text-anchor: middle; }
+.blocklyFlyout .studio-value, .blocklyBlockDragSurface .studio-value { display: none; }
+.blk-live { position: absolute; z-index: 22; left: 184px; bottom: 14px; display: flex; align-items: center; gap: var(--s2); max-width: calc(100% - 330px); padding: 5px 6px 5px 10px; border: 1px solid var(--line-2); border-radius: var(--r2); background: var(--panel); color: var(--ink-2); font-size: var(--text-s); }
+.blk-live .icon { flex: none; }
+.blk-live b { color: var(--ink); }
