@@ -140,7 +140,9 @@ def test_positions_that_look_like_a_mask_are_positions(family, n_cells, inverted
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         _step(select, family, dims=(20, 20), nodes=nodes, density=None, steps=4, traits={"x": 0.0})
-    messages = [str(warning.message) for warning in caught]
+    # an animation that an earlier test left behind may be freed here, with a warning of matplotlib
+    messages = [message for message in (str(warning.message) for warning in caught)
+                if not message.startswith("Animation was deleted")]
     assert len(messages) == (n_cells >= 20), messages  # once per model, not every step
     assert all("which == 1" in message for message in messages)
     assert all(warning.category is UserWarning for warning in caught)
