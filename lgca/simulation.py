@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import inspect
 import time
 import math
 from dataclasses import dataclass
@@ -526,7 +527,10 @@ class PerTypeRecorder(Observer):
 class OrderParameterRecorder(Observer):
     """Record the order parameters of a model without volume exclusion: its entropy, normalized entropy,
     polar alignment parameter and mean alignment (``lgca.ent_t``, ``normEnt_t``, ``polAlParam_t``,
-    ``meanAlign_t``)."""
+    ``meanAlign_t``).
+
+    The normalized entropy measures order: it is 1 - entropy / log(number of nodes), 1 if every node has the
+    same number of cells and 0 if no two nodes do."""
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
         if not _has_unbounded_counts(lgca):
@@ -672,14 +676,19 @@ class FieldRecorder(Observer):
         return values
 
 
-TIMEEVO_HINT = "Record it with lgca.timeevo(..., record=True, recordN=True, recordpertype=True)"
+def timeevo_hint(lgca) -> str:
+    """What the error of a missing recording says for this model: ``timeevo`` differs between the model families."""
+    keywords = ", ".join(f"{name}=True" for name in inspect.signature(lgca.timeevo).parameters
+                         if name.startswith("record"))
+    return (f"Record it with lgca.timeevo(..., {keywords}), or, if it is none of these, with its recorder in "
+            "SimulationRunner(lgca, timesteps, observers=[...]) (see lgca.simulation)")
 
 
 def run_timeevo(lgca, timesteps: int, observers, showprogress: bool) -> None:
     """Compatibility helper for existing ``timeevo`` methods; the recordings become ``lgca.data``."""
 
     SimulationRunner(lgca, timesteps=timesteps, observers=observers, showprogress=showprogress).run()
-    lgca._run_data = RunData.from_run(lgca, observers, hint=TIMEEVO_HINT)
+    lgca._run_data = RunData.from_run(lgca, observers, hint=timeevo_hint(lgca))
 
 
 class CSVSnapshotObserver(Observer):
@@ -823,7 +832,8 @@ RECORDED = {
     "resting": ("restcells_t", "restcells_steps", "PerTypeRecorder", "cells in rest channels per node"),
     "family_population": ("fam_pop_t", "fam_pop_steps", "FamilyPopulationRecorder", "cells per family"),
     "entropy": ("ent_t", "order_parameter_steps", "OrderParameterRecorder", "entropy"),
-    "normalized_entropy": ("normEnt_t", "order_parameter_steps", "OrderParameterRecorder", "normalized entropy"),
+    "normalized_entropy": ("normEnt_t", "order_parameter_steps", "OrderParameterRecorder",
+                           "order: 1 - entropy / largest possible entropy"),
     "polar_alignment": ("polAlParam_t", "order_parameter_steps", "OrderParameterRecorder", "polar alignment"),
     "mean_alignment": ("meanAlign_t", "order_parameter_steps", "OrderParameterRecorder", "mean alignment"),
 }

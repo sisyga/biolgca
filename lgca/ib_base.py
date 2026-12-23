@@ -136,7 +136,7 @@ class IBLGCA_base(LGCA_base, ABC):
         permutations for the node if x channels are occupied, where x is given by the first dimension.
     velcells_t, restcells_t : :py:class:`numpy.ndarray`
         Sum of particles in velocity/rest channels, respectively, for all timesteps in the previous simulation.
-        Only available after a simulation performed with ``timeevo(recordpertype=True)``.
+        Only available after a simulation with a :py:class:`lgca.simulation.PerTypeRecorder`.
         Dimensions: ``(timesteps,) + lgca.dims``.
     velocitychannels
 
@@ -683,10 +683,10 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
         prop : hashable type, key of the dictionary self.family_props
             Colour the area for each family according to this family property. If None, colour area according to family
@@ -707,6 +707,8 @@ class IBLGCA_base(LGCA_base, ABC):
         ret
             Handle of legend, handle of colourbar or None. The separate colourbar axis handle can be retrieved as
             ``ret.ax``.
+        fc_map : callable
+            Returns the colour of a family from its ID.
 
         """
         # prepare content arguments for plot function from LGCA data
@@ -758,10 +760,10 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
@@ -810,10 +812,10 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
@@ -847,15 +849,15 @@ class IBLGCA_base(LGCA_base, ABC):
 
     def filter_family_population_t(self, fam_pop_t=None, cutoff_abs=None, cutoff_rel=None):
         """
-        Mask out families from `fam_pop_t` that never exceeded the given population threshold.
+        Mask out families from `fam_pop_t` that never reached the given population threshold.
 
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
         fam_pop_t : :py:class:`numpy.ndarray`, default=``self.fam_pop_t``
             Each family's population size over time, dimensions: ``(timesteps + 1, num_families + 1)``.
@@ -877,12 +879,12 @@ class IBLGCA_base(LGCA_base, ABC):
             fam_pop_t_filtered = copy(fam_pop_t)
             # calculate fraction of the total population for each family at all timesteps
             rel_fam_pop = _fraction(fam_pop_t_filtered, fam_pop_t_filtered.sum(-1, keepdims=True))
-            # obtain positions of families in the array that have never exceeded the threshold
+            # obtain positions of families in the array that have never reached the threshold
             small_family_pos = ~ np.any(rel_fam_pop >= cutoff_rel, axis=0)
 
         elif cutoff_abs:
             fam_pop_t_filtered = copy(fam_pop_t)
-            # obtain positions of families in the array that have never exceeded the threshold
+            # obtain positions of families in the array that have never reached the threshold
             small_family_pos = ~ np.any(fam_pop_t_filtered >= cutoff_abs, axis=0)
 
         else:
@@ -914,10 +916,10 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
@@ -1014,10 +1016,10 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
@@ -1120,16 +1122,16 @@ class IBLGCA_base(LGCA_base, ABC):
         Parameters
         ----------
         cutoff_abs : int
-            Exclude families that never exceeded this population size in absolute numbers. `cutoff_rel` takes precedence
+            Exclude families that never reached this population size in absolute numbers. `cutoff_rel` takes precedence
             over `cutoff_abs`.
         cutoff_rel : float
-            Exclude families that never exceeded this population size, expressed as a fraction of the total population.
+            Exclude families that never reached this population size, expressed as a fraction of the total population.
             `cutoff_rel` takes precedence over `cutoff_abs`.
 
         Returns
         -------
         init_families_pop : :py:class:`numpy.ndarray`
-            Population per initial family at each timestep, dimensions: ``(timesteps+1, num_init_families+1)``.
+            Population per initial family at each timestep, dimensions: ``(timesteps+1, num_init_families)``.
         init_ancestor_IDs : :py:class:`numpy.ndarray`
             Family ID corresponding to each position on the family dimension in `init_families_pop`.
 

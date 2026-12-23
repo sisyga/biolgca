@@ -1,10 +1,12 @@
 """Regressions of the bug hunt of December 2026 in identity-based models: labels, families and their plots."""
+import re
 import warnings
 
 import numpy as np
 import pytest
 
 from lgca import get_lgca
+from lgca.ib_base import IBLGCA_base
 from lgca.initializers import apply_initializer
 from lgca.model import (
     AnalysisSpec,
@@ -16,7 +18,13 @@ from lgca.model import (
 )
 from lgca.pipeline import InteractionPipelineSpec
 from lgca.plots import IdentityColourMapper, PropertyColourMapper
-from lgca.simulation import FamilyPopulationRecorder
+from lgca.simulation import (
+    RECORDED,
+    FamilyPopulationRecorder,
+    OrderParameterRecorder,
+    PerTypeRecorder,
+    SimulationRunner,
+)
 
 pytest.importorskip("matplotlib", reason="requires matplotlib for plotting tests")
 
@@ -488,3 +496,51 @@ def test_property_plots_say_which_recording_they_need(plot, ve):
     lgca = _recorded_model(ve, record=False)
     with pytest.raises(RuntimeError, match="record=True, or run the model with a NodeRecorder"):
         getattr(lgca, plot)()
+
+
+# texts that contradicted the code
+
+@pytest.mark.parametrize("family", [{}, {"ve": False}, {"ib": True}, {"ib": True, "ve": False}, {"n_species": 2},
+                                    {"n_species": 2, "ve": False}],
+                         ids=lambda family: "-".join(family) or "classical")
+def test_the_error_of_a_missing_recording_names_keywords_of_the_model(family):
+    """It told users of identity-based models to pass recordpertype=True, which their timeevo refuses."""
+    lgca = get_lgca(geometry="lin", dims=6, density=1, seed=1, interaction="random_walk", **family)
+    for run in (lambda: None, lambda: lgca.timeevo(1, showprogress=False)):
+        run()
+        with pytest.raises(KeyError, match="was not recorded") as error:
+            lgca.data["entropy"]
+        keywords = dict.fromkeys(re.findall(r"(record\w*)=True", str(error.value)), True)
+        assert {"record", "recordN"} <= set(keywords)
+        assert ("recordpertype" in keywords) != bool(family.get("ib"))
+    if family.get("ib"):
+        lgca.init_families()
+    lgca.timeevo(1, showprogress=False, **keywords)
+
+    SimulationRunner(lgca, 1, observers=[PerTypeRecorder()], showprogress=False).run()  # the other way it names
+    assert lgca.velcells_t.shape[0] == 2
+
+
+def test_the_normalized_entropy_is_one_minus_the_share_of_the_largest():
+    """The texts said entropy / largest entropy."""
+    nodes = np.zeros((8, 3), dtype=int)
+    lgca = get_lgca(geometry="lin", nodes=nodes, ve=False, interaction="only_propagation")
+    assert lgca.calc_entropy() == 0 and lgca.calc_normalized_entropy() == 1
+    nodes[:, 2] = np.arange(8)
+    lgca = get_lgca(geometry="lin", nodes=nodes, ve=False, interaction="only_propagation")
+    assert lgca.calc_entropy() == pytest.approx(3) and lgca.calc_normalized_entropy() == pytest.approx(0)
+    for text in (type(lgca).calc_normalized_entropy.__doc__, RECORDED["normalized_entropy"][3],
+                 OrderParameterRecorder.__doc__):
+        assert "1 - " in text
+
+
+def test_a_family_that_reaches_the_cutoff_is_kept_and_the_shapes_are_as_documented():
+    lgca = _with_record([[0, 4, 0], [0, 3, 1]], ancestor=[0, 0, 1])
+    np.testing.assert_array_equal(lgca.filter_family_population_t(cutoff_abs=4), [[0, 4, 0], [0, 3, 0]])
+    np.testing.assert_array_equal(lgca.total_population_t(cutoff_rel=0.25), [4, 4])
+    population, founders = lgca.calc_init_families_pop_t()
+    assert population.shape == (2, 1) and founders.tolist() == [1]
+    assert "exceeded" not in "".join(getattr(IBLGCA_base, name).__doc__ or "" for name in dir(IBLGCA_base)
+                                     if name.endswith("_t") or name == "muller_plot")
+    _, _, _, colour_of = lgca.muller_plot()
+    assert colour_of(1) != colour_of(2)
