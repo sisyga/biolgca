@@ -311,9 +311,12 @@ class LGCA_Cubic(LGCA_base):
             return max(float(np.max(counts, initial=0)), 1.0)
         return float(capacity)
 
-    def _density_capacity(self, channels=slice(None)):
-        """Maximum number of particles in the selected channels of one node with volume exclusion."""
-        return len(range(self.K)[channels]) * getattr(self, "n_species", 1)
+    def _density_capacity(self, channels=slice(None), species=None):
+        """Maximum number of particles in the selected channels of one node with volume exclusion.
+
+        Of all species together, or of the chosen ``species``.
+        """
+        return len(range(self.K)[channels]) * (getattr(self, "n_species", 1) if species is None else 1)
 
     def _node_density(self, density=None, channels=slice(None), species=None):
         """Particle number per node of the given or the current lattice state."""
@@ -553,7 +556,7 @@ class LGCA_Cubic(LGCA_base):
         """
         density = self._node_density(density, channels, species)
         if vmax is None:
-            vmax = self._count_limit(density, self._density_capacity(channels))
+            vmax = self._count_limit(density, self._density_capacity(channels, species))
         return self._density_figure(density, contours, colormap, opacity, vmax, smooth, cbar, cbarlabel, size, view,
                                     **kwargs)
 
@@ -583,7 +586,7 @@ class LGCA_Cubic(LGCA_base):
         """
         density = self._node_density(density, channels, species)
         if vmax is None:
-            vmax = self._count_limit(density, self._density_capacity(channels))
+            vmax = self._count_limit(density, self._density_capacity(channels, species))
         return self._density_cubes_figure(density, colormap, opacity, vmax, cube_size, cbar, cbarlabel, size, view,
                                           **kwargs)
 
@@ -769,7 +772,7 @@ class LGCA_Cubic(LGCA_base):
         density_t, steps = resolve_animation_history(self, "density_t", density_t, steps, channels)
         density_t = select_density_history(self, density_t, species)
         if vmax is None:
-            vmax = self._count_limit(density_t, self._density_capacity(channels))
+            vmax = self._count_limit(density_t, self._density_capacity(channels, species))
         with offscreen(save_path is not None):
             fig, contour = self._density_figure(density_t[0], contours, colormap, opacity, vmax, smooth, cbar,
                                                 kwargs.pop("cbarlabel", "Particles"), kwargs.pop("size", None),
@@ -891,7 +894,7 @@ class LGCA_Cubic(LGCA_base):
         density_t, steps = resolve_animation_history(self, "density_t", density_t, steps, channels)
         density_t = select_density_history(self, density_t, species)
         if vmax is None:
-            vmax = self._count_limit(density_t, self._density_capacity(channels))
+            vmax = self._count_limit(density_t, self._density_capacity(channels, species))
         with offscreen(save_path is not None):
             fig, cubes = self._density_cubes_figure(density_t[0], colormap, opacity, vmax, cube_size, cbar,
                                                     kwargs.pop("cbarlabel", "Particles"), kwargs.pop("size", None),
@@ -982,7 +985,7 @@ class LGCA_Cubic(LGCA_base):
         """
         density = self._node_density(None, channels, species)
         if vmax is None:
-            vmax = self._count_limit(2 * density, self._density_capacity(channels))
+            vmax = self._count_limit(2 * density, self._density_capacity(channels, species))
         fig, contour = self._density_figure(density, contours, colormap, opacity, vmax, smooth, cbar,
                                             kwargs.pop("cbarlabel", "Particles"), kwargs.pop("size", None),
                                             kwargs.pop("view", None), **kwargs)

@@ -316,6 +316,68 @@ def test_masked_entries_of_a_1d_field_are_not_drawn():
     np.testing.assert_array_equal(np.isfinite(np.ma.filled(line.get_ydata(orig=False), np.nan)), ~field.mask[0])
 
 
+# ------------------------------------------------------------------ animations of a running model and of one species
+
+
+@pytest.mark.parametrize("geometry", PLANAR)
+@pytest.mark.parametrize("kind, restchannels", [("density", 1), ("flux", 1), ("flow", 1), ("config", 1), ("config", 0)])
+def test_live_animations_start_at_the_initial_state_and_label_the_step_shown(geometry, kind, restchannels):
+    """They made a step in every call, also in the two of Matplotlib for frame 0."""
+    lgca = get_lgca(geometry=geometry, dims=(5, 6), density=0.5, seed=1, restchannels=restchannels,
+                    interaction="random_walk")
+    steps = []
+    timestep = lgca.timestep
+    lgca.timestep = lambda: (steps.append(1), timestep())
+
+    animation = getattr(lgca, f"live_animate_{kind}")()
+    title = plt.gca().title
+
+    animation._fig.canvas.draw()  # draws frame 0
+    assert (len(steps), title.get_text()) == (0, "Time $k =$0")
+    for n in range(3):  # the timer starts at frame 0 again
+        animation._step()
+        assert (len(steps), title.get_text()) == (n, f"Time $k =${n}")
+
+
+@pytest.mark.parametrize("geometry", PLANAR)
+@pytest.mark.parametrize("species", [None, 1])
+def test_live_density_shows_the_chosen_species_in_every_frame(geometry, species):
+    lgca = get_lgca(geometry=geometry, dims=(5, 6), density=0.5, seed=1, n_species=2, interaction="random_walk")
+
+    animation = lgca.live_animate_density(species=species)
+
+    for n in range(3):
+        artist = _frame(animation, n)[0]
+        density = lgca.species_density[lgca.nonborder]
+        density = density.sum(-1) if species is None else density[..., species]
+        static = lgca.plot_density(density, vmax=lgca.K * (2 if species is None else 1))[1]
+        np.testing.assert_allclose(_colours(artist), _colours(static))
+
+
+@pytest.mark.parametrize("geometry", PLANAR)
+@pytest.mark.parametrize("options, top", [({}, 1), ({"vmax": None}, 1), ({"vmax": 2}, None)])
+def test_the_animation_of_one_species_has_the_scale_of_its_plot(geometry, options, top):
+    lgca = get_lgca(geometry=geometry, dims=(5, 6), density=0.5, seed=1, n_species=3, interaction="random_walk")
+    lgca.timeevo(1, record=True, showprogress=False)
+    top = 2 if top is None else lgca.K
+
+    animated = _frame(lgca.animate_density(species=1, **options), 1)[0]
+    static = lgca.plot_density(species=1, **options)[1]
+
+    np.testing.assert_allclose(_colours(animated), _colours(static))
+    assert _colorbar(animated).norm.vmax == top + 1
+    assert _colorbar(_frame(lgca.animate_density(), 0)[0]).norm.vmax == 3 * lgca.K + 1
+
+
+@pytest.mark.parametrize("geometry", ["cubic", "moore"])
+def test_the_3d_scale_of_one_species_is_its_own_capacity(geometry):
+    lgca = get_lgca(geometry=geometry, dims=(3, 3, 3), density=0, n_species=2, interaction="only_propagation")
+
+    assert lgca._density_capacity() == 2 * lgca.K
+    assert lgca._density_capacity(species=1) == lgca.K
+    assert lgca._density_capacity(slice(0, 2), species=0) == 2
+
+
 # ------------------------------------------------------------------ explorer
 
 

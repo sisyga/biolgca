@@ -208,7 +208,8 @@ class SquarePlotMixin:
         title = plt.title('Time $k =$0')
         if self.restchannels:
             def update(n):
-                self.timestep()
+                if n:  # frame 0, which Matplotlib draws twice, is the initial state
+                    self.timestep()
                 nodes = self._channel_counts(self.nodes[self.nonborder])
                 arrow_color = np.minimum(np.moveaxis(nodes[..., :self.velocitychannels], -1, 0), 1).ravel().astype(float)
                 circle_color = np.any(nodes[..., self.velocitychannels:], axis=-1).ravel().astype(float)
@@ -226,7 +227,8 @@ class SquarePlotMixin:
 
         else:
             def update(n):
-                self.timestep()
+                if n:  # frame 0, which Matplotlib draws twice, is the initial state
+                    self.timestep()
                 nodes = self._channel_counts(self.nodes[self.nonborder])
                 arrow_color = np.minimum(np.moveaxis(nodes[..., :self.velocitychannels], -1, 0), 1).ravel().astype(float)
                 title.set_text('Time $k =${}'.format(n))
@@ -236,15 +238,16 @@ class SquarePlotMixin:
             ani = animation.FuncAnimation(freeze_layout(fig), update, interval=interval, cache_frame_data=False)
             return ani
 
-    def live_animate_density(self, interval=100, channels=slice(None), **kwargs):
+    def live_animate_density(self, interval=100, channels=slice(None), species=None, **kwargs):
 
-        fig, pc, cmap = self.plot_density(channels=channels, **kwargs)
+        fig, pc, cmap = self.plot_density(channels=channels, species=species, **kwargs)
         title = plt.title('Time $k =$0')
 
         def update(n):
-            self.timestep()
+            if n:  # frame 0, which Matplotlib draws twice, is the initial state
+                self.timestep()
             title.set_text('Time $k =${}'.format(n))
-            dens = self._channel_counts(self.nodes[self.nonborder])[..., channels].sum(-1)
+            dens = select_density(self, channels=channels, species=species)
             if hasattr(pc, 'set_data'):
                 pc.set_data(dens.T)
             else:
@@ -352,7 +355,8 @@ class SquarePlotMixin:
         title = plt.title('Time $k =$0')
 
         def update(n):
-            self.timestep()
+            if n:  # frame 0, which Matplotlib draws twice, is the initial state
+                self.timestep()
             counts = self._channel_counts(self.nodes[self.nonborder])
             jx, jy = np.moveaxis(self.calc_flux(counts), -1, 0)
             title.set_text('Time $k =${}'.format(n))
@@ -618,6 +622,8 @@ class SquarePlotMixin:
 
         density_t = select_density_history(self, density_t, species=species)
 
+        if species is not None and kwargs.get('vmax') is None:
+            kwargs['vmax'] = self.K  # as plot_density of one species, which density_t no longer tells
         fig, pc, cmap = self.plot_density(density_t[0], **kwargs)
         title = pc.axes.set_title(f'Time $k =${steps[0]}')
 
@@ -669,7 +675,8 @@ class SquarePlotMixin:
         title = plt.title('Time $k =$0')
 
         def update(n):
-            self.timestep()
+            if n:  # frame 0, which Matplotlib draws twice, is the initial state
+                self.timestep()
             counts = self._channel_counts(self.nodes[self.nonborder])
             jx, jy = np.moveaxis(self.calc_flux(counts), -1, 0)
             density = counts.sum(-1) / self.K
