@@ -1,7 +1,7 @@
 """Evolution at an invasion front: the fastest-dividing cells gather at the front and speed it up.
 
 Syga S, Nava-Sedeño JM, Deutsch A (2026). A novel cellular automaton approach for modeling genotypic
-and phenotypic heterogeneity in cell systems. Eur Phys J Spec Top.
+and phenotypic heterogeneity in cell systems. Eur Phys J Spec Top 235: 8869–8877.
 https://doi.org/10.1140/epjs/s11734-026-02186-1
 
 An evolutionary LGCA (identity-based, without volume exclusion): every cell carries its own
@@ -43,7 +43,7 @@ CARD = ZooEntry(
     authors="Syga S, Nava-Sedeño JM, Deutsch A",
     paper="A novel cellular automaton approach for modeling genotypic and phenotypic heterogeneity in cell systems",
     year=2026,
-    venue="Eur Phys J Spec Top",
+    venue="Eur Phys J Spec Top 235: 8869–8877",
     doi="10.1140/epjs/s11734-026-02186-1",
     reproduces="Fig 3: kymographs of the density and of the mean proliferation rate, the accelerating front "
                "against the Fisher-KPP predictions, and the mean proliferation rate over time",
@@ -186,7 +186,9 @@ def discreteness(capacity: float) -> float:
 
     At the leading edge there are only a few cells, and a node holds at most about ``K`` of them;
     the continuum speed assumes arbitrarily small densities ahead of the front (Brunet and Derrida
-    1997). The paper's code multiplies its predictions by this factor, 0.81 for K = 100.
+    1997, https://doi.org/10.1103/PhysRevE.56.2597). The paper's code multiplies its predictions by
+    this factor, 0.81 for K = 100; the constant of Brunet and Derrida for the Fisher-KPP equation
+    is π²/2 ≈ 4.9 instead of 4, which gives 0.77.
     """
     return 1 - 4 / np.log(capacity) ** 2
 

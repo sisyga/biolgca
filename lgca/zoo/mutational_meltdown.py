@@ -7,12 +7,14 @@ https://doi.org/10.5281/zenodo.10014813
 Cells divide with their own proliferation rate ``α`` times ``1 - n/K`` and die with probability
 ``δ``. A daughter acquires a *passenger* mutation with probability ``p_p``, which lowers its ``α``
 a little, and, rarely, a *driver* with probability ``p_d``, which raises it a lot; the effects are
-exponentially distributed with means ``α₀ s_p`` and ``α₀ s_d``. The parameters are those of
-McFarland et al. (2014) for tumours. Passengers are so weak that selection barely sees them, and
-they accumulate by drift; drivers must be found and fixed. In a population of about ``N`` cells,
-drivers win if ``N`` exceeds the critical size ``N* = T_p s_p / (T_d s_d²)``; below it the mean
-fitness declines and the population melts down (Muller's ratchet). Invasion, i.e. spreading into
-free space, can carry a small tumour past ``N*``.
+exponentially distributed with means ``α₀ s_p`` and ``α₀ s_d``. The mutation probabilities and the
+mean effect of a passenger are those of McFarland et al. (2014,
+https://doi.org/10.1073/pnas.1404341111) for tumours; a driver's, 0.2, is that of the thesis
+(theirs is 0.1, and they infer 0.1 to 0.4 from cancer data). Passengers are so weak that selection
+barely sees them, and they accumulate by drift; drivers must be found and fixed. In a population
+of about ``N`` cells, drivers win if ``N`` exceeds the critical size ``N* = T_p s_p / (T_d
+s_d²)``; below it the mean fitness declines and the population melts down (Muller's ratchet).
+Invasion, i.e. spreading into free space, can carry a small tumour past ``N*``.
 """
 
 from __future__ import annotations

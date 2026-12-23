@@ -298,7 +298,7 @@ If you use biolgca in published work, please cite:
 
 > Syga S, Nava-Sedeño JM, Deutsch A (2026). A novel cellular automaton approach
 > for modeling genotypic and phenotypic heterogeneity in cell systems.
-> *The European Physical Journal Special Topics*.
+> *The European Physical Journal Special Topics* 235: 8869–8877.
 > <https://doi.org/10.1140/epjs/s11734-026-02186-1>
 
 To cite the software itself, use its Zenodo DOI, which always resolves to the
