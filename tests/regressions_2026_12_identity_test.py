@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from lgca import get_lgca
+from lgca.initializers import apply_initializer
 from lgca.model import (
     AnalysisSpec,
     ModelSpec,
@@ -156,3 +157,105 @@ def test_negative_family_properties_have_colours_of_their_own(values, limits):
     _, norm = mapper.get_colour_scale()
     assert (norm.vmin, norm.vmax) == limits
     assert len({mapper.get_colour(family) for family in range(len(values))}) == len(set(values))
+
+
+# labels, ghost nodes and traits of a new population
+
+def _region_model(ve, boundary="periodic", geometry="square", dims=(10, 10), **state):
+    return build_model(ModelSpec(
+        space=SpaceSpec(geometry=geometry, dims=dims, boundary=boundary), time=TimeSpec(steps=3, seed=1),
+        state=StateSpec(identity_based=True, volume_exclusion=ve, restchannels=1, capacity=None if ve else 8,
+                        initializer={"name": "region", "parameters": {"extent": 3, "density": 2.0}}, **state),
+        dynamics=InteractionPipelineSpec(operators=[
+            {"name": "birth_death", "parameters": {"birth_rate": 0.5}}, {"name": "random_walk"}])))
+
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("boundary", BOUNDARIES)
+def test_the_cells_of_a_region_have_the_first_labels(boundary, ve):
+    """``maxlabel`` was that of the cells removed outside the region (periodic, or without volume exclusion)."""
+    model = _region_model(ve, boundary, traits={"r_b": 0.2})
+    lgca = model.lgca
+    labels = _labels(lgca)
+    assert labels.size > 5
+    np.testing.assert_array_equal(labels, np.arange(labels.size) + ve)
+    assert lgca.maxlabel == labels.max()
+    assert len(lgca.props["r_b"]) == lgca.maxlabel + 1
+    model.run(showprogress=False)
+    labels = _labels(lgca)
+    assert np.unique(labels).size == labels.size
+
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("geometry, dims", [("lin", 20), ("hex", (8, 8)), ("cubic", 5), ("moore", 5)])
+def test_the_labels_of_a_region_are_counted_in_every_geometry(geometry, dims, ve):
+    lgca = _region_model(ve, geometry=geometry, dims=dims).lgca
+    np.testing.assert_array_equal(_labels(lgca), np.arange(int(ve), lgca.maxlabel + 1))
+
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("boundary", BOUNDARIES)
+def test_a_region_in_a_model_whose_cells_have_traits(boundary, ve):
+    """The trait tables kept the length of the full lattice: a ValueError at the first division."""
+    interaction = {"interaction": "birthdeath", "track_inheritance": True} if ve else {"interaction": "birthdeath"}
+    lgca = get_lgca(geometry="square", dims=(10, 10), ib=True, ve=ve, bc=boundary, restchannels=1, seed=1,
+                    density=1, r_b=0.9, **interaction)
+    apply_initializer(lgca, {"name": "region", "parameters": {"extent": 3, "density": 2.0}})
+    labels = _labels(lgca)
+    assert all(len(values) == labels.max() + 1 for values in lgca.props.values())
+    if ve:
+        assert lgca.maxfamily == labels.size  # every initial cell founds a family
+    lgca.timeevo(2, showprogress=False)
+    assert _labels(lgca).size > labels.size
+
+
+@pytest.mark.parametrize("ve", [True, False])
+@pytest.mark.parametrize("geometry, dims", GEOMETRIES)
+def test_random_reset_refreshes_the_ghost_nodes_and_counts_the_labels(geometry, dims, ve):
+    """Without volume exclusion, the ghost nodes kept the old cells and ``maxlabel`` was one too large."""
+    lgca = get_lgca(geometry=geometry, dims=dims, ib=True, ve=ve, density=1, restchannels=1, seed=1,
+                    interaction="random_walk")
+    lgca.timeevo(1, showprogress=False)
+    lgca.random_reset(2.0)
+    assert lgca.maxlabel == _labels(lgca).max()
+    neighbours = lgca.nb_sum(lgca.cell_density)[lgca.nonborder]
+    lgca.apply_boundaries()
+    lgca.update_dynamic_fields()
+    np.testing.assert_array_equal(neighbours, lgca.nb_sum(lgca.cell_density)[lgca.nonborder])
+    lgca.init_families("heterogeneous")
+    assert lgca.num_families_total() == _labels(lgca).size
+
+
+def test_random_reset_keeps_the_capacity_a_default_of_the_interaction():
+    """The capacity 8 of ``birthdeath`` counted as given by the user after ``random_reset``."""
+    def capacities(reset, **kwargs):
+        lgca = get_lgca(geometry="lin", dims=10, ib=True, ve=False, density=1, seed=1, interaction="birthdeath",
+                        **kwargs)
+        if reset:
+            lgca.random_reset(1.0)
+        found = [lgca.capacity]
+        lgca.set_interaction(interaction="random_walk")
+        return found + [lgca.capacity]
+
+    assert capacities(True) == capacities(False) == [8, 3]
+    assert capacities(True, capacity=5) == capacities(False, capacity=5) == [5, 5]
+
+
+@pytest.mark.parametrize("ve", [True, False])
+def test_random_reset_refuses_traits_given_per_cell_before_anything_changes(ve):
+    """The cells were replaced and the traits removed before the error."""
+    nodes = np.zeros((6, 4 if ve else 3), dtype=int)
+    nodes[:5, 0] = 1
+    lgca = get_lgca(geometry="lin", nodes=nodes.astype(bool) if ve else nodes, ib=True, ve=ve, seed=1,
+                    interaction="go_or_grow", kappa=[1.0, 2.0, 3.0, 4.0, 5.0], theta=0.5)
+    state = lgca.rng.bit_generator.state
+    with pytest.raises(ValueError, match="one value per cell for kappa"):
+        lgca.random_reset(1.0)
+    assert lgca.rng.bit_generator.state == state
+    np.testing.assert_array_equal(_labels(lgca), np.arange(5) + ve)
+    np.testing.assert_array_equal(np.asarray(lgca.props["kappa"])[_labels(lgca)], [1, 2, 3, 4, 5])
+    lgca.timeevo(2, showprogress=False)
+
+    lgca.set_interaction(interaction="go_or_grow", kappa=2.0, theta=0.5)  # as the message says
+    lgca.random_reset(1.0)
+    lgca.timeevo(2, showprogress=False)

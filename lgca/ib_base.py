@@ -276,6 +276,13 @@ class IBLGCA_base(LGCA_base, ABC):
             raise ValueError("random_reset replaces all cells, but the traits and families of this model "
                              "were set for its cells when it was built; build a new model with the "
                              "density you want, StateSpec(density=...)")
+        if getattr(self, "props", None) and self._legacy_traits():
+            per_cell = [name for name, value in self.interaction_params.items()
+                        if name in self.props and np.ndim(value) > 0]
+            if per_cell:
+                raise ValueError("random_reset replaces all cells, but the interaction has one value per cell for "
+                                 f"{', '.join(per_cell)}; set the interaction with one value for all cells "
+                                 "first, or build a new model")
 
     def _cells_replaced(self):
         """The lattice holds a new population: give it the traits and families of a new model.
@@ -293,7 +300,10 @@ class IBLGCA_base(LGCA_base, ABC):
             self.props = {}
             for name in ("family_props", "maxfamily"):
                 self.__dict__.pop(name, None)
-            self.set_interaction(interaction=self.interaction.__name__, **self.interaction_params)
+            parameters = dict(self.interaction_params)
+            if not self.__dict__.get("_capacity_given"):  # the default of the interaction, not of the model
+                parameters.pop("capacity", None)
+            self.set_interaction(interaction=self.interaction.__name__, **parameters)
 
     def timeevo(self, timesteps=100, record=False, recordN=False, recorddens=True, showprogress=True,
                 recordfampop=False):
