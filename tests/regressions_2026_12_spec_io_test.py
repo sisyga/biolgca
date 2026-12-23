@@ -2,6 +2,7 @@
 
 import shutil
 import sys
+import warnings
 from dataclasses import replace
 from pathlib import PureWindowsPath
 
@@ -28,6 +29,7 @@ from lgca.pipeline import (
     ReorientationSpec,
     ReorientationTermSpec,
 )
+from lgca.plugins import create_plugin
 from lgca.simulation import CSVSnapshotObserver, FieldRecorder, ScalarTimeSeriesRecorder
 
 
@@ -279,6 +281,46 @@ def test_the_error_for_a_value_that_cannot_be_saved_names_it(tmp_path, suffix, c
     spec = _spec([{"name": "random_walk"}, {"name": "birth_death", "parameters": {"birth_rate": print}}])
     with pytest.raises(TypeError, match=r"model\.dynamics\.operators\[1\]\.parameters\.birth_rate holds"):
         save_model_spec(spec, tmp_path / f"model{suffix}")
+
+
+# ----------------------------------------------------------------------- operator objects
+
+
+@pytest.mark.parametrize("name, parameters, attribute, value", [
+    ("polar_alignment", {"beta": 2.0}, "channels", "velocity"), ("birth_death", {"birth_rate": 0.1}, "capacity", 99)])
+def test_saving_an_operator_object_with_attributes_of_its_own_warns(tmp_path, name, parameters, attribute, value):
+    plain = create_plugin(name, parameters)
+    changed = create_plugin(name, parameters)
+    setattr(changed, attribute, value)
+    spec = _spec([{"name": "random_walk"}, changed])
+    with pytest.warns(UserWarning, match=rf"operators\[1\]: a model file keeps only .*'{name}'.* {attribute} differ"):
+        path = save_model_spec(spec, tmp_path / "model.json")
+    assert load_model_spec(path).dynamics.operators[1] == {"name": name, "parameters": parameters}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        save_model_spec(_spec([plain]), tmp_path / "model.json")
+
+
+def test_saving_an_operator_object_of_another_class_than_the_registered_one_warns(tmp_path):
+    registered = create_plugin("polar_alignment", {"beta": 2.0})
+
+    class Quiet(type(registered)):
+        def apply(self, context, step):
+            """Does nothing."""
+
+    changed = create_plugin("polar_alignment", {"beta": 2.0})
+    changed.__class__ = Quiet
+    with pytest.warns(UserWarning, match="it is a Quiet, not the registered BoltzmannReorientationOperator"):
+        save_model_spec(_spec([changed]), tmp_path / "model.json")
+
+
+def test_operator_objects_that_ran_can_still_be_saved(tmp_path):
+    operators = [{"name": "polar_alignment", "parameters": {"beta": 2.0}},
+                 {"name": "birth_death", "parameters": {"birth_rate": 0.1, "death_rate": 0.1}}]
+    ran = run_model(_spec(operators), showprogress=False).pipeline.operators
+    with pytest.warns(UserWarning, match="an object that only ran in a model loses nothing"):
+        path = save_model_spec(_spec(ran), tmp_path / "model.json")
+    assert list(load_model_spec(path).dynamics.operators) == operators
 
 
 # ----------------------------------------------------------------------- description

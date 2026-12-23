@@ -995,10 +995,49 @@ def _operator_to_dict(operator, path: str) -> dict[str, Any]:
     name = getattr(operator, "name", None)
     parameters = getattr(operator, "parameters", {})
     if name is not None:
-        return _registered_operator_to_dict(name, parameters, path)
+        data = _registered_operator_to_dict(name, parameters, path)
+        _warn_of_lost_attributes(operator, path)
+        return data
     raise TypeError(
         "ModelSpec is not portable: operators must reference a registered plugin by name."
     )
+
+
+def _warn_of_lost_attributes(operator, path: str) -> None:
+    """Warn if the operator object holds more than its name and parameters, all that a model file keeps of it.
+
+    ``InteractionPipelineSpec`` keeps such an object as it is (``pipeline._as_mapping``). An object that ran in a
+    model holds what it computed there, which cannot be told from attributes that were set on it.
+    """
+    from .operator_base import InteractionOperator
+    from .pipeline import _same
+    from .plugins import default_registry
+
+    if not isinstance(operator, InteractionOperator) or default_registry.describe(operator.name).deprecated:
+        return
+    try:
+        fresh = default_registry.resolve(operator.name)(operator.parameters)
+    except Exception:  # noqa: BLE001 - its parameters no longer make one: loading the file explains why
+        return
+    if type(fresh) is not type(operator):
+        lost = f"it is a {type(operator).__name__}, not the registered {type(fresh).__name__}"
+    else:
+        held, new = vars(operator), vars(fresh)
+        names = []
+        for name in sorted(held):
+            try:
+                same = name in new and _same(held[name], new[name])
+            except RecursionError:
+                same = False
+            if not same:
+                names.append(name)
+        if not names:
+            return
+        lost = f"its attributes {', '.join(names)} differ from those of a new one"
+    warn_user(f"{path}: a model file keeps only the name and the parameters of the operator object "
+              f"{operator.name!r}, but {lost}: the model of the file may run differently. Give the rule by name "
+              "and parameters, {'name': ..., 'parameters': {...}}; an object that only ran in a model loses "
+              "nothing")
 
 
 def _registered_operator_to_dict(name, parameters, path: str) -> dict[str, Any]:
