@@ -7,7 +7,11 @@ from lgca import get_lgca
 from lgca.base import calc_nematic_tensor
 from lgca.lattice_state import LatticeState
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
-from lgca.pipeline import InteractionPipelineSpec, ReorientationSpec, ReorientationTermSpec
+from lgca.pipeline import (
+    InteractionPipelineSpec,
+    ReorientationSpec,
+    ReorientationTermSpec,
+)
 
 GEOMETRIES = [("lin", (10,)), ("square", (6, 8)), ("hex", (6, 8)), ("cubic", (4, 5, 6)), ("moore", (4, 5, 3))]
 FAMILIES = {"ve": {}, "nove": {"ve": False}, "ms": {"n_species": 2}, "ms_nove": {"n_species": 2, "ve": False},
@@ -128,7 +132,7 @@ def test_set_bc_gives_the_state_of_a_model_built_with_that_boundary(geometry, di
             lgca = _lgca(geometry, dims, family, bc=old)
             lgca.timeevo(2, showprogress=False)
             if read_nodes:  # the lists of labels are the state then, not the table of cells
-                lgca.nodes
+                _ = lgca.nodes
             labels = _labels(lgca) if family in IDENTITIES else None
             counts = _counts(lgca)
 
@@ -240,7 +244,7 @@ def test_hex_runs_do_not_depend_on_the_number_of_ghost_layers(family, bc):
                      r_int=r_int, interaction=interaction)
         for _ in range(6):
             lgca.timestep()
-        lgca.nodes  # identity-based models without volume exclusion now move lists of labels
+        _ = lgca.nodes  # identity-based models without volume exclusion now move lists of labels
         lgca.propagation()
         lgca.apply_boundaries()
         lgca.update_dynamic_fields()
@@ -390,7 +394,7 @@ def test_periodic_ghosts_wrap_around_short_axes(geometry, dims, family, r_int, r
     for _ in range(2):
         lgca.timestep()
         if read_nodes:
-            lgca.nodes
+            _ = lgca.nodes
         lgca.apply_boundaries()
         nodes = lgca.nodes
         if nodes.dtype == object:
