@@ -75,11 +75,11 @@ function Explanation({ lattice }) {
   const { velocitychannels: V, restchannels: R, volume_exclusion: hard } = lattice;
   return html`<div class="explain"><button type="button" class="explain-head" aria-expanded=${open} onClick=${toggle}><${Icon} name="chevron-right" size=${13} class="chevron" />What am I looking at?</button>
     ${open && html`<div class="explain-body">
-      <p><b>A node</b> is one place of the lattice. Cells on the same node are at the same place and can act on each other.</p>
+      <p><b>A node</b> is one place of the lattice. Its cells can act on each other.</p>
       <p><b>A channel</b> is where a cell sits on its node. ${V} channels point to the ${V} neighbours: a cell in one of them moves that way when the time step ends.
-        ${R ? ` ${R === 1 ? 'The rest channel holds' : `The ${R} rest channels hold`} cells that stay.` : ' There is no rest channel here: every cell moves.'}
-        ${hard ? ' Each channel has room for one cell of a type.' : ' A channel can hold any number of cells.'}</p>
-      <p><b>Rules</b> decide in every step which cells divide, die or change, and into which channels they go.</p></div>`}</div>`;
+        ${R ? ` ${R === 1 ? 'The rest channel holds' : `The ${R} rest channels hold`} cells that stay.` : ' No rest channel: every cell moves.'}
+        ${hard ? ' A channel holds one cell of a type.' : ' A channel can hold any number of cells.'}</p>
+      <p><b>Rules</b> decide in every step which cells divide, die, change or turn.</p></div>`}</div>`;
 }
 
 export function Inspector() {
@@ -128,17 +128,17 @@ export function Inspector() {
       ${solid ? html`<${ChannelList} lattice=${lattice} counts=${counts(node)} names=${names} />`
         : html`<${NodeDrawing} info=${lattice} index=${node} counts=${counts} colours=${colours} hovered=${hovered} onHover=${setHovered} onPick=${(next) => { inspected.value = next; }} size=${224} />`}
       ${!solid && html`<p class="caption" aria-live="polite">${hovered ? channelText({ info: lattice, index: node, counts, names: names.map((item) => item.name), ...hovered })
-        : sense.around ? 'Point at a channel to read it, click a neighbour to go there. Bright cells around arrive here when the cells move next.' : 'Point at a channel to read it, click a neighbour to go there.'}</p>`}
+        : sense.around ? 'Click a neighbour to go there. Bright cells arrive here next.' : 'Click a neighbour to go there.'}</p>`}
       <div class="tallies"><div><b class="num">${sense.cells}</b><span>${sense.cells === 1 ? 'cell' : 'cells'} here</span></div>
         <div><b class="num">${sense.moving}</b><span>moving</span></div><div><b class="num">${sense.resting}</b><span>resting</span></div></div>
       ${S > 1 && html`<div class="species-row">${names.map((item, i) => html`<span key=${i}><i class="dot" style=${{ background: item.color }}></i>${item.name} <b class="num">${sense.perSpecies[i]}</b></span>`)}</div>`}
-      <h4>What a rule can sense here</h4>
+      <h4>What rules sense here</h4>
       <div class="senses">
-        <${Row} label=${lattice.volume_exclusion ? 'Channels taken' : 'Crowding'} tip=${lattice.volume_exclusion ? 'How full the node is. Growth often slows down as the channels fill up.' : 'Cells here compared with the capacity of the model, the number at which it counts as crowded.'}>
+        <${Row} label=${lattice.volume_exclusion ? 'Channels taken' : 'Crowding'} tip=${lattice.volume_exclusion ? 'Filled share of the channels' : 'Cells here relative to the capacity'}>
           ${lattice.volume_exclusion ? `${sense.occupied} of ${sense.channels}` : `${sense.cells} of ${lattice.capacity}`}<//>
-        <${Row} label="Cells on the neighbours" tip="Cells on the neighbouring nodes together. Adhesion and density cues count them.">${sense.around}<//>
-        <${Row} label="Neighbours move" tip="The direction in which the cells around move on the whole. Cells that align turn towards it."><${Arrow} vector=${sense.headingAround} /><//>
-        <${Row} label="More cells towards" tip="The direction in which the cell density rises. Adhesion follows it; repulsion goes the other way."><${Arrow} vector=${sense.uphill} /><//>
+        <${Row} label="Cells on the neighbours" tip="Read by adhesion and density cues">${sense.around}<//>
+        <${Row} label="Neighbours move" tip="Net movement of the cells around; alignment follows it"><${Arrow} vector=${sense.headingAround} /><//>
+        <${Row} label="More cells towards" tip="Points to higher density; adhesion follows it"><${Arrow} vector=${sense.uphill} /><//>
         ${fields.map(([name, value]) => html`<${Row} key=${name} label=${name} tip=${`The value of the field “${name}” at this node`}>${Array.isArray(value) ? html`<${Arrow} vector=${value} />` : formatNumber(value, 3)}<//>`)}
       </div>
       ${lattice.identity_based && (frame.past || anatomy.value ? html`<p class="hint">Labels and traits of the cells are shown for the present step.</p>` : cells?.length ? html`<h4>Cells and their traits</h4><${Cells} cells=${cells} names=${names} info=${lattice} />`

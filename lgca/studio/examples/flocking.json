@@ -5,7 +5,7 @@
  "model": {
   "description": {
    "title": "Flocking",
-   "details": "Cells turn towards the direction in which their neighbours move. With weak alignment every cell goes its own way; above a critical strength the whole tissue flows in one direction.",
+   "details": "Cells turn the way their neighbours move. Above a critical strength, the whole tissue flows in one direction.",
    "tags": ["collective motion", "alignment"]
   },
   "space": {"geometry": "hex", "dims": [80, 80], "boundary": "periodic"},
@@ -32,6 +32,6 @@
  "studio": {
   "species": [{"name": "cells", "color": "#3ddc84"}],
   "view": {"mode": "flux"},
-  "notes": "Colours show the direction in which cells move. Small groups agree first, then larger and larger ones.\n\nTry:\n- Strength β = 0.2 while it runs: the order melts. Somewhere between 0.3 and 0.5 the flock forms or falls apart.\n- Watch “alignment” in the plot below: 0 is disorder, 1 is a perfect flock.\n- Setup > Starting cells > 0.5 cells per node, and β = 0.5: a sparse crowd needs stronger alignment to agree."
+  "notes": "Small groups agree first, then larger ones.\n\nTry:\n- β = 0.2 while it runs: the order melts. The flock forms between 0.3 and 0.5.\n- Alignment: 0 is disorder, 1 a perfect flock.\n- 0.5 cells per node and β = 0.5: sparse cells need stronger alignment."
  }
 }

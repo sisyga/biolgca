@@ -61,13 +61,13 @@ function Head() {
   return html`<header><div class="lesson-head"><${Icon} name="graduation-cap" size=${15} /><span class="lesson-title" title=${title}>${title}</span>
       <span class="num">${index + 1} of ${steps.length}</span>
       <${Button} size="small" kind="ghost" icon=${folded.value ? 'chevron-down' : 'chevron-up'} aria-expanded=${!folded.value} tip=${folded.value ? 'Show the lesson' : 'Fold the lesson'} onClick=${() => { folded.value = !folded.value; }} />
-      <${Button} size="small" kind="ghost" icon="x" tip="Leave the lesson. Help > Lessons brings you back to this step." onClick=${leaveLesson} /></div>
+      <${Button} size="small" kind="ghost" icon="x" tip="Leave; Help > Lessons brings you back" onClick=${leaveLesson} /></div>
     <ol class="lesson-steps">${steps.map((one, i) => html`<li><button type="button" class=${`${i === index ? 'now' : ''} ${done.includes(i) ? 'done' : ''}`} aria-current=${i === index ? 'step' : undefined}
       aria-label=${`Step ${i + 1}: ${one.title}${done.includes(i) ? ', done' : ''}`} data-tip=${one.title} onClick=${() => goTo(i)}></button></li>`)}</ol></header>`;
 }
 
 /** Another model was opened meanwhile. */
-const Away = () => html`<div class="lesson-body"><h3>This is another model</h3><p>The lesson goes on with its own model. Your place is kept.</p>
+const Away = () => html`<div class="lesson-body"><h3>This is another model</h3><p>Your place in the lesson is kept.</p>
   <div class="lesson-actions"><${Button} kind="primary" size="small" onClick=${resetStep}>Back to the lesson<//><${Button} size="small" onClick=${leaveLesson}>Leave the lesson<//></div></div>`;
 
 function Step() {
@@ -83,17 +83,17 @@ function Step() {
     </div>
     <footer class="lesson-foot">
       ${!isDone && html`<div class="lesson-help">
-        ${now.where && html`<${Button} size="small" icon="target" active=${pointing.value} aria-pressed=${pointing.value} onClick=${pointOut}>Show me where<//>`}
-        ${now.do && html`<${Button} size="small" icon="wand-sparkles" disabled=${working.value} onClick=${work}>Do it for me<//>`}
+        ${now.where && html`<${Button} size="small" icon="target" active=${pointing.value} aria-pressed=${pointing.value} onClick=${pointOut}>Show me<//>`}
+        ${now.do && html`<${Button} size="small" icon="wand-sparkles" disabled=${working.value} onClick=${work}>Do it<//>`}
         ${now.hint && !hinting.value && html`<button type="button" class="text-link" onClick=${() => { hinting.value = true; }}>Hint</button>`}</div>`}
       <div class="lesson-nav"><span class=${`lesson-state ${isDone && now.check ? 'done' : ''}`} role="status">${now.check && (isDone ? html`<${Icon} name="circle-check" size=${15} />Done` : html`<i></i>${waiting(now.check)}`)}</span><span class="grow"></span>
-        <${Button} size="small" kind="ghost" icon="rotate-ccw" tip="Start this step afresh: puts the model into the state that the step expects" aria-label="Start this step afresh" onClick=${resetStep} />
+        <${Button} size="small" kind="ghost" icon="rotate-ccw" tip="Restart this step" aria-label="Restart this step" onClick=${resetStep} />
         ${index > 0 && html`<${Button} size="small" kind="ghost" onClick=${() => goTo(index - 1)}>Back<//>`}
         <${Button} size="small" kind=${isDone ? 'primary' : 'ghost'} onClick=${() => goTo(index + 1)}>${last ? 'Finish' : isDone ? 'Next' : 'Skip'}<//></div></footer>`;
 }
 
 async function copy(text) {
-  try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('The browser does not allow copying here. Select the code and press Ctrl+C.', { level: 'warning' }); }
+  try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Select the code and press Ctrl+C.', { level: 'warning' }); }
 }
 
 /** What the lesson waits for: the steps still to go if that is all, or the student. */

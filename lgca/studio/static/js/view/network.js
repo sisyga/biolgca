@@ -61,12 +61,12 @@ function Node({ node, at, lit, onLight, frame }) {
   const click = () => { const { moved } = hold.current ?? {}; hold.current = null; if (!moved) look(node); };
   return html`<div class=${`net-node ${node.kind} ${at.above ? 'above' : ''}`} style=${{ left: `${at.x}px`, top: `${at.y}px`, '--c': colour }}>
     <button type="button" class="net-disc" onPointerDown=${down} onPointerMove=${move} onPointerCancel=${() => { hold.current = null; }} onClick=${click}
-      aria-label=${`${node.name}: show it on the lattice`} data-tip="Click: show it on the lattice. Drag: move it."><span class="num">${number}</span></button>
+      aria-label=${`${node.name}: show it on the lattice`} data-tip="Show on the lattice; drag to move"><span class="num">${number}</span></button>
     <div class="net-text"><strong>${node.name}</strong>
       ${node.does.length > 0 && html`<ul>${node.does.map((item) => html`<li><button type="button" class=${`net-does ${item.off ? 'off' : ''} ${lit && lit !== item.rule ? 'dim' : ''}`} style=${{ '--g': `var(--${item.group})` }} data-tip=${told(item)}
         onMouseEnter=${() => onLight(item.rule)} onMouseLeave=${() => onLight(null)} onClick=${() => showRule(item.rule)}>${item.text}</button></li>`)}</ul>`}</div></div>`;
 }
-const told = (item) => `${sentences.value[item.rule] ?? 'Shows the rule'}${item.off ? ' A parameter is 0: nothing happens now.' : ''}`;
+const told = (item) => `${sentences.value[item.rule] ?? 'Shows the rule'}${item.off ? ' Off: a parameter is 0.' : ''}`;
 
 const keyOf = (link) => [link.from, link.to, link.into, link.text, link.rule].join(' ');
 const GROUPS = { movement: 'movement', growth: 'growth', switching: 'switching', fields: 'fields', evolution: 'evolution', custom: 'other' };

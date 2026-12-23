@@ -42,7 +42,7 @@ export function MutationEditor({ parameter, value, onChange, rule }) {
       ${free(event).length > 0 ? html`<${Menu} button=${({ toggle }) => html`<${Button} size="small" kind="ghost" icon="plus" onClick=${toggle}>Change a trait<//>`}
         items=${free(event).map((name) => ({ label: name, onClick: () => set(index, { traits: { ...event.traits, [name]: { distribution: 'normal', scale: 0.1 } } }) }))} />` : !traitNames.value.length && html`<${TraitSelect} />`}
       <${When} event=${event} onChange=${(when) => set(index, { when })} /></div>`)}
-    <div><${Button} size="small" kind="ghost" icon="plus" disabled=${!traitNames.value.length} onClick=${add}>${events.length ? 'Another kind of event' : living ? 'Add an event' : 'Let daughters mutate'}<//></div>
+    <div><${Button} size="small" kind="ghost" icon="plus" disabled=${!traitNames.value.length} onClick=${add}>${events.length ? 'Add an event' : living ? 'Add an event' : 'Let daughters mutate'}<//></div>
     ${!traitNames.value.length && !events.length && html`<p class="hint">Cells have no traits to change yet. Add one in “Setup”.</p>`}</div>`;
 }
 

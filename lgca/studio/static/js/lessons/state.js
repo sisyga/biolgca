@@ -96,7 +96,7 @@ export function closeBlocks() {
 /** Put the model into the state in which the step begins; the student's own is one undo away. */
 export function resetStep() {
   const next = modelAt(lesson.value, place.value.index);
-  if (atHome.value) edit('Lesson: start this step afresh', () => next, { restart: true }); else replaceDocument(next);
+  if (atHome.value) edit('Lesson: restart this step', () => next, { restart: true }); else replaceDocument(next);
   if (status.value.playing) pause();
   setView({ ...DEFAULT_VIEW, ...next.studio.view });
   place.value = { ...place.value, done: place.value.done.filter((index) => index !== place.value.index), round: (place.value.round ?? 0) + 1 };
@@ -110,7 +110,7 @@ export async function doStep() {
     await perform(current);
     // the new blocks may lie outside the part of the workspace that is on the screen
     if (current.do?.some((action) => 'program' in action)) setTimeout(() => document.querySelector('.blk-zoom button:last-child')?.click(), 400);
-  } catch (error) { console.error(error); toast(`This step could not be done for you: ${error.message}`, { level: 'error' }); }
+  } catch (error) { console.error(error); toast(`This step could not be done: ${error.message}`, { level: 'error' }); }
 }
 
 /** After a reload: the lesson that was open, in its place. */

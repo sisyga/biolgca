@@ -63,10 +63,10 @@ export function ModelNotes() {
   return html`<section class="model-notes" data-tour="notes" aria-label="About this model">
     <header><${Icon} name="lightbulb" size=${15} /><h3>${title.value}</h3>
       ${editing === null && html`<${Button} size="small" kind="ghost" icon="square-pen" tip="Write notes about this model" onClick=${() => setEditing(text)} />`}
-      <${Button} size="small" kind="ghost" icon="x" tip="Hide the notes. The button next to the name of the model brings them back." onClick=${() => showNotes(false)} /></header>
+      <${Button} size="small" kind="ghost" icon="x" tip="Hide notes" onClick=${() => showNotes(false)} /></header>
     ${editing !== null ? html`<div class="stack"><textarea class="input" rows="8" aria-label="Notes" value=${editing} onInput=${(event) => setEditing(event.target.value)}></textarea>
         <div class="row"><${Button} size="small" kind="primary" onClick=${keep}>Keep<//><${Button} size="small" onClick=${() => setEditing(null)}>Cancel<//>
-          <span class="hint grow">A line that starts with “- ” becomes a list.</span></div></div>`
+          <span class="hint grow">Start a line with “- ” for a list.</span></div></div>`
       : html`<${NotesText} text=${text || details.value} />`}
   </section>`;
 }

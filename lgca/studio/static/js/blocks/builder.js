@@ -91,15 +91,15 @@ function Header({ explaining, onExplain, live, onLive, blocks }) {
   return html`<header class="blk-head">
     <${Icon} name=${now?.kind === 'cue' ? 'compass' : 'blocks'} size=${18} />
     <${TextField} class="blk-title" aria-label=${now?.kind === 'cue' ? 'Name of the cue' : 'Name of the rule'} value=${now?.title ?? ''} onChange=${(title) => { if (title.trim()) own?.settings({ title: title.trim() }); }} />
-    <${Help} text=${now?.kind === 'cue' ? 'This cue is one of several that together decide where the cells go.' : 'A rule of your own. The running model follows every change you make here.'} />
+    <${Help} text=${now?.kind === 'cue' ? 'One of the cues that decide where cells go' : 'The running model follows every change'} />
     <span class="grow"></span>
-    ${templates.length > 0 && html`<${Menu} align="end" button=${({ open, toggle }) => html`<${Button} kind="ghost" icon="wand-sparkles" disabled=${!own} aria-expanded=${open} onClick=${toggle} tip="Replace the blocks with a worked example, to change it from there">Start from…<//>`}
+    ${templates.length > 0 && html`<${Menu} align="end" button=${({ open, toggle }) => html`<${Button} kind="ghost" icon="wand-sparkles" disabled=${!own} aria-expanded=${open} onClick=${toggle} tip="Start from an example">Start from…<//>`}
       items=${templates.map((template) => ({ label: template.title, description: firstSentence(template.summary), onClick: () => own.start(template) }))} />`}
-    <${Button} kind="ghost" icon="graduation-cap" active=${explaining} disabled=${!own || board.value.empty} onClick=${onExplain} tip="Go through the rule block by block">Explain<//>
-    <${Button} kind="ghost" icon="scan-eye" active=${live} disabled=${!own || board.value.empty} onClick=${onLive} tip="Write on every block what it gives now, at one node of the running model">Values<//>
+    <${Button} kind="ghost" icon="graduation-cap" active=${explaining} disabled=${!own || board.value.empty} onClick=${onExplain} tip="Explain block by block">Explain<//>
+    <${Button} kind="ghost" icon="scan-eye" active=${live} disabled=${!own || board.value.empty} onClick=${onLive} tip="Show the value of every block at one node">Values<//>
     <${Button} kind="ghost" icon="undo-2" tip="Undo (Ctrl+Z)" disabled=${!canUndo} onClick=${() => own.board.undo()} />
     <${Button} kind="ghost" icon="redo-2" tip="Redo (Ctrl+Shift+Z)" disabled=${!canRedo} onClick=${() => own.board.undo(true)} />
-    <${Button} kind="primary" icon="check" onClick=${close} tip="Back to the model; the rule is already in it">Done<//>
+    <${Button} kind="primary" icon="check" onClick=${close} tip="Back to the model">Done<//>
   </header>`;
 }
 

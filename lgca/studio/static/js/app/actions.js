@@ -60,7 +60,7 @@ export function chooseFile() {
 }
 export async function openFile(file) {
   if (!/\.(json|ya?ml|npz)$/i.test(file.name)) {
-    toast(`“${file.name}” is not a model. Open a project (.biolgca.json) or a model file (.json, .yaml).`, { level: 'warning', duration: 7000 });
+    toast(`“${file.name}” is not a model (.biolgca.json, .json, .yaml).`, { level: 'warning', duration: 7000 });
     return;
   }
   const opened = await replaceDocument(() => api(`open?name=${encodeURIComponent(file.name)}`, { raw: file }));
@@ -81,18 +81,18 @@ export async function saveProject() {
   return api('export/project', { body: currentDocument(), blob: true }).then(({ blob, name }) => {
     saveBlob(blob, name || `${fileStem()}.biolgca.json`);
     if (doc.value === saved) dirty.value = false;
-    toast('Project saved to your downloads');
+    toast('Project saved to Downloads');
     return true;
   }).catch(failed('the project'));
 }
 export const saveModel = () => api('export/model', { body: currentDocument(), blob: true })
-  .then(({ blob, name }) => { saveBlob(blob, name || `${fileStem()}.json`); toast('Model file saved to your downloads'); }).catch(failed('the model file'));
+  .then(({ blob, name }) => { saveBlob(blob, name || `${fileStem()}.json`); toast('Model file saved to Downloads'); }).catch(failed('the model file'));
 export const pythonScript = async () => { const { blob, name } = await api('export/python', { body: currentDocument(), blob: true }); return { text: await blob.text(), name: name || `${fileStem()}.py` }; };
 
 const SESSION_FILES = {
-  'timeseries.csv': { what: 'the measurements', done: 'Measurements saved to your downloads', suffix: '-measurements.csv' },
-  'state.npz': { what: 'the cells', done: 'Cells of this step saved to your downloads', suffix: '-state.npz' },
-  'recording.npz': { what: 'the recorded run', done: 'Recorded run saved to your downloads', suffix: '-recording.npz' },
+  'timeseries.csv': { what: 'the measurements', done: 'Measurements saved to Downloads', suffix: '-measurements.csv' },
+  'state.npz': { what: 'the cells', done: 'Cells saved to Downloads', suffix: '-state.npz' },
+  'recording.npz': { what: 'the recorded run', done: 'Recording saved to Downloads', suffix: '-recording.npz' },
 };
 /** Data of the running model, as a file. */
 export function saveData(name) {

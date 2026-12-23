@@ -2,7 +2,6 @@
 .setup-panel .hint { line-height: 1.4; }
 .su-region-item.selected .hint, .su-region-item.selected small, .su-given .hint { color: var(--ink-2); }
 .setup-panel .hint.error { color: var(--danger); }
-.setup-panel .label .help { padding: 2px; margin: -2px; }
 .setup-panel .su-short { width: 92px; }
 .setup-panel .su-wrap { flex-wrap: wrap; }
 .setup-panel .segmented { display: flex; }

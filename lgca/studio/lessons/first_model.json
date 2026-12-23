@@ -3,7 +3,7 @@
  "title": "Your first model",
  "minutes": 6,
  "level": "beginner",
- "summary": "Cells that move, turn and copy their neighbours until a flock appears.",
+ "summary": "Cells copy their neighbours until a flock appears.",
  "learn": [
   "Nodes and channels",
   "What one time step does",
@@ -74,18 +74,18 @@
  "steps": [
   {
    "title": "Look at the lattice",
-   "text": "The tissue is a grid of hexagonal **nodes**. Each node has six **channels**, one towards every neighbour, and a channel holds at most one cell. A cell in a channel is on its way in that direction.\n\nTurn the mouse wheel over the lattice to come closer, until you see single channels.",
+   "text": "Each hexagon is a **node** with six **channels**, one per direction. A channel holds at most one cell.\n\nScroll over the lattice to zoom in until you see single channels.",
    "where": {
     "at": [
      ".stage-box"
     ]
    },
-   "question": "How many cells fit on one node here?",
-   "answer": "Six: one for each channel. Channels for cells that rest can be added in Setup; this model has none."
+   "question": "How many cells fit on one node?",
+   "answer": "Six, one per channel. Setup can add channels for resting cells."
   },
   {
    "title": "Make one time step",
-   "text": "This model has no rules yet. Press **One step** and watch a single cell.",
+   "text": "There are no rules yet. Press **One step** and watch one cell.",
    "where": {
     "at": [
      "[data-tour=\"transport\"] .transport-main button:last-child"
@@ -94,18 +94,18 @@
    "check": {
     "steps": 1
    },
-   "hint": "The button is to the right of the play button. The arrow key → does the same.",
+   "hint": "Right of the play button; the key → does the same.",
    "do": [
     {
      "steps": 1
     }
    ],
-   "question": "Where does each cell go, and where will it go next?",
-   "answer": "To the neighbouring node that its channel points to. There it is in the same channel again, so without a rule it keeps going straight on."
+   "question": "Where does each cell go next?",
+   "answer": "To the neighbour that its channel points to, and into the same channel there. Without rules it goes straight on."
   },
   {
    "title": "Let it run",
-   "text": "Press play. The cells fly straight on, and those that leave at one edge come back at the opposite one: the edges of this lattice are **periodic**.",
+   "text": "Press play. Cells that leave at one edge come back at the other: the lattice is **periodic**.",
    "where": {
     "at": [
      "[data-tour=\"play\"]"
@@ -119,11 +119,11 @@
      "play": true
     }
    ],
-   "hint": "The space bar starts and stops the run, too."
+   "hint": "Space plays and pauses."
   },
   {
    "title": "Add the rule “Move randomly”",
-   "text": "Real cells turn. Open **Add a rule** and choose **Move randomly**, then let it run.\n\nEvery time step now has two parts: first the rules act on the cells of each node, then every cell moves one node on.",
+   "text": "Real cells turn. Open **Add a rule**, choose **Move randomly**, and run.\n\nIn every step, first the rules act at each node, then every cell moves one node.",
    "where": {
     "tab": "rules",
     "at": [
@@ -161,13 +161,13 @@
      "play": true
     }
    ],
-   "hint": "Add the rule from the library in the left panel. If the run is paused, press play.",
-   "question": "Does the number of cells change now? With + above the chart you can add the chart Cells and see.",
-   "answer": "No. This rule only gives the cells of a node new channels. Cells appear and vanish only through rules that let them divide or die."
+   "hint": "Add the rule on the left, then press play.",
+   "question": "Does the number of cells change? Add the chart Cells with + and see.",
+   "answer": "No. This rule only turns cells. Only division and death change their number."
   },
   {
    "title": "Let cells align instead",
-   "text": "Many cells turn towards the direction in which their neighbours move. Delete **Move randomly** or switch it off, then add **Align with neighbours**.",
+   "text": "Many cells turn the way their neighbours move. Switch **Move randomly** off, then add **Align with neighbours**.",
    "where": {
     "tab": "rules",
     "at": [
@@ -203,13 +203,13 @@
      "add_rule": "polar_alignment"
     }
    ],
-   "hint": "The switch at the top right of a rule turns it off. Both parts are needed: random movement off, alignment on.",
+   "hint": "The switch is at the top right of the rule.",
    "question": "Why not keep both rules?",
-   "answer": "Rules act one after the other. Random movement first would scramble all directions, and there would be nothing left to align with. Try it: switch it on above the other rule."
+   "answer": "Rules act in order. Random movement above alignment scrambles all directions, and nothing is left to align with. Try it."
   },
   {
    "title": "Read the chart",
-   "text": "Let it run and watch **Alignment** on the right. It is 0 when the cells move in all directions and 1 when all move the same way. Wait until it is above 0.6.",
+   "text": "**Alignment** is 0 when cells move in all directions and 1 when all move the same way. Run until it is above 0.6.",
    "where": {
     "at": [
      ".side.right .plot[aria-label=\"Alignment\"]",
@@ -225,13 +225,13 @@
      "play": true
     }
    ],
-   "hint": "It takes about 50 to 100 steps. A few cells that agree by chance pull others along.",
+   "hint": "It takes 50 to 100 steps.",
    "question": "Nobody leads this flock. Where does its direction come from?",
-   "answer": "From chance. Small groups agree by accident, grow and merge. With another seed (the dice below the lattice) the flock goes another way."
+   "answer": "From chance. Small groups agree by accident, grow and merge. With another seed the flock goes another way."
   },
   {
    "title": "Change a parameter",
-   "text": "The **strength β** says how closely cells follow their neighbours. While the model runs, drag it down to 0.2 or less. The dashed line in the chart marks the moment of your change.",
+   "text": "The **strength β** says how closely cells follow their neighbours. While the model runs, drag it to 0.2 or less. A dashed line in the chart marks the change.",
    "where": {
     "tab": "rules",
     "at": [
@@ -261,13 +261,13 @@
      "play": true
     }
    ],
-   "hint": "The slider is on the card of the rule “Align with neighbours”. Then let the model run until the order is gone.",
+   "hint": "The slider is on the card “Align with neighbours”. Then run on until the order is gone.",
    "question": "Does order fade evenly as β gets smaller? Try 0.3, 0.4 and 0.5.",
-   "answer": "No, it breaks down within a narrow range. At 0.5 a flock still forms, at 0.3 it does not. Such a sudden change is called a phase transition."
+   "answer": "No, it breaks down within a narrow range: at 0.5 a flock still forms, at 0.3 it does not. This is a phase transition."
   },
   {
    "title": "What you have now",
-   "text": "You have built a model: a **lattice** with cells, a **rule**, a **parameter** and a **measurement**. Every model in Studio has these parts.\n\n- **Save** keeps it as a file.\n- **Undo** takes back any change.\n- The next lesson builds a rule that the library does not have.",
+   "text": "You have built a model: a **lattice** with cells, a **rule**, a **parameter** and a **measurement**.\n\n- **Save** keeps it as a file.\n- Next: a rule that the library does not have.",
    "where": {
     "at": [
      "[data-tour=\"save\"]"

@@ -8,10 +8,10 @@ export const titleAt = (step) => `${modelTitle()}${step === undefined ? '' : `, 
 
 /** Sizes to choose from: for the screen `scale` times its pixels, for print the width of a column or a page in mm. */
 export const SIZES = [
-  { value: 'screen', label: 'Slide', text: 'Twice the pixels of the screen, for slides and web pages.', scale: 2 },
-  { value: 'column', label: 'Column', text: '85 mm wide at 300 dpi: one column of a journal. The text has 8 points.', width: 85 },
-  { value: 'page', label: 'Page', text: '174 mm wide at 300 dpi: the full width of a page. The text has 8 points.', width: 174 },
-  { value: 'poster', label: 'Poster', text: '174 mm wide at 600 dpi, to be enlarged for a poster.', width: 174, dpi: 600 },
+  { value: 'screen', label: 'Slide', text: 'For slides and web pages', scale: 2 },
+  { value: 'column', label: 'Column', text: '85 mm, 300 dpi, 8 pt text', width: 85 },
+  { value: 'page', label: 'Page', text: '174 mm, 300 dpi, 8 pt text', width: 174 },
+  { value: 'poster', label: 'Poster', text: '174 mm, 600 dpi', width: 174, dpi: 600 },
 ];
 
 /** The view as an image file. `size`: the value of one of SIZES. */

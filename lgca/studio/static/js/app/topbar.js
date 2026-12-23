@@ -41,22 +41,22 @@ export function TopBar() {
     <div class="wordmark"><img src="/static/icon.svg" alt="" width="26" height="26" /><span>biolgca <b>Studio</b></span></div>
     <nav class="group files" aria-label="Files">
       <${Button} kind="ghost" icon="plus" class="labelled" tip="Start a new model" onClick=${() => setDialog('new')}>New<//>
-      <${Button} kind="ghost" icon="book-open" class="labelled" data-tour="examples" tip="Models to watch, take apart and change" onClick=${() => setDialog('gallery')}>Examples<//>
-      <${Button} kind="ghost" icon="folder-open" class="labelled" tip=${`Open a project or model file (${MOD}O). You can also drop a file onto the window.`} onClick=${chooseFile}>Open<//>
+      <${Button} kind="ghost" icon="book-open" class="labelled" data-tour="examples" tip="Examples" onClick=${() => setDialog('gallery')}>Examples<//>
+      <${Button} kind="ghost" icon="folder-open" class="labelled" tip=${`Open a file (${MOD}O), or drop it here`} onClick=${chooseFile}>Open<//>
       <${SaveMenu} />
     </nav>
     <${UndoButtons} />
     <${ModelName} />
     <div class="group end">
       <${StateChip} />
-      ${!building && !atHome.value && html`<${Button} kind="ghost" icon="lightbulb" class="notes-button" active=${notesOpen.value && (right || drawer === 'right')} tip=${notesOpen.value ? 'Hide the notes about this model' : 'What this model shows and what to try'}
+      ${!building && !atHome.value && html`<${Button} kind="ghost" icon="lightbulb" class="notes-button" active=${notesOpen.value && (right || drawer === 'right')} tip=${notesOpen.value ? 'Hide notes' : 'Notes'}
         onClick=${() => showNotes(!(notesOpen.value && (isNarrow() ? drawer === 'right' : right)))} />`}
-      ${!building && html`<${Button} kind="ghost" icon="chart-line" active=${isNarrow() ? drawer === 'right' : right} tip=${right ? 'Hide the measurements' : 'Show the measurements'} onClick=${toggleRight} data-tour="measurements" />`}
+      ${!building && html`<${Button} kind="ghost" icon="chart-line" active=${isNarrow() ? drawer === 'right' : right} tip=${right ? 'Hide measurements' : 'Show measurements'} onClick=${toggleRight} data-tour="measurements" />`}
       <${ThemeMenu} />
       <${Menu} align="end" button=${({ toggle, open }) => html`<${Button} kind="ghost" icon="circle-help" tip="Help" aria-expanded=${open} onClick=${toggle} />`} items=${[
-        { label: 'Lessons', description: 'Build six models step by step', icon: 'book-open', onClick: () => setDialog('lessons') },
-        { label: 'Take the tour', description: 'Two minutes, with your own hands', icon: 'graduation-cap', onClick: startTour },
-        { label: 'How a time step works', description: 'Cells, channels, rules, movement', icon: 'info', onClick: () => setDialog('concepts') },
+        { label: 'Lessons', description: 'Build six models', icon: 'book-open', onClick: () => setDialog('lessons') },
+        { label: 'Take the tour', description: 'Two minutes', icon: 'graduation-cap', onClick: startTour },
+        { label: 'How a time step works', description: 'Channels, rules, movement', icon: 'info', onClick: () => setDialog('concepts') },
         { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onClick: () => setDialog('shortcuts') },
         '-',
         { label: 'Welcome page', icon: 'rocket', onClick: () => setDialog('welcome') },

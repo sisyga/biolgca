@@ -96,8 +96,8 @@ const RESERVED = new Set(`
   total_population_t update_dynamic_fields velocities velocitychannels xcoords ycoords zcoords`.split(/\s+/));
 export function nameProblem(name, taken = [], what = 'name') {
   if (!name) return 'Type a name.';
-  if (!/^[A-Za-z_]\w*$/.test(name)) return 'Use letters, digits and _ only, and start with a letter, e.g. matrix_density.';
-  if (RESERVED.has(name)) return `“${name}” already means something in biolgca. Choose another name.`;
+  if (!/^[A-Za-z_]\w*$/.test(name)) return 'Use letters, digits and _, and start with a letter.';
+  if (RESERVED.has(name)) return `“${name}” is taken by biolgca. Choose another name.`;
   if (taken.includes(name)) return `There is already a ${what} called “${name}”.`;
   return null;
 }

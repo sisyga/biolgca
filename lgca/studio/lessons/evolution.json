@@ -3,7 +3,7 @@
  "title": "Evolution in a population",
  "minutes": 9,
  "level": "intermediate",
- "summary": "Every cell has its own division rate and passes it on with small changes. Selection does the rest.",
+ "summary": "Cells pass on their division rate with small changes. Selection does the rest.",
  "learn": [
   "Cells with traits",
   "Mutation at division",
@@ -90,7 +90,7 @@
  "steps": [
   {
    "title": "Cells as individuals",
-   "text": "In this model every cell has an identity and carries a **trait**: a number of its own. Here it is `r_b`, a division rate, and the colour shows it. All cells start with 0.2.\n\nThe chart **r_b of the cells, now** shows how the trait is spread. It is a single bar as long as all cells are alike.",
+   "text": "Every cell has an identity and carries a **trait**, a number of its own. Here it is `r_b`, a division rate, shown as colour. All cells start with 0.2.\n\nThe chart **r_b of the cells, now** is one bar while all cells are alike.",
    "where": {
     "at": [
      ".side.right .plot[aria-label^=\"r_b of the cells\"]",
@@ -100,7 +100,7 @@
   },
   {
    "title": "Start a rule of your own",
-   "text": "What the library does not have, you build. Open **Add a rule** and choose **Start with an empty rule**. The block builder opens; the lattice stays beside it.",
+   "text": "Open **Add a rule** and choose **Start with an empty rule**. The block builder opens.",
    "where": {
     "tab": "rules",
     "at": [
@@ -125,7 +125,7 @@
      }
     ]
    },
-   "hint": "Look in the left panel, on the tab Rules. If you have made the rule already, its button **Build it from blocks** opens the builder.",
+   "hint": "In the left panel, tab Rules. If the rule is there already, press **Build it from blocks**.",
    "do": [
     {
      "own_rule": "My rule"
@@ -137,7 +137,7 @@
   },
   {
    "title": "Divide and mutate",
-   "text": "Drag in **each cell divides …, the daughter … changes its r_b** (under Traits). At every division the daughter's trait differs from her mother's by a small random number, typically 0.02: a **mutation**.",
+   "text": "Drag in **each cell divides …, the daughter … changes its r_b** (under Traits). At every division the trait changes by a small random number, typically 0.02: a **mutation**.",
    "where": {
     "screen": "builder",
     "block": "divide_mutate"
@@ -180,11 +180,11 @@
      "ranges": {}
     }
    ],
-   "hint": "This is the block with a line for the daughter inside. The plain block “each cell divides” does not change traits."
+   "hint": "Take the block with a line for the daughter inside. The plain block does not change traits."
   },
   {
    "title": "Make room",
-   "text": "Add **each cell dies** with probability 0.05. Otherwise the lattice fills up, and nobody can divide any more.",
+   "text": "Add **each cell dies** with probability 0.05. Otherwise the lattice fills up and division stops.",
    "where": {
     "screen": "builder",
     "block": "die"
@@ -243,11 +243,11 @@
      "ranges": {}
     }
    ],
-   "hint": "The block is under Cells. Put it below the first one."
+   "hint": "Under Cells. Put it below the first block."
   },
   {
    "title": "Watch the trait",
-   "text": "Run 150 steps. Press **Done** to see the charts of the mean and of the distribution; **Edit blocks** leads back to your rule.",
+   "text": "Run 150 steps. **Done** leads to the charts of the mean and the distribution, **Edit blocks** back.",
    "numbers": [
     {
      "label": "Mean r_b now",
@@ -281,13 +281,13 @@
      "play": true
     }
    ],
-   "hint": "Press play and wait. The speed can be set below the lattice.",
-   "question": "The distribution becomes wider, but the mean stays near 0.2. Why does nothing evolve?",
-   "answer": "All cells divide with the same probability, 0.1. The trait is passed on, but it makes no difference to a cell's success. Such a **neutral** trait only drifts."
+   "hint": "Press play and wait.",
+   "question": "The distribution widens, but the mean stays near 0.2. Why does nothing evolve?",
+   "answer": "All cells divide with the same probability, 0.1. The trait is inherited but has no effect on a cell's success: a **neutral** trait only drifts."
   },
   {
    "title": "Let the trait matter",
-   "text": "Now the trait shall do what its name says. Put the block **its r_b** (under Traits) in place of the 0.1 in the first line.",
+   "text": "Drop the block **its r_b** (under Traits) onto the 0.1 in the first line.",
    "where": {
     "screen": "builder",
     "block": "own_trait"
@@ -339,11 +339,11 @@
      "ranges": {}
     }
    ],
-   "hint": "Drop it onto the number 0.1 of the block “each cell divides”, not into the line of the daughter."
+   "hint": "Onto the number in “each cell divides”, not into the line of the daughter."
   },
   {
    "title": "Selection",
-   "text": "Let it run until the mean of `r_b` is above 0.3.",
+   "text": "Run until the mean of `r_b` is above 0.3.",
    "numbers": [
     {
      "label": "Mean r_b now",
@@ -370,9 +370,9 @@
      "play": true
     }
    ],
-   "hint": "This takes one or two hundred steps. The speed can be set below the lattice.",
-   "question": "No rule says that r_b should grow, and mutations go up as often as down. Why does the mean rise?",
-   "answer": "Cells with a higher rate leave more daughters, who inherit it. Three things are enough for evolution: **variation**, **inheritance** and **different success**."
+   "hint": "It takes one or two hundred steps.",
+   "question": "Mutations go up as often as down. Why does the mean rise?",
+   "answer": "Cells with a higher rate leave more daughters, who inherit it. Evolution needs three things: **variation**, **inheritance** and **different success**."
   },
   {
    "title": "Without death",
@@ -454,11 +454,11 @@
    ],
    "hint": "Type 0 into the block “each cell dies”, or remove the block.",
    "question": "Evolution stops although fast and slow cells live side by side. Why?",
-   "answer": "Every channel is taken, so no cell can divide and no difference between cells has an effect. Selection needs turnover: the more cells die, the faster it works."
+   "answer": "Every channel is taken, so no cell can divide. Selection needs turnover: the more cells die, the faster it works."
   },
   {
    "title": "What you have now",
-   "text": "You have built evolution from three ingredients, and you know a control for it: a trait that has no effect.\n\nTo go on:\n- Let fast cells pay a price: a higher death rate for a higher `r_b`. Where does the mean settle?\n- Compare several seeds: how much of the outcome is chance?\n- The examples under Evolution follow traits at the edge of a growing colony.",
+   "text": "You built evolution from three ingredients, and a control: a trait without effect.\n\n- Give fast cells a higher death rate. Where does the mean settle?\n- Compare several seeds: how much is chance?\n- The examples under Evolution follow traits at the edge of a growing colony.",
    "where": {
     "at": [
      "[data-tour=\"examples\"]"

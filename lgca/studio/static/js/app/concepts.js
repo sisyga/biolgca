@@ -16,11 +16,11 @@ export function ConceptsDialog() {
     ${[1, 3, 4].map((i) => html`<g><path d=${`M${8 * HEX[i][0]} ${-8 * HEX[i][1]}L${19 * HEX[i][0]} ${-19 * HEX[i][1]}`} stroke="var(--cell-1)" stroke-width="1.600" stroke-dasharray="2.500 2" /><circle cx=${31 * HEX[i][0]} cy=${-31 * HEX[i][1]} r="4.600" fill="var(--cell-1)" /></g>`)}
     <circle r="4.600" fill="var(--cell-1)" /></svg>`;
   const steps = [
-    { title: 'Cells sit in channels', picture: node([1, 0, 1, 1, 0, 0, 1]), text: 'Every node of the lattice has one channel for each direction of movement, and rest channels in the middle for cells that stay. A cell in a channel is about to move that way.' },
-    { title: 'Rules change them', picture: node([0, 1, 0, 1, 1, 0, 1]), text: 'The rules in the left panel act one after the other, from top to bottom. A rule can turn cells into other channels, let them divide or die, change their type or their traits.' },
-    { title: 'Then all cells move', picture: moved, text: 'Every cell takes one step to the next node in the direction of its channel; resting cells stay. That is one time step. The next one begins with the rules again.' }];
+    { title: 'Cells sit in channels', picture: node([1, 0, 1, 1, 0, 0, 1]), text: 'A node has one channel per direction, and rest channels for cells that stay.' },
+    { title: 'Rules change them', picture: node([0, 1, 0, 1, 1, 0, 1]), text: 'From top to bottom: cells turn, divide, die, or change type or traits.' },
+    { title: 'Then all cells move', picture: moved, text: 'Each cell moves one node along its channel. Then the next step begins.' }];
   return html`<${Dialog} title="How a time step works" width=${860} onClose=${() => setDialog(null)} footer=${html`<${Button} icon="graduation-cap" onClick=${() => { setDialog(null); startTour(); }}>Take the tour<//><${Button} kind="primary" autofocus onClick=${() => setDialog(null)}>Got it<//>`}>
     <ol class="concepts">${steps.map((item) => html`<li><span class="concept-picture">${item.picture}</span><h3>${item.title}</h3><p>${item.text}</p></li>`)}</ol>
-    <div class="concept-words"><p><strong>Cues and strength.</strong> Rules of movement weigh the directions by a cue, such as the direction of the neighbours. The strength β says how much it counts: at 0 cells ignore it, at 5 nearly all follow it.</p>
-      <p><strong>Chance.</strong> Cells decide at random with the probabilities that the rules give. The seed under the view fixes all of these random numbers, so that a run can be repeated.</p></div><//>`;
+    <div class="concept-words"><p><strong>Cues and strength.</strong> β is the strength of a cue: at 0 cells ignore it, at 5 nearly all follow it.</p>
+      <p><strong>Chance.</strong> Cells decide at random. The same seed repeats the same run.</p></div><//>`;
 }

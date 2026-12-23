@@ -153,7 +153,7 @@ def test_the_measurements_follow_the_time_line(page):
 
 
 def test_a_pressed_suggestion_names_its_change(page):
-    page.get_by_role("button", name="Strength β = 0.2").click()
+    page.get_by_role("button", name="β = 0.2").click()
     page.get_by_role("button", name="Undo: Set").wait_for()
     page.locator(".history-bar .change[aria-label*='= 0.2, step']").wait_for(state="attached")
     page.click('[data-tour="play"]')
@@ -175,7 +175,7 @@ def stroke(page, *points):
 
 def test_a_drawing_is_the_start_of_the_model(page):
     page.get_by_role("tab", name="Setup").click()
-    page.get_by_role("button", name="Draw it yourself").click()
+    page.get_by_role("button", name="Draw", exact=True).last.click()
     page.get_by_role("region", name="Drawing the start").wait_for()
     until(page, f"s.status.value.step === 0 && {CELLS} === 0")
     stroke(page, (0.4, 0.4), (0.6, 0.6))
@@ -195,13 +195,70 @@ def test_a_drawing_is_the_start_of_the_model(page):
     until(page, f"!!s.frame.value && {CELLS} === {first}")
 
 
+def draw_in(page, mode, tool="Draw"):
+    """Take a view and a tool for it; the model stands at its start."""
+    page.get_by_role("button", name=mode, exact=True).first.click()
+    page.locator(".tool-bar").get_by_role("button", name=tool).click()
+    page.wait_for_timeout(300)  # the strip of the brush takes its place above the lattice
+
+
+def test_every_view_can_be_drawn_in(page):
+    """The stroke means what the view shows: a number, a direction, the way of the stroke, a channel."""
+    page.evaluate("async () => { const a = await import('/static/js/app/actions.js'); await a.openExample('start:flocking', {start: false}); }")
+    until(page, "s.info.value.dims?.length === 2 && s.status.value.step === 0 && !s.status.value.busy")
+    def per_node():  # the frame lists the channels of one node after the other
+        counts = state(page, "[...s.frame.value.counts]")
+        return [sum(counts[i:i + 6]) for i in range(0, len(counts), 6)]
+
+    draw_in(page, "Density")
+    before = per_node()
+    stroke(page, (0.4, 0.5), (0.6, 0.5))
+    until(page, f"{CELLS} !== {sum(before)}")
+    page.wait_for_timeout(400)
+    changed = [n for n, old in zip(per_node(), before) if n != old]
+    assert len(changed) > 50 and set(changed) == {3}  # every node of the stroke holds the number of the brush
+
+    draw_in(page, "Density", "Erase")
+    before = state(page, CELLS)
+    stroke(page, (0.4, 0.5), (0.6, 0.5))
+    until(page, f"{CELLS} <= {before} - 200")
+
+    for mode in ("Flux", "Flow"):
+        draw_in(page, mode)
+        before = state(page, CELLS)
+        stroke(page, (0.4, 0.5), (0.6, 0.5))
+        until(page, f"{CELLS} > {before} + 100")
+        draw_in(page, mode, "Erase")
+        stroke(page, (0.4, 0.5), (0.6, 0.5))
+        until(page, f"{CELLS} < {before} + 100")
+    assert state(page, "s.problems.value.length") == 0
+
+
+def test_a_click_in_the_configuration_fills_or_empties_one_channel(page):
+    page.evaluate("async () => { const a = await import('/static/js/app/actions.js'); await a.openExample('start:traffic_jam', {start: false}); }")
+    until(page, "s.info.value.dims?.length === 1 && s.status.value.step === 0 && !s.status.value.busy")
+    draw_in(page, "Configuration")
+    before = state(page, CELLS)
+    box = page.locator("canvas.lattice").bounding_box()
+    x, y = box["x"] + 0.5 * box["width"], None
+    for y in (box["y"] + 0.02 * box["height"] * k for k in range(1, 20)):  # the lanes of the channels
+        page.mouse.click(x, y)
+        page.wait_for_timeout(250)
+        if state(page, CELLS) != before:
+            break
+    after = state(page, CELLS)
+    assert abs(after - before) == 1
+    page.mouse.click(x, y)
+    until(page, f"{CELLS} === {before}")
+
+
 def test_a_field_can_be_drawn(page):
     page.evaluate("async () => { const a = await import('/static/js/app/actions.js'); await a.openExample('start:chemotaxis'); }")
     until(page, "!!s.doc.value.model.state.fields.signal && s.info.value.fields.length === 1")
     page.get_by_role("tab", name="Setup").click()
     page.locator(".su-item-head").click()
-    page.get_by_role("button", name="Draw this field").click()
-    page.get_by_role("button", name="Empty", exact=True).click()
+    page.get_by_role("button", name="Draw it").click()
+    page.get_by_role("button", name="Clear", exact=True).click()
     until(page, "!!s.doc.value.model.state.fields.signal.$array && s.frame.value.fields.signal?.max === 0")
     stroke(page, (0.45, 0.5), (0.55, 0.5))
     until(page, "s.past.value.length === 2 && s.frame.value.fields.signal.max > 0")
@@ -249,7 +306,7 @@ def test_the_network_shows_what_cell_types_do_to_each_other(page):
     assert page.locator(".network").count() == 0
     page.keyboard.press("n")
     page.locator(".network").wait_for()
-    page.get_by_role("button", name="Cells", exact=True).first.click()
+    page.get_by_role("button", name="Configuration", exact=True).first.click()
     until(page, "!s.ui.value.network && s.view.value.mode === 'cells'")
 
 

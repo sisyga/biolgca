@@ -18,7 +18,7 @@ export function RatesEditor({ parameter, value, onChange, rule }) {
         : html`<${Popover} class="editor-popover" align="end" button=${({ toggle, open }) => html`<button type="button" class=${`rates-entry num ${kindOf(entry) === 'responds' ? 'responds' : ''} ${largest(entry) === 0 && kindOf(entry) === 'constant' ? 'zero' : ''}`} aria-expanded=${open}
             aria-label=${`${names[a]?.name} becomes ${names[b]?.name}: ${probabilityText(entry)}`} onClick=${toggle}>${probabilityText(entry)}</button>`}>
             <${RateForm} a=${a} b=${b} entry=${entry} rule=${rule} parameter=${parameter} set=${set} /><//>`}</td>`)}</tr>`)}</tbody></table></div>
-    ${over >= 0 && html`<${Note} level="warning">The probabilities of ${names[over]?.name} add up to more than 1. A cell can switch only once in a step.<//>`}</div>`;
+    ${over >= 0 && html`<${Note} level="warning">The probabilities of ${names[over]?.name} add up to more than 1.<//>`}</div>`;
 }
 
 function RateForm({ a, b, entry, rule, parameter, set }) {

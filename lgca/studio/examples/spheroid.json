@@ -5,7 +5,7 @@
  "model": {
   "description": {
    "title": "A tumour that runs out of oxygen",
-   "details": "Oxygen comes from outside and is used up by living cells. Cells divide where there is enough of it and die where it is missing, so a growing tumour gets layers: a dividing rim around a dead core.",
+   "details": "Oxygen enters from outside and living cells use it up. Cells divide where there is enough and die where it is missing.",
    "tags": ["tumour", "oxygen", "field"]
   },
   "space": {"geometry": "hex", "dims": [64, 64], "boundary": "reflecting"},
@@ -84,6 +84,6 @@
  "studio": {
   "species": [{"name": "living cells", "color": "#3ddc84"}, {"name": "dead cells", "color": "#ff5d73"}],
   "view": {"mode": "species", "field": "oxygen"},
-  "notes": "Green cells live, dead cells are red. Switch the view to the field “oxygen” to see the hole that the tumour makes.\n\nTry:\n- Oxygen > uptake = 0.05: thrifty cells. Oxygen reaches deeper, and the dead core is smaller.\n- Oxygen > diffusion D = 5: less oxygen gets in. The tumour grows more slowly, and more of it dies.\n- Paint a hole into the tumour with the eraser: what happens inside it?"
+  "notes": "Green cells live, red cells are dead. The view “Field” shows the oxygen.\n\nTry:\n- Oxygen > uptake = 0.05: oxygen reaches deeper, and the dead core is smaller.\n- Oxygen > diffusion D = 5: the tumour grows more slowly, and more of it dies.\n- Erase a hole in the tumour: what happens inside?"
  }
 }

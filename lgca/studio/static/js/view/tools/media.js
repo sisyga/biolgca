@@ -31,7 +31,7 @@ export async function savePicture(options = {}) {
   const wish = { ...pictureDefaults(), ...options };
   try {
     const blob = await pictureOf(wish);
-    saveBlob(blob, `${fileStem()}-step-${stage.shown.value?.step ?? 0}.png`); toast('Picture saved to your downloads');
+    saveBlob(blob, `${fileStem()}-step-${stage.shown.value?.step ?? 0}.png`); toast('Picture saved to Downloads');
     return true;
   } catch (error) { toast(`The picture could not be made: ${error.message}`, { level: 'error' }); return false; }
 }
@@ -53,9 +53,9 @@ function PictureDialog() {
     return () => { alive = false; if (url) setTimeout(() => URL.revokeObjectURL(url), 2000); };
   }, [wish]);
   const close = () => { open.value = null; };
-  const save = () => { saveBlob(made.blob, `${fileStem()}-step-${stage.shown.value?.step ?? 0}.png`); toast('Picture saved to your downloads'); close(); };
+  const save = () => { saveBlob(made.blob, `${fileStem()}-step-${stage.shown.value?.step ?? 0}.png`); toast('Picture saved to Downloads'); close(); };
   const copy = async () => {
-    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': made.blob })]); toast('Picture copied. Paste it into your slides or text.'); close(); } catch { toast('The browser does not allow copying here. Save the picture instead.', { level: 'warning' }); }
+    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': made.blob })]); toast('Picture copied'); close(); } catch { toast('The browser does not allow copying. Save the picture instead.', { level: 'warning' }); }
   };
   return html`<${Dialog} title="Picture of the lattice" width=${720} onClose=${close} class="media-dialog" footer=${html`
       <span class="grow hint num">${busy ? 'Drawing the picture…' : made?.width ? `${made.width} × ${made.height} pixels, ${megabytes(made.blob.size)}` : ''}</span>
@@ -72,9 +72,9 @@ function PictureDialog() {
 // -------------------------------------------------------------------- video
 
 const FORMATS = {
-  mp4: { label: 'MP4', text: 'Plays in slides, on phones and in every video player.' },
-  webm: { label: 'WebM', text: 'Plays in browsers and in VLC; good for web pages.' },
-  gif: { label: 'GIF', text: 'Moves by itself in slides, web pages and chats, with fewer colours and larger files.' },
+  mp4: { label: 'MP4', text: 'Plays everywhere' },
+  webm: { label: 'WebM', text: 'For web pages' },
+  gif: { label: 'GIF', text: 'Loops in slides and chats; larger files, fewer colours' },
 };
 const SIZES = [{ value: 640, label: 'Small' }, { value: 960, label: 'Medium' }, { value: 1440, label: 'Large' }];
 let usable = null;           // formats that this browser can write
@@ -120,26 +120,26 @@ function VideoDialog() {
   const guess = wish.format === 'gif' ? pictures * width * height * 0.08 : 0.9 * (bitrateFor(width, height, wish.fps * between) * seconds) / 8;
   const close = () => { open.value = null; };
   const start = () => makeVideo({ source: past ? { kind: 'past', from: wish.from, to: wish.to, every: wish.every } : { kind: 'next', steps: wish.steps, every: wish.every }, format: wish.format, fps: wish.fps, size: wish.size, legend: wish.legend, title: wish.title, glide, background: wish.background });
-  const save = () => { saveBlob(result.blob, result.name); toast('Video saved to your downloads'); };
+  const save = () => { saveBlob(result.blob, result.name); toast('Video saved to Downloads'); };
   const live = () => { startScreen(); open.value = null; };
   const footer = work ? html`<${Button} onClick=${() => abort?.abort()}>Cancel<//><${Button} kind="primary" onClick=${close}>Go on working<//>`
     : result ? html`<span class="grow hint num">${Number(result.seconds.toPrecision(2))} s, ${result.width} × ${result.height}, ${megabytes(result.blob.size)}</span><${Button} onClick=${forget}>Make another<//><${Button} kind="primary" icon="download" onClick=${save}>Save ${FORMATS[result.extension].label}<//>`
       : wish.kind === 'live' ? null : html`<span class="grow hint num">${spaced(pictures)} pictures, ${seconds < 90 ? `${Number(seconds.toPrecision(2))} s` : `${(seconds / 60).toFixed(1)} min`}, roughly ${megabytes(guess)}</span>
         <${Button} kind="primary" icon="film" disabled=${!can || steps < 2} onClick=${start}>Make the video<//>`;
   return html`<${Dialog} title="Video of the run" width=${work || result ? 600 : 760} onClose=${close} class="media-dialog" footer=${footer}>
-    ${work ? html`<div class="stack making"><p>${work.total ? html`Drawing picture <b class="num">${spaced(Math.min(work.done + 1, work.total))}</b> of <span class="num">${spaced(work.total)}</span>` : 'Looking through the run for the range of the colours…'}</p>
+    ${work ? html`<div class="stack making"><p>${work.total ? html`Drawing picture <b class="num">${spaced(Math.min(work.done + 1, work.total))}</b> of <span class="num">${spaced(work.total)}</span>` : 'Reading the run…'}</p>
         <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax=${work.total} aria-valuenow=${work.done}><i style=${{ width: `${(100 * work.done) / (work.total || 1)}%` }}></i></div>
         <p class="hint num">${work.done > 5 ? `${waiting(work.left)}; about ${megabytes((work.bytes / work.done) * work.total)} in the end` : 'Estimating the time…'}</p>
         <p class="hint">You can close this window and go on working; the film is made meanwhile.</p></div>`
     : result ? html`<div class="preview wide">${result.extension === 'gif' ? html`<img src=${result.url} alt="The finished animation" />` : html`<video src=${result.url} controls autoplay loop muted></video>`}</div>`
       : html`<div class="media-columns film-columns"><div class="stack">
-        <${Segmented} label="What to show" value=${wish.kind} onChange=${(kind) => change({ kind, every: 1, from: store.first, to: store.last })} options=${[{ value: 'past', label: 'The run so far', disabled: store.length < 2, tip: 'Made from the pictures in memory; the model may go on meanwhile' }, { value: 'next', label: 'The next steps', tip: 'The model runs on while the video is made' }, { value: 'live', label: 'The screen, live', tip: 'Films what you see, with zooming and painting, until you stop it' }]} />
-        ${wish.kind === 'live' ? html`<${Note}>Films the lattice as you see it, with everything you do: zoom, paint, change parameters. For an even film without waiting times, choose “The run so far”.<//>
+        <${Segmented} label="What to show" value=${wish.kind} onChange=${(kind) => change({ kind, every: 1, from: store.first, to: store.last })} options=${[{ value: 'past', label: 'The run so far', disabled: store.length < 2, tip: 'From the pictures in memory' }, { value: 'next', label: 'The next steps', tip: 'The model runs on' }, { value: 'live', label: 'The screen, live', tip: 'Films what you do until you stop' }]} />
+        ${wish.kind === 'live' ? html`<${Note}>Films the lattice while you zoom, draw and change parameters.<//>
           <div><${Button} kind="primary" icon="video" onClick=${live}>Start filming<//></div>` : html`
         <div class="cols-3">${past
           ? html`<${Field} label="From step"><${NumberField} integer min=${0} max=${last} value=${wish.from} aria-label="From step" onChange=${(from) => change({ from })} /><//>
             <${Field} label="To step"><${NumberField} integer min=${first} max=${last} value=${wish.to} aria-label="To step" onChange=${(to) => change({ to })} /><//>
-            <${Field} label="Use every" help="1: every picture in memory; 2: every second one, and so on"><${NumberField} integer min=${1} max=${1000} value=${wish.every} aria-label="Use every nth picture" onChange=${(every) => change({ every })} /><//>`
+            <${Field} label="Use every" help="2: every second picture"><${NumberField} integer min=${1} max=${1000} value=${wish.every} aria-label="Use every nth picture" onChange=${(every) => change({ every })} /><//>`
           : html`<${Field} label="Number of steps"><${NumberField} integer min=${1} max=${100000} value=${wish.steps} aria-label="Number of steps" onChange=${(steps) => change({ steps })} /><//>
             <${Field} label="Steps per picture"><${NumberField} integer min=${1} max=${10000} value=${wish.every} aria-label="Steps per picture" onChange=${(every) => change({ every })} /><//>`}</div>
         <${Slider} label=${glide ? 'Steps per second' : 'Pictures per second'} min=${2} max=${30} hardMin=${1} hardMax=${60} integer value=${wish.fps} onInput=${(fps) => change({ fps })} />
@@ -171,7 +171,7 @@ let recorder = null;
 
 export function startScreen() {
   const type = ['video/mp4;codecs=avc1.640028', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((name) => globalThis.MediaRecorder?.isTypeSupported(name));
-  if (!type) { toast('This browser cannot film the lattice. Make a video of the run so far instead.', { level: 'warning' }); return; }
+  if (!type) { toast('This browser cannot film. Make a video of the run so far.', { level: 'warning' }); return; }
   try {
     const stream = stage.stream(30), parts = [];
     recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8e6 });
@@ -179,7 +179,7 @@ export function startScreen() {
     recorder.onerror = () => { toast('Filming stopped because of an error in the browser', { level: 'error' }); stopScreen(); };
     recorder.onstop = () => {
       stream.getTracks().forEach((track) => track.stop()); filming.value = null; recorder = null;
-      if (parts.length) { saveBlob(new Blob(parts, { type: type.split(';')[0] }), `${fileStem()}-film.${type.startsWith('video/mp4') ? 'mp4' : 'webm'}`); toast('Film saved to your downloads'); }
+      if (parts.length) { saveBlob(new Blob(parts, { type: type.split(';')[0] }), `${fileStem()}-film.${type.startsWith('video/mp4') ? 'mp4' : 'webm'}`); toast('Film saved to Downloads'); }
     };
     recorder.start(1000); filming.value = { since: performance.now() };
   } catch (error) { recorder = null; toast(`Filming could not start: ${error.message}`, { level: 'error' }); }
@@ -199,5 +199,5 @@ export function FilmingChip() {
 }
 
 export function VideoButton({ label, ...rest }) {
-  return html`<${Button} kind="ghost" icon="video" tip="Make a video or an animated GIF of the run" disabled=${!info.value} onClick=${openVideoDialog} ...${rest}>${label}<//>`;
+  return html`<${Button} kind="ghost" icon="video" tip="Video" disabled=${!info.value} onClick=${openVideoDialog} ...${rest}>${label}<//>`;
 }

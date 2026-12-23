@@ -49,8 +49,8 @@ export function Rose({ beta: given, shape, name, size = 64 }) {
   };
   const can = shape !== 'rest' && c[0].length > 1;
   const tip = shape === 'rest'
-    ? `With β = ${formatNumber(given)}, a lone cell rests in ${percent(rest)} of the steps (${percent(without)} without the cue).`
-    : `With β = ${formatNumber(given)} and ${unit} as the cue, a lone cell goes the way of the arrow in ${percent(best)} of the steps; without the cue in ${percent(without)}. Larger petals are more likely directions. The arrow: ${CUE_POINTS[name] || 'where the cue points'}.${can ? ' Drag to turn it.' : ''}`;
+    ? `A lone cell rests in ${percent(rest)} of the steps (${percent(without)} without the cue).`
+    : `A lone cell with ${unit} as its cue follows the arrow in ${percent(best)} of the steps (${percent(without)} without). The arrow: ${CUE_POINTS[name] || 'where the cue points'}.${can ? ' Drag to turn it.' : ''}`;
   const at = (r, side = 0) => `${middle + r * Math.cos(angle) - side * Math.sin(angle)} ${middle - r * Math.sin(angle) - side * Math.cos(angle)}`;
   return html`<figure class="rose" data-tip=${tip} style=${{ width: `${size}px` }}>
     <svg ref=${svg} viewBox="0 0 100 100" width=${size} height=${size} role="img" aria-label=${tip} style=${{ cursor: can ? 'grab' : 'default' }}

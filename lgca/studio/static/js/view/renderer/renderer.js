@@ -5,7 +5,7 @@ import * as SHADERS from './shaders.js';
 import { density, flux, speciesColours, occupied, extent, lightFromAbove, AutoRange } from './derive.js';
 import { frameFits, visibleNodes, nodePosition } from './geometry.js';
 import { History1D } from './history1d.js';
-import { stops, dimmed, lookupTable, onPaper, mix, directionColour, COLORMAPS } from '../colormaps.js';
+import { stops, dimmed, lookupTable, onPaper, mix, sample, directionColour, COLORMAPS } from '../colormaps.js';
 
 const { NOTHING } = SHADERS;
 const GEOMETRIES = { lin: 0, square: 1, hex: 2, cubic: 3, moore: 3 };
@@ -16,6 +16,8 @@ const TEXTURE_WIDTH = 2048;
 export const LANES = 92, STRIP = 112;
 /** Contour lines divide the range of a field in this many steps. */
 export const LEVELS = 10;
+/** Where the colours of the arrows in the flow begin on their colormap. */
+const FAINT = 0.3;
 
 let software = null;
 function drawnBySoftware() {
@@ -103,8 +105,9 @@ export class Renderer {
    */
   setLook(look) {
     const old = this.look; this.look = look;
-    this.tint = this.layout && look.mode === 'density' && (look.species !== null || this.layout.S === 1) ? look.palette[look.species ?? 0] : [150, 178, 196];
+    this.tint = this.layout && ['density', 'flow'].includes(look.mode) && (look.species !== null || this.layout.S === 1) ? look.palette[look.species ?? 0] : [150, 178, 196];
     this.colours = stops(look.colormap, { tint: this.tint, paper: look.paper });
+    if (look.mode === 'flow') this.colours = Array.from({ length: 17 }, (_, i) => sample(this.colours, FAINT + (1 - FAINT) * (i / 16)));     // thin arrows need a colour that stands out from the ground
     this.stageColour = look.paper ? [255, 255, 255] : look.stage; this.ground = look.paper ? [255, 255, 255] : mix(look.stage, [126, 170, 190], 0.055);
     this.fieldColours = dimmed(stops(look.fieldmap, { paper: look.paper }), this.ground, look.paper);
     this.textures.lut.fill('rgba', 256, 1, lookupTable(this.colours)); this.textures.fieldLut.fill('rgba', 256, 1, lookupTable(this.fieldColours));
@@ -162,10 +165,10 @@ export class Renderer {
   values(mode = this.look.mode) {
     return this.once(`values:${mode}`, () => {
       const { frame, layout, look, textures } = this;
-      if (mode === 'density') {
+      if (mode === 'density' || mode === 'flow') {
         const max = density(frame.counts, layout, look.species, this.scalar);
         textures.values.fill('r', TEXTURE_WIDTH, this.rows, this.scalar);
-        return { kind: 1, range: this.range(look.species === null ? 'density' : `density:${look.species}`, 0, max, { whole: true }) };
+        return { kind: mode === 'flow' ? 0 : 1, range: this.range(look.species === null ? 'density' : `density:${look.species}`, 0, max, { whole: true }) };
       }
       if (mode === 'flux') {
         const width = layout.d === 3 ? 4 : 2; this.vector ??= new Float32Array(width * this.room);
@@ -294,20 +297,21 @@ export class Renderer {
       }
     }
     if (near > 0) this.drawCells(scale, glide, near);
-    if (look.overlay === 'arrows' || (look.mode === 'flux' && camera.scale > 17)) this.drawArrows(camera, visible, { above: this.fluxAbove(), whenNear: look.overlay !== 'arrows' });
+    if (look.mode === 'flow') this.drawArrows(camera, visible, { above: this.fluxAbove(), tint: shown.range });
+    else if (look.overlay === 'arrows' || (look.mode === 'flux' && camera.scale > 17)) this.drawArrows(camera, visible, { above: this.fluxAbove(), whenNear: look.overlay !== 'arrows' });
   }
 
   drawCells(scale, glide, strength = 1, options = {}) {
     const { gl, look, layout } = this, count = this.cellInstances(), byTrait = look.colouring === 'trait' && look.trait;
     if (!count) return;
     const trait = byTrait ? this.values('trait') : null;
-    this.shared('cells', { u_scale: scale, u_glide: glide, u_minimum: 0.8 * this.dpr, u_halo: look.paper ? 1.4 : count > 60000 || this.software ? 2.4 : 3.2, u_glow: strength, u_periodic: layout.periodic.map(Number), u_colouring: trait?.kind ? 1 : 0, u_kind: trait?.kind ?? 0, u_range: trait?.range ?? [0, 1],
+    this.shared('cells', { u_scale: scale, u_glide: glide, u_minimum: 0.8 * this.dpr, u_nose: layout.d === 2 ? smoothstep(20, 36, scale / this.dpr) : 0, u_halo: look.paper ? (layout.d === 2 ? 2.1 : 1.4) : count > 60000 || this.software ? 2.4 : 3.2, u_glow: strength, u_periodic: layout.periodic.map(Number), u_colouring: trait?.kind ? 1 : 0, u_kind: trait?.kind ?? 0, u_range: trait?.range ?? [0, 1],
       u_blankZero: false, u_jitter: 0, u_cut: [0, 0, 0, 0], u_cutting: false, u_solid: false, u_aura: false, u_fixedRadius: 0, ...options });
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.drawQuads(count);
   }
 
-  drawArrows(camera, visible, { above, whenNear = false, axis = false, ink = this.look.paper ? [0.08, 0.14, 0.18] : [0.96, 0.99, 1], strength: most = 1 }) {
+  drawArrows(camera, visible, { above, whenNear = false, axis = false, tint = null, ink = this.look.paper ? [0.08, 0.14, 0.18] : [0.96, 0.99, 1], strength: most = 1 }) {
     const { gl, look, dpr } = this, block = whenNear ? 1 : Math.max(1, Math.min(24, Math.ceil(17 / camera.scale)));
     const i0 = Math.floor(visible[0] / block), j0 = Math.floor(visible[1] / block), ni = Math.ceil((visible[0] + visible[2]) / block) - i0, nj = Math.ceil((visible[1] + visible[3]) / block) - j0;
     if (ni <= 0 || nj <= 0) return;
@@ -315,7 +319,7 @@ export class Renderer {
     const values = { u_flux: above.texture.handle, u_scale: camera.scale * dpr, u_visible: [i0, j0, ni, nj], u_block: block, u_most: above.range[1], u_axis: axis };
     gl.bindVertexArray(this.plain);
     for (const [colour, alpha, grow] of [[edge, 0.6, 1.1 * dpr], [ink, 0.92, 0]]) {
-      this.shared('arrows', { ...values, u_ink: [...colour, alpha * strength], u_grow: grow }); gl.drawArrays(gl.TRIANGLES, 0, 9 * ni * nj);
+      this.shared('arrows', { ...values, u_ink: [...colour, (tint && !grow ? 1 : alpha) * strength], u_grow: grow, u_tinted: !!tint && !grow, u_kind: 1, u_range: tint ?? [0, 1], u_blankZero: false }); gl.drawArrays(gl.TRIANGLES, 0, 9 * ni * nj);
     }
   }
 
@@ -427,7 +431,7 @@ export class Renderer {
     const shown = layout.d === 1 ? this.historyValues() : this.values();
     if (mode === 'field' && shown.even && layout.d === 2) return { type: 'arrows', key: `field:${look.field}`, axis: !!look.axes?.includes(look.field) };
     if (mode === 'flux' && layout.d > 1) return { type: 'wheel', key: 'flux', range: shown.range };
-    return { type: 'bar', key: mode === 'density' ? (look.species === null ? 'density' : `density:${look.species}`) : mode === 'flux' ? 'flux' : `${mode}:${look[mode]}`, colours: this.colours, range: shown.range, whole: mode === 'density' };
+    return { type: 'bar', key: mode === 'density' || mode === 'flow' ? (look.species === null ? 'density' : `density:${look.species}`) : mode === 'flux' ? 'flux' : `${mode}:${look[mode]}`, colours: this.colours, range: shown.range, whole: mode === 'density' || mode === 'flow' };
   }
 }
 

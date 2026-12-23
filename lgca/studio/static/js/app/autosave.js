@@ -75,7 +75,7 @@ async function exampleLike(document) {
   }
   return null;
 }
-const LOST = 'Your last model started from cells or fields that were too large to keep in the browser. Open its project file to go on with it.';
+const LOST = 'Your last model was too large to keep in the browser. Open its project file.';
 
 /**
  * The first document of this window: the one it had before a reload, else the model that
@@ -95,10 +95,10 @@ export async function openFirst() {
   if (!(await whole(continued.document))) { openDocument(start); toast(LOST, { level: 'warning', duration: 12000 }); return { first: false }; }
   if (named && !known) {   // started with another model than last time: show that one
     openDocument(start);
-    if (continued.dirty) toast(`“${title}” from your last visit has unsaved changes`, { duration: 12000, action: { label: 'Go back to it', onClick: () => restore(continued, { resume: false }) } });
+    if (continued.dirty) toast(`“${title}” has unsaved changes`, { duration: 12000, action: { label: 'Reopen', onClick: () => restore(continued, { resume: false }) } });
     return { first: false };
   }
   restore(continued, { resume: false });
-  toast(`Going on with “${title}” from your last visit`, { duration: 7000, action: { label: named ? 'Open the file again' : 'Start with an example', onClick: () => { if (named) openDocument(start); else setDialog('gallery'); } } });
+  toast(`Reopened “${title}”`, { duration: 7000, action: { label: named ? 'Open the file again' : 'Start with an example', onClick: () => { if (named) openDocument(start); else setDialog('gallery'); } } });
   return { first: false };
 }

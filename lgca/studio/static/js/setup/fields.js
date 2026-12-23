@@ -14,10 +14,10 @@ const list = (rules) => rules.map((rule) => `“${ruleTitle(rule)}”`).join(', 
 
 /** Fields that students often need: `value(d)` at the start, `pde` if they change over time. */
 const KINDS = [
-  { name: 'signal', label: 'Signal', icon: 'waves', description: 'A spot that spreads and decays; cells can follow it', value: (d) => newPattern('spot', d), pde: { diffusion: 1, decay: 0.01 } },
-  { name: 'oxygen', label: 'Oxygen or nutrient', icon: 'droplets', description: 'The same everywhere at first; spreads, and cells can use it up', value: () => 1, pde: { diffusion: 10, decay: 0 } },
-  { name: 'matrix', label: 'Matrix or tissue', icon: 'layers', description: 'Uneven and fixed: density of fibres, stiffness', value: (d) => newPattern('noise', d) },
-  { name: 'director', label: 'Fibre direction', icon: 'navigation', description: 'A direction at every node; cells can move along it', value: (d) => newPattern('direction', d) },
+  { name: 'signal', label: 'Signal', icon: 'waves', description: 'Spreads and decays; cells can follow it', value: (d) => newPattern('spot', d), pde: { diffusion: 1, decay: 0.01 } },
+  { name: 'oxygen', label: 'Oxygen or nutrient', icon: 'droplets', description: 'Spreads; cells can use it up', value: () => 1, pde: { diffusion: 10, decay: 0 } },
+  { name: 'matrix', label: 'Matrix or tissue', icon: 'layers', description: 'Fixed, such as fibre density or stiffness', value: (d) => newPattern('noise', d) },
+  { name: 'director', label: 'Fibre direction', icon: 'navigation', description: 'A direction at every node', value: (d) => newPattern('direction', d) },
 ];
 
 function addField(kind, { space, state }) {
@@ -48,7 +48,7 @@ function PlaceCentre({ pattern, onPlace, children }) {
   const [draft, setDraft] = useState(null), later = useThrottle(250), center = draft ?? pattern.center;
   const at = (event) => { const box = event.currentTarget.getBoundingClientRect(), inside = (v) => Number(Math.max(0, Math.min(1, v)).toFixed(2)); return [inside((event.clientX - box.left) / box.width), ...(pattern.center.length > 1 ? [inside(1 - (event.clientY - box.top) / box.height)] : []), ...pattern.center.slice(2)]; };
   const put = (event) => { const next = at(event); setDraft(next); later(() => onPlace(next)); };
-  return html`<div class="su-place" data-tip="Click or drag to move the centre" onPointerDown=${(event) => { if (event.button) return; event.currentTarget.setPointerCapture(event.pointerId); put(event); }}
+  return html`<div class="su-place" data-tip="Drag the centre" onPointerDown=${(event) => { if (event.button) return; event.currentTarget.setPointerCapture(event.pointerId); put(event); }}
       onPointerMove=${(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) put(event); }} onPointerUp=${() => { later.now(); setDraft(null); sealEdit(); }}>
     ${children(draft ? { ...pattern, center: draft } : pattern)}<i style=${{ left: `${100 * center[0]}%`, top: center.length > 1 ? `${100 - 100 * center[1]}%` : '50%' }}></i></div>`;
 }
@@ -59,7 +59,7 @@ function PatternForm({ name, value, d, put }) {
   return html`<div class="su-pattern-form">${info_.parameters.map((parameter) => {
     const now = pattern[parameter.name] ?? parameter.default;
     if (parameter.type === 'position') return html`<div class="su-numbers">${Array.from({ length: d }, (_, axis) => html`
-        <label><span>${d > 1 ? `${parameter.label} ${['x', 'y', 'z'][axis]}` : parameter.label}${axis === d - 1 && html` <${Help} text=${parameter.help ?? 'From 0 (left, bottom) to 1 (right, top).'} />`}</span><${NumberField} value=${now[axis] ?? 0.5} min=${0} max=${1} step=${0.05} aria-label=${`${parameter.label}, ${['x', 'y', 'z'][axis]}`} onChange=${(next) => set(parameter, now.map((v, i) => (i === axis ? next : v)))} /></label>`)}</div>`;
+        <label><span>${d > 1 ? `${parameter.label} ${['x', 'y', 'z'][axis]}` : parameter.label}${axis === d - 1 && html` <${Help} text=${parameter.help ?? '0: left, bottom. 1: right, top.'} />`}</span><${NumberField} value=${now[axis] ?? 0.5} min=${0} max=${1} step=${0.05} aria-label=${`${parameter.label}, ${['x', 'y', 'z'][axis]}`} onChange=${(next) => set(parameter, now.map((v, i) => (i === axis ? next : v)))} /></label>`)}</div>`;
     if (parameter.name === 'axis') return d > 1 && html`<${Field} label=${parameter.label ?? 'Along'} inline><${Segmented} label="Axis" value=${now} options=${Array.from({ length: d }, (_, axis) => ({ value: axis, label: ['x', 'y', 'z'][axis] }))} onChange=${(next) => set(parameter, next)} /><//>`;
     return html`<${LiveSlider} label=${parameter.label} help=${parameter.help} value=${now} min=${parameter.min} max=${parameter.max} step=${parameter.step} hardMin=${['sd', 'width', 'period'].includes(parameter.name) ? 0 : -Infinity} onCommit=${(next) => set(parameter, next, true)} />`;
   })}</div>`;
@@ -78,7 +78,7 @@ function FieldItem({ model, name, value: written, open, onToggle, onRename }) {
   }); onRename(next); };
   const remove = async () => {
     const others = uses.filter((rule) => rule !== pde);
-    if (others.length && !await confirm({ title: `Delete the field “${name}”?`, text: `${list(others)} ${others.length === 1 ? 'uses it and is' : 'use it and are'} switched off until you choose another field.`, action: 'Delete field', danger: true })) return;
+    if (others.length && !await confirm({ title: `Delete the field “${name}”?`, text: `${list(others)} ${others.length === 1 ? 'uses it and is' : 'use it and are'} switched off.`, action: 'Delete field', danger: true })) return;
     edit(`Delete field “${name}”`, (draft) => {
       delete draft.model.state.fields[name];
       draft.model.dynamics.operators = draft.model.dynamics.operators.filter((rule) => rule._id !== pde?._id);
@@ -86,23 +86,23 @@ function FieldItem({ model, name, value: written, open, onToggle, onRename }) {
     });
   };
   const picture = (shown) => html`<${FieldPreview} value=${shown} array=${running} space=${space} vector=${vector} width=${300} height=${130} label=${`${name} at the start`} />`;
-  const draw = html`<div><${Button} size="small" icon="paintbrush" disabled=${!status.value.connected} tip="Paint its starting values on the lattice, over those that are there" onClick=${() => startDrawing({ field: name })}>Draw this field<//></div>`;
-  const kind = vector ? 'Direction and strength at every node' : 'A number at every node';
+  const draw = html`<div><${Button} size="small" icon="paintbrush" disabled=${!status.value.connected} tip="Draw its starting values" onClick=${() => startDrawing({ field: name })}>Draw it<//></div>`;
+  const kind = vector ? 'A direction at every node' : 'A number at every node';
   return html`<div class=${`su-item ${open ? 'open' : ''}`}>
     <button type="button" class="su-item-head" aria-expanded=${open} onClick=${onToggle}>
       <${FieldPreview} value=${value} array=${running} space=${space} vector=${vector} width=${44} height=${32} label=${`Preview of ${name}`} />
       <span class="grow"><strong class="mono">${name}</strong><small>${given ? 'given node by node' : patternInfo(pattern).label.toLowerCase()}${pde ? (pde._muted ? ', rule for change is off' : ', changes over time') : ', stays as it is'}</small></span>
       <${Icon} name="chevron-right" size=${14} class="chevron" /></button>
     ${open && html`<div class="su-item-body">
-      <${Field} label="Name" help="Rules use the field by this name. Renaming it here changes the rules too."><${NameField} label="Name of the field" what="field" value=${name} taken=${[...Object.keys(state.fields), ...Object.keys(state.traits)].filter((other) => other !== name)} onChange=${rename} /><//>
+      <${Field} label="Name" help="Rules follow a new name."><${NameField} label="Name of the field" what="field" value=${name} taken=${[...Object.keys(state.fields), ...Object.keys(state.traits)].filter((other) => other !== name)} onChange=${rename} /><//>
       <div class="su-big-preview">${value?.center ? html`<${PlaceCentre} pattern=${value} onPlace=${(center) => put(`Centre of ${name}`, { ...value, center }, `setup.field.${name}.center`)}>${(shown) => picture(shown)}<//>` : picture(value)}<span class="hint">${kind}${given && !running ? '' : given ? ', now' : ', at the start'}</span></div>
       ${given ? html`<div class="su-given"><${Icon} name="table" size=${16} /><div class="grow hint">Drawn or read from a file: each of the ${dimsOf(space).join(' × ')} nodes has a value of its own.</div>
           <${Menu} align="end" button=${({ toggle }) => html`<${Button} size="small" onClick=${toggle}>Replace<//>`} items=${choices.map((item) => ({ label: item.label, icon: item.icon, onClick: () => choose(item.value) }))} /></div>${draw}`
         : known && html`<${Field} label="At the start"><${Select} value=${pattern} options=${choices} aria-label="Pattern at the start" onChange=${choose} /><//>
           <${PatternForm} name=${name} value=${value} d=${d} put=${put} />${draw}`}
       ${!vector && html`<div class="su-over-time"><div class="row"><span class="label grow">Over time</span>${pde ? html`<span class="badge">${pde._muted ? 'rule switched off' : 'changes'}</span>` : html`<${Button} size="small" icon="plus" onClick=${() => addPde(name)}>Let it change<//>`}</div>
-        <span class="hint">${pde ? html`The rule “${ruleTitle(pde)}” spreads it (diffusion ${pde.parameters.diffusion ?? 0}) and lets it decay (${pde.parameters.decay ?? 0} per step). Production and uptake by cells are set there, under Rules.` : 'Stays as it is. “Let it change” adds a rule for diffusion, decay, and production and uptake by cells.'}</span></div>`}
-      <div class="row su-used"><span class="hint grow">${uses.filter((rule) => rule !== pde).length ? `Used by ${list(uses.filter((rule) => rule !== pde))}.` : 'No rule names it yet.'}</span>
+        <span class="hint">${pde ? html`The rule “${ruleTitle(pde)}” changes it: diffusion ${pde.parameters.diffusion ?? 0}, decay ${pde.parameters.decay ?? 0} per step.` : 'Constant. “Let it change” adds diffusion, decay, production and uptake.'}</span></div>`}
+      <div class="row su-used"><span class="hint grow">${uses.filter((rule) => rule !== pde).length ? `Used by ${list(uses.filter((rule) => rule !== pde))}.` : 'No rule uses it.'}</span>
         <${Button} kind="ghost danger" size="small" onClick=${remove}>Delete field<//></div>
     </div>`}</div>`;
 }

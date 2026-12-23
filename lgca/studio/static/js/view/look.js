@@ -6,14 +6,15 @@ import { parseColour, COLORMAPS } from './colormaps.js';
 import { DIMENSIONS } from './renderer/geometry.js';
 import { themeOf } from '../app/themes.js';
 
-/** The modes with their names; `when(info)` tells whether a model has something to show. */
+/** The modes with their names, as the plots of the package; `when(info)` tells whether a model has something to show. */
 export const MODES = [
-  { value: 'cells', label: 'Cells', icon: 'circle-dot', tip: 'Every cell, drawn in the channel it is in: moving cells sit on the side they are heading for, resting cells in the middle', when: () => true },
-  { value: 'density', label: 'Density', icon: 'grid-3x3', tip: 'Number of cells at every node', when: () => true },
-  { value: 'flux', label: 'Flux', icon: 'compass', tip: 'Net movement at every node: the direction as colour, the strength as brightness', when: () => true },
-  { value: 'species', label: 'Mixture', icon: 'users', tip: 'Which cell types are where: their colours are mixed by the number of cells', when: (i) => i.n_species > 1 },
-  { value: 'field', label: 'Field', icon: 'waves', tip: 'A field on its own, for example oxygen or a signal', when: (i) => i.fields.length > 0 },
-  { value: 'trait', label: 'Trait', icon: 'dna', tip: 'Mean of a trait of the cells at every node; empty nodes stay dark', when: (i) => i.traits.length > 0 },
+  { value: 'density', label: 'Density', tip: 'Cells per node', when: () => true },
+  { value: 'flux', label: 'Flux', tip: 'Net movement: colour is direction', when: () => true },
+  { value: 'flow', label: 'Flow', tip: 'Net movement as arrows', when: (i) => DIMENSIONS[i.geometry] === 2 },
+  { value: 'cells', label: 'Configuration', tip: 'Every cell in its channel', when: () => true },
+  { value: 'species', label: 'Types', tip: 'Cell types, mixed by number', when: (i) => i.n_species > 1 },
+  { value: 'field', label: 'Field', tip: 'Oxygen, signals, matrix', when: (i) => i.fields.length > 0 },
+  { value: 'trait', label: 'Trait', tip: 'Mean trait of the cells', when: (i) => i.traits.length > 0 },
 ];
 
 /** Fields of directions that count both ways, such as fibres: those that only contact guidance reads. */
@@ -37,7 +38,7 @@ export function fittingView(settings, model) {
   const d = DIMENSIONS[model.geometry] ?? 2, fields = model.fields.map((f) => f.name);
   const mode = MODES.find((m) => m.value === settings.mode && m.when(model))?.value ?? 'cells';
   let overlay = settings.overlay ?? 'none';
-  if (d !== 2 || (['field', 'contours'].includes(overlay) && !fields.length) || (overlay === 'field' && mode === 'field')) overlay = 'none';
+  if (d !== 2 || (['field', 'contours'].includes(overlay) && !fields.length) || (overlay === 'field' && mode === 'field') || (overlay === 'arrows' && mode === 'flow')) overlay = 'none';
   const species = Number.isInteger(settings.species) && settings.species < model.n_species && model.n_species > 1 ? settings.species : null;
   const colouring = settings.colouring === 'trait' && !model.traits.length ? 'species' : settings.colouring ?? 'species';
   const axis = d === 3 && ['x', 'y', 'z'].includes(settings.cut?.axis) ? settings.cut.axis : null, size = axis ? model.dims['xyz'.indexOf(axis)] : 1;
@@ -49,6 +50,7 @@ export function colormapOf(settings, mode, { d = 2, species = null, S = 1, paper
   if (chosen && COLORMAPS[chosen] && COLORMAPS[chosen].kind !== 'cyclic') return chosen;
   if (mode === 'flux' && d === 1) return 'sides';
   if (mode === 'density') return S === 1 || species !== null ? 'glow' : 'magma';
+  if (mode === 'flow' && (S === 1 || species !== null)) return 'glow';
   return mode === 'field' ? 'ocean' : 'viridis';
 }
 

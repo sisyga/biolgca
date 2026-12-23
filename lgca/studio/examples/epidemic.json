@@ -9,7 +9,7 @@
  "model": {
   "description": {
    "title": "An epidemic",
-   "details": "Susceptible cells catch an infection from infected cells at their node and recover after a while. The rule “Infect and recover” is built from three blocks: open it and look.",
+   "details": "Cells catch the infection from infected cells at their node and recover after a while.",
    "tags": ["epidemic", "blocks", "three cell types"]
   },
   "space": {"geometry": "hex", "dims": [80, 80], "boundary": "periodic"},
@@ -93,6 +93,6 @@
    {"name": "recovered", "color": "#5aa2ff"}
   ],
   "view": {"mode": "species"},
-  "notes": "A red wave runs outwards and leaves blue, immune cells behind. It stops although some cells have never been ill: too few of them are left to pass the infection on.\n\nTry:\n- infection = 0.02: the outbreak fades away by itself. Where is the limit?\n- recovery = 0.15: how many cells are never infected now?\n- forgetting = 0.01: immunity does not last. The infection comes back again and again and never leaves."
+  "notes": "A red wave leaves blue, immune cells behind. It stops when too few susceptible cells are left to pass it on.\n\nTry:\n- infection = 0.02: the outbreak fades. Where is the limit?\n- recovery = 0.15: how many cells are never infected?\n- forgetting = 0.01: immunity fades, and the infection stays."
  }
 }

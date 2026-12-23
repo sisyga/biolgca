@@ -87,7 +87,7 @@ export async function keepState() {
     const made = await snapshot([], true); if (!made) return;
     const now = frame.peek();                       // its picture, to compare it with what comes later
     include({ ...made, kept: true, frame: now?.step === made.step ? now : store.at(store.nearest(made.step)) });
-    toast('This state is kept: the bookmark on the time line leads back to it');
+    toast('State kept: a bookmark on the time line');
   } catch (error) { if (error.status !== 0) toast(`This state cannot be kept: ${error.message}`, { level: 'error' }); }
 }
 /** A kept state is not needed any more. */
@@ -146,7 +146,7 @@ export const changedSince = (step) => series.changes.some((at) => at >= step);
 /** Go on from a past step: the state kept before it returns and the steps up to it are computed again. */
 export async function continueFrom(step) {
   const state = stateBefore(step);
-  if (!state) { toast('No state was kept before this step. Start again to repeat the run from the beginning.', { level: 'warning' }); return; }
+  if (!state) { toast('No kept state before this step. Restart to repeat the run.', { level: 'warning' }); return; }
   const again = step - state.step, changed = changedSince(state.step);
   try {
     await restore(state.snapshot);

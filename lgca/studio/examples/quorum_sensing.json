@@ -5,7 +5,7 @@
  "model": {
   "description": {
    "title": "Cells that count each other",
-   "details": "Every cell releases a little of a signal, which spreads and decays. Where many cells are together the signal builds up, and dark cells switch on their light. Single cells stay dark.",
+   "details": "Every cell releases a signal that spreads and decays. Where cells are many, it builds up and switches on their light.",
    "tags": ["quorum sensing", "signal", "switch"]
   },
   "space": {"geometry": "hex", "dims": [80, 80], "boundary": "reflecting"},
@@ -58,6 +58,6 @@
  "studio": {
   "species": [{"name": "dark cells", "color": "#5aa2ff"}, {"name": "glowing cells", "color": "#3ddc84"}],
   "view": {"mode": "species", "field": "signal"},
-  "notes": "The colony grows in the dark until the signal passes the threshold in its middle; then the light spreads outwards.\n\nTry:\n- Signal > release per cell = 0.05: how large must the colony be now?\n- Signal > diffusion D = 5: the signal escapes, and the switch comes later.\n- Switch the view from “Mixture” to the field “signal”: watch the cause instead of the effect."
+  "notes": "The colony grows dark until the signal passes the threshold in its middle.\n\nTry:\n- Signal > release per cell = 0.05: how large must the colony be now?\n- Signal > diffusion D = 5: the signal escapes, and the switch comes later.\n- The view “Field” shows the signal."
  }
 }

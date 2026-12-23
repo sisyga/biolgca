@@ -26,7 +26,6 @@ function Item({ entry, onPick }) {
   const { blocked, also } = condition(entry), group = groupOf(entry.group);
   return html`<button type="button" class="library-item" aria-disabled=${!!blocked} style=${{ '--group': group.color }} onClick=${() => { if (!blocked) onPick(entry.name); }}>
     <${Picture} entry=${entry} /><span class="library-words"><strong>${entry.title}</strong><span>${entry.summary}</span>
-      ${entry.formula && html`<span class="formula">${entry.formula}</span>`}
       ${blocked && html`<span class="library-why"><${Icon} name="lock" size=${12} />${blocked.replace(/^This rule needs/, 'Needs').replace(/^This rule works/, 'Works')}</span>`}
       ${!blocked && also && html`<span class="library-also"><${Icon} name="plus" size=${12} />Will also: ${also[0].toLowerCase() + also.slice(1)}</span>`}</span></button>`;
 }
@@ -37,7 +36,7 @@ function Own({ cue, words, onPick }) {
   const shown = all || words.length ? templates : templates.slice(0, 6);
   const searching = words.length > 0;
   return html`${!searching && html`<section class="own"><div class="own-words"><h3>${cue ? 'Create your own cue' : 'Create your own interaction'}</h3>
-      <p>${cue ? 'Say with blocks what makes a direction attractive to a cell.' : 'Say with blocks what the cells do: who acts, what they sense and how likely it is. No programming needed.'}</p>
+      <p>${cue ? 'Build from blocks what attracts a cell.' : 'Build from blocks who acts, on what, and how likely.'}</p>
       <${Button} kind="primary" icon="blocks" onClick=${() => onPick(null)}>${cue ? 'Build a cue' : 'Start with an empty rule'}<//></div><${BlocksPicture} cue=${cue} /></section>`}
     ${templates.length > 0 && html`<section class="library-group" style=${{ '--group': 'var(--custom)' }}><h3><span class="group-dot"></span>Start from a template<small>${cue ? 'Cues' : 'Rules'} built from blocks, to change as you like</small></h3>
       <div class="templates">${shown.map((template) => { const why = templateMisfit(template), also = !why && templateAlso(template);
@@ -74,7 +73,7 @@ function LibraryDialog({ mode, rule: id }) {
   };
   const shown = groups.filter((group) => !only || group.name === only).map((group) => ({ ...group, rules: group.rules.filter((entry) => score(entry, words, group.title) > 0).sort((a, b) => score(b, words, group.title) - score(a, words, group.title)) })).filter((group) => group.rules.length);
   return html`<${Dialog} title=${cue ? 'Add a cue' : 'Add a rule'} width=${940} class="library" onClose=${close}>
-    <div class="library-find"><label class="search"><${Icon} name="search" size=${15} /><input type="search" class="input" autofocus placeholder=${cue ? 'Search cues' : 'What should the cells do? For example “divide”, “oxygen”, “infection”, “stop”'} aria-label="Search" value=${query} onInput=${(event) => setQuery(event.target.value)} /></label>
+    <div class="library-find"><label class="search"><${Icon} name="search" size=${15} /><input type="search" class="input" autofocus placeholder=${cue ? 'Search cues' : 'What should the cells do?'} aria-label="Search" value=${query} onInput=${(event) => setQuery(event.target.value)} /></label>
       ${groups.length > 1 && html`<div class="rx-chips" role="group" aria-label="Groups"><button type="button" class="rx-chip" aria-pressed=${!only} onClick=${() => setOnly(null)}>All</button>
         ${groups.map((group) => html`<button type="button" class="rx-chip" aria-pressed=${only === group.name} data-tip=${group.help} onClick=${() => setOnly(only === group.name ? null : group.name)}><span class="group-dot" style=${{ '--group': group.color }}></span>${group.title}</button>`)}</div>`}</div>
     ${!only && html`<${Own} cue=${cue} words=${words} onPick=${pickOwn} />`}

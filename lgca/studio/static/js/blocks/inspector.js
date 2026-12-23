@@ -43,7 +43,7 @@ export function Inspector({ editor, templates }) {
 
 /** Three worked examples to start from, while the rule is empty. */
 function Suggestions({ editor, templates }) {
-  return html`<div class="blk-start scroll"><h3>${rule.value?.kind === 'cue' ? 'What should guide the cells?' : 'What should the cells do?'}</h3><p>Drag a block from the left into the frame, or start from an example and change it:</p>
+  return html`<div class="blk-start scroll"><h3>${rule.value?.kind === 'cue' ? 'What should guide the cells?' : 'What should the cells do?'}</h3><p>Drag a block into the frame, or start from an example:</p>
     <div class="blk-examples">${suggestions(templates).map((template) => html`<button type="button" disabled=${!editor} onClick=${() => editor.start(template)}><strong>${template.title}</strong><small>${template.summary}</small></button>`)}</div></div>`;
 }
 
@@ -79,7 +79,7 @@ function Words({ editor }) {
 function Python() {
   const { python } = report.value;
   if (!python) return html`<p class="hint">The Python appears when the rule is complete.</p>`;
-  const copy = async () => { try { await navigator.clipboard.writeText(python); toast('Python copied'); } catch { toast('The browser did not allow copying. Select the text and press Ctrl+C.', { level: 'warning' }); } };
+  const copy = async () => { try { await navigator.clipboard.writeText(python); toast('Python copied'); } catch { toast('Select the text and press Ctrl+C.', { level: 'warning' }); } };
   return html`<div class="blk-python"><p class="hint">This is what runs for these blocks. Use it as a start for a rule written in Python.</p><${Button} size="small" icon="copy" onClick=${copy}>Copy<//><${PythonCode} text=${python} follow /></div>`;
 }
 
@@ -108,7 +108,7 @@ function Parameter({ editor, name, value, range, uses }) {
     if (problem) toast(problem, { level: 'warning' }); else editor.renameParameter(name, next.trim());
   };
   return html`<div class="blk-parameter">
-    <${Slider} name=${name} label=${html`${name}${!uses && html`<em data-tip="No block reads this parameter yet: find it in the toolbox.">not used</em>`}`} value=${value} min=${low} max=${high} onInput=${(next) => editor.live(values(next))} onChange=${(next) => editor.settings(values(next))} />
+    <${Slider} name=${name} label=${html`${name}${!uses && html`<em data-tip="No block uses it yet. Find it in the toolbox.">not used</em>`}`} value=${value} min=${low} max=${high} onInput=${(next) => editor.live(values(next))} onChange=${(next) => editor.settings(values(next))} />
     <${Button} size="small" kind="ghost" icon="settings" active=${open} aria-expanded=${open} aria-label=${`Settings of ${name}`} tip="Name, range, delete" onClick=${() => setOpen(!open)} />
     ${open && html`<div class="blk-parameter-more"><label>Name<${TextField} value=${name} onChange=${rename} /></label>
       <label>From<${NumberField} value=${low} max=${high} onChange=${(next) => limits([next, high])} /></label><label>To<${NumberField} value=${high} min=${low} onChange=${(next) => limits([low, next])} /></label>

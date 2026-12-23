@@ -34,13 +34,22 @@
 
 /* brush: a strip along the upper edge, so that the lattice stays free */
 .tool-panel.brush { grid-area: 1 / 1 / 2 / 4; justify-self: start; margin-bottom: 8px; flex-flow: row wrap; align-items: center; gap: 6px 14px; padding: 6px 6px 6px 12px; font-size: var(--text-s); }
-.brush > .icon { margin-right: -8px; color: var(--accent); } .brush h3 { flex: none; }
 .brush .setting { display: inline-flex; align-items: center; gap: 7px; } .brush .setting .name { color: var(--ink-2); }
-.brush .input.number { width: 54px; height: 26px; } .brush .field-pick { width: auto; height: 26px; }
+.brush .input.number { width: 40px; height: 26px; padding: 0 6px; }
+.brush:has(.headings) input[type=range] { width: 56px; } .tool-panel.brush:has(.headings) { column-gap: 9px; }
 .brush input[type=range] { width: 84px; } .brush .size { min-width: 1.8em; font-variant-numeric: tabular-nums; }
+.brush input.ramp::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--ramp); }
+.brush input.ramp::-moz-range-track { height: 8px; border-radius: 4px; background: var(--ramp); }
+.brush input.ramp::-webkit-slider-thumb { margin-top: -3px; border-color: var(--ink); background: transparent; box-shadow: 0 0 0 1px var(--panel), inset 0 0 0 1px var(--panel); }
+.brush input.ramp::-moz-range-thumb { border-color: var(--ink); background: transparent; }
+.headings { display: inline-flex; gap: 2px; }
+.headings button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 26px; height: 26px; padding: 0; border: 0; border-radius: 13px; background: none; color: var(--ink); font-size: var(--text-s); cursor: pointer; }
+.headings button.along { margin-left: 4px; padding: 0 9px; color: var(--ink-2); }
+.headings button > span { display: inline-flex; } .headings .icon { stroke-width: 2.6; }
+.headings button:hover { background: var(--hold); }
+.headings button[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent-line); } .headings button.along[aria-pressed="true"] { color: var(--ink); }
 .brush .ends { display: inline-flex; margin-left: auto; }
-@container stage (max-width: 960px) { .brush:not(.erase) h3 { display: none; } .brush:not(.erase) > .icon { margin-right: 0; } .tool-panel.brush { column-gap: 11px; } }
-@container stage (max-width: 640px) { .brush.field > .icon { display: none; } .brush input[type=range] { width: 48px; } .tool-panel.brush { column-gap: 8px; } }
+@container stage (max-width: 700px) { .brush input[type=range] { width: 60px; } .tool-panel.brush { column-gap: 9px; } }
 .species-pick { display: flex; flex-wrap: wrap; gap: 4px; }
 .species-pick button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border: 1px solid var(--line-2); border-radius: 13px; background: none; color: var(--ink-2); font-size: var(--text-s); cursor: pointer; }
 .species-pick button:hover { color: var(--ink); }
@@ -181,9 +190,11 @@ body:has(.tool-panel.film) .toasts { top: 104px; bottom: auto; }
 .media-dialog .cols-2, .media-dialog .cols-3 { align-items: start; }
 
 /* drawing the start (drawing.js): one bar at the lower edge; lattice and bars do not overlap */
-.stage[data-drawing="true"] .stage-field { margin: var(--strip, 46px) 0 48px; overflow: visible; }
-.stage[data-drawing="true"] .tool-panels { inset: calc(6px - var(--strip, 46px)) 8px -44px 54px; }
-.stage[data-drawing="true"] .tool-bar { top: calc(6px - var(--strip, 46px)); max-height: calc(100% + var(--strip, 46px) + 36px); }
+.stage:has(.tool-panel.brush) .stage-field { margin-top: var(--strip, 46px); overflow: visible; }
+.stage[data-drawing="true"] .stage-field { margin-bottom: 48px; overflow: visible; }
+.stage:has(.tool-panel.brush) .tool-panels { top: calc(6px - var(--strip, 46px)); }
+.stage[data-drawing="true"] .tool-panels { bottom: -44px; }
+.stage:has(.tool-panel.brush) .tool-bar { top: calc(6px - var(--strip, 46px)); max-height: calc(100% + var(--strip, 46px)); }
 .tool-panel.drawing-bar { grid-area: 3 / 1 / 4 / 4; place-self: end center; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 6px 6px 12px; border-color: var(--accent-line); }
-.drawing-bar > .icon { color: var(--accent); } .drawing-bar .told { display: flex; align-items: baseline; gap: 8px; margin-right: 6px; font-size: var(--text-s); }
+.drawing-bar .told { display: flex; align-items: baseline; gap: 8px; margin-right: 6px; font-size: var(--text-s); }
 .drawing-bar .told small { min-width: 5.5em; color: var(--ink-2); font-size: inherit; font-variant-numeric: tabular-nums; }

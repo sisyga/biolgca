@@ -7,11 +7,11 @@ export const isCombined = (rule) => rule?.type === 'reorientation';
 
 /** The colours of the groups of rules (css/tokens.css). */
 export const GROUPS = {
-  movement: { title: 'Movement', color: 'var(--movement)', icon: 'move', help: 'How cells choose where they go. The number of cells stays the same.' },
-  growth: { title: 'Growth and death', color: 'var(--growth)', icon: 'sprout', help: 'Cells divide and die.' },
-  switching: { title: 'Switching', color: 'var(--switching)', icon: 'shuffle', help: 'Cells change their type, their behaviour or their traits.' },
-  fields: { title: 'Fields', color: 'var(--fields)', icon: 'droplets', help: 'Signals, nutrients and matrix around the cells.' },
-  custom: { title: 'Your own', color: 'var(--custom)', icon: 'blocks', help: 'Rules built from blocks.' },
+  movement: { title: 'Movement', color: 'var(--movement)', icon: 'move', help: 'Where cells go' },
+  growth: { title: 'Growth and death', color: 'var(--growth)', icon: 'sprout', help: 'Division and death' },
+  switching: { title: 'Switching', color: 'var(--switching)', icon: 'shuffle', help: 'Changes of type, behaviour or traits' },
+  fields: { title: 'Fields', color: 'var(--fields)', icon: 'droplets', help: 'Signals, nutrients, matrix' },
+  custom: { title: 'Your own', color: 'var(--custom)', icon: 'blocks', help: 'Built from blocks' },
 };
 const GROUP_OF_KIND = { reorientation: 'movement', birth_death: 'growth', phenotype_switch: 'switching', field: 'fields' };
 
@@ -37,14 +37,14 @@ export function describeRule(rule) {
   if (isBlocks(rule)) {
     const entry = describeName(rule.name);
     return { ...entry, title: rule.parameters?.title || 'Your own rule', color: 'var(--custom)', icon: 'blocks', group: 'custom', parameters: [], families: entry.known ? entry.families : null,
-      summary: rule.parameters?.program?.length ? 'A rule of your own, built from blocks.' : 'This rule does nothing yet. Build it from blocks.' };
+      summary: rule.parameters?.program?.length ? 'Built from blocks.' : 'Empty. Build it from blocks.' };
   }
   if (isCombined(rule)) {
     const names = (rule.terms || []).map((term) => cueTitle(term).toLowerCase());
     return { name: 'reorientation', title: describeName('reorientation').known ? describeName('reorientation').title : 'Combine several cues', color: 'var(--movement)', icon: 'compass', group: 'movement', parameters: [], families: null, species: 'any', known: true,
-      summary: names.length ? `Every cell chooses its direction once and weighs all cues: ${names.join(', ')}.` : 'Without cues, cells choose a random direction.',
+      summary: names.length ? `Cells weigh all cues at once: ${names.join(', ')}.` : 'Without cues, cells choose a random direction.',
       formula: 'P(direction) ∝ exp(β₁ · cue₁ + β₂ · cue₂ + …)',
-      help: 'All cues act in one decision. Two separate cards would be two decisions in a row, and the second would undo the first.' };
+      help: 'One decision. In two cards, the second would undo the first.' };
   }
   const entry = describeName(rule.name);
   return { ...entry, color: groupOf(entry.group).color };

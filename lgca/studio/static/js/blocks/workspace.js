@@ -60,12 +60,12 @@ export class RuleWorkspace {
   // ---------------------------------------------------------------- toolbox
 
   toolbox() {
-    return { kind: 'categoryToolbox', contents: [...(this.phrases.length ? [{ kind: 'category', name: 'Ready-made', custom: 'studio:phrases', toolboxitemid: 'studio-phrases', icon: 'wand-sparkles', studioColour: 'var(--accent)', studioHelp: 'Whole steps for common wishes, such as following a signal. Take one and change it.' }] : []), ...this.categories.map((category) => ({ kind: 'category', name: category.title, custom: `studio:${category.name}`, toolboxitemid: `studio-${category.name}`, icon: category.icon, studioColour: category.color, studioHelp: category.help }))] };
+    return { kind: 'categoryToolbox', contents: [...(this.phrases.length ? [{ kind: 'category', name: 'Ready-made', custom: 'studio:phrases', toolboxitemid: 'studio-phrases', icon: 'wand-sparkles', studioColour: 'var(--accent)', studioHelp: 'Take one and change it.' }] : []), ...this.categories.map((category) => ({ kind: 'category', name: category.title, custom: `studio:${category.name}`, toolboxitemid: `studio-${category.name}`, icon: category.icon, studioColour: category.color, studioHelp: category.help }))] };
   }
   /** Whole steps to take and change; those that the model cannot run are named by what they lack. */
   readyMade() {
     const fits = this.phrases.filter((phrase) => !lacksOf(phrase.program, this.table)), missing = new Set(this.phrases.map((phrase) => lacksOf(phrase.program, this.table)).filter(Boolean));
-    return [{ kind: 'label', text: 'Whole steps for common wishes. Take one and change it.', 'web-class': 'studio-flyout-head', gap: 12 }, ...fits.flatMap((phrase) => this.phrase(phrase)), ...hints(missing)];
+    return [{ kind: 'label', text: 'Take one and change it.', 'web-class': 'studio-flyout-head', gap: 12 }, ...fits.flatMap((phrase) => this.phrase(phrase)), ...hints(missing)];
   }
   phrase({ title, program }) {
     return [{ kind: 'label', text: title, 'web-class': 'studio-flyout-title', gap: 3 }, { ...this.fresh(this.table[program.block], program), gap: 18 }];
@@ -262,7 +262,7 @@ export class RuleWorkspace {
     Events.setGroup(event.group);
     this.closeToolbox(); this.onAdded?.();
     const together = this.joinDecision(block);
-    if (together) { Events.setGroup(false); this.reveal(together); this.point(this.pathOf(together)); toast('Added to the choice of direction that is there: the cues are weighed in one decision.'); this.fromToolbox = together.id; this.askMissing(together.id); return; }
+    if (together) { Events.setGroup(false); this.reveal(together); this.point(this.pathOf(together)); toast('Added to the choice of direction: one decision.'); this.fromToolbox = together.id; this.askMissing(together.id); return; }
     if (block.previousConnection) this.placeFor(block)?.connect(block.previousConnection);
     else this.emptySocket(block.outputConnection.getCheck())?.connect(block.outputConnection);
     if (!block.getParent()) {                 // nowhere to put it: below the rule, in sight
@@ -328,7 +328,7 @@ export class RuleWorkspace {
     const about = (item) => ['species', 'channels'].map((name) => item.getFieldValue(name)).join();
     for (let item = this.hat().getInput(BODY).connection.targetBlock(); item; item = item.getNextBlock()) {
       if (item === block || item.type !== block.type || about(item) !== about(block)) continue;
-      toast('The same cells choose their direction twice: the lower block decides, the upper one is lost. Put all cues into one block.', { level: 'warning' });
+      toast('These cells choose twice: only the lower block counts. Put all cues into one.', { level: 'warning' });
       return;
     }
   }
@@ -524,11 +524,11 @@ export class RuleWorkspace {
 
 /** Blocks that the model has no use for are not offered; a line says why, and a button changes the model. */
 const MISSING = {
-  species: ['There are more blocks for two or more cell types.', 'Add a cell type'],
-  rest: ['There are more blocks for models with rest channels.', 'Add a rest channel'],
-  identity: ['There are more blocks for cells that carry their own traits.', 'New trait…'],
-  counted: ['Adding cells and changing their type work in models without traits.'],
-  dimensions: ['There are more blocks for flat (2D) lattices.'],
+  species: ['More blocks with two cell types.', 'Add a cell type'],
+  rest: ['More blocks with rest channels.', 'Add a rest channel'],
+  identity: ['More blocks for cells with traits.', 'New trait…'],
+  counted: ['Adding cells and changing type need a model without traits.'],
+  dimensions: ['More blocks on 2D lattices.'],
 };
 
 /** Lines and buttons at the end of a list for what the model lacks. */

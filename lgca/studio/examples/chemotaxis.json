@@ -5,7 +5,7 @@
  "model": {
   "description": {
    "title": "Cells follow a signal",
-   "details": "A signal is strongest in one place. Cells sense in which direction it rises and turn that way, but not perfectly: chance plays a part in every step.",
+   "details": "Cells sense in which direction the signal rises and turn that way, with some chance.",
    "tags": ["chemotaxis", "signal", "field"]
   },
   "space": {"geometry": "hex", "dims": [80, 80], "boundary": "reflecting"},
@@ -32,6 +32,6 @@
  "studio": {
   "species": [{"name": "cells", "color": "#3ddc84"}],
   "view": {"mode": "cells", "field": "signal", "overlay": "field"},
-  "notes": "The background shows the signal, the dots are cells.\n\nTry:\n- Strength β = 0: cells ignore the signal and spread everywhere.\n- β = -20: the signal repels them.\n- Setup > Fields > signal: move the spot, or make it narrower. Cells that are too far away sense no difference and wander."
+  "notes": "Try:\n- β = 0: cells ignore the signal.\n- β = -20: the signal repels them.\n- Draw a second spot in the view “Field”."
  }
 }

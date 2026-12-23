@@ -57,7 +57,7 @@ The welcome page offers a tour, lessons and the examples. On your own:
 2. Drag the slider *Strength β* while the cells move. The run goes on, and a
    dashed line in the curves marks the change.
 3. Turn the mouse wheel over the lattice to come closer, until you see the
-   channels of a node. The footprints in the tool bar (*One step, slowly*)
+   channels of a node. The footprints in the tool bar (*Step in slow motion*)
    take a time step apart: what each rule changes, and then the movement.
 4. Drag the time line back to an earlier step. The curves mark that step and show
    its values. *Continue from here* goes on from there, for example with another
@@ -90,17 +90,48 @@ themselves, such as dividing, stands at their node. A crossed-out word belongs
 to a parameter that is 0. Click a link to find its rule, click a node to see it
 on the lattice, and drag the nodes to where you want them.
 
-Draw the start
---------------
+Choose a view and draw in it
+----------------------------
 
-*Setup*, *Starting cells*, *Draw it yourself* empties the lattice and gives you
-a brush; *Draw on this start* keeps the cells that are there. Choose the cell
-type, the number of cells per node and the size of the brush, and draw. A field
-can be drawn in the same way: *Setup*, *Fields*, *Draw this field*. The drawing
-is the start of your model from then on: *Start again* returns to it, and it is
+The views above the lattice show the same cells in different ways. *Draw* (key
+D) changes in each of them what it shows, and *Erase* (key E) takes it away:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 41 41
+
+   * - View
+     - Shows
+     - A stroke
+   * - Density
+     - the number of cells at each node
+     - sets this number
+   * - Flux
+     - the direction in which the cells of a node move, as colour
+     - places cells that move in the direction you pick
+   * - Flow
+     - the same as arrows, coloured by density (2D)
+     - places cells that move the way you draw
+   * - Configuration
+     - every channel with its cells
+     - fills or empties one channel; a wider brush fills all channels
+   * - Types
+     - the cell types in their colours
+     - places cells of the type you pick
+   * - Field, Trait
+     - the value of a signal, or the mean trait of the cells
+     - sets this value
+
+.. figure:: /_static/studio/drawing.png
+   :alt: The view Flow with a curved stream of cells drawn by hand
+
+   Drawn in the view *Flow*: the cells move the way the stroke went.
+
+A drawing changes the present run. To draw the start of the model, press *Draw*
+in *Setup*, *Starting cells*: it empties the lattice, while *Draw on this* keeps
+the cells that are there. Fields have a button of their own, *Draw it*. The
+drawing is then the start of your model: *Restart* returns to it, and it is
 saved and exported with the model.
-
-Without this, the brush changes only the present run.
 
 Choose a design
 ---------------
@@ -109,7 +140,7 @@ The palette at the top right holds the designs: Studio in dark and light, some
 that you may know from editors (Darcula, VS Code, Solarized and others), and
 two painted ones, *Atelier* on warm paper and *Nocturne* on a night sky. The key
 T changes between the dark and the light one of a pair. Pictures for print can
-always be drawn on white: *View settings*, *White, for print*.
+always be drawn on white: *View options*, *Background*, *White*.
 
 Build your own interaction
 --------------------------
@@ -197,7 +228,7 @@ Save and go on
 
 A model runs the same in Studio, from the script and from the command line:
 the same version of biolgca and the same seed give the same cells, unless you
-painted cells or changed parameters during the run.
+drew cells or changed parameters during the run.
 
 A rule from blocks is stored in the model file as data, in the parameters of a
 registered operator (``blocks.birth_death`` and so on, :mod:`lgca.blocks`).

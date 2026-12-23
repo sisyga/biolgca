@@ -1,6 +1,5 @@
 // The first visit: three ways to start, and the tour. The example behind it is already running.
 import { html, useEffect, useState } from '../lib.js';
-import { doc } from '../store.js';
 import { Button, Dialog } from '../ui.js';
 import { Icon } from '../icons.js';
 import { setDialog } from './actions.js';
@@ -34,13 +33,13 @@ export function WelcomeDialog() {
   }, []);
   const go = (action) => () => { close(); action(); };
   const ways = [
-    { title: 'Watch an example', text: 'Flocks, tumours, waves, pattern formation. Open one, press play, change a number and see what happens.', action: 'Browse the examples', run: go(() => setDialog('gallery')), picture: html`<span class="way-thumbs">${shown.map((id) => html`<${Thumb} key=${id} id=${id} />`)}</span>` },
-    { title: 'Build a model step by step', text: 'Choose a lattice and cells, then add rules from the library: move, align, follow a signal, divide, die.', action: 'Start a new model', run: go(() => setDialog('new')), picture: html`<${StepsPicture} />` },
-    { title: 'Create your own interaction', text: 'Put blocks together that say what a cell does. No programming; Studio writes the Python for you.', action: 'Open the block builder', run: go(newInteraction), picture: html`<${BlocksPicture} />` }];
+    { title: 'Watch an example', text: 'Flocks, tumours, waves, patterns.', action: 'Browse examples', run: go(() => setDialog('gallery')), picture: html`<span class="way-thumbs">${shown.map((id) => html`<${Thumb} key=${id} id=${id} />`)}</span>` },
+    { title: 'Build a model', text: 'Pick a lattice, then add rules.', action: 'Start a new model', run: go(() => setDialog('new')), picture: html`<${StepsPicture} />` },
+    { title: 'Create your own interaction', text: 'Snap blocks together. No code.', action: 'Open the builder', run: go(newInteraction), picture: html`<${BlocksPicture} />` }];
   return html`<${Dialog} title="Welcome to biolgca Studio" width=${960} class="welcome" onClose=${close} footer=${html`
-      <span class="hint grow">You find this page again under Help.</span><${Button} onClick=${close}>Look around first<//>
-      <${Button} icon="graduation-cap" onClick=${go(startTour)}>Take the two-minute tour<//>`}>
-    <p class="lead">Cells on a lattice, each following a few simple rules at every step: that is a lattice-gas cellular automaton. ${doc.value && html`Behind this page one is already running.`} How do you want to begin?</p>
+      <span class="grow"></span><${Button} onClick=${close}>Skip<//>
+      <${Button} icon="graduation-cap" onClick=${go(startTour)}>Two-minute tour<//>`}>
+    <p class="lead">Cells on a lattice follow simple rules, and patterns emerge.</p>
     <${LessonsLine} onOpen=${go(() => setDialog('lessons'))} onStart=${(id) => { close(); startLesson(id); }} />
     <div class="ways">${ways.map((way) => html`<button type="button" class="way" onClick=${way.run}>${way.picture}<strong>${way.title}</strong><span>${way.text}</span>
       <span class="way-action">${way.action}<${Icon} name="arrow-right" size=${14} /></span></button>`)}</div><//>`;

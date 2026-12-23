@@ -72,7 +72,7 @@ function RegionSettings({ model, region, species, put }) {
     </div>
     ${species.length > 1 && rest > 0 && html`<${Field} label="In channels" help="All: moving and resting cells. Moving: only the direction channels. Resting: only the rest channels."><${ChannelSelect} value=${region.channels} onChange=${(channels) => put('Channels of the region', (old) => inChannels(old, channels, model))} /><//>`}
     <${LiveSlider} label="Cells per node" value=${region.density} min=${0} max=${top} step=${top > 20 ? 0.1 : top > 5 ? 0.05 : 0.01} hardMin=${0} hardMax=${any ? 10000 : limit}
-        help=${any ? 'The mean number of cells of this type at every node of the region.' : `The mean number of cells of this type at every node of the region. ${limit} fills every channel${region.channels === 'all' ? '' : ' of this kind'}.`}
+        help=${any ? 'Mean number of cells of this type per node.' : `Mean number of cells of this type per node. ${limit} fills every channel${region.channels === 'all' ? '' : ' of this kind'}.`}
         onCommit=${(density) => put('Cells per node', { density }, 'density')} />
     ${region.shape === 'disc' && html`<div class="su-numbers">
       ${region.center.map((v, axis) => html`<label><span>${d === 1 ? 'Centre' : `Centre ${axes[axis]}`}</span><${NumberField} integer value=${Math.round(v * dims[axis] - 0.5)} min=${0} max=${dims[axis] - 1} aria-label=${`Centre, ${axes[axis]}, in nodes`} onChange=${(value) => position(axis, value)} /></label>`)}
@@ -110,14 +110,14 @@ export function StartSection({ model, species }) {
   return html`<${Section} id="setup.start" title="Starting cells" summary=${summary}>
     <${Problems} at=${/^(model\.)?state\.(nodes|density|initializer)/} />
     <div class="su-presets" role="group" aria-label="Ways to start">${PRESETS.map((item) => { const lacking = item.types > state.n_species; return html`
-      <button type="button" class="su-preset" disabled=${lacking} data-tip=${lacking ? 'Needs two cell types. Add one under “Cells”.' : `Start with: ${item.label.toLowerCase()}`} onClick=${() => preset(item)}>
+      <button type="button" class="su-preset" disabled=${lacking} data-tip=${lacking ? 'Needs two cell types' : `Start with: ${item.label.toLowerCase()}`} onClick=${() => preset(item)}>
         <${PresetPicture} picture=${item.picture} species=${species} /><span>${item.short ?? item.label}</span></button>`; })}</div>
-    <div class="row su-wrap su-draw"><${Button} icon="pencil" disabled=${!status.value.connected || busy} tip="Any pattern you like: take the brush and draw it on an empty lattice." onClick=${() => wait(startDrawing({ empty: true }))}>Draw it yourself<//>
-      ${!(regions.length === 0 && start.regions) && html`<${Button} kind="ghost" disabled=${!status.value.connected || busy} tip="Add cells to the present start with the brush, or take some away." onClick=${() => wait(startDrawing())}>Draw on this start<//>`}</div>
-    ${start.array && html`<div class="su-given"><${Icon} name="table" size=${18} /><div class="grow"><strong>${measured ? `Placed one by one: ${plural(measured, 'cell')}` : 'Cells placed one by one'}</strong>
-        <span class="hint">Every cell has its own place. Draw on, or choose a start above to replace them.</span></div></div>`}
+    <div class="row su-wrap su-draw"><${Button} icon="pencil" disabled=${!status.value.connected || busy} tip="Draw on an empty lattice" onClick=${() => wait(startDrawing({ empty: true }))}>Draw<//>
+      ${!(regions.length === 0 && start.regions) && html`<${Button} kind="ghost" disabled=${!status.value.connected || busy} tip="Add or erase cells" onClick=${() => wait(startDrawing())}>Draw on this<//>`}</div>
+    ${start.array && html`<div class="su-given"><${Icon} name="table" size=${18} /><div class="grow"><strong>${measured ? `Drawn: ${plural(measured, 'cell')}` : 'Drawn'}</strong>
+        <span class="hint">Choose a start above to replace it.</span></div></div>`}
     ${start.initializer && html`<div class="su-given"><${Icon} name="file-code" size=${18} /><div class="grow"><strong>Read from ${start.initializer.name === 'from_npz' ? `the file ${start.initializer.parameters?.path}` : start.initializer.name}</strong>
-        <span class="hint">The model file names this start. To replace it, choose one above.</span></div></div>`}
+        <span class="hint">Choose a start above to replace it.</span></div></div>`}
     ${start.regions && html`
       ${d === 3 && html`<${Segmented} label="View of the map" value=${plane} onChange=${setPlane} options=${PLANES.map((item) => ({ value: item.value, label: ['Top', 'Front', 'Side'][item.value], tip: item.label }))} />`}
       <div class="su-map-frame"><${StartMap} model=${model} regions=${regions} species=${species} selected=${selected} plane=${plane} onSelect=${setPicked} onRemove=${remove}
@@ -128,10 +128,10 @@ export function StartSection({ model, species }) {
           <i class="dot" style=${{ background: species[region.species ?? 0]?.color }}></i><span class="grow">${shapeName(region.shape, d)}${species.length > 1 && html`<small>${species[region.species ?? 0]?.name}</small>`}</span><span class="hint num">${describe(region)}</span></button>
           <${Button} kind="ghost" size="small" icon="x" tip="Remove this region" onClick=${() => remove(index)} /></div>
         ${index === selected && html`<${RegionSettings} model=${model} region=${region} species=${species} put=${put(index)} />`}</div>`)}
-        ${!regions.length && html`<${Note}>The lattice starts empty. Add a region, or draw the cells yourself.<//>`}</div>
+        ${!regions.length && html`<${Note}>Empty. Add a region or draw cells.<//>`}</div>
       <div class="row su-wrap"><${Menu} button=${({ toggle }) => html`<${Button} size="small" icon="plus" onClick=${toggle}>Add a region<//>`} items=${[
           { label: shapeName('disc', d), icon: 'circle', onClick: () => add('disc') }, { label: shapeName('rectangle', d), icon: 'square', onClick: () => add('rectangle') }, { label: 'Everywhere', icon: 'maximize', onClick: () => add('everywhere') }]} />
-        <span class="hint num su-total" data-tip="Cells are placed at random with these densities, so the number differs a little from seed to seed.">${regions.length ? `about ${plural(about, 'cell')} in all` : ''}</span></div>`}
-    <div><${Button} size="small" icon="pin" disabled=${!status.value.connected || busy} tip="The cells you see now become the start of the model, for example after painting some or after a first run." onClick=${fromStage}>Start from what the view shows now<//></div>
+        <span class="hint num su-total" data-tip="Placed at random: the number varies with the seed.">${regions.length ? `about ${plural(about, 'cell')} in all` : ''}</span></div>`}
+    <div><${Button} size="small" icon="pin" disabled=${!status.value.connected || busy} tip="The cells on view become the start." onClick=${fromStage}>Start from the view<//></div>
   <//>`;
 }

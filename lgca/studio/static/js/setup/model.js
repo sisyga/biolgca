@@ -6,20 +6,20 @@ import { toast } from '../ui.js';
 
 export const GEOMETRIES = {
   lin: { label: 'Line', d: 1, v: 2, axes: ['Length'], sizes: [100, 300, 1000], max: 20000, default: [200],
-    help: '1D: cells move left or right. The simplest case, good for fronts and for comparing with equations.' },
+    help: '1D: left or right. Good for fronts and for comparing with equations.' },
   square: { label: 'Square', d: 2, v: 4, axes: ['Width', 'Height'], sizes: [40, 80, 160], max: 1000, default: [50, 50],
-    help: '2D, four directions. Easy to reason about; patterns may line up with the axes of the lattice.' },
+    help: '2D, four directions. Patterns may line up with the axes.' },
   hex: { label: 'Hexagonal', d: 2, v: 6, axes: ['Width', 'Rows'], sizes: [40, 80, 160], max: 1000, default: [50, 50],
-    help: '2D, six directions. The usual choice for cell sheets: directions are the most alike here.' },
+    help: '2D, six directions. The usual choice: least bias by the lattice.' },
   cubic: { label: 'Cubic', d: 3, v: 6, axes: ['x', 'y', 'z'], sizes: [12, 20, 32], max: 120, default: [16, 16, 16],
     help: '3D, six directions along the axes.' },
   moore: { label: '3D, all', d: 3, v: 26, axes: ['x', 'y', 'z'], sizes: [12, 20, 32], max: 120, default: [16, 16, 16],
-    help: '3D Moore neighbourhood: 26 directions, also along the diagonals. The most even in space, and the slowest.' },
+    help: '3D, 26 directions with diagonals (Moore). The most even, and the slowest.' },
 };
 export const BOUNDARIES = {
-  periodic: { label: 'Periodic', help: 'Opposite edges are connected: a cell that leaves on one side comes back on the other. Use it for a small piece of a large tissue.' },
-  reflecting: { label: 'Reflecting', help: 'Walls: cells that reach the edge bounce back. No cell is lost.' },
-  absorbing: { label: 'Absorbing', help: 'Open edge: cells that cross it are gone.' },
+  periodic: { label: 'Periodic', help: 'Cells that leave on one side return on the other. For a piece of a large tissue.' },
+  reflecting: { label: 'Reflecting', help: 'Cells bounce back.' },
+  absorbing: { label: 'Absorbing', help: 'Cells that cross the edge are lost.' },
 };
 export const plural = (n, one, many = `${one}s`) => `${count(n)} ${Math.round(n) === 1 ? one : many}`;
 export const count = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+$)/g, ' ');
@@ -140,15 +140,15 @@ export const measuredStart = computed(() => { void series.version.value; return 
 function settle(draft, before) {
   const notes = [], { space, state } = draft.model, geometry = GEOMETRIES[space.geometry], old = before.model;
   const { d } = geometry;
-  if (space.boundary === 'inflow' && d !== 2) { space.boundary = 'reflecting'; notes.push('Inflow exists only on 2D lattices: the edges are reflecting now.'); }
+  if (space.boundary === 'inflow' && d !== 2) { space.boundary = 'reflecting'; notes.push('Inflow needs a 2D lattice: the edges now reflect.'); }
   if (Array.isArray(space.dims) && space.dims.length !== d) space.dims = geometry.default;
   if (space.geometry === 'hex' && space.boundary === 'periodic') {
     const dims = dimsOf(space);
-    if (dims[1] % 2) { space.dims = [dims[0], dims[1] + 1]; notes.push(`Periodic hexagonal lattices need an even number of rows: ${dims[1] + 1} instead of ${dims[1]}.`); }
+    if (dims[1] % 2) { space.dims = [dims[0], dims[1] + 1]; notes.push(`Periodic hexagonal lattices need an even number of rows: now ${dims[1] + 1}.`); }
   }
   if (state.identity_based && state.n_species > 1) { resizeSpecies(draft, null, 1); }
   if (familyOf(state) === 'nove_ib' && state.restchannels !== 1) state.restchannels = 1;
-  if (!state.identity_based && Object.keys(state.traits).length) { notes.push('Traits belong to individual cells and were removed.'); state.traits = {}; }
+  if (!state.identity_based && Object.keys(state.traits).length) { notes.push('Traits need individual cells: removed.'); state.traits = {}; }
 
   // Starting cells
   const dims = dimsOf(space), K = channelCount(draft.model);
@@ -161,7 +161,7 @@ function settle(draft, before) {
       state.nodes = null; replaced = true;
       const each = Number(Math.min(density / state.n_species, cellLimit(draft.model) * 0.9).toPrecision(2));
       writeStart(draft, Array.from({ length: state.n_species }, (_, species) => ({ shape: 'everywhere', species, density: each, channels: 'all' })));
-      notes.push('The starting cells of the example or file do not fit any more: the cells now start everywhere, about as many per node as before.');
+      notes.push('The starting cells no longer fit: cells now start everywhere, at about the same density.');
     }
   } else if (state.initializer && space.geometry !== old.space.geometry) writeStart(draft, startOf({ space: old.space, state: before.model.state }).regions ?? []);
   if (state.nodes?.$pattern === 'cells') {
@@ -186,14 +186,14 @@ function settle(draft, before) {
     if (value?.$array && value.shape.slice(0, d).join() !== dims.join()) {
       const vector = isVectorField(value, oldD);
       state.fields[name] = vector ? { $pattern: 'direction', angle: 0, strength: 1 } : { $pattern: 'constant', value: 1 };
-      notes.push(`The field “${name}” was given node by node and does not fit the new lattice: it is ${vector ? 'one direction' : 'the same'} everywhere now.`);
+      notes.push(`The field “${name}” no longer fits: it is now ${vector ? 'one direction' : 'the same'} everywhere.`);
     } else if (value?.$pattern) {
       if (value.center) value.center = Array.from({ length: d }, (_, axis) => value.center[axis] ?? 0.5);
       if (value.axis >= d) value.axis = 0;
     }
   }
   const moved = replaced || ['nodes', 'density', 'initializer'].some((key) => JSON.stringify(state[key]) !== JSON.stringify(old.state[key]));
-  for (const [name, value] of Object.entries(state.traits)) if (value?.$array && moved) { state.traits[name] = 1; notes.push(`The trait “${name}” had a value for each of the old cells: it is 1 for all cells now.`); }
+  for (const [name, value] of Object.entries(state.traits)) if (value?.$array && moved) { state.traits[name] = 1; notes.push(`The trait “${name}” had one value per cell: it is now 1 for all.`); }
   return notes;
 }
 

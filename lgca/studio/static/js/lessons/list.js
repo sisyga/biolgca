@@ -27,8 +27,7 @@ export function LessonsDialog() {
   useEffect(load, []);
   const list = lessons.value || [], count = list.filter((item) => finished.value[item.id]).length, next = following();
   return html`<${Dialog} title="Lessons" width=${820} class="lessons" onClose=${() => setDialog(null)}>
-    <p class="lead">Build real models with your own hands. Each lesson shows one step at a time and notices when you have done it.
-      ${count > 0 && ` ${count === list.length ? `You have finished all ${count} lessons.` : `${count} of ${list.length} finished.`}`}</p>
+    <p class="lead">${count === 0 ? 'Build models step by step.' : `${count === list.length ? `All ${count} finished.` : `${count} of ${list.length} finished.`}`}</p>
     ${error && html`<${Note} level="error">The lessons could not be loaded: ${error.message} <button type="button" class="text-link" onClick=${load}>Try again</button><//>`}
     <ol class="lesson-list">${list.map((item, index) => html`<${Card} key=${item.id} item=${item} number=${index + 1} next=${item === next} />`)}</ol><//>`;
 }
@@ -38,11 +37,11 @@ export function LessonsLine({ onOpen, onStart }) {
   useEffect(() => { loadLessons().catch(() => {}); }, []);
   const next = following(), number = next ? lessons.value.indexOf(next) + 1 : 0;
   return html`<div class="lessons-line"><${Icon} name="graduation-cap" size=${20} />
-    <div class="grow"><strong>${number > 1 ? 'Go on with the lessons' : 'New here? Learn by building'}</strong>
-      <span>${next ? html`Lesson ${number}: ${next.title}, ${next.minutes} minutes. ${number === 1 ? 'Six lessons lead from the first cell to a rule of your own.' : ''}` : 'Six short lessons lead from the first cell to a rule of your own.'}</span></div>
+    <div class="grow"><strong>${number > 1 ? 'Go on' : 'Learn by building'}</strong>
+      <span>${next ? html`Lesson ${number}: ${next.title}, ${next.minutes} minutes` : 'From the first cell to a rule of your own.'}</span></div>
     <${Button} onClick=${onOpen}>All lessons<//>${next && html`<${Button} kind="primary" onClick=${() => onStart(next.id)}>${number > 1 ? 'Go on' : 'Start lesson 1'}<//>`}</div>`;
 }
 
 /** Above the examples. */
-export const LessonsHint = () => html`<div class="lessons-hint"><${Icon} name="graduation-cap" size=${16} /><span class="grow">Examples show finished models. The lessons show how to build one.</span>
-  <button type="button" class="text-link" onClick=${() => setDialog('lessons')}>See the lessons</button></div>`;
+export const LessonsHint = () => html`<div class="lessons-hint"><${Icon} name="graduation-cap" size=${16} /><span class="grow">Learn by building</span>
+  <button type="button" class="text-link" onClick=${() => setDialog('lessons')}>Lessons</button></div>`;

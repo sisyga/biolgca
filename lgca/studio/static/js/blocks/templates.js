@@ -28,7 +28,7 @@ export function suggestions(templates, count = 3) {
 export async function adapt(template) {
   const { needs = {} } = template, { state } = doc.value.model;
   if (misfit(template, doc.value.model)) { toast(misfit(template, doc.value.model), { level: 'warning' }); return null; }
-  if (needs.families && !needs.families.some((name) => name.endsWith('ib')) && Object.keys(state.traits).length && !(await confirm({ title: 'Count cells instead of following each one?', text: `“${template.title}” works in models without individual cells. The traits of this model go away.`, action: 'Count cells' }))) return null;
+  if (needs.families && !needs.families.some((name) => name.endsWith('ib')) && Object.keys(state.traits).length && !(await confirm({ title: 'Count cells instead of following each one?', text: `“${template.title}” needs cells that are all alike. The traits of this model are removed.`, action: 'Count cells' }))) return null;
   let program = null;
   if (also(template, doc.value.model)) change(`Prepare the model for “${template.title}”`, (draft) => { program = fit(draft, template); }, { merge: mergeKey() });
   else program = fit(structuredClone(doc.value), template);

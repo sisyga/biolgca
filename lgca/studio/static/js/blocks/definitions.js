@@ -12,11 +12,11 @@ export function defineBlocks(Blockly, table) {
   };
   for (const [kind, type] of Object.entries(HATS)) {
     define(type, { message0: HAT_TEXT[kind], message1: '%1', args1: [{ type: 'input_statement', name: BODY }], style: 'studio',
-      tooltip: kind === 'rule' ? 'The blocks in here run from top to bottom, once in every time step and at every node of the lattice.' : 'The blocks in here say which directions the cells of a node prefer.' },
+      tooltip: kind === 'rule' ? 'Runs from top to bottom at every node, once per step.' : 'Which directions the cells prefer.' },
     (block) => { block.setDeletable(false); block.setMovable(false); });
   }
-  define(NUMBER, { message0: '%1', args0: [{ type: 'studio_number', name: 'VALUE', value: 0 }], output: 'number', style: 'studio', tooltip: 'A number. Click to type or to use the slider; the arrow keys change it in steps. Or drop a block here.' });
-  define(BOOLEAN, { message0: '%1', args0: [{ type: 'studio_choice', name: 'VALUE', argument: { type: 'choice', default: true, options: [{ value: true, label: 'always' }, { value: false, label: 'never' }] } }], output: 'boolean', style: 'studio', tooltip: 'Yes or no. Drop a question block here.' });
+  define(NUMBER, { message0: '%1', args0: [{ type: 'studio_number', name: 'VALUE', value: 0 }], output: 'number', style: 'studio', tooltip: 'A number: click to change it, or drop a block here.' });
+  define(BOOLEAN, { message0: '%1', args0: [{ type: 'studio_choice', name: 'VALUE', argument: { type: 'choice', default: true, options: [{ value: true, label: 'always' }, { value: false, label: 'never' }] } }], output: 'boolean', style: 'studio', tooltip: 'Yes or no: drop a question here.' });
   for (const shape of ['value', 'statement']) {
     define(RAW[shape], { message0: 'block this version does not know', style: 'studio', ...(shape === 'value' ? { output: null } : { previousStatement: null, nextStatement: null }), tooltip: 'It stays in the rule unchanged.' });
   }
@@ -25,7 +25,7 @@ export function defineBlocks(Blockly, table) {
 
 function tooltip(block, definition) {
   const loose = block.rendered && !block.isInFlyout && !block.workspace.isFlyout && !Object.values(HATS).includes(block.getRootBlock().type);
-  return [loose ? 'Not part of the rule yet: attach it, or it does nothing.' : '', definition.help].filter(Boolean).join(' ') + (definition.example ? `\u0000${definition.example}` : '');
+  return [loose ? 'Loose: attach it, or it does nothing.' : '', definition.help].filter(Boolean).join(' ') + (definition.example ? `\u0000${definition.example}` : '');
 }
 
 /** The definition in Blockly's JSON: `%name` in the message becomes the input or field of that argument. */

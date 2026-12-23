@@ -19,15 +19,15 @@ export function charts(model, species, theme) {
   const known = new Map(model.measures.map((item) => [item.name, item])), list = [], ink = css('--data');
   const label = (name) => known.get(name)?.label || name;
   if (model.n_species > 1) {
-    list.push({ id: 'cells', title: 'Cells', whole: true, help: 'The number of cells of every type.', lines: Array.from({ length: model.n_species }, (_, i) => ({ name: `cells:${i}`, label: species[i]?.name || `type ${i + 1}`, colour: lineColour(species[i]?.color || '#888888', theme) })) });
-  } else list.push({ id: 'cells', title: 'Cells', whole: true, help: known.get('cells')?.help || 'The number of cells on the lattice.', lines: [{ name: 'cells', label: 'cells', colour: lineColour(species[0]?.color || '#888888', theme) }] });
+    list.push({ id: 'cells', title: 'Cells', whole: true, help: 'Cells of each type', lines: Array.from({ length: model.n_species }, (_, i) => ({ name: `cells:${i}`, label: species[i]?.name || `type ${i + 1}`, colour: lineColour(species[i]?.color || '#888888', theme) })) });
+  } else list.push({ id: 'cells', title: 'Cells', whole: true, help: known.get('cells')?.help || 'Cells on the lattice', lines: [{ name: 'cells', label: 'cells', colour: lineColour(species[0]?.color || '#888888', theme) }] });
   for (const { name, help } of model.measures) {
     if (/^(cells(:.*)?|trait_sd:.*)$/.test(name)) continue;
     const trait = /^trait:(.*)/.exec(name)?.[1], spread = trait && known.has(`trait_sd:${trait}`) ? { name: `trait_sd:${trait}`, fill: css('--data-soft') } : null;
     list.push({ id: name, title: label(name), help, lines: [{ name, label: label(name), colour: ink }], spread, unit: known.get(name)?.unit });
   }
-  list.push({ id: 'per-node', title: 'Cells per node', help: 'How crowded the nodes are: the share of the nodes that hold so many cells.', histogram: true, trait: null });
-  for (const trait of model.traits) list.push({ id: `spread:${trait}`, title: `${trait} of the cells, now`, help: `How the trait ${trait} is spread over the cells.`, histogram: true, trait });
+  list.push({ id: 'per-node', title: 'Cells per node', help: 'Share of nodes by number of cells', histogram: true, trait: null });
+  for (const trait of model.traits) list.push({ id: `spread:${trait}`, title: `${trait} of the cells, now`, help: `Share of cells by ${trait}`, histogram: true, trait });
   return list;
 }
 
@@ -55,7 +55,7 @@ function Chart({ chart, onHide }) {
     <div class="plot-head"><h3>${chart.title}</h3><${Help} text=${chart.help} />
       ${single && html`<span class="now">${formatNumber(value(chart.lines[0], 0), chart.whole ? 7 : 3)}</span>`}
       ${!single && html`<span class="now"></span>`}
-      <${Menu} align="end" button=${({ toggle, open }) => html`<${Button} kind="ghost" size="small" icon="ellipsis" tip="Options of this chart" onClick=${toggle} aria-expanded=${open} />`} items=${[
+      <${Menu} align="end" button=${({ toggle, open }) => html`<${Button} kind="ghost" size="small" icon="ellipsis" tip="Options" onClick=${toggle} aria-expanded=${open} />`} items=${[
         chart.lines && { label: log ? 'Linear axis' : 'Logarithmic axis', icon: 'chart-line', onClick: () => setLog(!log) },
         { label: 'Hide', icon: 'eye-off', onClick: onHide }]} /></div>
     ${chart.histogram ? html`<${Histogram} trait=${chart.trait} />` : html`
@@ -76,12 +76,12 @@ export function PlotsPanel() {
   return html`<div class="plots">
     <header><h2>Measurements</h2>
       <${Segmented} label="Steps shown" value=${range.value} onChange=${(value) => { range.value = value; }} options=${[{ value: 0, label: 'All', tip: 'The whole run' }, { value: 200, label: 'Last 200', tip: 'Only the last 200 steps' }]} />
-      <${Popover} align="end" button=${({ toggle }) => html`<${Button} kind="ghost" icon="plus" tip="Choose what to measure" onClick=${toggle} />`}>${() => html`<div role="menu">
+      <${Popover} align="end" button=${({ toggle }) => html`<${Button} kind="ghost" icon="plus" tip="Add a measurement" onClick=${toggle} />`}>${() => html`<div role="menu">
         ${list.map((chart) => html`<label class="menu-item" data-tip=${chart.help}><input type="checkbox" checked=${shown.includes(chart.id)} onChange=${(event) => pick(chart.id, event.target.checked)} /><span class="grow">${chart.title}</span></label>`)}</div>`}<//>
     </header>
     <div class="plot-list scroll">
       ${visible.map((chart) => html`<${Chart} key=${chart.id} chart=${chart} onHide=${() => pick(chart.id, false)} />`)}
-      ${model && !visible.length && html`<${Empty} icon="chart-line" title="Nothing is measured"><p>Choose with + what to follow while the model runs.</p><//>`}
+      ${model && !visible.length && html`<${Empty} icon="chart-line" title="Nothing is measured"><p>Add a measurement with +.</p><//>`}
       ${model && html`<div class="plots-foot">
         <${Button} icon="chart-column" onClick=${() => setSweeping(true)}>Compare parameter values<//>
         ${job.value?.state === 'running' && html`<div class="sweep-chip hint num"><div class="progress"><i style=${{ width: `${(100 * job.value.done) / job.value.total}%` }}></i></div>${job.value.done} of ${job.value.total} runs</div>`}

@@ -44,7 +44,7 @@ function RestCurve({ rule, set }) {
 /** `go_or_rest` takes a crowding switch (κ, θ) or any other response, one at a time. */
 function OtherResponse({ rule }) {
   const { probability, kappa = 5, theta = 0.75, density } = rule.parameters || {}, simple = isUnset(probability);
-  const swap = () => change(rule, 'probability', simple ? 'Respond to other cues' : 'Respond to crowding', (draft) => {
+  const swap = () => change(rule, 'probability', simple ? 'Other cues' : 'Respond to crowding', (draft) => {
     const p = draft.parameters;
     for (const name of ['probability', 'kappa', 'theta', 'density']) delete p[name];
     if (simple) p.probability = { max: 1, cues: [{ name: 'density', ...(density === 'neighbourhood' ? { scope: density } : {}), kappa: typeof kappa === 'number' ? kappa : 5, theta: typeof theta === 'number' ? theta : 0.75 }] };
@@ -79,18 +79,17 @@ function Sentence({ text }) {
 function Troubles({ rule }) {
   const lacking = rule._muted ? [] : misfits(rule), reported = problems.value.filter((problem) => problem.operator === rule._id);
   if (!lacking.length && !reported.length) return null;
-  if (lacking.length) return lacking.map((need) => html`<${Note} level="warning" key=${need.message}>${need.message}${need.fix ? html` <button type="button" class="link-button" onClick=${() => applyFix(rule, need)}>${need.action}</button>` : need.action ? ' Change this in “Setup”, or switch the rule off.' : ''}<//>`);
+  if (lacking.length) return lacking.map((need) => html`<${Note} level="warning" key=${need.message}>${need.message}${need.fix ? html` <button type="button" class="link-button" onClick=${() => applyFix(rule, need)}>${need.action}</button>` : need.action ? ' Change this in Setup.' : ''}<//>`);
   return reported.map((problem) => html`<${Note} level=${problem.level || 'error'} key=${problem.message}>${problem.message}<//>`);
 }
 
 /** Why nothing is to be seen of a rule, and what to do about it. */
 function Next({ rule }) {
-  if (rule._muted) return html`<p class="rule-next"><${Icon} name="info" size=${14} /><span>Switched off: the model runs without this rule.</span><button type="button" class="link-button" onClick=${() => mute(rule, false)}>Switch on</button></p>`;
-  if (untried.value?.id !== rule._id || (isBlocks(rule) && !rule.parameters?.program?.length)) return null;
+  if (rule._muted || untried.value?.id !== rule._id || (isBlocks(rule) && !rule.parameters?.program?.length)) return null;
   const { step } = untried.value, again = async () => { await reset(); play(); };
-  if (isLate(step)) return html`<p class="rule-next"><${Icon} name="info" size=${14} /><span>At work since step ${step}. Start again to see its full effect.</span><${Button} size="small" icon="rotate-ccw" onClick=${again}>Start again<//></p>`;
+  if (isLate(step)) return html`<p class="rule-next"><${Icon} name="info" size=${14} /><span>At work since step ${step}.</span><${Button} size="small" icon="rotate-ccw" onClick=${again}>Restart<//></p>`;
   if (status.value.playing) return null;
-  return html`<p class="rule-next"><${Icon} name="info" size=${14} /><span>The model stands still. Press play to see this rule at work.</span><${Button} size="small" icon="play" onClick=${play}>Play<//></p>`;
+  return html`<p class="rule-next"><${Icon} name="info" size=${14} /><span>Press play to see it at work.</span><${Button} size="small" icon="play" onClick=${play}>Play<//></p>`;
 }
 
 export function RuleCard({ rule, index, count, listRef, say }) {
@@ -112,24 +111,23 @@ export function RuleCard({ rule, index, count, listRef, say }) {
   const onGripKey = (event) => { const by = { ArrowUp: -1, ArrowDown: 1 }[event.key]; if (by) { event.preventDefault(); shift(by); } };
   const canCombine = !isBlocks(rule) && !isCombined(rule) && isCue(rule.name);
   return html`<li ref=${card} data-rule=${rule._id} class=${`rule ${folded ? 'folded' : ''} ${muted ? 'muted' : ''} ${broken ? 'broken' : ''} ${isFresh ? 'fresh' : ''}`} style=${{ '--group': entry.color }}>
-    <div class="rule-head"><button type="button" class="grip" aria-label=${`Move “${ruleTitle(rule)}”, ${index + 1} of ${count}. Use the arrow keys.`} data-tip="Drag to change the order" onPointerDown=${(event) => grab(event, rule._id, listRef.current)} onKeyDown=${onGripKey}><${Icon} name="grip-vertical" size=${15} /></button>
+    <div class="rule-head"><button type="button" class="grip" aria-label=${`Move “${ruleTitle(rule)}”, ${index + 1} of ${count}. Use the arrow keys.`} data-tip="Drag to reorder" onPointerDown=${(event) => grab(event, rule._id, listRef.current)} onKeyDown=${onGripKey}><${Icon} name="grip-vertical" size=${15} /></button>
       <button type="button" class="rule-icon" aria-expanded=${!folded} aria-label=${folded ? 'Show settings' : 'Hide settings'} data-tip=${folded ? 'Show settings' : 'Hide settings'} onClick=${() => toggleCollapsed(rule._id)}><${Icon} name=${entry.icon} size=${16} /></button>
       <${Title} rule=${rule} entry=${entry} editing=${editing} setEditing=${setEditing} />
-      <label class="switch" data-tip=${muted ? 'Off: the model runs without this rule' : 'On'}><input type="checkbox" role="switch" checked=${!muted} aria-label=${`${ruleTitle(rule)}: on or off`} onChange=${(event) => mute(rule, !event.target.checked)} /></label>
+      <label class="switch" data-tip=${muted ? 'Off' : 'On'}><input type="checkbox" role="switch" checked=${!muted} aria-label=${`${ruleTitle(rule)}: on or off`} onChange=${(event) => mute(rule, !event.target.checked)} /></label>
       <${Menu} align="end" button=${({ toggle, open }) => html`<${Button} size="small" kind="ghost" icon="ellipsis-vertical" tip="More" aria-expanded=${open} onClick=${toggle} />`} items=${[
         isBlocks(rule) && { label: 'Edit blocks', icon: 'blocks', onClick: () => openBuilder(rule._id) },
-        canCombine && { label: 'Combine with another cue', icon: 'git-branch', description: 'Weigh two cues in one decision', onClick: () => openLibrary({ mode: 'cue', rule: rule._id }) },
-        (canCombine || isBlocks(rule)) && '-',
+        isBlocks(rule) && '-',
         { label: 'Rename', icon: 'pencil', onClick: () => setEditing(true) },
         { label: 'Duplicate', icon: 'copy', onClick: () => duplicate(rule) },
         { label: 'Move up', icon: 'arrow-up', disabled: index === 0, onClick: () => shift(-1) },
         { label: 'Move down', icon: 'arrow-down', disabled: index === count - 1, onClick: () => shift(1) },
         !isBlocks(rule) && (entry.formula || entry.help || entry.summary) && { label: about ? 'Hide the explanation' : 'Explain this rule', icon: 'book-open', onClick: () => setAbout(!about) },
         '-', { label: 'Delete', icon: 'trash-2', danger: true, onClick: () => remove(rule) }]} /></div>
-    <${Sentence} text=${sentence} /><${Next} rule=${rule} />
+    ${(folded || isBlocks(rule)) && html`<${Sentence} text=${sentence} />`}<${Next} rule=${rule} />
     <div class="rule-body"><${Troubles} rule=${rule} />
       ${about && html`<div class="about"><div class="row"><strong class="grow">What it does</strong><${Button} size="small" kind="ghost" icon="x" tip="Close" onClick=${() => setAbout(false)} /></div>
-        <p>${entry.summary}</p>${entry.help && html`<p>${entry.help}</p>`}${entry.formula && html`<p class="formula">${entry.formula}</p>`}${entry.known && !isCombined(rule) && html`<p class="hint">In Python: <code>${rule.name}</code></p>`}</div>`}
+        <p>${sentence}</p>${entry.help && html`<p>${entry.help}</p>`}${entry.formula && html`<p class="formula">${entry.formula}</p>`}${entry.known && !isCombined(rule) && html`<p class="hint">In Python: <code>${rule.name}</code></p>`}</div>`}
       <${Body} rule=${rule} entry=${entry} />
       ${canCombine && html`<div><button type="button" class="link-button" data-tip="Both cues act in one decision, each with its own strength" onClick=${() => openLibrary({ mode: 'cue', rule: rule._id })}><${Icon} name="plus" size=${12} />Combine with another cue</button></div>`}</div></li>`;
 }

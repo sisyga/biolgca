@@ -18,46 +18,45 @@ FAMILIES = ["classical", "nove", "ib", "nove_ib"]
 
 GROUPS = [
     {"name": "movement", "title": "Movement", "color": "var(--movement)", "icon": "move",
-     "help": "Cells choose new directions. The number of cells stays the same."},
+     "help": "Where cells go"},
     {"name": "growth", "title": "Growth and death", "color": "var(--growth)", "icon": "sprout",
-     "help": "Cells divide and die."},
+     "help": "Division and death"},
     {"name": "switching", "title": "Switching", "color": "var(--switching)", "icon": "split",
-     "help": "Cells change what they are or do: resting or moving, one type or another."},
+     "help": "Changes of type or between moving and resting"},
     {"name": "fields", "title": "Fields", "color": "var(--fields)", "icon": "waves",
-     "help": "Substances and materials around the cells: they spread, decay, and cells make or use them."},
+     "help": "Substances that spread, decay, and react with cells"},
     {"name": "evolution", "title": "Evolution", "color": "var(--evolution)", "icon": "dna",
-     "help": "Every cell has traits of its own, which daughters inherit with small changes. For models that "
-             "track individual cells."},
+     "help": "Individual cells whose daughters inherit traits with small changes"},
     {"name": "models", "title": "Ready-made models", "color": "var(--logic)", "icon": "book-open",
-     "help": "Rules of published models and of examples."},
+     "help": "From publications and examples"},
     {"name": "custom", "title": "Your own rules", "color": "var(--custom)", "icon": "blocks",
-     "help": "Rules that you build from blocks or write in Python."},
+     "help": "From blocks or Python"},
 ]
 
 GEOMETRIES = [
     {"value": "lin", "label": "Line", "dimensions": 1, "velocitychannels": 2, "default_dims": [150],
      "axes": ["x"], "icon": "minus",
-     "help": "One dimension. Cells move left or right. Fast, and time can be shown as the second axis."},
+     "help": "Left or right. Time is the second axis."},
     {"value": "square", "label": "Square", "dimensions": 2, "velocitychannels": 4, "default_dims": [60, 60],
      "axes": ["x", "y"], "icon": "square",
-     "help": "Cells move in 4 directions. Patterns may line up with the lattice axes."},
+     "help": "4 directions. Patterns may line up with the axes."},
     {"value": "hex", "label": "Hexagonal", "dimensions": 2, "velocitychannels": 6, "default_dims": [60, 60],
      "axes": ["x", "y"], "icon": "hexagon", "even_axis": 1,
-     "help": "Cells move in 6 directions. The best choice in two dimensions: patterns look the same in all "
-             "directions. A periodic lattice needs an even number of rows."},
+     "help": "6 directions: patterns look the same all around. A periodic lattice needs an even number of "
+             "rows."},
     {"value": "cubic", "label": "Cubic", "dimensions": 3, "velocitychannels": 6, "default_dims": [20, 20, 20],
      "axes": ["x", "y", "z"], "icon": "box",
-     "help": "Three dimensions. Cells move along the axes, in 6 directions."},
+     "help": "6 directions along the axes."},
     {"value": "moore", "label": "Cubic with diagonals", "dimensions": 3, "velocitychannels": 26,
      "default_dims": [16, 16, 16], "axes": ["x", "y", "z"], "icon": "box",
-     "help": "Three dimensions with all 26 neighbours of a cube, also across edges and corners. Slower."},
+     "help": "All 26 neighbours of a cube. Slower."},
 ]
 
 BOUNDARIES = [
     {"value": "periodic", "label": "Periodic", "icon": "repeat",
-     "help": "Opposite edges are connected: a cell that leaves on the right comes back on the left."},
+     "help": "Cells that leave on one side return on the other."},
     {"value": "reflecting", "label": "Walls", "icon": "square",
-     "help": "Cells bounce back at the edge. No cell leaves."},
+     "help": "Cells bounce back."},
     {"value": "absorbing", "label": "Open", "icon": "log-out",
      "help": "Cells that cross the edge are gone."},
 ]
@@ -81,44 +80,39 @@ def _options(*pairs) -> list[dict]:
 
 
 WHEN_FULL = _p("When there is no room", "choice",
-               "Every channel holds at most one cell. What happens if more cells want to switch or divide "
-               "than there are free channels: let only as many try as there are free channels, or let all "
-               "try and stop those that find no room.", advanced=True,
+               "When more cells want to switch or divide than channels are free.", advanced=True,
                options=_options(("legacy", "Only as many cells try as fit"),
                                 ("reject", "All try; those without room fail")), when={"family": EXCLUSION})
 DENSITY = _p("Cells that count", "choice",
-             "Whether a cell senses how crowded its own node is, or the average over its node and the "
-             "neighbouring nodes.",
+             "Crowding of its node, or the mean with the neighbours.",
              options=_options(("node", "At the node"), ("neighbourhood", "At the node and its neighbours")))
-SPECIES = _p("Cell types", "species_list", "The cell types this rule applies to. The others stay as they are.",
+SPECIES = _p("Cell types", "species_list", "Cell types that this rule acts on.",
              when={"species": "several"})
 CHANNELS = _p("Which cells", "channels",
-              "Which cells take part: all, only moving cells (moving channels) or only resting cells "
-              "(rest channels).", advanced=True)
+              "All cells, only moving ones, or only resting ones.", advanced=True)
 MUTATION = _p("Mutation of daughters", "mutation",
-              "How the traits of a daughter cell differ from its mother's.", when={"family": IDENTITY})
+              "How daughters differ from their mother.", when={"family": IDENTITY})
 FAMILY = _p("Mutants found a family", "boolean",
-            "Give every mutated daughter a family number of its own, so that you can follow the clones.",
+            "A family number for every mutant, to follow the clones.",
             when={"family": IDENTITY}, advanced=True)
 
 # parameters that every cue has when it stands alone as a rule; in a combination of cues, `level` says where
 # they are written: "term" in the term itself, "rule" in the parameters of the combination
 CUE_PARAMETERS = {
     "beta": _p("Strength β", "number",
-               "How strongly cells follow the cue. 0: not at all, a random walk. Negative: they do the "
-               "opposite.", min=-5.0, max=5.0, step=0.1, level="term"),
+               "0: a random walk. Negative: the opposite.", min=-5.0, max=5.0, step=0.1, level="term"),
     "species": _p("Cell types that move", "species_list",
-                  "The cell types whose cells choose new directions. The others keep theirs.",
+                  "Cell types that turn.",
                   when={"species": "several"}, level="rule"),
     "sensed_species": _p("Cell types they sense", "species_list",
-                         "The cell types that the cue is computed from.", when={"species": "several"}, level="term"),
+                         "Cell types that the cue reads.", when={"species": "several"}, level="term"),
     "trait": _p("Trait that scales β", "trait",
-                "The strength is multiplied by this trait of the cell, so that every cell responds in its own "
-                "way.", when={"family": IDENTITY}, advanced=True, level="term"),
+                "Multiplies the strength, so that every cell responds in its own way.", when={"family": IDENTITY},
+                advanced=True, level="term"),
     "channels": {**CHANNELS, "level": "rule"},
     "sweeps": _p("Sampling sweeps", "integer",
-                 "How long the random choice of a node's channels is refined when every cell has its own "
-                 "strength. 10 is enough in most models.", min=1, max=50, step=1, advanced=True,
+                 "Sampling steps when every cell has its own strength. 10 is enough in most models.", min=1, max=50,
+                 step=1, advanced=True,
                  when={"family": ["ib"]}, level="rule"),
 }
 
@@ -135,166 +129,162 @@ def _cue(title, summary, formula, icon, beta=None, start=None, needs=(), senses=
 RULES: dict[str, dict] = {
     "random_walk": {
         "title": "Move randomly", "group": "movement", "icon": "shuffle",
-        "summary": "Every cell picks a new channel at random, so the population spreads by diffusion.",
+        "summary": "Every cell picks a random channel: diffusion.",
         "formula": "P(channel) = 1 / number of channels",
         "start": {}, "parameters": {"channels": {**CHANNELS, "advanced": False}, "species": SPECIES}},
     "polar_alignment": _cue(
-        "Align with neighbours", "Cells turn towards the direction in which their neighbours move. Above a "
-        "certain strength, flocks form.", "P(s′) ∝ exp(β · J(neighbours) · J(s′))", "compass", senses=True,
+        "Align with neighbours", "Cells turn the way their neighbours move. Strong alignment makes flocks.",
+        "P(s′) ∝ exp(β · J(neighbours) · J(s′))", "compass", senses=True,
         beta={"min": 0.0, "max": 6.0,   # "drag it to the end" has to mean no alignment; a smaller number can be typed
-              "help": "How closely cells follow their neighbours. 0: not at all, a random walk. Negative, if you "
-                      "type it: they move against them."},
-        include_center=_p("Include the cell's own node", "boolean", "Cells also align with the others at their own node."),
+              "help": "0: a random walk. Negative: against the neighbours."},
+        include_center=_p("Include the cell's own node", "boolean", "Count the cells at the same node."),
         normalize=_p("Follow the average direction", "boolean",
-                     "Off: many neighbours pull more strongly than few. On: only the average direction counts, "
-                     "not the number of neighbours.")),
+                     "Off: many neighbours pull more than few. On: only their mean direction counts.")),
     "nematic_alignment": _cue(
-        "Align along an axis", "Cells move along the same axis as their neighbours, in either direction, like "
-        "elongated cells that slide past each other.", "P(s′) ∝ exp(β · Σ (cₖ · cᵢ)² − |cₖ|² |cᵢ|² / d)",
+        "Align along an axis", "Cells move along the axis of their neighbours, either way, like elongated "
+                               "cells.", "P(s′) ∝ exp(β · Σ (cₖ · cᵢ)² − |cₖ|² |cᵢ|² / d)",
         "equal", senses=True, beta={"min": -2.0, "max": 6.0}),
     "persistent_walk": _cue(
-        "Keep the direction", "Cells tend to go on in the direction they had, a persistent random walk.",
+        "Keep the direction", "Cells keep their direction: a persistent random walk.",
         "P(s′) ∝ exp(β · J(s) · J(s′))", "arrow-right", beta={"min": -2.0, "max": 6.0}),
     "aggregation": _cue(
-        "Move towards other cells", "Cells climb the gradient of the cell density: they gather in clusters.",
+        "Move towards other cells", "Cells move towards more cells and form clusters.",
         "P(s′) ∝ exp(β · ∇ρ · J(s′))", "magnet", senses=True, beta={"min": -3.0, "max": 6.0}),
     "steric_repulsion": _cue(
-        "Avoid crowded neighbours", "Cells turn away from neighbouring nodes that are full of cells.",
+        "Avoid crowded neighbours", "Cells avoid crowded neighbouring nodes.",
         "P(s′) ∝ exp(−β · Σ ρ(neighbour ahead))", "move-3d", senses=True, beta={"min": -2.0, "max": 5.0},
         start={"beta": 1.0}),
     "chemotaxis": _cue(
-        "Follow a signal", "Cells climb the gradient of a field, for example a chemical that attracts them.",
+        "Follow a signal", "Cells move towards more of a field, such as a signal.",
         "P(s′) ∝ exp(β · ∇f · J(s′))", "trending-up", needs=["scalar_field"],
         beta={"min": -50.0, "max": 50.0, "step": 0.5,
-              "help": "How strongly cells follow the signal. Negative: they flee from it. The effect depends on "
-                      "how steep the field is: a shallow gradient needs a large β."},
+              "help": "Negative: cells flee. A shallow gradient needs a large β."},
         start={"beta": 10.0},
-        field=_p("Field", "field", "The field whose gradient the cells climb.")),
+        field=_p("Field", "field", "The field that cells follow.")),
     "directed_motion": _cue(
-        "Drift along a flow", "Cells are carried along a given vector field, for example a flow or an outer force.",
+        "Drift along a flow", "Cells drift along a vector field, such as a flow or a force.",
         "P(s′) ∝ exp(β · g · J(s′))", "wind", needs=["vector_field"], start={"beta": 1.0},
-        field=_p("Vector field", "vector_field", "The direction and strength of the drift at every node.")),
+        field=_p("Vector field", "vector_field", "Direction and strength of the drift.")),
     "contact_guidance": _cue(
-        "Move along fibres", "Cells move along the direction of fibres, in either sense, as on aligned collagen.",
+        "Move along fibres", "Cells move along fibres, either way, as on aligned collagen.",
         "P(s′) ∝ exp(β · Σ (n · cᵢ)² − |cᵢ|² / d)", "route", needs=["vector_field"], beta={"min": -2.0, "max": 6.0},
-        field=_p("Fibre direction", "vector_field", "The direction of the fibres at every node. Its length does "
-                                                    "not matter.")),
+        field=_p("Fibre direction", "vector_field", "Direction of the fibres; its length does not matter.")),
     "resting_bias": _cue(
-        "Prefer to rest", "Cells prefer rest channels: the larger β, the more cells stay where they are.",
+        "Prefer to rest", "The larger β, the more cells stay.",
         "P(s′) ∝ exp(β · number of resting cells)", "pause", needs=["rest_channels"], start={"beta": 1.0}),
     "resting": _cue(
-        "Rest with a probability", "Cells rest with a probability that may depend on their surroundings, and move "
-        "otherwise. Meant to be combined with other cues.", "P(rest) = p(surroundings)", "circle-pause",
+        "Rest with a probability", "Cells rest with a probability that may depend on their surroundings. "
+                                   "Combine it with other cues.", "P(rest) = p(surroundings)", "circle-pause",
         needs=["rest_channels"], start={"beta": 1.0},
         beta={"min": 0.0, "max": 3.0, "advanced": True,
-              "help": "1: cells rest with exactly the given probability. 0: the probability has no effect."},
-        probability=_p("Probability to rest", "probability", "How likely a cell rests: a number, or a response to "
-                                                             "its surroundings.", forms=["number", "cues"],
+              "help": "1: exactly the given probability. 0: no effect."},
+        probability=_p("Probability to rest", "probability", "A number, or a response to the surroundings.",
+                       forms=["number", "cues"],
                        effective={"cues": [{"name": "density", "kappa": 5.0, "theta": 0.75}]})),
     "go_or_rest": {
         "title": "Rest or move", "group": "switching", "icon": "split", "needs": ["rest_channels"],
-        "summary": "Cells stop or start moving depending on how crowded they are. With κ > 0, crowded cells rest.",
+        "summary": "Crowded cells rest (κ > 0) or move (κ < 0).",
         "formula": "P(rest) = (1 + tanh(κ (ρ − θ))) / 2", "start": {"kappa": 5.0, "theta": 0.75},
         "parameters": {
-            "kappa": _p("Steepness κ", "number", "How sharply cells switch around the threshold. Positive: crowded "
-                        "cells rest. Negative: crowded cells move.", min=-15.0, max=15.0, step=0.1, effective=5.0,
+            "kappa": _p("Steepness κ", "number", "Sharpness of the switch. Negative: crowded cells move.",
+                        min=-15.0, max=15.0, step=0.1, effective=5.0,
                         forms=["number", "species", "trait"], unless="probability"),
-            "theta": _p("Threshold θ", "number", "How full a node is when half of the cells rest (0: empty, 1: full).",
+            "theta": _p("Threshold θ", "number", "Crowding at which half of the cells rest (0: empty, 1: "
+                                                 "full).",
                         min=0.0, max=1.5, step=0.01, effective=0.75, forms=["number", "species", "trait"],
                         unless="probability"),
-            "probability": _p("Another response", "probability", "Use this instead of κ and θ when resting depends "
-                              "on something else, such as oxygen.", forms=["number", "cues"], advanced=True,
+            "probability": _p("Another response", "probability", "In place of κ and θ, when resting depends on "
+                                                                 "something else, such as oxygen.", forms=["number",
+                                                                                                           "cues"], advanced=True,
                               unless=["kappa", "theta"]),
             "density": {**DENSITY, "unless": "probability"}, "species": SPECIES, "when_full": WHEN_FULL}},
     "go_or_grow.switch": {
         "title": "Switch between moving and resting type", "group": "switching", "icon": "split", "species": "two",
         "needs": ["rest_channels"],
-        "summary": "Two cell types: moving cells (first type) become resting cells (second type) in crowded places, "
-                   "and back.",
+        "summary": "Moving cells (first type) become resting cells (second type) in crowds, and back.",
         "formula": "P(moving → resting) = (1 + tanh(κ (ρ − θ))) / 2", "start": {"kappa": 5.0, "theta": 0.75},
         "parameters": {
-            "kappa": _p("Steepness κ", "number", "How sharply cells switch around the threshold. Positive: crowded "
-                        "cells rest. Negative: crowded cells move.", min=-15.0, max=15.0, step=0.1),
-            "theta": _p("Threshold θ", "number", "How full a node is when half of the cells rest (0: empty, 1: full).",
+            "kappa": _p("Steepness κ", "number", "Sharpness of the switch. Negative: crowded cells move.",
+                        min=-15.0, max=15.0, step=0.1),
+            "theta": _p("Threshold θ", "number", "Crowding at which half of the cells rest (0: empty, 1: "
+                                                 "full).",
                         min=0.0, max=1.5, step=0.01),
             "density": DENSITY, "when_full": WHEN_FULL}},
     "phenotype_switch": {
         "title": "Change cell type", "group": "switching", "icon": "git-branch", "species": "several",
-        "summary": "Cells turn from one type into another, at constant rates or in response to their surroundings.",
+        "summary": "Cells change their type, at fixed rates or in response to their surroundings.",
         "formula": "P(a → b) = rate[a][b]", "start": {},
         "parameters": {
-            "rates": _p("Switching probabilities", "rates", "Row a, column b: the probability per step that a cell of "
-                        "type a becomes type b. Each row may add up to at most 1.", entries="probability",
+            "rates": _p("Switching probabilities", "rates", "Row a, column b: probability per step that type "
+                                                            "a becomes type b. Each row adds up to at most "
+                                                            "1.", entries="probability",
                         diagonal=False, rows="at most 1", forms=["number", "cues"]),
-            "channels": _p("Where switched cells go", "channels", "The channels in which a cell continues after it "
-                           "has changed its type.", advanced=True,
+            "channels": _p("Where switched cells go", "channels", "Channels of a cell after the change.", advanced=True,
                            options=_options(("all", "Any channel"), ("velocity", "Moving"), ("rest", "Resting"),
                                             ("same", "Keep the channel")))}},
     "trait_switch": {
         "title": "Change a trait", "group": "switching", "icon": "sliders-horizontal", "needs": ["trait"],
-        "summary": "Living cells change a trait, for example start to align, with a probability that may depend on "
-                   "their surroundings.",
+        "summary": "Cells change a trait during their life, for example start to align.",
         "formula": "trait → new value with probability p", "start": {},
-        "parameters": {"switch": _p("Events", "mutation", "Which trait changes, how, and how likely.", events=True),
+        "parameters": {"switch": _p("Events", "mutation", "Which trait, how, and how likely.", events=True),
                        "new_family": {**FAMILY, "label": "Changed cells found a family"}}},
     "birth_death": {
         "title": "Divide and die", "group": "growth", "icon": "sprout",
-        "summary": "Cells divide while there is room, and die. Crowded cells divide less: growth slows down as the "
-                   "tissue fills up.",
+        "summary": "Cells divide and die. Crowding slows division.",
         "formula": "P(divide) = r · (1 − n / K),  P(die) = d", "start": {"birth_rate": 0.1, "death_rate": 0.01},
         "parameters": {
-            "birth_rate": _p("Division probability r", "probability", "Probability per step that a cell divides, if "
-                             "there is room.", min=0.0, max=0.5, step=0.005, limits=[0, 1], unit="per step",
+            "birth_rate": _p("Division probability r", "probability", "Probability per step, if there is room.",
+                             min=0.0, max=0.5, step=0.005, limits=[0, 1], unit="per step",
                              forms=["number", "species", "trait", "cues"]),
-            "death_rate": _p("Death probability d", "probability", "Probability per step that a cell dies.", min=0.0,
+            "death_rate": _p("Death probability d", "probability", "Probability per step.", min=0.0,
                              max=0.2, step=0.002, limits=[0, 1], unit="per step",
                              forms=["number", "species", "trait", "cues"]),
-            "crowding": _p("Crowding slows division", "boolean", "On: the fuller a node, the fewer cells divide. Off: "
-                           "cells divide at the full rate until the node is full."),
-            "species": SPECIES, "channels": {**CHANNELS, "help": "Which cells divide and die, and where daughters go: "
-                                             "all, only moving cells or only resting cells."},
-            "mutation_matrix": _p("Type of the daughters", "rates", "Row a, column b: the probability that a daughter "
-                                  "of a type a cell has type b. Each row adds up to 1.", entries="number",
+            "crowding": _p("Crowding slows division", "boolean", "On: crowding lowers the rate. Off: the full "
+                                                                 "rate until the node is full."),
+            "species": SPECIES, "channels": {**CHANNELS, "help": "Which cells divide and die, and where daughters "
+                                                                 "go."},
+            "mutation_matrix": _p("Type of the daughters", "rates", "Row a, column b: probability that a daughter of "
+                                                                    "type a has type b. Each row adds up to 1.",
+                                                                    entries="number",
                                   diagonal=True, rows="1", when={"family": COUNTED, "species": "several"},
                                   advanced=True),
             "mutation": MUTATION, "new_family": FAMILY}},
     "go_or_grow.growth": {
         "title": "Resting cells divide", "group": "growth", "icon": "sprout", "species": "one or two",
         "needs": ["rest_channels"],
-        "summary": "The growth part of go-or-grow: only resting cells divide, and all cells may die.",
+        "summary": "Go or grow: only resting cells divide; all may die.",
         "formula": "P(divide | resting) = r_b,  P(die) = r_d", "start": {"r_b": 0.2, "r_d": 0.01},
         "parameters": {
-            "r_b": _chance("Division probability r_b", "Probability per step that a resting cell divides.", 0.5,
+            "r_b": _chance("Division probability r_b", "Probability per step.", 0.5,
                            forms=["number", "trait"]),
-            "r_d": _chance("Death probability r_d", "Probability per step that a cell dies.", 0.2,
+            "r_d": _chance("Death probability r_d", "Probability per step.", 0.2,
                            forms=["number", "trait"]),
-            "r_d_resting": _chance("Death probability of resting cells", "If resting cells die at another rate than "
-                                   "moving cells. Empty: the same rate.", 0.2, forms=["number", "trait"], advanced=True,
+            "r_d_resting": _chance("Death probability of resting cells", "Empty: the same rate as moving cells.",
+                                   0.2, forms=["number", "trait"], advanced=True,
                                    nullable=True),
             "mutation": MUTATION, "new_family": FAMILY, "when_full": WHEN_FULL}},
     "pde": {
         "title": "Let a field spread and react", "group": "fields", "icon": "waves", "needs": ["scalar_field"],
-        "summary": "A substance diffuses and decays, and cells release it or take it up: oxygen, a signal, a drug.",
+        "summary": "Diffusion, decay, release and uptake: oxygen, a signal, a drug.",
         "formula": "∂c/∂t = D Δc − ∇·(v c) + P − L c", "start": {"diffusion": 1.0, "decay": 0.05},
         "parameters": {
-            "field": _p("Field", "field", "The field that this rule changes."),
-            "diffusion": _p("Diffusion D", "number", "How fast the substance spreads, in nodes² per step.", min=0.0,
+            "field": _p("Field", "field", "The field that changes."),
+            "diffusion": _p("Diffusion D", "number", "In nodes² per step.", min=0.0,
                             max=20.0, step=0.1, limits=[0, None], unit="nodes² per step"),
-            "decay": _p("Decay", "number", "The fraction that is lost per step, everywhere.", min=0.0, max=1.0,
+            "decay": _p("Decay", "number", "Fraction lost per step.", min=0.0, max=1.0,
                         step=0.005, limits=[0, None], unit="per step"),
-            "cells": _p("What cells do", "pde_cells", "Cells release the substance or take it up."),
-            "production": _p("Constant supply", "number", "How much is added at every node per step, without cells: a "
-                             "number, or a field that says where, such as a map of vessels.", min=0.0, max=1.0,
+            "cells": _p("What cells do", "pde_cells", "Release or uptake by cells."),
+            "production": _p("Constant supply", "number", "Added per node and step, without cells: a "
+                                                          "number, or a field such as a map of vessels.", min=0.0,
+                                                          max=1.0,
                              step=0.01, limits=[0, None], forms=["number", "field"]),
-            "boundary": _p("At the edge", "pde_boundary", "Whether the substance stays in, or has a fixed "
-                           "concentration at the edge, for example oxygen from outside. On a periodic lattice the "
-                           "field is periodic too."),
-            "advection": _p("Flow", "advection", "A flow that carries the substance along: a direction, or a vector "
-                            "field.", advanced=True),
+            "boundary": _p("At the edge", "pde_boundary", "Closed, or a fixed concentration beyond the "
+                                                          "edge, such as oxygen from outside. A periodic "
+                                                          "lattice has a periodic field."),
+            "advection": _p("Flow", "advection", "A flow that carries the substance.", advanced=True),
             "reactions": _p("Reactions", "reactions", "Reactions registered in Python.", advanced=True),
-            "solver": _p("Time scale", "choice", "Step by step suits most fields. Use “always in balance” for "
-                         "substances that spread much faster than cells move, such as oxygen; something must then "
-                         "remove the substance.",
+            "solver": _p("Time scale", "choice", "“Always in balance” suits substances much faster than "
+                                                 "cells, such as oxygen; something must remove them.",
                          options=_options(("implicit", "Step by step"), ("steady", "Always in balance"),
                                           ("explicit", "Step by step, error controlled")), advanced=True),
             "solver_options": _p("Solver options", "json", "Numerical settings, for example {\"substeps\": 4}.",
@@ -302,18 +292,19 @@ RULES: dict[str, dict] = {
     "excitable_medium": {
         "title": "Excitable medium", "group": "models", "icon": "radio", "species": "one or two",
         "needs": ["rest_channels"],
-        "summary": "Waves as in heart muscle or a slime mould colony: moving cells excite their surroundings, resting "
-                   "cells hold the wave back.",
+        "summary": "Moving cells excite their surroundings, resting cells hold the wave back, as in heart "
+                   "muscle.",
         "formula": "x → x + x² (1 + (y + β)/α),  x → x − x³ − x (y + β)/α", "start": {},
         "parameters": {
             "alpha": _p("Excitability α", "number", "How easily the medium is excited.", min=0.2, max=2.0, step=0.01),
             "beta": _p("Threshold β", "number", "How strong a stimulus must be to start a wave.", min=0.0, max=0.3,
                        step=0.005),
-            "N": _p("Fast reactions per step", "integer", "How much faster excitation is than recovery.", min=1, max=100,
+            "N": _p("Fast reactions per step", "integer", "How much faster excitation is than recovery.", min=1,
+                    max=100,
                     step=1)}},
     "custom.rest_or_align": {
         "title": "Rest or align", "group": "models", "icon": "compass", "needs": ["rest_channels"],
-        "summary": "Cells either align with their neighbours or rest. An example of a rule written in Python.",
+        "summary": "Cells align or rest. An example of a rule in Python.",
         "formula": "P(s′) ∝ exp(β · J(neighbours) · J(s′) + α · resting cells)", "start": {},
         "parameters": {
             "beta": _p("Alignment β", "number", "How strongly cells align with their neighbours.", min=0.0, max=6.0,
@@ -322,119 +313,122 @@ RULES: dict[str, dict] = {
                         step=0.1)}},
 }
 
-_R_B = _chance("Initial division probability r_b", "Division probability of the first cells. Every cell carries its "
-               "own value, which daughters inherit.", 0.5)
-_R_D = _chance("Death probability r_d", "Probability per step that a cell dies.", 0.2)
-_KAPPA = _p("Initial steepness κ", "number", "How sharply the first cells switch to resting in crowded places. Every cell "
-            "carries its own value.", min=-15.0, max=15.0, step=0.1)
-_THETA = _p("Threshold θ", "number", "How full the surroundings are when half of the cells rest.", min=0.0, max=1.5,
+_R_B = _chance("Initial division probability r_b", "Division probability of the first cells; daughters "
+                                                   "inherit it.", 0.5)
+_R_D = _chance("Death probability r_d", "Probability per step.", 0.2)
+_KAPPA = _p("Initial steepness κ", "number", "Sharpness of the switch to resting in the first cells; each "
+                                             "cell has its own.", min=-15.0, max=15.0, step=0.1)
+_THETA = _p("Threshold θ", "number", "Crowding at which half of the cells rest.", min=0.0, max=1.5,
             step=0.01)
-_KAPPA_STD = _p("Mutation of κ", "number", "Typical change of κ from mother to daughter (standard deviation).", min=0.0,
+_KAPPA_STD = _p("Mutation of κ", "number", "Standard deviation of the change of κ per division.", min=0.0,
                 max=1.0, step=0.01, limits=[0, None])
-_FITNESS = _p("Gain per mutation", "number", "A mutation multiplies the division probability by this factor.", min=1.0,
+_FITNESS = _p("Gain per mutation", "number", "Factor on the division probability.", min=1.0,
               max=2.0, step=0.01, limits=[0, None])
 _R_M = _chance("Mutation probability", "Probability that a daughter mutates.", 0.1)
-_A_MAX = _p("Highest division probability", "number", "Division probabilities cannot rise above this value.", min=0.0,
+_A_MAX = _p("Highest division probability", "number", "Upper limit of the division probability.", min=0.0,
             max=1.0, step=0.01, limits=[0, 1], advanced=True)
 
 RULES.update({
     "birthdeath_discrete": {
         "title": "Growth with small mutation steps", "group": "evolution", "icon": "dna",
-        "summary": "Cells divide, die and move. Daughters may divide a little faster or slower than their mothers, so "
-                   "fast growers take over.",
+        "summary": "Daughters divide a little faster or slower than their mothers. Fast growers take over.",
         "formula": "r_b(daughter) = r_b ± Δ", "start": {},
-        "parameters": {"r_b": _R_B, "r_d": _R_D, "drb": _p("Size of a mutation Δ", "number", "By how much a mutation "
-                       "raises or lowers the division probability.", min=0.0, max=0.1, step=0.001, limits=[0, None]),
-                       "pmut": _chance("Mutation probability", "Probability that a daughter mutates."), "a_max": _A_MAX}},
+        "parameters": {"r_b": _R_B, "r_d": _R_D, "drb": _p("Size of a mutation Δ", "number",
+                                                           "Change of the division probability per "
+                                                                                             "mutation.", min=0.0,
+                                                                                             max=0.1, step=0.001, limits=[0, None]),
+                       "pmut": _chance("Mutation probability", "Probability that a daughter mutates."),
+                       "a_max": _A_MAX}},
     "birthdeath_cancerdfe": {
         "title": "Driver and passenger mutations", "group": "evolution", "icon": "dna",
-        "summary": "Rare mutations help a cell to divide (drivers), frequent ones harm it a little (passengers), as in "
-                   "tumours.",
+        "summary": "Rare mutations speed up division (drivers), frequent ones slow it a little "
+                   "(passengers), as in tumours.",
         "formula": "r_b + Exp(s_d) with p_d,  r_b − Exp(s_p) with p_p", "start": {},
         "parameters": {
             "r_b": _R_B, "r_d": _R_D,
             "p_d": _p("Driver probability", "number", "Probability that a daughter gets a helpful mutation.", min=1e-6,
                       max=1e-1, step=1e-6, log=True, limits=[0, 1]),
             "p_p": _chance("Passenger probability", "Probability that a daughter gets a harmful mutation."),
-            "s_d": _p("Mean gain by a driver", "number", "Mean rise of the division probability. Empty: a tenth of the "
-                      "initial one.", min=0.0, max=0.2, step=0.001, limits=[0, None], nullable=True, advanced=True),
-            "s_p": _p("Mean loss by a passenger", "number", "Mean fall of the division probability. Empty: a thousandth "
-                      "of the initial one.", min=0.0, max=0.02, step=0.0001, limits=[0, None], nullable=True,
+            "s_d": _p("Mean gain by a driver", "number", "Empty: a tenth of the initial probability.", min=0.0,
+                      max=0.2, step=0.001, limits=[0, None], nullable=True, advanced=True),
+            "s_p": _p("Mean loss by a passenger", "number", "Empty: a thousandth of the initial probability.",
+                      min=0.0, max=0.02, step=0.0001, limits=[0, None], nullable=True,
                       advanced=True),
             "a_max": _A_MAX,
-            "gamma": _p("Preference to rest", "number", "How strongly cells prefer to rest.", min=-5.0, max=5.0, step=0.1,
+            "gamma": _p("Preference to rest", "number", "How strongly cells prefer to rest.", min=-5.0, max=5.0,
+                        step=0.1,
                         advanced=True)}},
     "go_and_grow_mutations": {
         "title": "Growth with clones", "group": "evolution", "icon": "dna",
-        "summary": "Cells divide, die and move. A mutated daughter founds a new clone, with or without an advantage.",
+        "summary": "A mutant founds a clone, with or without an advantage.",
         "formula": "r_b(mutant) = gain · r_b", "start": {},
         "parameters": {
             "r_b": _R_B, "r_d": _R_D, "r_m": _R_M,
-            "effect": _p("Effect of a mutation", "choice", "Whether mutants divide faster or just carry a new label.",
+            "effect": _p("Effect of a mutation", "choice", "Faster division, or only a new label.",
                          options=_options(("passenger_mutation", "None (a neutral label)"),
                                           ("driver_mutation", "Divides faster"))),
             "fitness_increase": _FITNESS}},
     "evo_steric": {
         "title": "Evolving cells that push apart", "group": "evolution", "icon": "dna", "needs": ["rest_channels"],
-        "summary": "Mutants divide faster while all cells avoid crowded neighbours, as at the edge of a colony.",
+        "summary": "Mutants divide faster, and all cells avoid crowds, as at the edge of a colony.",
         "formula": "r_b(mutant) = gain · r_b;  cells avoid crowded nodes", "start": {},
         "parameters": {
-            "r_b": _R_B, "r_d": _chance("Death probability r_d", "Probability per step that a cell dies. Empty: just "
-                                        "below the initial division probability (98 %).", 0.2, nullable=True),
+            "r_b": _R_B, "r_d": _chance("Death probability r_d", "Per step. Empty: just below the initial "
+                                                                 "division probability (98 %).", 0.2, nullable=True),
             "r_m": _R_M, "fitness_increase": _FITNESS,
-            "alpha": _p("Repulsion", "number", "How strongly cells avoid crowded neighbours.", min=0.0, max=6.0, step=0.1),
+            "alpha": _p("Repulsion", "number", "How strongly cells avoid crowded neighbours.", min=0.0, max=6.0,
+                        step=0.1),
             "gamma": _p("Preference to rest", "number", "How strongly cells prefer to rest.", min=-2.0, max=6.0,
                         step=0.1)}},
     "go_or_grow_kappa": {
         "title": "Go-or-grow that evolves", "group": "evolution", "icon": "dna", "needs": ["rest_channels"],
-        "summary": "Cells either move or divide. How they respond to crowding is inherited and evolves.",
+        "summary": "Cells move or divide. Their response to crowding is inherited and evolves.",
         "formula": "κ(daughter) = κ + N(0, σ)", "start": {},
-        "parameters": {"r_b": _chance("Division probability r_b", "Probability per step that a resting cell divides.",
+        "parameters": {"r_b": _chance("Division probability r_b", "Probability per step.",
                                       0.5), "r_d": _R_D, "kappa": _KAPPA, "theta": _THETA, "kappa_std": _KAPPA_STD}},
     "go_or_grow_kappa_chemo": {
         "title": "Evolving go-or-grow with attraction", "group": "evolution", "icon": "dna", "needs": ["rest_channels"],
         "summary": "As “Go-or-grow that evolves”, and moving cells head for places with many cells.",
         "formula": "κ(daughter) = κ + N(0, σ);  cells climb ∇ρ", "start": {},
-        "parameters": {"r_b": _chance("Division probability r_b", "Probability per step that a resting cell divides.",
+        "parameters": {"r_b": _chance("Division probability r_b", "Probability per step.",
                                       0.5), "r_d": _R_D, "kappa": _KAPPA, "theta": _THETA, "kappa_std": _KAPPA_STD,
-                       "beta": _p("Attraction β", "number", "How strongly moving cells head for crowded places. Negative: "
-                                  "they avoid them.", min=-20.0, max=20.0, step=0.5)}},
+                       "beta": _p("Attraction β", "number", "Negative: they avoid crowds.", min=-20.0, max=20.0,
+                                  step=0.5)}},
     "go_or_grow_glioblastoma": {
         "title": "Brain tumour with evolving clones", "group": "evolution", "icon": "dna", "needs": ["rest_channels"],
-        "summary": "Cells either move or divide. Mutants found clones that divide faster and respond differently to "
-                   "crowding.",
+        "summary": "Cells move or divide. Mutants divide faster and respond differently to crowding.",
         "formula": "mutant: r_b · gain,  κ + N(0, σ)", "start": {},
         "parameters": {"r_b": _R_B, "r_d": _R_D, "r_m": _R_M, "fitness_increase": _FITNESS, "kappa": _KAPPA,
                        "theta": _THETA, "kappa_std": _KAPPA_STD}},
     # rules that examples and zoo entries register
     "tumour_spheroid.stir": {
         "title": "Stirred medium around the cells", "group": "models", "icon": "waves", "needs": ["scalar_field"],
-        "summary": "Marks the well-mixed medium away from the cells, where the concentration stays constant.",
+        "summary": "Marks the medium away from the cells, where the concentration stays constant.",
         "formula": "medium = 1 farther than the layer from any cell", "start": {},
         "parameters": {"field": _p("Field", "field", "The field that marks the stirred medium."),
-                       "layer": _p("Unstirred layer", "number", "Thickness of the layer around the cells that is not mixed, "
+                       "layer": _p("Unstirred layer", "number",
+                                   "Thickness of the layer around the cells that is not mixed, "
                                    "in nodes.", min=0.0, max=10.0, step=0.5, limits=[0, None], unit="nodes")}},
     "jamming.influx": {
         "title": "Cells flow in", "group": "models", "icon": "log-in",
-        "summary": "Fills free channels of the source nodes, so that new cells keep coming.",
+        "summary": "New cells keep coming at the source nodes.",
         "formula": "P(fill a free channel) = rate", "start": {},
-        "parameters": {"source": _p("Source", "field", "The field that marks where cells come in: nodes where it is "
-                                    "positive."),
-                       "rate": _chance("Rate", "Probability per step that a free channel of the source is filled.")}},
+        "parameters": {"source": _p("Source", "field", "Cells come in where this field is positive."),
+                       "rate": _chance("Rate", "Probability per step and free channel.")}},
     "jamming.degradation": {
         "title": "Cells break down the matrix", "group": "models", "icon": "eraser", "needs": ["scalar_field"],
-        "summary": "Cells open up the material around them, so that others can follow.",
+        "summary": "Cells clear the matrix so that others can follow.",
         "formula": "matrix → matrix · (1 − α n / K)", "start": {},
-        "parameters": {"field": _p("Matrix field", "field", "The field that holds the density of the matrix."),
-                       "alpha": _p("Rate α", "number", "How fast cells break down the matrix. With 1, a full node clears it "
-                                   "in one step.", min=0.0, max=1.0, step=0.01, limits=[0, None])}},
+        "parameters": {"field": _p("Matrix field", "field", "Density of the matrix."),
+                       "alpha": _p("Rate α", "number", "With 1, a full node clears the matrix in one step.",
+                                   min=0.0, max=1.0, step=0.01, limits=[0, None])}},
 })
 
 COMBINATION = {
     "name": "reorientation", "type": "reorientation", "title": "Combine several cues", "group": "movement",
     "kind": "reorientation", "families": FAMILIES, "species": "any", "icon": "compass", "color": "var(--movement)",
     "cue": False, "needs": [], "start": {},
-    "summary": "Cells weigh several cues in one decision, for example align with neighbours and follow a signal.",
+    "summary": "Several cues in one decision, such as alignment and a signal.",
     "formula": "P(s′) ∝ exp(β₁ · cue₁ + β₂ · cue₂ + …)",
     "template": {"type": "reorientation", "sampler": "boltzmann", "parameters": {},
                  "terms": [{"name": "polar_alignment", "beta": 2.0, "parameters": {}, "species": None, "trait": None,
@@ -443,66 +437,67 @@ COMBINATION = {
 
 # ------------------------------------------------------------------ responses of probabilities to cues
 
-_SCOPE = _p("Where", "choice", "The cell's own node, or its node and the neighbouring nodes.", default="node",
+_SCOPE = _p("Where", "choice", "Its node, or with the neighbouring nodes.", default="node",
             options=_options(("node", "At the node"), ("neighbourhood", "At the node and its neighbours")))
 SWITCH_CUES = {
     "density": {"title": "How crowded it is", "range": [0, 1], "unit": "",
-                "summary": "Cells at the node divided by the capacity: 0 is empty, 1 is full.",
+                "summary": "0 is empty, 1 is full (the capacity).",
                 "parameters": [{"name": "scope", **_SCOPE}]},
     "field": {"title": "Value of a field", "range": [0, 1], "unit": "",
-              "summary": "The concentration of a substance at the cell, such as oxygen.",
+              "summary": "Concentration at the cell, such as oxygen.",
               "parameters": [{"name": "field", **_p("Field", "field", "The field that the cell senses.", required=True,
                                                     default=None)}]},
     "gradient": {"title": "Steepness of a field", "range": [0, 1], "unit": "",
-                 "summary": "How much a field changes from node to node.",
+                 "summary": "Change of the field from node to node.",
                  "parameters": [{"name": "field", **_p("Field", "field", "The field whose steepness the cell senses.",
                                                        required=True, default=None)}]},
     "flux": {"title": "How well cells move together", "range": [0, 1], "unit": "",
-             "summary": "1 if all cells move in the same direction, 0 if their directions cancel out.",
+             "summary": "1: all the same way. 0: directions cancel out.",
              "parameters": [{"name": "scope", **_SCOPE},
-                            {"name": "normalize", **_p("Divide by the number of cells", "boolean", "Off: many cells that "
+                            {"name": "normalize", **_p("Divide by the number of cells", "boolean",
+                                                       "Off: many cells that "
                                                        "move together count more than few.", default=True,
                                                        advanced=True)}]},
     "trait": {"title": "A trait of the cell", "range": [0, 1], "unit": "", "when": {"family": IDENTITY},
-              "summary": "The value of one of the cell's own traits.",
+              "summary": "One of the cell's own traits.",
               "parameters": [{"name": "trait", **_p("Trait", "trait", "The trait that decides.", required=True,
                                                     default=None)}]},
 }
-SENSED = {"name": "sensed_species", **_p("Cell types that count", "species_list", "The cell types that the cue is computed "
-                                         "from.", default=None, when={"species": "several"})}
+SENSED = {"name": "sensed_species", **_p("Cell types that count", "species_list", "Cell types that the cue reads.",
+                                         default=None, when={"species": "several"})}
 
 
 def _response(name, label, help, default, **extra) -> dict:
     return {"name": name, **_p(label, "number", help, default=default, forms=["number", "trait"], **extra)}
 
 
-_MAX = _response("max", "Highest probability", "The probability when the response is fully on.", 1.0, min=0.0, max=1.0,
+_MAX = _response("max", "Highest probability", "Highest probability.", 1.0, min=0.0, max=1.0,
                  step=0.01, limits=[0, 1])
 SWITCH_FORMS = [
     {"value": "tanh", "key": "cues", "label": "Switch at a threshold",
-     "help": "Little below the threshold, much above it (or the other way round with κ < 0).",
+     "help": "Low below the threshold, high above it (reversed for κ < 0).",
      "formula": "p = max · (1 + tanh(Σ κ (cue − θ))) / 2", "parameters": [_MAX],
      "cue_parameters": [
-         _response("kappa", "Steepness κ", "How sharp the switch is. Negative: the probability falls as the cue rises.",
+         _response("kappa", "Steepness κ", "Sharpness. Negative: falls as the cue rises.",
                    1.0, min=-20.0, max=20.0, step=0.1),
-         _response("theta", "Threshold θ", "The value of the cue at half of the highest probability.", 0.0, min=0.0,
+         _response("theta", "Threshold θ", "Cue at half the highest probability.", 0.0, min=0.0,
                    max=1.0, step=0.01)],
      "start": {"max": 0.2, "cues": [{"name": "density", "kappa": 5.0, "theta": 0.5}]}},
     {"value": "hill", "key": "hill", "label": "Saturate (Hill)",
-     "help": "Rises with the cue and levels off, like the uptake of a nutrient. With n < 0 it falls.",
+     "help": "Rises and levels off, like uptake of a nutrient. With n < 0 it falls.",
      "formula": "p = max · Π cueⁿ / (Kⁿ + cueⁿ)", "parameters": [_MAX],
      "cue_parameters": [
-         _response("K", "Half-way value K", "The value of the cue at half of the highest probability.", None, min=0.01,
+         _response("K", "Half-way value K", "Cue at half the highest probability.", None, min=0.01,
                    max=1.0, step=0.01, required=True, limits=[0, None]),
-         _response("n", "Steepness n", "How sharp the response is. Negative: it falls as the cue rises.", 1.0, min=-6.0,
+         _response("n", "Steepness n", "Sharpness. Negative: falls as the cue rises.", 1.0, min=-6.0,
                    max=6.0, step=0.5)],
      "start": {"max": 0.2, "hill": [{"name": "density", "K": 0.5, "n": 2}]}},
     {"value": "boltzmann", "key": "rate", "label": "Weigh cues (Boltzmann)",
-     "help": "The cues raise or lower the odds of switching against staying.",
+     "help": "Cues change the odds of switching.",
      "formula": "p = w / (1 + w),  w = rate · exp(Σ β · cue)",
-     "parameters": [{"name": "rate", **_p("Base weight", "number", "About the probability where all cues are 0.",
+     "parameters": [{"name": "rate", **_p("Base weight", "number", "Roughly the probability at cue 0.",
                                           default=None, required=True, min=0.0, max=1.0, step=0.01, limits=[0, None])}],
-     "cue_parameters": [_response("beta", "Weight β", "How strongly the cue favours switching.", 1.0, min=-10.0, max=10.0,
+     "cue_parameters": [_response("beta", "Weight β", "Strength of the cue.", 1.0, min=-10.0, max=10.0,
                                   step=0.1)],
      "start": {"rate": 0.05, "cues": [{"name": "density", "beta": 3.0}]}},
 ]
@@ -594,7 +589,8 @@ def catalogue() -> dict:
             rules.append(_rule(term.info, term_only=True))
     group_order = {group["name"]: index for index, group in enumerate(GROUPS)}
     rules.sort(key=lambda rule: group_order[rule["group"]])
-    return {"version": str(_package_version()), "geometries": GEOMETRIES, "boundaries": BOUNDARIES, "groups": GROUPS, "rules": rules,
+    return {"version": str(_package_version()), "geometries": GEOMETRIES, "boundaries": BOUNDARIES,
+            "groups": GROUPS, "rules": rules,
             "switch_cues": [*(_switch_cue(name) for name in ("density", "field", "gradient", "flux")),
                             *(_switch_cue(name, function) for name, function in sorted(_CUES.items())
                               if name not in SWITCH_CUES),
@@ -625,13 +621,16 @@ def _rule(info, term_only=False) -> dict:
     parameters = []
     for name, described in entry["parameters"].items():
         spec = info.parameter_specs.get(name)
-        parameter = {"name": name, "advanced": False, "required": bool(spec and spec.required), "log": False, **described}
+        parameter = {"name": name, "advanced": False, "required": bool(spec and spec.required), "log": False,
+                     **described}
         if spec is not None:
             parameter["default"] = _plain(spec.default)
         parameters.append(parameter)
     group = next(group for group in GROUPS if group["name"] == entry["group"])
-    return {"name": info.name, "kind": "reorientation" if term_only else info.operator_kind, "families": _families(info),
-            "species": "any", "cue": False, "color": group["color"], "needs": [], "start": {}, "builtin": written is not None,
+    return {"name": info.name, "kind": "reorientation" if term_only else info.operator_kind,
+            "families": _families(info),
+            "species": "any", "cue": False, "color": group["color"], "needs": [], "start": {},
+            "builtin": written is not None,
             **entry, "parameters": parameters, **({"cue_only": True} if term_only else {})}
 
 
@@ -664,7 +663,8 @@ def _guess(name, spec) -> dict:
     known = {"species": "species_list", "sensed_species": "species_list", "channels": "channels", "field": "field",
              "trait": "trait", "mutation": "mutation"}
     if spec.allowed_values is not None:
-        return _p(label, "choice", text, options=_options(*((value, _words(str(value))) for value in spec.allowed_values)))
+        return _p(label, "choice", text, options=_options(*((value,
+                                                             _words(str(value))) for value in spec.allowed_values)))
     if name in known:
         return _p(label, known[name], text)
     if isinstance(default, bool) or spec.type_label == "boolean":
@@ -718,7 +718,8 @@ def _reaction(name, function) -> dict:
     for argument in list(inspect.signature(function).parameters.values())[2:]:
         required = argument.default is argument.empty
         spec = ParameterSpec(default=None if required else argument.default, required=required)
-        parameters.append({"name": argument.name, "default": _plain(spec.default), "required": required, "advanced": False,
+        parameters.append({"name": argument.name, "default": _plain(spec.default), "required": required,
+                           "advanced": False,
                            **_guess(argument.name, spec)})
     return {"name": name, "title": _words(name.rpartition(".")[2]), "parameters": parameters,
             "summary": _plain_text((inspect.getdoc(function) or "").split("\n\n")[0])}

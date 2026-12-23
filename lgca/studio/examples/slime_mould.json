@@ -9,7 +9,7 @@
  "model": {
   "description": {
    "title": "Slime mould cells call each other",
-   "details": "Every cell releases a signal and turns towards more of it. A place with a few more cells calls louder and attracts still more: mounds appear, as when the slime mould Dictyostelium runs out of food.",
+   "details": "Every cell releases a signal and turns towards more of it. Mounds appear, as when Dictyostelium runs out of food.",
    "tags": ["aggregation", "chemotaxis", "blocks", "pattern formation"]
   },
   "space": {"geometry": "hex", "dims": [100, 100], "boundary": "periodic"},
@@ -89,6 +89,6 @@
  "studio": {
   "species": [{"name": "cells", "color": "#ffc845"}],
   "view": {"mode": "cells", "field": "signal", "overlay": "field"},
-  "notes": "Both sides of the conversation are rules made from blocks: “Call” releases the signal, “Follow the call” answers it.\n\nTry:\n- release = 0: silence, and the cells stay scattered.\n- Signal > decay = 0.4: the call fades before anyone hears it.\n- Signal > diffusion D = 0.02: the call does not reach far, and many small mounds form.\n- Open the rule “Follow the call” and turn “way to more signal” by 45 degrees."
+  "notes": "Try:\n- release = 0: the cells stay scattered.\n- Signal > decay = 0.4: the call fades before anyone hears it.\n- Signal > diffusion D = 0.02: many small mounds.\n- In “Follow the call”, turn “way to more signal” by 45 degrees."
  }
 }

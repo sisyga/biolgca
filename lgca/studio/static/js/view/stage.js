@@ -6,7 +6,7 @@ import { onEveryFrame, want } from '../connection.js';
 import { Renderer, STRIP, LANES } from './renderer/renderer.js';
 import { layoutOf, sameLayout, frameFits, nodeAtWorld, nodePosition, nodeIndex } from './renderer/geometry.js';
 import { PlaneCamera, OrbitCamera } from './renderer/camera.js';
-import { drawOverlay } from './overlay.js';
+import { drawOverlay, channelPlace } from './overlay.js';
 import { look, fitting, paper } from './look.js';
 import { begin, printSize, withResolution } from './press.js';
 
@@ -19,6 +19,8 @@ export const scaleBelow = signal(null);
 /** The colour behind the lattice on the dark field; css/view.css has the same (--field). */
 /** The node under the pointer (flat index), or null. */
 export const hovered = signal(null);
+/** Whether single channels are large enough to be told apart. */
+export const near = signal(false);
 /** Whether the view shows the whole lattice, as after "Fit". */
 export const fitted = signal(true);
 
@@ -37,7 +39,7 @@ export const stage = {
   element: null, canvas: null,
   /** The frame on view. */
   shown: signal(null),
-  /** null (pan and zoom), or `{name, cursor, down(node, event), move(node, event), up(event), hover(node)}`. */
+  /** null (pan and zoom), or `{name, cursor, down(node, event), move(node, event), up(event), hover(node, event)}`; `fine`: hears of every move, not only of a new node. */
   tool: signal(null),
 
   /** The node at a point of the window, or null. */
@@ -48,6 +50,12 @@ export const stage = {
     if (layout.d === 3) return pick(x, y);
     const [wx, wy] = plane.toWorld(x, y);
     return layout.d === 1 ? (Math.round(wx) >= 0 && Math.round(wx) < layout.lx ? Math.round(wx) : null) : nodeAtWorld(layout, wx, wy);
+  },
+  /** The channel of `node` that is nearest to a point of the window. */
+  channelAt(clientX, clientY, node) {
+    const box = this.canvas.getBoundingClientRect(), x = clientX - box.left, y = clientY - box.top; let best = null, least = Infinity;
+    for (let k = 0; k < layout.K; k += 1) { const [px, py] = channelPlace(layout, camera(), node, k), distance = Math.hypot(px - x, py - y); if (distance < least) { least = distance; best = k; } }
+    return best;
   },
   /** The node in the middle of a flat view; null outside the lattice, and in 3D. */
   middle() { return layout?.d === 2 ? nodeAtWorld(layout, ...plane.toWorld(plane.width / 2, plane.height / 2)) : null; },
@@ -67,8 +75,8 @@ export const stage = {
     if (next && renderer && frameFits(layout, next)) display(next, false, !!frame?.glide || follows(shownFrame, next));
   },
   /** Outline nodes (flat indices); null: none. `key`: outlines with different keys stay side by side. */
-  highlight(nodes, colour = null, { key = 'default', width = 1.75 } = {}) {
-    if (nodes?.length) marks.set(key, { nodes: Array.from(nodes), colour, width }); else marks.delete(key);
+  highlight(nodes, colour = null, { key = 'default', width = 1.75, channel = null } = {}) {
+    if (nodes?.length) marks.set(key, { nodes: Array.from(nodes), colour, width, channel }); else marks.delete(key);
     overlayStale = true; refresh();
   },
   /** A picture of the view: `{scale: 2, legend: true, title: '', background, type}`, or for print `{width: 85, dpi: 300}`
@@ -197,6 +205,7 @@ function draw(left) {
   renderer.render(camera(), renderOptions(left));
   const shown = renderer.scale(), below = renderer.scaleBelow(), text = JSON.stringify([shown, below, look.value?.mode]);
   if (text !== scaleText) { scaleText = text; scale.value = shown; scaleBelow.value = below; }
+  const close = layout.d === 1 || (layout.d === 2 ? plane.scale >= 22 : orbit.pixelsPerUnit / orbit.distance >= 40); if (near.value !== close) near.value = close;
   if (fitted.value !== (camera().fitted && time.following)) fitted.value = camera().fitted && time.following;
   if (overlayStale || layout.d === 3) {
     overlayStale = false;
@@ -269,7 +278,7 @@ function listen(element) {
   const pointers = new Map(); let drag = null, pinch = null;
   const at = (event) => { const box = stage.canvas.getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; };
   const onLattice = (event) => event.target === stage.canvas;       // not a tool or panel that lies over it
-  const hover = (event) => { const node = event && !drag && onLattice(event) && event.pointerType !== 'touch' ? stage.nodeAt(event.clientX, event.clientY) : null; if (node !== hovered.value) { hovered.value = node; overlayStale = true; refresh(); stage.tool.value?.hover?.(node); } };
+  const hover = (event) => { const node = event && !drag && onLattice(event) && event.pointerType !== 'touch' ? stage.nodeAt(event.clientX, event.clientY) : null; const tool = stage.tool.value, fresh = node !== hovered.value; if (fresh) { hovered.value = node; overlayStale = true; refresh(); } if (fresh || (tool?.fine && event)) tool?.hover?.(node, event); };
   const on = {
     pointerdown(event) {
       if (!onLattice(event)) return;

@@ -63,27 +63,27 @@ export function CellsSection({ model, species }) {
   const summary = [many > 1 ? `${many} types` : null, any ? 'any number per channel' : 'one per channel', rest ? `${rest} rest` : null, state.identity_based ? 'individuals' : null].filter(Boolean).join(', ');
   const setSpecies = (index, label, values, merge) => edit(label, (draft) => { Object.assign(draft.studio.species[index], values); }, { merge });
   const remove = async (index) => {
-    if (await confirm({ title: `Remove “${species[index].name}”?`, text: 'Its cells and its regions of the start go too. Rules that are only about this type are switched off.', action: 'Remove type', danger: true })) change(`Remove ${species[index].name}`, (draft) => resizeSpecies(draft, index, many - 1));
+    if (await confirm({ title: `Remove “${species[index].name}”?`, text: 'Its cells go too. Rules about this type are switched off.', action: 'Remove type', danger: true })) change(`Remove ${species[index].name}`, (draft) => resizeSpecies(draft, index, many - 1));
   };
   return html`<${Section} id="setup.cells" title="Cells" summary=${summary}>
     <div class="su-node-card">
       <div class="su-node-window"><${NodePicture} geometry=${space.geometry} rest=${rest} occupied=${cells} species=${species} size=${space.geometry === 'lin' ? 118 : 124} /></div>
       <div class="su-node-words"><strong class="num">${K} channels per node</strong>
         <span>${v} ${v === 2 ? 'directions' : 'directions'}: cells there move to that neighbour in every step.</span>
-        <span>${rest ? `${rest} rest ${rest === 1 ? 'channel' : 'channels'}: cells there stay.` : 'No rest channel: every cell moves in every step.'}</span>
+        <span>${rest ? `${rest} rest ${rest === 1 ? 'channel' : 'channels'}: cells there stay.` : 'None: every cell moves in every step.'}</span>
         <span>${any ? 'A channel holds any number of cells.' : `At most ${plural(most, 'cell')} per node${many > 1 ? `, ${K} of each type` : ''}.`}</span></div>
     </div>
-    <${Field} label="Cells per channel" help="One: a channel holds at most one cell of each type, so a node can be full (volume exclusion). Any number: cells never block each other, and crowding acts only through the rules.">
+    <${Field} label="Cells per channel" help="One (volume exclusion): a node can be full. Any: cells never block each other; crowding acts only through rules.">
       <${Segmented} label="Cells per channel" value=${state.volume_exclusion} onChange=${(value) => changeKind(value ? 'One cell per channel' : 'Any number of cells per channel', (next) => { next.volume_exclusion = value; })}
         options=${[{ value: true, label: 'At most one' }, { value: false, label: 'Any number' }]} /><//>
     ${family === 'nove_ib' ? html`<div class="hint">Individual cells without a limit per channel always have one rest channel.</div>` : html`
       <${LiveSlider} label="Rest channels" value=${state.restchannels} min=${0} max=${12} hardMin=${0} hardMax=${500} integer
-        help="Places for cells that do not move. More rest channels: more room at a node. Rules for growth and for switching between moving and resting need at least one."
+        help="Places for cells that stay. Growth and switching to rest need at least one."
         onCommit=${(value) => change('Rest channels', ({ model: next }) => { next.state.restchannels = value; }, { merge: 'setup.rest' })} />`}
-    <${Field} label="Crowding scale" inline help=${`The number of cells per node at which rules that respond to crowding stop cell division (called capacity, K, in formulas). It is a scale, not a wall: ${any ? 'nodes may hold more cells.' : 'only the number of channels is a hard limit.'} Empty: the number of channels, ${K}.`}>
+    <${Field} label="Crowding scale" inline help=${`The number of cells per node at which crowding stops division (capacity K). A scale, not a limit: ${any ? 'nodes may hold more cells.' : 'only the number of channels is a hard limit.'} Empty: ${K}, the number of channels.`}>
       <div class="row su-capacity"><${NumberField} integer nullable value=${state.capacity} min=${1} max=${100000} placeholder=${String(K)} aria-label="Crowding scale, cells per node" onChange=${(value) => change('Crowding scale', ({ model: next }) => { next.state.capacity = value; })} /><span class="hint">cells per node</span></div><//>
-    ${!any && state.capacity > K && html`<${Note} level="info">A node has only ${plural(K, 'channel')}, so it never holds ${capacityOf(model)} cells: division slows down but does not stop by crowding.<//>`}
-    <${Field} label="Cells are" help="All alike: the model counts cells; fast. Individuals: every cell has a number and traits of its own, e.g. a division rate, which daughters inherit and mutations change. Needed for evolution.">
+    ${!any && state.capacity > K && html`<${Note} level="info">A node has only ${plural(K, 'channel')}, fewer than ${capacityOf(model)} cells: crowding slows division but does not stop it.<//>`}
+    <${Field} label="Cells are" help="Alike: the model counts cells. Individuals: each cell has traits, such as a division rate, that daughters inherit and mutations change.">
       <${Segmented} label="Cells are" value=${state.identity_based} onChange=${(value) => changeKind(value ? 'Individual cells' : 'Cells all alike', (next) => { next.identity_based = value; })}
         options=${[{ value: false, label: 'All alike' }, { value: true, label: 'Individuals with traits' }]} /><//>
     <div class="field"><div class="label"><span>${many > 1 ? 'Cell types' : 'Cell type'}</span></div>

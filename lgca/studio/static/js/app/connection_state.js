@@ -33,7 +33,7 @@ export function StateChip() {
   if (slow.value) return html`<span class="server-state wait" role="status" data-tip="The model in the view is being brought up to date"><span class="dot"></span><span class="words">Updating…</span></span>`;
   const list = problems.value;
   if (list.length) return html`<${Problems} list=${list} />`;
-  return html`<span class="server-state ok" role="status" data-tip=${`The model runs as shown on the left. ${dirty.value ? 'Changes are kept in this browser until you save them.' : ''}`}><span class="dot"></span><span class="words">Ready</span></span>`;
+  return html`<span class="server-state ok" role="status" data-tip=${`The model runs as shown on the left. ${dirty.value ? 'Unsaved; kept in this browser' : ''}`}><span class="dot"></span><span class="words">Ready</span></span>`;
 }
 
 /** What the card of the rule says; the module of the rules comes on its own time. */
@@ -44,7 +44,7 @@ function Problems({ list }) {
   const errors = list.filter((item) => item.level === 'error').length;
   const label = errors ? `${errors} ${errors === 1 ? 'problem' : 'problems'}` : `${list.length} ${list.length === 1 ? 'hint' : 'hints'}`;
   return html`<${Popover} align="end" class="problems" button=${({ toggle, open }) => html`
-      <button type="button" class=${`server-state ${errors ? 'bad' : 'warn'}`} aria-expanded=${open} onClick=${toggle} data-tip="Show what is wrong">
+      <button type="button" class=${`server-state ${errors ? 'bad' : 'warn'}`} aria-expanded=${open} onClick=${toggle} data-tip="Show problems">
         <${Icon} name=${errors ? 'circle-x' : 'triangle-alert'} size=${14} /><span class="words">${label}</span></button>`}>
     ${(close) => html`<div class="problem-list">
       ${errors > 0 && html`<p class="hint">The view shows the last model that worked. Correct this and it follows again.</p>`}
@@ -52,7 +52,7 @@ function Problems({ list }) {
         <div class=${`problem ${item.level}`}><${Icon} name=${item.level === 'error' ? 'circle-x' : 'triangle-alert'} size=${15} />
           <div class="grow">${rule && html`<strong>${titleOf.value(rule)}</strong>`}<p>${item.message}</p>
             <button type="button" class="text-link" onClick=${() => { close(); if (rule) showRule(rule._id); else showSide('left', { tab: 'setup' }); }}>
-              ${rule ? 'Go to this rule' : 'Go to Setup'}</button></div></div>`; })}
+              ${rule ? 'Show rule' : 'Go to Setup'}</button></div></div>`; })}
     </div>`}<//>`;
 }
 
@@ -62,5 +62,5 @@ export function Lost() {
   return html`<div class="lost" role="alert"><${Icon} name="unplug" size=${26} stroke=${1.5} />
     <strong>${met.value ? 'The server stopped' : 'The server does not answer'}</strong>
     <p>Start <code>biolgca studio</code> again in your terminal and open the address that it prints. Your model is kept in this browser${info.value ? ', and you can go on editing it here' : ''}.</p>
-    <p class="quiet">On another machine? Check that the SSH tunnel is still open. This window reconnects by itself.</p></div>`;
+    <p class="quiet">Over SSH, check the tunnel. This window reconnects by itself.</p></div>`;
 }

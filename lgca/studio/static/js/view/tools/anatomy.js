@@ -41,19 +41,19 @@ const find = (cells, label) => { const at = cells?.label.indexOf(label) ?? -1; r
 
 /** What kind of thing a rule does, for the line under the pictures. */
 const DOES = {
-  field: 'This rule changes a field and leaves the cells alone.',
-  reorientation: 'Every cell looks at its surroundings and picks a channel. It stays on its node; only its direction changes.',
-  phenotype_switch: 'Cells change their type or traits. No cell is born, dies or leaves its node.',
-  birth_death: 'Cells divide or die. New cells appear on the node of their mother.',
+  field: 'Changes a field, not the cells.',
+  reorientation: 'Cells pick a channel: a new direction, the same node.',
+  phenotype_switch: 'Cells change type or traits.',
+  birth_death: 'Cells divide or die. Daughters appear on the node of their mother.',
 };
 
 function describe(stages, index, lattice) {
   const now = stages[index];
-  if (index === 0) return { title: 'Before', count: cells(now.total), text: 'The lattice at the start of the step. Everything that follows happens within one time step.' };
+  if (index === 0) return { title: 'Before', count: cells(now.total), text: 'The lattice before the step.' };
   const before = stages[index - 1];
   if (now.moves) {
     const { moving, resting } = movers(before.frame.counts, lattice), lost = before.total - now.total;
-    return { title: 'Move', count: `${cells(moving)} moved`, text: `Every cell in a moving channel goes one node in the direction of its channel, all at the same time${resting ? `; ${cells(resting)} in rest channels ${resting === 1 ? 'stays' : 'stay'}` : ''}. No rule decides here.${lost > 0 ? ` ${cells(lost)} left the lattice at its edge.` : ''}` };
+    return { title: 'Move', count: `${cells(moving)} moved`, text: `All cells move one node along their channels${resting ? `; ${cells(resting)} in rest channels ${resting === 1 ? 'stays' : 'stay'}` : ''}. No rule decides here.${lost > 0 ? ` ${cells(lost)} left the lattice at its edge.` : ''}` };
   }
   // the server knows every single cell of an identity-based model; otherwise the numbers per channel tell
   const seen = changes(before.frame.counts, now.frame.counts, lattice), found = now.events ? { ...seen, ...now.events } : seen, kind = lattice.operators.find((item) => item.id === now.operator)?.kind, parts = [];
@@ -64,7 +64,7 @@ function describe(stages, index, lattice) {
   for (const [name, n] of Object.entries(now.events?.traits ?? {})) add(n, `with a new ${name}`);
   if (now.fields.length && !parts.length) parts.push(`${now.fields.join(', ')} changed`);
   const none = lattice.identity_based && now.changed.length ? `cells changed at ${now.changed.length} ${now.changed.length === 1 ? 'node' : 'nodes'}` : 'nothing changed';
-  return { title: now.title, count: parts.join(', ') || none, text: now.summary || DOES[kind] || 'This rule changes the cells.' };
+  return { title: now.title, count: parts.join(', ') || none, text: now.summary || DOES[kind] || 'Changes the cells.' };
 }
 
 const titleOf = (raw) => {
@@ -230,12 +230,12 @@ export function Anatomy() {
   };
   return html`<section class="tool-panel film over" aria-label="One step, slowly" onKeyDown=${key}>
     <header><${Icon} name="footprints" size=${16} /><h3>One step, slowly</h3><span class="hint">step <span class="num">${film.step}</span> to <span class="num">${film.step + 1}</span></span><span class="grow"></span>
-      ${lattice.dims.length < 3 && html`<${Button} kind="ghost" size="small" icon=${film.close ? 'maximize' : 'zoom-in'} tip=${film.close ? 'Show the whole lattice' : 'Go close to one node, to see its channels'} onClick=${toggleClose} />`}
+      ${lattice.dims.length < 3 && html`<${Button} kind="ghost" size="small" icon=${film.close ? 'maximize' : 'zoom-in'} tip=${film.close ? 'Show the whole lattice' : 'Zoom to one node'} onClick=${toggleClose} />`}
       <${Button} kind="ghost" size="small" icon="chevron-left" tip="Previous picture (←)" disabled=${index === 0} onClick=${() => go(index - 1)} />
       <${Button} kind="ghost" size="small" icon=${playing ? 'pause' : 'play'} tip=${playing ? 'Stop the film' : 'Play the film'} onClick=${() => { anatomy.value = { ...film, playing: !playing, index: !playing && index === last ? 0 : index }; }} />
       <${Button} kind="ghost" size="small" icon="chevron-right" tip="Next picture (→)" disabled=${index === last} onClick=${() => go(index + 1)} />
-      <${Button} size="small" icon="skip-forward" tip="The model takes this step; then the next one is taken apart" onClick=${nextStep}>Next step<//>
-      <${Button} kind="ghost" size="small" icon="x" tip="Close, back to the running model" onClick=${closeAnatomy} /></header>
+      <${Button} size="small" icon="skip-forward" tip="Take this step and show the next" onClick=${nextStep}>Next step<//>
+      <${Button} kind="ghost" size="small" icon="x" tip="Close" onClick=${closeAnatomy} /></header>
     <ol class="strip scroll" ref=${list}>${stages.map((item, i) => html`<li key=${i}><button type="button" class="picture" aria-current=${i === index ? 'step' : undefined} autofocus=${i === 0} onClick=${() => go(i)}>
         <span class="pictures"><${Thumbnail} stage=${item} first=${i === 0} lattice=${lattice} colours=${colours} crop=${film.crop} />
           ${node !== null && lattice.dims.length < 3 && html`<${NodeGlyph} info=${lattice} counts=${item.frame.counts.subarray(node * size, (node + 1) * size)} colours=${colours} size=${60} />`}</span>

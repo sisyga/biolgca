@@ -18,7 +18,7 @@ export function lazy(load, name, { optional = false } = {}) {
     }, []);
     const wrong = error || failed;
     if (wrong && optional) return null;
-    if (wrong) return html`<${Empty} icon="bug" title="This part of the window stopped"><p class="hint">${String(wrong.message || wrong)}</p>
+    if (wrong) return html`<${Empty} icon="bug" title="This part stopped"><p class="hint">${String(wrong.message || wrong)}</p>
       <${Button} size="small" onClick=${() => (failed ? location.reload() : resetError())}>Try again<//><//>`;
     return Panel ? html`<${Panel} ...${props} />` : null;
   };

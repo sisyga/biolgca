@@ -46,8 +46,8 @@ export function LatticeSection({ model }) {
         <${Button} size="small" active=${dims.every((n) => n === size)} tip=${dims.map(() => size).join(' × ')} onClick=${() => all(size)}>${name}<//>`; })}
         <span class="hint num su-nodes">${count(nodes)} nodes</span></div>
     </div>
-    ${slow && html`<${Note} level="warning">This is a large lattice: expect about ten steps per second or fewer. Build and test the model on a small one, then enlarge it.<//>`}
-    <${Field} label="At the edges" help="What happens to a cell that moves over the edge of the lattice.">
+    ${slow && html`<${Note} level="warning">Large: about ten steps per second or fewer. Test the model on a small lattice first.<//>`}
+    <${Field} label="At the edges" help="What happens to cells at the edge.">
       <${Choices} label="At the edges" value=${space.boundary} columns=${space.boundary === 'inflow' ? 4 : 3} class="su-boundaries"
         onChange=${(value) => change(`Edges: ${boundaryLabel(value).toLowerCase()}`, ({ model: next }) => { next.space.boundary = value; })}
         options=${[...Object.keys(BOUNDARIES), ...(space.boundary === 'inflow' ? ['inflow'] : [])].map((value) => ({ value, label: value === 'inflow' ? 'Inflow' : boundaryLabel(value), help: described('boundaries', value).help ?? BOUNDARIES[value]?.help,

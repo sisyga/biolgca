@@ -5,7 +5,7 @@
  "model": {
   "description": {
    "title": "Traffic jams on a line",
-   "details": "Cells run along a line and keep their direction, but rest where it is crowded. Small crowds stop passing cells and grow into jams. Time runs downwards in the picture.",
+   "details": "Cells run straight on but rest where it is crowded. Small crowds stop passing cells and grow into jams.",
    "tags": ["one dimension", "blocks", "jams"]
   },
   "space": {"geometry": "lin", "dims": [200], "boundary": "periodic"},
@@ -54,6 +54,6 @@
  "studio": {
   "species": [{"name": "cells", "color": "#ffc845"}],
   "view": {"mode": "density"},
-  "notes": "Each row is one moment. Bright vertical bands are jams, slanted lines are running cells.\n\nTry:\n- threshold = 0.9: cells tolerate crowds, and the jams dissolve.\n- Setup > Starting cells: a density of 0.5. With few cells there are no jams at all.\n- steepness = -8: cells speed up in crowds. No jam can form."
+  "notes": "Each row is one step, with time running down. Vertical bands are jams, slanted lines running cells.\n\nTry:\n- threshold = 0.9: the jams dissolve.\n- Setup > Starting cells: 0.5 cells per node. No jams.\n- steepness = -8: cells speed up in crowds. No jam can form."
  }
 }

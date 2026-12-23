@@ -23,7 +23,7 @@ export function StartFailed({ error }) {
   const forbidden = error.status === 403;
   return html`<div class="starting failed" role="alert"><img src="/static/icon.svg" alt="" width="56" height="56" />
     <h1>${forbidden ? 'This address needs its token' : 'biolgca Studio could not start'}</h1>
-    <p>${forbidden ? html`Open the full address that <code>biolgca studio</code> printed in the terminal, with <code>?token=…</code> at the end.` : html`Check that <code>biolgca studio</code> is still running in the terminal, then load this page again.`}</p>
+    <p>${forbidden ? html`Open the full address from the terminal, with <code>?token=…</code> at the end.` : html`Is <code>biolgca studio</code> still running in the terminal? Then reload this page.`}</p>
     ${!forbidden && html`<p class="hint">${error.message}</p>`}
     <button type="button" class="btn primary large" onClick=${() => location.reload()}>Load again</button></div>`;
 }

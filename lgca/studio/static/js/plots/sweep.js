@@ -62,7 +62,7 @@ function Axis({ label, options, axis, onChange }) {
     <div class="cols-3"><${Field} label="From"><${NumberField} value=${axis.from} onChange=${(from) => set({ from, log: axis.log && from > 0 })} /><//>
       <${Field} label="To"><${NumberField} value=${axis.to} onChange=${(to) => set({ to })} /><//>
       <${Field} label="Values"><${NumberField} value=${axis.count} integer min=${2} max=${40} onChange=${(count) => set({ count })} /><//></div>
-    <${Switch} checked=${axis.log} disabled=${!(axis.from > 0 && axis.to > 0)} onChange=${(log) => set({ log })} label="Equal factors instead of equal steps" help="For rates that span orders of magnitude, such as 0.001, 0.01, 0.1. “From” must be above 0." /></div>`;
+    <${Switch} checked=${axis.log} disabled=${!(axis.from > 0 && axis.to > 0)} onChange=${(log) => set({ log })} label="Logarithmic steps" help="Such as 0.001, 0.01, 0.1. “From” must be above 0." /></div>`;
 }
 
 /** Changes the number of cells or their type, so that the number of cells is worth measuring. */
@@ -93,21 +93,21 @@ export function SweepDialog({ onClose }) {
       ${second ? html`<${Axis} label="Second parameter" options=${options.filter((item) => item.path !== first.path)} axis=${second} onChange=${setSecond} />
         <${Button} kind="ghost" size="small" icon="x" onClick=${() => setSecond(null)}>Only one parameter<//>`
         : options.length > 1 && html`<${Button} size="small" icon="plus" onClick=${() => { const other = options.find((item) => item.path !== first.path); setSecond({ path: other.path, ...around(other) }); }}>Vary a second parameter<//>`}
-      <div class="cols-3"><${Field} label="Steps" help="How long every run lasts. The measurements are taken at the end."><${NumberField} value=${steps} integer min=${1} max=${100000} onChange=${setSteps} /><//>
-        <${Field} label="Repeats" help="Runs for each value, with different random numbers. The spread between them shows how much is chance."><${NumberField} value=${seeds} integer min=${1} max=${100} onChange=${setSeeds} /><//></div>
+      <div class="cols-3"><${Field} label="Steps" help="Measured at the end of each run"><${NumberField} value=${steps} integer min=${1} max=${100000} onChange=${setSteps} /><//>
+        <${Field} label="Repeats" help="Runs with different seeds: their spread shows chance"><${NumberField} value=${seeds} integer min=${1} max=${100} onChange=${setSeeds} /><//></div>
       ${busy ? html`<${Button} icon="square" onClick=${stopSweep}>Stop<//>` : html`<${Button} kind="primary" icon="play" onClick=${run} disabled=${axes.some((axis) => axis.values.length < 2)}>Run ${runs} simulations<//>`}
-      <p class="hint">The runs start from the model as it is set up, not from what is on the lattice now. They go on when you close this window.</p>`}</div>
+      <p class="hint">Runs begin with the start of the model and go on when you close this window.</p>`}</div>
     <div class="sweep-result">
       <div class="sweep-head">${now && html`<${Select} aria-label="Measured at the end" value=${measure} options=${known.map((item) => ({ value: item.name, label: `${item.label || item.name} after ${now.steps} steps` }))} onChange=${setMeasure} class="grow" />
         <span class="hint num">${now.done} of ${now.total} runs</span>`}
         ${busy && html`<div class="progress"><i style=${{ width: `${(100 * now.done) / now.total}%` }}></i></div>`}
         ${(error || now?.error) && html`<${Note} level="error">${error || now.error}<//>`}</div>
       ${results.length ? html`<div ref=${figure} class="sweep-figure"><${SweepChart} job=${now} groups=${results} title=${title} chosen=${chosen} onChoose=${choose} /></div>`
-        : html`<${Empty} icon="chart-column" title=${busy ? 'Running…' : 'See what a parameter does'}><p>${second ? 'Two parameters give a phase diagram: one colour for every pair of values.' : 'Every run becomes a dot; the line joins the means.'}</p><//>`}
+        : html`<${Empty} icon="chart-column" title=${busy ? 'Running…' : 'See what a parameter does'}><p>${second ? 'Two parameters give a phase diagram.' : 'One dot per run; the line joins the means.'}</p><//>`}
       ${results.length > 0 && html`<div class="sweep-foot">
         ${point ? html`<span class="num">${now.axes.map((axis, i) => `${axis.label.split(': ').at(-1)} = ${formatNumber(point.values[i])}`).join(', ')}: <b>${formatNumber(point.mean)}</b>${point.results.length > 1 && html` ± ${formatNumber(point.error, 2)} <${Help} text=${`Mean and standard error of ${point.results.length} runs.`} />`}</span>
-          <${Button} size="small" kind="primary" icon="check" onClick=${use} disabled=${!canUse(now.axes)}>Use in the model<//>` : html`<span class="hint">Click a point to read its value or to use it in the model.</span>`}
-        <span class="grow"></span><${Button} size="small" icon="image" tip="The diagram as a vector picture (SVG)" onClick=${picture}>Picture<//>
-        <a class="btn small" href=${`/api/sweep/${now.id}.csv`} download data-tip="Every run with all measurements"><${Icon} name="download" size=${14} />Table</a></div>`}
+          <${Button} size="small" kind="primary" icon="check" onClick=${use} disabled=${!canUse(now.axes)}>Use in the model<//>` : html`<span class="hint">Click a point to read or use it.</span>`}
+        <span class="grow"></span><${Button} size="small" icon="image" tip="SVG" onClick=${picture}>Picture<//>
+        <a class="btn small" href=${`/api/sweep/${now.id}.csv`} download data-tip="All runs (CSV)"><${Icon} name="download" size=${14} />Table</a></div>`}
     </div></div><//>`;
 }

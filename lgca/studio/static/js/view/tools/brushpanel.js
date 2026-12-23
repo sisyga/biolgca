@@ -1,75 +1,96 @@
-// Settings of the brush in hand: what it paints, how much and how wide.
-import { html, useEffect } from '../../lib.js';
-import { doc, info, frame, past, ui } from '../../store.js';
-import { Button, NumberField, Segmented, Select, Switch, formatNumber, toast } from '../../ui.js';
+// The settings of the brush in hand, in one strip: what it places, how much, which way and how wide. The view
+// decides which of them there are (`medium`, state.js).
+import { html, signal, useEffect, useRef } from '../../lib.js';
+import { doc, info, past, ui } from '../../store.js';
+import { Button, NumberField, formatNumber, toast } from '../../ui.js';
 import { Icon } from '../../icons.js';
-import { active, brush, keeper, setBrush } from './state.js';
-import { isVector, strokes, undoStroke } from './brush.js';
+import { active, brush, canvasField, keeper, medium, painting, radius, setBrush, setRadius, single } from './state.js';
+import { amountInHand, headingInHand, speciesInHand, strokes, undoStroke, valueInHand, valueKey } from './brush.js';
 import { speciesOf } from './sensing.js';
+import { directionName } from './geometry.js';
+import { near, scale, stage } from '../stage.js';
+import { fitting, paper } from '../look.js';
+import { sample, toHex } from '../colormaps.js';
+import { channelColour } from '../renderer/renderer.js';
 import { startFromStage } from '../../setup/stage-start.js';
 
 export const BIGGEST = 15;   // radius of the brush in node spacings
 
-const TITLES = { cells: ['Paint cells', 'spray-can'], erase: ['Erase cells', 'eraser'], field: ['Paint a field', 'paintbrush'] };
-const TEXTS = {
-  start: 'Click or drag on the lattice. What you draw is the start of the model.',
-  cells: 'Click or drag on the lattice to drop cells, also while the model runs.',
-  erase: 'Drag over the lattice to take cells away, for example to make a wound.',
-  field: 'Drag over the lattice to change the field there.',
-};
+/** Hints that were followed: each is shown until the first stroke in its view. */
+const learned = signal(new Set());
+export const learn = (what) => { if (!learned.peek().has(what)) learned.value = new Set([...learned.peek(), what]); };
 
-/** Model and field that the value of the brush was made for: a new field starts with its own largest value. */
-let suited = null;
-const roundly = (value) => Number(value.toPrecision(2));
+function hint() {
+  const { mode } = fitting.value, way = headingInHand() === 'stroke';
+  if (active.value === 'erase') return medium.value === 'field' ? 'Drag to set the field to 0' : 'Drag to remove cells';
+  if (medium.value === 'channels') return near.value ? (single.value ? 'Click a channel to fill or empty it' : 'Drag to fill channels') : 'Zoom in to draw single channels';
+  if (medium.value === 'direction' || canvasField.value?.vector) return way ? 'Drag: the arrows follow your stroke' : 'Pick a direction, then drag';
+  if (medium.value === 'number') return mode === 'species' ? 'Pick a type, then drag' : 'Drag to set the number of cells';
+  return 'Drag to set the value';
+}
 
-/** Buttons for the types of cells, with their colours. */
-function Species({ value, onChange, all, names }) {
-  const options = [...(all ? [{ value: null, name: 'All' }] : []), ...names.map((item, i) => ({ value: i, ...item }))];
+function Types({ value, onChange, all }) {
+  const names = speciesOf(doc.value, info.value.n_species), options = [...(all ? [{ value: null, name: 'All' }] : []), ...names.map((item, i) => ({ value: i, ...item }))];
   return html`<div class="species-pick" role="group" aria-label="Cell type">${options.map((item) => html`<button key=${String(item.value)} type="button" aria-pressed=${item.value === value} onClick=${() => onChange(item.value)}>
     ${item.color && html`<i class="dot" style=${{ background: item.color }}></i>`}${item.name}</button>`)}</div>`;
 }
 
-/** A setting in the strip: a word and its control side by side. */
-const Setting = ({ label, tip, children }) => html`<div class="setting"><span class="name" data-tip=${tip}>${label}</span>${children}</div>`;
-
-function CellSettings({ lattice, names }) {
-  const { species, channels, amount } = brush.value, room = lattice.volume_exclusion;
-  const places = [{ value: 'all', label: 'Any', tip: 'Cells land in any channel' }, { value: 'velocity', label: 'Moving', tip: 'Cells land in moving channels and set off in random directions' }, { value: 'rest', label: 'Resting', tip: lattice.restchannels ? 'Cells land in the rest channels and stay until a rule moves them' : 'This lattice has no rest channels', disabled: !lattice.restchannels }];
-  return html`${lattice.n_species > 1 && html`<${Species} names=${names} value=${Math.min(species, lattice.n_species - 1)} onChange=${(value) => setBrush({ species: value })} />`}
-    <${Setting} label="Cells per node" tip=${`${room ? 'Every channel holds one cell of a type: a node takes as many as it has room for' : 'So many new cells at every node that the brush touches'}. 0.2 puts a cell on one node in five.`}>
-      <${NumberField} min=${0.01} max=${1000} value=${amount} aria-label="Cells per node" onChange=${(value) => setBrush({ amount: value })} /><//>
-    <${Setting} label="Channels" tip="Where on their node the new cells sit"><${Segmented} label="Channels" value=${channels === 'rest' && !lattice.restchannels ? 'all' : channels} options=${places} onChange=${(value) => setBrush({ channels: value })} /><//>`;
+/** The colours of the legend along a slider from `min` to `max`. */
+function ramp(min, max) {
+  const shown = scale.value; if (shown?.type !== 'bar') return null;
+  const [low, high] = shown.range, at = (i) => sample(shown.colours, Math.max(0, Math.min(1, (min + (i / 10) * (max - min) - low) / (high - low || 1))));
+  return `linear-gradient(to right, ${Array.from({ length: 11 }, (_, i) => toHex(at(i))).join(', ')})`;
+}
+/** A name, a slider and its number. */
+function Amount({ name, value, min = 0, max, step, coloured, number = {}, onChange }) {
+  const colours = coloured ? ramp(min, max) : null, shown = Math.max(min, Math.min(max, value));
+  return html`<label class="setting"><span class="name">${name}</span><input type="range" class=${colours ? 'ramp' : ''} min=${min} max=${max} step=${step} value=${shown} aria-label=${name}
+      style=${{ '--fill': `${(100 * (shown - min)) / (max - min)}%`, ...(colours && { '--ramp': colours }) }} onInput=${(event) => onChange(Number(event.target.value))} />
+    ${number ? html`<${NumberField} value=${value} aria-label=${name} ...${number} onChange=${onChange} />` : html`<b class="num size">${formatNumber(value)}</b>`}</label>`;
 }
 
-function FieldSettings({ lattice }) {
-  const { field, value, mode, soft, angle, strength } = brush.value, chosen = lattice.fields.find((item) => item.name === field), now = frame.value?.fields?.[field];
-  useEffect(() => { if (!chosen && lattice.fields.length) setBrush({ field: lattice.fields[0].name }); }, [chosen, lattice]);
-  const wanted = chosen && now && !isVector(field) ? `${doc.value?.model.description?.title}|${field}` : null;
-  useEffect(() => { if (wanted && suited !== wanted) { suited = wanted; if (now.max > 0) setBrush({ value: roundly(now.max) }); } }, [wanted]);
-  if (!chosen) return null;
-  const range = now ? `The field “${field}” lies between ${formatNumber(now.min, 3)} and ${formatNumber(now.max, 3)} now` : 'The value that the brush paints';
-  return html`${lattice.fields.length > 1 ? html`<${Select} class="field-pick" value=${field} options=${lattice.fields.map((item) => item.name)} onChange=${(name) => setBrush({ field: name })} aria-label="Field to paint" />` : html`<b>${field}</b>`}
-    ${isVector(field) ? html`<${Segmented} label="Direction" value=${mode === 'angle' ? 'angle' : 'stroke'} onChange=${(next) => setBrush({ mode: next })} options=${[{ value: 'stroke', label: 'Along the stroke', tip: 'The arrows of the field point the way you drag' }, { value: 'angle', label: 'One direction', tip: 'The arrows point in the direction given here' }]} />
-        ${mode === 'angle' && html`<${Setting} label="Angle (°)" tip="0 points right, 90 points up"><${NumberField} min=${-360} max=${360} value=${angle} aria-label="Angle in degrees" onChange=${(next) => setBrush({ angle: next })} /><//>`}
-        <${Setting} label="Strength" tip="Length of the arrows"><${NumberField} value=${strength} aria-label="Strength" onChange=${(next) => setBrush({ strength: next })} /><//>`
-      : html`<${Segmented} label="How to paint" value=${mode === 'add' ? 'add' : 'set'} onChange=${(next) => setBrush({ mode: next })} options=${[{ value: 'set', label: 'Set to', tip: 'The field takes this value' }, { value: 'add', label: 'Add', tip: 'This value is added to the field; a negative one lowers it' }]} />
-        <span data-tip=${range}><${NumberField} value=${value} aria-label="Value" onChange=${(next) => setBrush({ value: next })} /></span>
-        <${Setting} label="Soft edge" tip="Strongest in the middle, fading towards the rim"><${Switch} checked=${soft} onChange=${(next) => setBrush({ soft: next })} /><//>`}`;
+/** Arrows in the directions of the lattice, and one for the way of the pointer. */
+function Heading() {
+  const { c, dims, velocitychannels: v } = info.value, now = headingInHand(), key = medium.value === 'field' ? 'field' : fitting.value.mode;
+  if (dims.length === 3) return null;
+  const choose = (heading) => setBrush({ headings: { ...brush.value.headings, [key]: heading } });
+  return html`<div class="headings" role="group" aria-label="Direction">
+    ${c.slice(0, v).map((way, i) => { const angle = Math.atan2(way[1] ?? 0, way[0]); return html`<button type="button" key=${i} aria-pressed=${now === i} aria-label=${directionName(way)} style=${dims.length === 2 ? { color: `rgb(${channelColour(way, paper.value).map(Math.round).join(',')})` } : {}} onClick=${() => choose(i)}>
+      <span style=${{ transform: `rotate(${-angle}rad)` }}><${Icon} name="arrow-right" size=${16} /></span></button>`; })}
+    <button type="button" class="along" aria-pressed=${now === 'stroke'} onClick=${() => choose('stroke')}><${Icon} name="spline" size=${15} />Follow</button></div>`;
 }
 
+function DrawSettings() {
+  const { K, n_species, volume_exclusion } = info.value, what = medium.value, type = n_species > 1 && fitting.value.species === null && html`<${Types} value=${speciesInHand()} onChange=${(species) => setBrush({ species })} />`;
+  if (what === 'field' && canvasField.value?.vector) return html`<${Heading} /><${Amount} name="Strength" max=${1} step=${0.05} value=${brush.value.strength} onChange=${(strength) => setBrush({ strength })} />`;
+  if (what === 'field' || what === 'trait') {
+    const value = valueInHand(), range = scale.value?.type === 'bar' ? scale.value.range : [0, 1], low = Math.min(0, range[0]), high = Math.max(range[1], value, low + 1e-9);
+    return html`<${Amount} name="Value" coloured min=${low} max=${high} step=${(high - low) / 100} value=${value} onChange=${(next) => setBrush({ values: { ...brush.value.values, [valueKey()]: Number(next.toPrecision(3)) } })} />`;
+  }
+  if (what === 'channels') return type || null;
+  const amount = amountInHand();
+  return html`${type}${what === 'direction' && html`<${Heading} />`}
+    <${Amount} name="Cells" coloured=${what === 'number'} max=${volume_exclusion ? K : Math.max(K, amount)} step=${1} number=${{ min: 0, max: volume_exclusion ? K : 1000 }} value=${amount} onChange=${(next) => setBrush({ amount: next })} />`;
+}
+
+/** The strip has a place of its own above the lattice: nothing of the lattice lies under it. */
 export function BrushPanel() {
-  const what = active.value, lattice = info.value;
-  if (!TITLES[what] || !lattice) return null;
-  const [title, icon] = TITLES[what], names = speciesOf(doc.value, lattice.n_species), { radius, eraseSpecies = null } = brush.value, last = strokes.value.at(-1);
-  return html`<section class=${`tool-panel brush over ${what}`} aria-label=${title}>
-      <${Icon} name=${icon} size=${16} /><h3>${title}</h3>
-      ${what === 'cells' && html`<${CellSettings} lattice=${lattice} names=${names} />`}
-      ${what === 'field' && html`<${FieldSettings} lattice=${lattice} />`}
-      ${what === 'erase' && lattice.n_species > 1 && html`<${Species} all names=${names} value=${eraseSpecies} onChange=${(value) => setBrush({ eraseSpecies: value })} />`}
-      <${Setting} label="Brush" tip="Radius of the brush in nodes. The keys [ and ] change it, too."><input type="range" min="0" max=${BIGGEST} step="0.5" value=${radius} aria-label="Radius of the brush in nodes" style=${{ '--fill': `${(100 * radius) / BIGGEST}%` }}
-        onInput=${(event) => setBrush({ radius: Number(event.target.value) })} /><b class="num size">${radius}</b><//>
-      <span class="ends">${!keeper.value && html`<${Button} kind="ghost" size="small" icon="pin" disabled=${!last} tip="Make this the start: what the view shows now becomes the start of the model" onClick=${() => startFromStage().catch((error) => toast(error.message, { level: 'error' }))} />
-        <${Button} kind="ghost" size="small" icon="undo-2" disabled=${!last} tip=${last ? `Take the last stroke back: the model returns to step ${last.step}, as it was before` : 'Take the last stroke back'} onClick=${undoStroke} />`}
-        <${Button} kind="ghost" size="small" icon="x" tip="Put the brush away (Esc)" onClick=${() => { active.value = 'pointer'; }} /></span></section>
-    ${!strokes.value.length && !(ui.value.drawing && past.value.length > ui.value.drawing.since) && html`<div class="tool-hint over" role="status">${lattice.dims.length === 3 && what !== 'erase' ? 'The brush paints on the cut: move the cut to reach the other nodes.' : TEXTS[keeper.value && what !== 'erase' ? 'start' : what]}</div>`}`;
+  const strip = useRef(null), open = painting.value && !!info.value;
+  useEffect(() => {
+    if (!strip.current) return undefined;
+    const observer = new ResizeObserver(() => { if (strip.current) stage.element.style.setProperty('--strip', `${strip.current.offsetHeight + 12}px`); });
+    observer.observe(strip.current); return () => observer.disconnect();
+  }, [open]);
+  if (!painting.value || !info.value || !medium.value) return null;
+  const erasing = active.value === 'erase', last = strokes.value.at(-1), types = erasing && medium.value !== 'field' && info.value.n_species > 1 && fitting.value.species === null;
+  if (strokes.value.length || (ui.value.drawing && past.value.length > ui.value.drawing.since)) queueMicrotask(() => learn(hintKey()));
+  return html`<section class="tool-panel brush over" ref=${strip} aria-label=${erasing ? 'Eraser' : 'Brush'}>
+      ${types && html`<${Types} all value=${brush.value.eraseSpecies} onChange=${(eraseSpecies) => setBrush({ eraseSpecies })} />`}
+      ${!erasing && html`<${DrawSettings} />`}
+      <${Amount} name="Size" max=${BIGGEST} step=${0.5} number=${null} value=${radius.value} onChange=${setRadius} />
+      <span class="ends">${!keeper.value && html`<${Button} kind="ghost" size="small" icon="undo-2" disabled=${!last} tip=${last ? `Undo: back to step ${last.step}` : 'Undo'} onClick=${undoStroke} />
+        <${Button} kind="ghost" size="small" icon="pin" disabled=${!last} tip="Use this as the start" onClick=${() => startFromStage().catch((error) => toast(error.message, { level: 'error' }))} />`}
+        <${Button} kind="ghost" size="small" icon="x" tip="Close (Esc)" onClick=${() => { active.value = 'pointer'; }} /></span></section>
+    ${!learned.value.has(hintKey()) && html`<div class="tool-hint over" role="status">${hint()}</div>`}`;
 }
+const hintKey = () => `${active.value}:${medium.value}`;

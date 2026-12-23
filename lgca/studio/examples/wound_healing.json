@@ -5,7 +5,7 @@
  "model": {
   "description": {
    "title": "Closing a wound",
-   "details": "A scratch separates two sheets of cells. Cells wander into the gap and divide where there is room, until the sheet is whole again.",
+   "details": "A scratch separates two sheets. Cells wander into the gap and divide where there is room.",
    "tags": ["wound healing", "growth", "migration"]
   },
   "space": {"geometry": "hex", "dims": [90, 60], "boundary": "reflecting"},
@@ -41,6 +41,6 @@
  "studio": {
   "species": [{"name": "skin cells", "color": "#ff9a4d"}],
   "view": {"mode": "density"},
-  "notes": "Both rules matter. Watch the number of cells in the plot: it levels off once the gap is closed.\n\nTry:\n- Division probability = 0: cells still spread into the gap, but the sheet gets thin.\n- Switch off “Move randomly”: cells now run straight on instead of wandering about. The wound closes sooner.\n- Division probability = 0.3: how much faster does the wound close?"
+  "notes": "Try:\n- Division probability = 0: cells still fill the gap, but the sheet gets thin.\n- “Move randomly” off: cells run straight on, and the wound closes sooner.\n- Division probability = 0.3: how much faster?\n- Erase a wound of your own."
  }
 }

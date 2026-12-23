@@ -1,11 +1,11 @@
 {
  "format": "biolgca-studio",
  "version": 1,
- "gallery": {"question": "How does a crowd of cells spread when every cell moves at random?", "level": "beginner", "order": 7},
+ "gallery": {"question": "How does a crowd spread when every cell moves at random?", "level": "beginner", "order": 7},
  "model": {
   "description": {
    "title": "A drop of cells spreads",
-   "details": "Every cell picks a random direction in every step. No cell aims anywhere, but the drop spreads out: this is diffusion.",
+   "details": "Every cell picks a random direction in every step, and the drop spreads: diffusion.",
    "tags": ["random walk", "diffusion"]
   },
   "space": {"geometry": "hex", "dims": [80, 80], "boundary": "reflecting"},
@@ -35,6 +35,6 @@
  "studio": {
   "species": [{"name": "cells", "color": "#3ddc84"}],
   "view": {"mode": "cells"},
-  "notes": "Press play. No cell knows where the edge is, and still the drop dissolves.\n\nTry:\n- Setup > Rest channels: 6. Cells now pause half of the time. How much slower does the drop spread?\n- Replace “Move randomly” by “Keep the direction” with β = 2. Cells that keep their direction spread much faster.\n- Setup > Starting cells: make the disc smaller."
+  "notes": "Try:\n- Setup > Rest channels: 6. Cells pause half of the time. How much slower does the drop spread?\n- “Keep the direction” with β = 2 in place of “Move randomly”: much faster.\n- Draw a drop of your own."
  }
 }

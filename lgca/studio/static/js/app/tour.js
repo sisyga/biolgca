@@ -21,21 +21,21 @@ const toModel = (tab = 'rules') => () => { if (ui.value.screen !== 'model' || ui
 // `clear`: the window stays bright, because the step is about watching; `beside`: the card stands next to this
 // panel; `inDialog`: the control to point at while a dialog is open.
 const STEPS = [
-  { title: 'Let the cells move', text: 'Press play. Every cell looks at its neighbours, turns, and moves on by one node.', target: () => find('[data-tour="play"]'), side: 'top', clear: true,
+  { title: 'Let the cells move', text: 'Press play. Cells look at their neighbours, turn, and move.', target: () => find('[data-tour="play"]'), side: 'top', clear: true,
     enter: () => setUi({ screen: 'model', drawer: null }), done: () => status.value.playing, auto: true },
-  { title: 'Look closely', text: 'Every hexagon is a node with room for several cells; its colour is the direction in which they move together. Turn the mouse wheel over the view to come closer, and drag to move around. “Cells”, above the lattice, shows the single cells.', target: () => find('.stage-box'), inside: true },
-  { title: 'Change a number while it runs', text: 'This rule makes cells align with their neighbours. Drag its strength to 0: the order falls apart. Drag it up again: the cells find a common direction.', clear: true, beside: '.side.left', enter: toModel(),
+  { title: 'Look closely', text: 'Each hexagon is a node; its colour is the direction of its cells. Scroll to zoom, drag to move. “Configuration” shows every cell.', target: () => find('.stage-box'), inside: true },
+  { title: 'Change a number while it runs', text: 'Drag the strength of alignment to 0, then up again. Watch the order go and return.', clear: true, beside: '.side.left', enter: toModel(),
     target: () => find('#panel-rules input[type=range]')?.closest('.slider-field') || find('#panel-rules'), done: (start) => dynamics() !== start.dynamics },
-  { title: 'Stop', text: 'Pause whenever you like. You can change the model while it stands still, and then go on from the same cells.', target: () => find('[data-tour="play"]'), side: 'top', clear: true,
+  { title: 'Stop', text: 'Pause and go on whenever you like.', target: () => find('[data-tour="play"]'), side: 'top', clear: true,
     enter: () => { if (isNarrow()) setUi({ drawer: null }); }, done: () => !status.value.playing, auto: true },
-  { title: 'Read the curves', text: 'Measurements are drawn for every step. A dashed line marks where you changed the model, so that you see what the change did.', enter: () => showSide('right'), target: () => find('.side.right'), inside: true, side: 'left' },
-  { title: 'Add a rule', text: 'Rules act one after the other in every step. Open the library and add a second one, for example a rule that lets cells divide and die.', enter: toModel(), clear: true, beside: '.side.left',
+  { title: 'Read the curves', text: 'A dashed line marks each change you made.', enter: () => showSide('right'), target: () => find('.side.right'), inside: true, side: 'left' },
+  { title: 'Add a rule', text: 'Rules act in order, in every step. Add one, for example cell division.', enter: toModel(), clear: true, beside: '.side.left',
     target: () => find('[data-tour="add-rule"]') || byText('#panel-rules', /add a rule/i) || find('.side.left'), done: (start) => rules.value.length > start.rules },
-  { title: 'Make a rule of your own', text: 'If nothing in the library fits, build the rule from blocks. Open the library again and begin with an empty rule, at the top.', enter: toModel(), clear: true, beside: '.side.left',
+  { title: 'Make a rule of your own', text: 'Nothing fits? Open the library again and start with an empty rule.', enter: toModel(), clear: true, beside: '.side.left',
     target: () => find('[data-tour="own-rule"]') || byText('#panel-rules', /own interaction/i) || byText('#panel-rules', /add a rule/i) || find('.side.left'), inDialog: () => byText('.library', /empty rule|own/i), done: () => ui.value.screen === 'builder', auto: true },
-  { title: 'Put blocks together', text: 'Drag blocks from the left and plug them into each other. The view on the right follows at once: press play there to see what your rule does.', target: () => find('.builder-area'), inside: true, clear: true, corner: 'bottom',
+  { title: 'Put blocks together', text: 'Drag blocks from the left and plug them together. Press play to see your rule at work.', target: () => find('.builder-area'), inside: true, clear: true, corner: 'bottom',
     enter: () => { if (ui.value.screen !== 'builder') goTo(tour.value.index + 1); }, done: (start) => builderRule() !== start.builder },
-  { title: 'Keep your work', text: 'Save a project to go on later. The same menu has pictures, videos, data for Excel or R, and the model as a Python script.', target: () => find('[data-tour="save"]'), clear: true, done: () => !!find('.popover [role=menu]') },
+  { title: 'Keep your work', text: 'Save a project, a picture, a video, data, or a Python script.', target: () => find('[data-tour="save"]'), clear: true, done: () => !!find('.popover [role=menu]') },
 ];
 
 export async function startTour() {

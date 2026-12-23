@@ -13,10 +13,10 @@ function RangeEditor({ shown, close }) {
   return html`<div class="range-editor">
     <strong>Colour scale: ${scaleLabel(key)}</strong>
     <${Segmented} label="Range of the colours" value=${fixed ? 'fixed' : 'auto'} onChange=${(v) => setRange(key, v === 'fixed' ? [low, high] : null)}
-      options=${[{ value: 'auto', label: 'Automatic', tip: 'Follows the values: grows at once, shrinks slowly' }, { value: 'fixed', label: 'Fixed', tip: 'Stays as it is, to compare pictures' }]} />
+      options=${[{ value: 'auto', label: 'Automatic', tip: 'Follows the values' }, { value: 'fixed', label: 'Fixed', tip: 'To compare pictures' }]} />
     <div class="row"><label class="field"><span class="label">From</span><${NumberField} value=${low} integer=${whole} onChange=${(v) => set(v, high)} /></label>
       <label class="field"><span class="label">To</span><${NumberField} value=${high} integer=${whole} onChange=${(v) => set(low, v)} /></label></div>
-    <p class="hint">Values outside the range get the colour at the end of the scale.</p>
+    <p class="hint"></p>
     <${Button} size="small" onClick=${close}>Done<//></div>`;
 }
 
@@ -39,13 +39,13 @@ function Key({ shown }) {
   }
   if (shown.type === 'wheel') {
     const up = now.d === 3 ? ' Up is lighter, down is darker.' : '';
-    const tip = shown.range ? `The colour is the direction of the net movement; ${paper.value ? 'strong colours mean' : 'bright means'} that more cells move the same way (up to ${formatNumber(shown.range[1], 3)}). Grey: cells, but no net movement.` : 'The colour is the direction in which a cell will move. Resting cells are light grey.';
+    const tip = shown.range ? `${paper.value ? 'Stronger' : 'Brighter'}: more cells move the same way (up to ${formatNumber(shown.range[1], 3)}).` : 'Light grey: resting cells.';
     return html`<div class="legend" data-tip=${tip + up}>
-      <${Wheel} /><span class="words">${shown.range ? 'direction of the net flux' : 'direction of the cell'}</span>
-      ${shown.range && html`<span class="key"><i style=${{ background: paper.value ? '#ccd4d9' : '#2b373e' }}></i>no net flux</span>`}</div>`;
+      <${Wheel} /><span class="words">${shown.range ? 'direction' : 'direction'}</span>
+      ${shown.range && html`<span class="key"><i style=${{ background: paper.value ? '#ccd4d9' : '#2b373e' }}></i>balanced</span>`}</div>`;
   }
   const { key, colours, range } = shown, fixed = !!view.value.ranges?.[key];
-  return html`<${Popover} align="end" button=${({ open, toggle }) => html`<button type="button" class="legend bar" aria-expanded=${open} onClick=${toggle} data-tip=${open ? null : 'Set the range of the colours'}>
+  return html`<${Popover} align="end" button=${({ open, toggle }) => html`<button type="button" class="legend bar" aria-expanded=${open} onClick=${toggle} data-tip=${open ? null : 'Set the range'}>
       <span class="words">${scaleLabel(key)}${fixed && html` <em>fixed</em>`}</span>
       <span class="num low">${formatNumber(range[0], 3)}</span><span class="ramp" style=${{ background: cssGradient(colours) }}></span><span class="num high">${formatNumber(range[1], 3)}</span></button>`}>
     ${(close) => html`<${RangeEditor} shown=${shown} close=${close} />`}<//>`;

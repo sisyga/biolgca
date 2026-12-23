@@ -63,7 +63,7 @@ function Divider({ name, side, label }) {
 
 function LeftPanel({ hidden }) {
   const { tab, drawer } = ui.value;
-  const tabs = [['rules', 'Rules', 'What the cells do in every time step'], ['setup', 'Setup', 'Lattice, cells at the start, fields']];
+  const tabs = [['rules', 'Rules', 'What cells do'], ['setup', 'Setup', 'Lattice, cells, fields']];
   const seen = useRef({}); seen.current[tab] = true;   // a tab is built when it is first opened, and then kept
   const move = (event) => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;

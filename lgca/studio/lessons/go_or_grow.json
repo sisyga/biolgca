@@ -80,18 +80,18 @@
  "steps": [
   {
    "title": "Two places on a node",
-   "text": "Cells of some brain tumours do not divide while they migrate. This is the **go-or-grow** idea.\n\nEach node here has six channels for moving cells and four **rest channels** in the middle. A cell in a rest channel stays where it is. So a cell has two states: it moves, or it rests.",
+   "text": "Some brain tumour cells do not divide while they migrate: **go or grow**.\n\nEach node has six channels for moving cells and four **rest channels** in the middle. A cell either moves or rests.",
    "where": {
     "at": [
      ".stage-box"
     ]
    },
-   "question": "How many cells fit on a node now?",
+   "question": "How many cells fit on a node?",
    "answer": "Ten: six that move and four that rest."
   },
   {
    "title": "Start a rule of your own",
-   "text": "These cells have no rules yet. Press **Create your own interaction** in the left panel. The block builder opens; the lattice stays beside it.",
+   "text": "Press **Create your own interaction** on the left. The block builder opens.",
    "where": {
     "tab": "rules",
     "at": [
@@ -117,7 +117,7 @@
      }
     ]
    },
-   "hint": "Look in the left panel, on the tab Rules. If you have made the rule already, its button **Build it from blocks** opens the builder.",
+   "hint": "In the left panel, tab Rules. If the rule is there already, press **Build it from blocks**.",
    "do": [
     {
      "own_rule": "My rule"
@@ -129,7 +129,7 @@
   },
   {
    "title": "Rest or move",
-   "text": "Drag in **each cell rests with probability … and moves otherwise** (under Movement). It comes with a **switch**: the probability to rest rises from 0 to 1 when crowding passes a threshold. Set the threshold to 0.3.",
+   "text": "Drag in **each cell rests with probability … and moves otherwise** (under Movement). Its **switch** raises the probability to rest from 0 to 1 as crowding passes a threshold. Set the threshold to 0.3.",
    "where": {
     "screen": "builder",
     "block": "rest_or_move"
@@ -170,13 +170,13 @@
      "ranges": {}
     }
    ],
-   "hint": "Type 0.3 in the field after “above”. The steepness says how sharp the switch is; leave it at 5.",
-   "question": "Where in the tumour will cells rest, and where will they move?",
-   "answer": "In the crowded middle they rest. At the thin edge they are nearly alone and move."
+   "hint": "Type 0.3 after “above”. The steepness says how sharp the switch is; leave it at 5.",
+   "question": "Where will cells rest, and where will they move?",
+   "answer": "They rest in the crowded middle and move at the thin edge."
   },
   {
    "title": "Only resting cells divide",
-   "text": "Add the block **each cell divides** below. In its first list choose **resting**, set the probability to 0.2, and let the daughter go to a **rest** channel.",
+   "text": "Add **each cell divides** below. Choose **resting** in its first list, set the probability to 0.2, and send the daughter to a **rest** channel.",
    "where": {
     "screen": "builder",
     "block": "divide"
@@ -229,11 +229,11 @@
      "ranges": {}
     }
    ],
-   "hint": "The lists are on the block itself: click the word “all” in front of “cell”."
+   "hint": "Click the word “all” in front of “cell”."
   },
   {
    "title": "Watch the front",
-   "text": "Let it run until the tumour covers a quarter of the tissue. The share of **occupied nodes** measures how far the invasion has come. **Done** brings you to the charts; **Edit blocks** leads back.",
+   "text": "Run until the tumour covers a quarter of the tissue. **Occupied nodes** measures the invasion. **Done** leads to the charts, **Edit blocks** back.",
    "numbers": [
     {
      "label": "Occupied nodes now",
@@ -257,12 +257,12 @@
     }
    ],
    "hint": "It takes about 50 steps.",
-   "question": "Which cells carry the invasion forward?",
-   "answer": "Both kinds. Moving cells at the edge open new ground, and those that meet others there rest, divide and form the next crowded place from which cells set off."
+   "question": "Which cells carry the invasion?",
+   "answer": "Both. Moving cells open new ground; where they meet, they rest, divide and form the next crowded place."
   },
   {
    "title": "Name the numbers",
-   "text": "Turn the two numbers of the switch into parameters, so that you can change and compare them. Click on the 0.3 in the block, type `threshold` instead and press Enter. Then make the 5 a parameter called `steepness` in the same way.",
+   "text": "Turn the two numbers of the switch into parameters. Click the 0.3, type `threshold` and press Enter. Then make the 5 a parameter called `steepness`.",
    "brief": "threshold with the value 0.3, then steepness with the value 5 and a slider from −10 to 10",
    "where": {
     "screen": "builder",
@@ -348,11 +348,11 @@
      }
     }
    ],
-   "hint": "A name typed into the place of a number becomes a parameter with the value that was there. Or use Numbers, **New parameter…** and drag its block into the place: threshold 0.3 and steepness 5."
+   "hint": "Or press **New parameter…** under Numbers and drag its block into place: threshold 0.3, steepness 5."
   },
   {
    "title": "A sharper switch",
-   "text": "Set the steepness to 10: cells now hardly ever rest below the threshold. Start again and run 80 steps.",
+   "text": "Set the steepness to 10: below the threshold cells now hardly ever rest. Restart and run 80 steps.",
    "numbers": [
     {
      "label": "Occupied nodes now",
@@ -397,13 +397,13 @@
      "play": true
     }
    ],
-   "hint": "The sliders are below the blocks. Then the round arrow and play.",
-   "question": "The tumour spreads far more slowly, although its cells move more. Why?",
-   "answer": "A cell that has left the crowd never senses enough crowding to rest, so it never divides. Moving alone does not make an invasion: somebody has to divide at the front."
+   "hint": "The sliders are below the blocks.",
+   "question": "The tumour spreads far more slowly although its cells move more. Why?",
+   "answer": "A cell that has left the crowd never senses enough crowding to rest, so it never divides. An invasion needs division at the front."
   },
   {
    "title": "Which switch is fastest?",
-   "text": "Test it. Go back to the model with **Done** and open **Compare parameter values** below the charts. Vary the steepness from −10 to 10 over 80 steps, run it, and look at **Occupied nodes**.\n\nBelow 0 the switch is reversed: crowded cells move and lonely cells rest.",
+   "text": "Press **Done** and open **Compare parameter values** below the charts. Vary the steepness from −10 to 10 over 80 steps and look at **Occupied nodes**.\n\nBelow 0 the switch is reversed: crowded cells move, lonely cells rest.",
    "where": {
     "screen": "model",
     "at": [
@@ -459,13 +459,13 @@
     }
    ],
    "brief": "Vary the steepness from −10 to 10 over 80 steps, then look at Occupied nodes",
-   "hint": "Choose the parameter in the first list. The runs take a few seconds. Then choose Occupied nodes above the diagram.",
+   "hint": "Choose the parameter in the first list. After the runs, choose Occupied nodes above the diagram.",
    "question": "Which steepness invades fastest, and why not the extremes?",
-   "answer": "One in the middle, between about 0 and 5. With a sharp switch (10) cells at the front do not divide. With a reversed one (−10) lonely cells rest and the front hardly moves on. An invasion needs both states at the front."
+   "answer": "One in the middle, between about 0 and 5. With a sharp switch (10) cells at the front do not divide. With a reversed one (−10) they rest and the front hardly moves. An invasion needs both states at the front."
   },
   {
    "title": "What you have now",
-   "text": "You have given cells two states and a switch between them, and you have asked the model a question and answered it with many runs.\n\nTo go on:\n- Compare the threshold as well: does the best steepness change?\n- Let cells die: from which death rate on does a small tumour vanish?\n- The example “A tumour that moves or grows” uses two cell types for the two states.",
+   "text": "You gave cells two states and a switch, and answered a question with many runs.\n\n- Compare the threshold: does the best steepness change?\n- Let cells die: at which death rate does a small tumour vanish?\n- The example “A tumour that moves or grows” uses two cell types for the two states.",
    "where": {
     "at": [
      "[data-tour=\"examples\"]"

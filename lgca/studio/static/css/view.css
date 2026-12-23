@@ -56,6 +56,7 @@
 .legend.bar { max-width: 100%; min-width: 0; flex: 0 1 auto; height: 26px; padding: 0 8px; border: 0; border-radius: var(--r2); background: none; font-size: var(--text-s); cursor: pointer; }
 .legend.bar:hover, .legend.bar[aria-expanded="true"] { background: var(--hold); }
 .legend .ramp { flex: none; width: clamp(70px, 18cqw, 150px); height: 10px; border-radius: 2px; box-shadow: 0 0 0 1px var(--edge); }
+.legends > :nth-child(1):not(:last-child) .ramp, .legends > :nth-child(2) .ramp { width: clamp(48px, 9cqw, 110px); }
 .legend .low, .legend .high { min-width: 1.6em; } .legend .low { text-align: right; }
 .legend .wheel { display: block; }
 
@@ -72,8 +73,9 @@
 .range-editor { display: grid; gap: var(--s3); width: 250px; padding: var(--s3); }
 
 /* a narrow stage: icons without words, except the mode in use */
-@container stage (max-width: 800px) { .stage-bar .tool span { display: none; } }
-@container stage (max-width: 700px) { .stage-bar.many .modes button:not([aria-pressed="true"]) span { display: none; } .readout .weak { display: none; } }
-@container stage (max-width: 500px) { .stage-bar .modes button:not([aria-pressed="true"]) span { display: none; } .stage-bar .input.quiet { max-width: 128px; } .readout.idle { display: none; } }
-@container stage (max-width: 380px) { .stage-bar .modes button span { display: none; } .stage-bar .modes button { padding: 0 7px; } .legend .words { display: none; } }
+.stage-bar .modes-list { display: none; }
+@container stage (max-width: 700px) { .stage-bar .tool span { display: none; } .readout .weak { display: none; } }
+@container stage (max-width: 620px) { .stage-bar .modes { display: none; } .stage-bar .modes-list { display: block; margin-left: 0; } }
+@container stage (max-width: 500px) { .stage-bar .input.quiet { max-width: 128px; } .readout.idle { display: none; } }
+@container stage (max-width: 380px) { .legend .words { display: none; } }
 /* end of the stage */

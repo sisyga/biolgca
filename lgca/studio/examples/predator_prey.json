@@ -5,7 +5,7 @@
  "model": {
   "description": {
    "title": "Hunters and prey",
-   "details": "Prey divides, hunters catch prey at their node and multiply, and hungry hunters die. Neither ever wins: waves of prey run through the lattice with hunters on their heels. Three blocks make the rule.",
+   "details": "Prey divides, hunters catch prey at their node and multiply, and hungry hunters die. Waves of prey run with hunters on their heels.",
    "tags": ["predator and prey", "blocks", "waves"]
   },
   "space": {"geometry": "hex", "dims": [100, 100], "boundary": "periodic"},
@@ -82,6 +82,6 @@
  "studio": {
   "species": [{"name": "prey", "color": "#3ddc84"}, {"name": "hunters", "color": "#ff5d73"}],
   "view": {"mode": "species"},
-  "notes": "Follow the two curves below the lattice: the hunters always come later than the prey.\n\nTry:\n- hunger = 0.02: hunters live long and eat everything. What happens then?\n- growth = 0.3: more prey. Who profits, prey or hunters?\n- Open the rule “Hunt and multiply” to see how a catch turns into a new hunter."
+  "notes": "In the curves, the hunters always follow the prey.\n\nTry:\n- hunger = 0.02: hunters live long. What happens?\n- growth = 0.3: who profits, prey or hunters?"
  }
 }

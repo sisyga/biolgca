@@ -19,9 +19,9 @@ function useTools() {
 
 function Notice() {
   if (trouble.value === 'webgl') {
-    return html`<div class="stage-notice"><${Empty} icon="triangle-alert" title="This browser cannot draw the lattice"><p>The view needs WebGL 2. Use a current Firefox, Chrome, Edge or Safari, and switch on “hardware acceleration” in its settings. The model runs all the same, and its measurements are plotted.</p><//></div>`;
+    return html`<div class="stage-notice"><${Empty} icon="triangle-alert" title="This browser cannot draw the lattice"><p>It needs WebGL 2: use a current browser with hardware acceleration switched on.</p><//></div>`;
   }
-  if (trouble.value === 'lost') return html`<div class="stage-notice"><${Empty} icon="refresh-cw" title="The graphics card was reset"><p>The picture comes back in a moment.</p><//></div>`;
+  if (trouble.value === 'lost') return html`<div class="stage-notice"><${Empty} icon="refresh-cw" title="The graphics card was reset"><p>One moment.</p><//></div>`;
   if (info.value) return null;
   const error = problems.value.find((p) => p.level === 'error');
   if (error) return html`<div class="stage-notice"><${Empty} icon="triangle-alert" title="The model does not run yet"><p>${error.message}</p><//></div>`;
@@ -35,7 +35,7 @@ export function StageView() {
   return html`<section class="stage" data-ground=${light ? 'bright' : 'dark'} data-painted=${light && view.value.background !== 'bright'} data-drawing=${!!ui.value.drawing} aria-label="Lattice">
     <${OptionsBar} />
     <div class="stage-field" ref=${element}>
-      <canvas class="lattice" ref=${canvas} tabindex="0" role="img" aria-label=${now ? `The lattice, shown as ${now.mode}. Arrow keys move the view, plus and minus zoom, 0 shows all.` : 'The lattice'}></canvas>
+      <canvas class="lattice" ref=${canvas} tabindex="0" role="img" aria-label=${now ? `The lattice, shown as ${now.mode}. Arrow keys move, plus and minus zoom, 0 shows all.` : 'The lattice'}></canvas>
       <canvas class="layer" ref=${layer} aria-hidden="true"></canvas>
       <${Notice} />
       ${tools?.ToolBar && html`<${tools.ToolBar} />`}

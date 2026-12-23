@@ -6,11 +6,11 @@ const table = (hex) => hex.match(/.{6}/g).map((c) => [0, 2, 4].map((i) => parseI
 
 /** `kind`: 'sequential' (low to high), 'diverging' (around a middle value), 'cyclic' (angles). */
 export const COLORMAPS = {
-  glow: { label: 'Cell colour', kind: 'sequential', table: null, help: 'From black through the colour of the cells to white, like a fluorescence image' },
+  glow: { label: 'Cell colour', kind: 'sequential', table: null, help: 'Black to white through the cell colour, as in fluorescence images' },
   fluorescence: { label: 'Fluorescence', kind: 'sequential', table: table('0a121706221c0a3f300f5d44167b571f9a6a2bb87a3ed68a62ea9d93f5b9c8fcdaf4fff6') },
-  viridis: { label: 'Viridis', kind: 'sequential', help: 'Even steps from dark to light; safe for colour blindness and in grey print', table: table('44015448186a472d7b4240863b528b33638d2c728e26828e21918c1fa08828ae803fbc735ec96284d44baddc30d8e219fde725') },
-  magma: { label: 'Magma', kind: 'sequential', help: 'Even steps from dark to light; safe for colour blindness and in grey print', table: table('0000040a08221d114736106b51127c6a1c818326819c2e7fb73779d0416fe75263f56b5cfc8961fea772fec488fde2a3fcfdbf') },
-  cividis: { label: 'Cividis', kind: 'sequential', table: table('00224e002e6a1a386f32436d434e6c535a6d61656f6f70737d7c788c88789b9476aba072bcae6ccdbb63dec958f0d846fee838'), help: 'Looks the same to people with red-green colour blindness; also good in grey print' },
+  viridis: { label: 'Viridis', kind: 'sequential', help: 'Even steps; safe for colour blindness and grey print', table: table('44015448186a472d7b4240863b528b33638d2c728e26828e21918c1fa08828ae803fbc735ec96284d44baddc30d8e219fde725') },
+  magma: { label: 'Magma', kind: 'sequential', help: 'Even steps; safe for colour blindness and grey print', table: table('0000040a08221d114736106b51127c6a1c818326819c2e7fb73779d0416fe75263f56b5cfc8961fea772fec488fde2a3fcfdbf') },
+  cividis: { label: 'Cividis', kind: 'sequential', table: table('00224e002e6a1a386f32436d434e6c535a6d61656f6f70737d7c788c88789b9476aba072bcae6ccdbb63dec958f0d846fee838'), help: 'Looks the same with red-green colour blindness' },
   ocean: { label: 'Ocean', kind: 'sequential', table: table('0a1219101f331630561e477a27609c3479b94f96cf7cb4e0b4d5efecf5fc') },
   grey: { label: 'Grey', kind: 'sequential', table: table('06090c1d22274046505a6169737a828e949aaaafb4c6c9cde2e4e6ffffff') },
   berlin: { label: 'Blue–red, dark middle', kind: 'diverging', table: table('9eb0ff79abed519fd33685ad2868861d4b6114303e111a20190c092b0e014112015b1d087d341e9e513fbe6f63df8f89ffadad') },

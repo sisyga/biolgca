@@ -30,21 +30,21 @@ function showMode(mode) {
   setView({ mode });
 }
 
-const MODES = [['cells', 'Cells'], ['density', 'Density'], ['flux', 'Flux'], ['species', 'Mixture'], ['field', 'Field'], ['trait', 'Trait']];
+const MODES = [['density', 'Density'], ['flux', 'Flux'], ['flow', 'Flow'], ['cells', 'Configuration'], ['species', 'Types'], ['field', 'Field'], ['trait', 'Trait']];
 /** `keys` as shown; `when(event)` decides; `mod` shortcuts also work while a field has the focus. */
 export const SHORTCUTS = [
   { group: 'Run', items: [
     { keys: ['Space'], label: 'Play or pause', when: (e) => e.code === 'Space', run: () => runs() && togglePlay() },
     { keys: ['→', '.'], label: 'One step', when: (e) => e.key === 'ArrowRight' || e.key === '.', run: () => runs() && step(1), repeat: true },
-    { keys: ['R'], label: 'Start again, same seed', when: (e) => e.key === 'r', run: () => runs() && reset() },
-    { keys: ['Shift', 'R'], label: 'Start again, new seed', when: (e) => e.key === 'R', run: () => runs() && newSeed() },
+    { keys: ['R'], label: 'Restart', when: (e) => e.key === 'r', run: () => runs() && reset() },
+    { keys: ['Shift', 'R'], label: 'Restart with a new seed', when: (e) => e.key === 'R', run: () => runs() && newSeed() },
     { keys: ['−', '+'], label: 'Slower, faster', when: (e) => ['-', '+'].includes(e.key), run: (e) => changeSpeed(e.key === '+' ? 1 : -1), repeat: true }] },
   { group: 'View', items: [
     ...MODES.map(([mode, label], index) => ({ keys: [String(index + 1)], label, when: (e) => e.key === String(index + 1), run: () => showMode(mode) })),
-    { keys: ['N'], label: 'Network of cell types and fields', when: (e) => e.key === 'n', run: () => runs() && setUi({ network: !ui.value.network }) },
-    { keys: ['T'], label: 'Light or dark design', when: (e) => e.key === 't', run: toggleTheme }] },
+    { keys: ['N'], label: 'Network', when: (e) => e.key === 'n', run: () => runs() && setUi({ network: !ui.value.network }) },
+    { keys: ['T'], label: 'Light or dark', when: (e) => e.key === 't', run: toggleTheme }] },
   { group: 'Model', items: [
-    { keys: ['B'], label: 'Block builder, and back', when: (e) => e.key === 'b', run: toggleBuilder },
+    { keys: ['B'], label: 'Block builder', when: (e) => e.key === 'b', run: toggleBuilder },
     { keys: [MOD.replace('+', ''), 'Z'], label: 'Undo', mod: true, when: (e) => e.key.toLowerCase() === 'z' && !e.shiftKey, run: undo, native: true, repeat: true },
     { keys: [MOD.replace('+', ''), 'Shift', 'Z'], label: 'Redo', mod: true, when: (e) => (e.key.toLowerCase() === 'z' && e.shiftKey) || e.key.toLowerCase() === 'y', run: redo, native: true, repeat: true },
     { keys: [MOD.replace('+', ''), 'S'], label: 'Save the project', mod: true, when: (e) => e.key.toLowerCase() === 's' && !e.shiftKey, run: saveProject },
@@ -89,9 +89,9 @@ export function listenForShortcuts() {
 
 export function ShortcutsDialog() {
   const [tools, setTools] = useState([]);   // asked for here, so that the window also works without the tools
-  useEffect(() => { import('../view/tools/tools.js').then(({ TOOL_KEYS }) => setTools([{ group: 'Tools of the view', items: TOOL_KEYS }]), () => {}); }, []);
+  useEffect(() => { import('../view/tools/tools.js').then(({ TOOL_KEYS }) => setTools([{ group: 'Tools', items: TOOL_KEYS }]), () => {}); }, []);
   return html`<${Dialog} title="Keyboard shortcuts" width=${720} onClose=${() => setDialog(null)}>
     <div class="shortcut-groups">${[...SHORTCUTS, ...tools].map(({ group, items }) => html`<section><h3>${group}</h3><dl>
       ${items.map((item) => html`<div><dt>${item.label}</dt><dd>${item.keys.map((key) => html`<kbd>${key}</kbd>`)}</dd></div>`)}</dl></section>`)}</div>
-    <p class="hint">In the view: turn the wheel to zoom, drag to move. In number fields the arrow keys change the value, with Shift ten times as fast.</p><//>`;
+    <p class="hint">In number fields, the arrow keys change the value; Shift is ten times as fast.</p><//>`;
 }

@@ -32,117 +32,111 @@ EXAMPLES = {
     "random_walk": {
         "title": "Random walk", "level": "beginner", "view": {"mode": "cells"},
         "question": "What do cells do when nothing guides them?",
-        "notes": "Every cell picks a random direction in every step. The cells are spread evenly from the start, "
-                 "and they stay so.\n\nTry:\n- Setup > Rest channels: 4. Half of the channels are now for resting.\n"
-                 "- Take the tool “Look at a node” and click a node: what happens to its cells in one step?\n- Paint a dense spot with the brush and watch it "
-                 "dissolve."},
+        "notes": "Every cell picks a random direction in every step, and the cells stay spread "
+                 "out.\n\nTry:\n- Setup > Rest channels: 4. Cells now pause at times.\n- “Inspect a node”: "
+                 "what happens to its cells in one step?\n- Draw a dense spot and watch it dissolve."},
     "alignment": {
         "title": "Streams of aligned cells", "level": "beginner", "view": {"mode": "flux"},
         "question": "How do cells that copy their neighbours form streams?",
-        "notes": "Cells turn towards the direction in which their neighbours move. The colour shows the direction. "
-                 "The walls reflect the cells, so the streams bend along them.\n\nTry:\n- Strength β = 0.3: too weak, "
-                 "no streams.\n- Setup > At the edges > Periodic: without walls one large stream can win."},
+        "notes": "Colour shows the direction. The walls reflect the cells, so the streams bend along "
+                 "them.\n\nTry:\n- β = 0.3: too weak, no streams.\n- Setup > At the edges > Periodic: without "
+                 "walls, one large stream can win."},
     "aggregation": {
         "title": "Clusters on a square lattice", "level": "beginner", "view": {"mode": "density"},
         "question": "How do clusters grow when cells prefer company?",
-        "notes": "Cells move towards nodes with more cells and pause there: this lattice has rest channels.\n\n"
-                 "Try:\n- Strength β = 0.3: do clusters still form?\n- Setup > Rest channels: 0. Cells can no longer "
-                 "stay where they are."},
+        "notes": "Cells move towards more cells and pause there in rest channels.\n\nTry:\n- β = 0.3: do "
+                 "clusters still form?\n- Setup > Rest channels: 0. Cells can no longer pause."},
     "nematic_interaction": {
         "title": "Lanes with traffic both ways", "level": "intermediate",
         "view": {"mode": "cells", "colouring": "direction"},
         "question": "What if cells share an axis but not a direction?",
-        "notes": "Cells align with the axis of their neighbours and do not care about forwards or backwards, like "
-                 "elongated cells that glide along each other.\n\nTry:\n- Replace the rule by “Align with "
-                 "neighbours”: lanes in both directions turn into a stream in one direction.\n"
-                 "- Strength β = 0.5: when do the lanes dissolve?"},
+        "notes": "Cells align with the axis of their neighbours, either way, like elongated cells.\n\nTry:\n- "
+                 "“Align with neighbours” in place of this rule: lanes turn into a stream.\n- β = 0.5: when "
+                 "do the lanes dissolve?"},
     "chemotaxis": {
         "title": "Climbing a gradient", "level": "beginner",
         "view": {"mode": "cells", "field": "signal", "overlay": "field"},
         "question": "How does a signal that rises to one side guide cells?",
-        "notes": "The signal rises from left to right. Cells sense the slope at their node and tend to follow it, "
-                 "until they collect at the right wall.\n\nTry:\n- Strength β = 0.2: a weak bias is hard to see in one "
-                 "cell, but the crowd still drifts.\n- Strength β = -2: the signal repels the cells."},
+        "notes": "The signal rises from left to right. Cells follow the slope until they collect at the "
+                 "right wall.\n\nTry:\n- β = 0.2: a weak bias is hard to see in one cell, but the crowd still "
+                 "drifts.\n- β = -2: the signal repels the cells."},
     "persistent_movement": {
         "title": "One cell that keeps its direction", "level": "beginner", "view": {"mode": "cells"},
         "question": "What does the path of a cell with a memory look like?",
-        "notes": "A single cell runs straight on and turns only now and then. At the wall it is reflected.\n\n"
-                 "Try:\n- Strength β = 1: it turns often.\n- Strength β = 0: no memory at all, a random walk."},
+        "notes": "One cell runs straight on and turns now and then.\n\nTry:\n- β = 1: it turns often.\n- β = "
+                 "0: a random walk."},
     "contact_guidance": {
         "title": "Along the fibres", "level": "beginner",
         "view": {"mode": "cells", "field": "director", "overlay": "field"},
         "question": "How do fibres steer a cell without telling it where to go?",
-        "notes": "The tissue has horizontal fibres. A cell moves along them, but both ways are equally good.\n\n"
-                 "Try:\n- Setup > Fields > director > angle 90: the fibres now run upwards.\n- Strength β = 0.5: the cell "
-                 "leaves the fibre more often.\n- Paint more cells with the brush."},
+        "notes": "The fibres are horizontal. Both ways along them are equally good.\n\nTry:\n- Setup > Fields "
+                 "> director > angle 90: the fibres run upwards.\n- β = 0.5: the cell leaves the fibre more "
+                 "often.\n- Draw more cells."},
     "go_and_grow": {
         "title": "A colony from one cell", "level": "beginner", "view": {"mode": "density"},
         "question": "How fast does a colony grow when cells move and divide?",
-        "notes": "One cell in the middle divides; its daughters wander about and divide wherever there is room. The "
-                 "edge of the colony soon moves outwards at a steady speed.\n\nTry:\n- Division probability r = 0.05: "
-                 "slower growth and a wider, thinner edge.\n- Death probability d = 0.05: does the colony always "
-                 "survive? Restart a few times with another seed."},
+        "notes": "One cell divides, and its daughters wander and divide wherever there is room. The edge "
+                 "soon moves outwards at a steady speed.\n\nTry:\n- Division probability r = 0.05: slower "
+                 "growth and a wider, thinner edge.\n- Death probability d = 0.05: does the colony always "
+                 "survive? Try other seeds."},
     "go_or_grow": {
         "title": "A colony that is too small", "level": "intermediate", "view": {"mode": "cells"},
         "question": "Why can a small colony die out although its cells can divide?",
-        "notes": "Cells either move or rest and divide, and they rest only where it is crowded. A small colony "
-                 "scatters before it can grow: an Allee effect.\n\nTry:\n- Setup > Starting cells: twelve cells on a larger "
-                 "rectangle. When does the colony survive?\n- Threshold θ = 0.3: cells settle down sooner."},
+        "notes": "Cells rest and divide only where it is crowded. A small colony scatters before it can "
+                 "grow: an Allee effect.\n\nTry:\n- Draw more cells. When does the colony survive?\n- "
+                 "Threshold θ = 0.3: cells settle sooner."},
     "identity_go_and_grow": {
         "title": "Growth on a line, cell by cell", "level": "intermediate",
         "view": {"mode": "trait", "trait": "r_b"},
         "question": "How do small differences between cells add up as a colony grows?",
-        "notes": "Every cell has its own division probability r_b, and daughters differ a little from their mother. "
-                 "Time runs downwards.\n\nTry:\n- Mutation of daughters > typical size = 0.05: larger steps. Who ends up at the "
-                 "edges?"},
+        "notes": "Every cell has its own division probability r_b, inherited with small changes. Time runs "
+                 "down.\n\nTry:\n- Mutation of daughters > typical size = 0.05: who ends up at the edges?"},
     "excitable_medium": {
         "title": "Waves in excitable tissue", "level": "intermediate", "view": {"mode": "density"},
         "question": "How can a wave travel although no cell travels with it?",
-        "notes": "Moving cells excite their surroundings, resting cells hold the wave back. Tissue that has just been excited needs time to recover.\n\nTry:\n- Watch it in “Start here > "
-                 "Spiral waves” with one colour for each cell type.\n- Threshold β = 0.3: no wave survives."},
+        "notes": "Moving cells excite their surroundings, resting cells hold the wave back until the "
+                 "tissue has recovered.\n\nTry:\n- “Start here > Spiral waves” gives each cell type its own "
+                 "colour.\n- Threshold β = 0.3: no wave survives."},
     "custom_rest_or_align": {
         "title": "A rule written in Python", "level": "advanced", "view": {"mode": "flux"},
         "question": "How does a rule of your own become part of a model?",
-        "notes": "Cells rest or align with their neighbours. This rule is not built in: it is a Python function in "
-                 "lgca/examples, registered under the name custom.rest_or_align. Studio finds its parameters by "
-                 "itself.\n\nTry:\n- α = -2: fewer cells rest.\n- Build the same rule from blocks: “Add a rule > Create "
-                 "your own”."},
+        "notes": "This rule is a Python function in lgca/examples, registered as custom.rest_or_align. "
+                 "Studio finds its parameters by itself.\n\nTry:\n- α = -2: fewer cells rest.\n- Build the "
+                 "same rule from blocks: “Add a rule > Create your own”."},
     "evolutionary_go_and_grow": {
         "title": "Evolution at a moving edge", "level": "intermediate", "view": {"mode": "trait", "trait": "r_b"},
         "question": "Which cells lead a growing front?",
-        "notes": "A colony starts at the left wall and spreads to the right. The division probability r_b mutates, "
-                 "and time runs downwards.\n\nTry:\n- Mutation of daughters > typical size = 0: how much slower is the front?\n"
-                 "- Death probability d = 0.1: selection gets stronger."},
+        "notes": "A colony spreads to the right while its division probability r_b mutates. Time runs "
+                 "down.\n\nTry:\n- Mutation of daughters > typical size = 0: how much slower is the front?\n- "
+                 "Death probability d = 0.1: selection gets stronger."},
     "evolutionary_go_or_grow": {
         "title": "Evolution of a switch", "level": "advanced", "view": {"mode": "trait", "trait": "kappa"},
         "question": "Does evolution prefer cells that rest in a crowd or cells that flee it?",
-        "notes": "Every cell has its own rule for when to move and when to rest: κ > 0 rests in a crowd, κ < 0 rests "
-                 "where it is empty. Both parameters mutate.\n\nTry:\n- Watch the mean of κ over time. Which sign "
-                 "wins? Repeat with other seeds."},
+        "notes": "κ > 0 rests in a crowd, κ < 0 rests where it is empty. Both parameters mutate.\n\nTry:\n- "
+                 "Watch the mean of κ. Which sign wins? Repeat with other seeds."},
     "multispecies_birth_death": {
         "title": "Two types grow side by side", "level": "beginner", "view": {"mode": "species"},
         "question": "What decides how many cells there are in the end?",
         "species": _types(("fast", _GREEN), ("slow", _RED)),
-        "notes": "Both types die at the same rate, but one divides more often. Each has channels of its own, so they "
-                 "take no room from each other. Both level off where births and deaths balance, the fast type at a "
-                 "higher number.\n\nTry:\n- Division probability of the slow type = 0.01, as low as its death "
-                 "probability: it can no longer grow.\n- Death probability d = 0: both fill all their channels."},
+        "notes": "Both types die at the same rate, but one divides more often. Each has channels of its "
+                 "own and levels off where births and deaths balance.\n\nTry:\n- Division probability of the "
+                 "slow type = 0.01, its death probability: it can no longer grow.\n- Death probability d = "
+                 "0: both fill all their channels."},
     "identity_tumor_growth": {
         "title": "A tumour of individual cells", "level": "advanced", "view": {"mode": "trait", "trait": "kappa"},
         "question": "How do properties of single cells shape a growing tumour?",
-        "notes": "Every cell carries its own switch between moving and dividing (κ and θ) and passes it on with small "
-                 "changes.\n\nTry:\n- Colour the cells by θ instead of κ.\n- Give all cells κ = 5 at the start: "
-                 "crowded cells now rest. Does the tumour still grow?"},
+        "notes": "Every cell passes on its own switch between moving and dividing (κ and θ) with small "
+                 "changes.\n\nTry:\n- Colour the cells by θ.\n- Start all cells with κ = 5: crowded cells "
+                 "rest. Does the tumour still grow?"},
     "tumour_spheroid": {
         "title": "A tumour spheroid with measured parameters", "level": "advanced",
         "view": {"mode": "species", "field": "oxygen"},
         "question": "How does oxygen divide a spheroid into layers?",
         "species": _types(("proliferating", _GREEN), ("quiescent", _BLUE), ("necrotic", _GREY)),
-        "notes": "Cells use oxygen, which comes from the medium around the spheroid. With little of it they stop "
-                 "dividing, with almost none they die: a proliferating rim, a quiescent layer and a necrotic core. "
-                 "The numbers come from measurements, after Dormann and Deutsch (2002). “Start here > A tumour that "
-                 "runs out of oxygen” is a simpler version.\n\nTry:\n- Look at the field oxygen while the tumour "
-                 "grows.\n- Oxygen > Uptake per cell twice as large: which layer changes most?"},
+        "notes": "Oxygen comes from the medium. With little of it cells stop dividing, with almost none "
+                 "they die: a proliferating rim, a quiescent layer and a necrotic core. The numbers are "
+                 "measured, after Dormann and Deutsch (2002).\n\nTry:\n- Look at the field oxygen while the "
+                 "tumour grows.\n- Oxygen > uptake per cell twice as large: which layer changes most?"},
 }
 
 # view, level, names of the cell types and suggestions for the published models; the rest is on their cards

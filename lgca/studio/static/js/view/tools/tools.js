@@ -5,7 +5,7 @@ import { html, effect, useEffect, useRef } from '../../lib.js';
 import { info } from '../../store.js';
 import { Button } from '../../ui.js';
 import { stage } from '../stage.js';
-import { active, anatomy, brush, inspected, pick, setBrush } from './state.js';
+import { active, anatomy, inspected, painting, pick, radius, setRadius } from './state.js';
 import { brushTool } from './brush.js';
 import { BrushPanel, BIGGEST } from './brushpanel.js';
 import { Inspector, inspectTool } from './inspector.js';
@@ -18,35 +18,29 @@ import { Compare } from './compare.js';
 import { DrawingBar } from './drawing.js';
 
 const TOOLS = [
-  { name: 'pointer', key: 'V', icon: 'mouse-pointer-2', tip: 'Move and zoom: drag the lattice, turn the wheel' },
-  { name: 'inspect', key: 'I', icon: 'scan-eye', tip: 'Look at a node: click one to see its channels and cells' },
-  null,
-  { name: 'cells', key: 'P', icon: 'spray-can', tip: 'Paint cells into the model, also while it runs' },
-  { name: 'erase', key: 'E', icon: 'eraser', tip: 'Erase cells, for example to make a wound' },
-  { name: 'field', key: 'F', icon: 'paintbrush', tip: 'Paint a field, for example more oxygen in one place' },
+  { name: 'pointer', key: 'V', icon: 'mouse-pointer-2', label: 'Move and zoom' },
+  { name: 'inspect', key: 'I', icon: 'scan-eye', label: 'Inspect a node' },
+  { name: 'draw', key: 'D', icon: 'paintbrush', label: 'Draw' },
+  { name: 'erase', key: 'E', icon: 'eraser', label: 'Erase' },
 ];
 /** Keys of the tools, for the list of shortcuts: `[{keys, label}]`. */
-export const TOOL_KEYS = [
-  { keys: ['V'], label: 'Move and zoom' }, { keys: ['I'], label: 'Look at a node' }, { keys: ['P'], label: 'Paint cells' }, { keys: ['E'], label: 'Erase cells' },
-  { keys: ['F'], label: 'Paint a field' }, { keys: ['S'], label: 'One step, slowly' }, { keys: ['[', ']'], label: 'Smaller, larger brush' }, { keys: ['Arrows', 'Enter'], label: 'Use the tool in hand without a mouse' }];
+export const TOOL_KEYS = [...TOOLS.map(({ key, label }) => ({ keys: [key], label })),
+  { keys: ['S'], label: 'Step in slow motion' }, { keys: ['[', ']'], label: 'Brush size' }, { keys: ['Arrows', 'Enter'], label: 'Use a tool without a mouse' }];
 
-const noField = () => !info.value?.fields.length;
-const choose = (name) => { if (name !== 'field' || !noField()) pick(name); };
 const toggleAnatomy = () => (anatomy.value ? closeAnatomy() : openAnatomy());
 
 effect(() => { stage.tool.value = active.value === 'pointer' ? null : active.value === 'inspect' ? inspectTool : brushTool; });
 // side by side they would hide a small lattice
-effect(() => { if (['cells', 'erase', 'field'].includes(active.value) && stage.canvas?.clientWidth < 760) inspected.value = null; });
-effect(() => { if (active.value === 'field' && info.value && noField()) active.value = 'pointer'; });
+effect(() => { if (painting.value && stage.canvas?.clientWidth < 760) inspected.value = null; });
 
 const TYPING = 'input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable=""], [contenteditable=true], .injectionDiv *, .blocklyWidgetDiv *, .popover *, .dialog *';
 const onEarlyKey = (event) => { if (!event.target.matches?.(TYPING) && !document.querySelector('.backdrop')) onFilmKey(event); if (!event.defaultPrevented) onCursorKey(event); };
 function onKey(event) {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !info.value || event.target.matches?.(TYPING) || document.querySelector('.backdrop')) return;
   const tool = TOOLS.find((item) => item && item.key === event.key.toUpperCase() && !event.shiftKey);
-  if (tool) { choose(tool.name); takeUp(); }
+  if (tool) { pick(tool.name); takeUp(); }
   else if (event.key === 's') toggleAnatomy();
-  else if (event.key === '[' || event.key === ']') setBrush({ radius: Math.max(0, Math.min(BIGGEST, brush.value.radius + (event.key === ']' ? 0.5 : -0.5))) });
+  else if (event.key === '[' || event.key === ']') setRadius(Math.max(0, Math.min(BIGGEST, radius.value + (event.key === ']' ? 0.5 : -0.5))));
   else if (event.key === 'Escape' && !document.querySelector('.popover')) {
     if (anatomy.value) closeAnatomy(); else if (active.value !== 'pointer') active.value = 'pointer'; else if (inspected.value !== null) inspected.value = null; else return;
   } else return;
@@ -67,13 +61,11 @@ export function ToolBar() {
     return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onEarlyKey, true); };
   }, []);
   return html`<div class=${`tool-bar over ${now === 'pointer' ? '' : 'holding'}`} role="toolbar" aria-orientation="vertical" aria-label="Tools on the lattice" ref=${root} onKeyDown=${walk} data-tour="tools">
-    ${TOOLS.map((tool) => (tool === null ? html`<hr />` : html`<${Button} key=${tool.name} kind="ghost" icon=${tool.icon} iconSize=${17} active=${now === tool.name} disabled=${!ready || (tool.name === 'field' && noField())}
-      tip=${tool.name === 'field' && ready && noField() ? 'Paint a field: this model has none. Add one under Setup.' : `${tool.tip} (${tool.key})`} onClick=${() => choose(tool.name)} />`))}
+    ${TOOLS.map((tool) => html`<${Button} key=${tool.name} kind="ghost" icon=${tool.icon} iconSize=${17} active=${now === tool.name} disabled=${!ready} tip=${`${tool.label} (${tool.key})`} onClick=${() => pick(tool.name)} />`)}
     <hr />
-    <${Button} kind="ghost" icon="footprints" iconSize=${17} active=${!!anatomy.value} disabled=${!ready} tip="One step, slowly: see what every rule does, one after the other (S)" onClick=${toggleAnatomy} />
-    <hr />
-    <${Button} kind="ghost" icon="camera" iconSize=${17} disabled=${!ready} tip="Picture of the lattice, to save or copy" onClick=${openPictureDialog} />
-    <${Button} kind="ghost" icon="video" iconSize=${17} disabled=${!ready} tip="Video or animated GIF of the run" onClick=${openVideoDialog} />
+    <${Button} kind="ghost" icon="footprints" iconSize=${17} active=${!!anatomy.value} disabled=${!ready} tip="Step in slow motion (S)" onClick=${toggleAnatomy} />
+    <${Button} kind="ghost" icon="camera" iconSize=${17} disabled=${!ready} tip="Picture" onClick=${openPictureDialog} />
+    <${Button} kind="ghost" icon="video" iconSize=${17} disabled=${!ready} tip="Video" onClick=${openVideoDialog} />
     <${RecordButton} />
   </div>`;
 }
@@ -84,5 +76,5 @@ export function ToolPanels() {
 
 /** What to do with the tool in hand, until a node is chosen. */
 function InspectHint() {
-  return active.value === 'inspect' && inspected.value === null ? html`<div class="tool-hint over" role="status">Click a node to look at it, or walk with the arrow keys</div>` : null;
+  return active.value === 'inspect' && inspected.value === null ? html`<div class="tool-hint over" role="status">Click a node</div>` : null;
 }

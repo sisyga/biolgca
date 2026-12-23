@@ -5,7 +5,7 @@
  "model": {
   "description": {
    "title": "Cells gather in clusters",
-   "details": "Cells move towards places with more cells. Small random crowds attract more cells and grow into clusters.",
+   "details": "Cells move towards more cells. Small random crowds grow into clusters.",
    "tags": ["aggregation", "pattern formation"]
   },
   "space": {"geometry": "hex", "dims": [80, 80], "boundary": "periodic"},
@@ -32,6 +32,6 @@
  "studio": {
   "species": [{"name": "cells", "color": "#35d6e6"}],
   "view": {"mode": "density"},
-  "notes": "The start is random. After a few steps clusters appear, and with time small ones lose their cells to larger ones.\n\nTry:\n- Strength β = 0.3: too weak, the cells stay spread out.\n- β = -2: cells avoid each other and spread evenly.\n- Setup > Starting cells: change the density. Few cells form spots, many cells form stripes."
+  "notes": "Try:\n- β = 0.3: too weak, the cells stay spread out.\n- β = -2: cells avoid each other and spread evenly.\n- Setup > Starting cells: few cells form spots, many form stripes."
  }
 }

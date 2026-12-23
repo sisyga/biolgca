@@ -60,8 +60,8 @@ export function HistoryBar() {
   };
   const state = at === null ? null : stateBefore(at), again = state ? at - state.step : 0;
   const mine = at === null ? null : kept.find((item) => item.kept && item.step === at);
-  const goOn = !state ? 'No state was kept before this step, so the run cannot go on from here'
-    : again === 0 ? 'The model returns to exactly this state; the steps after it are dropped'
+  const goOn = !state ? 'No kept state before this step'
+    : again === 0 ? 'Drops the later steps'
       : `The model returns to the state kept at step ${spaced(state.step)} and computes ${again === 1 ? 'one step' : `${spaced(again)} steps`} again${changedSince(state.step) ? ', with the present rules' : ''}; the steps after this one are dropped`;
   return html`<div class=${`history-bar ${at === null ? '' : 'past'}`} ref=${root} role="group" aria-label="History of the run" data-tour="history">
     <span class="end num from">0</span>
@@ -72,16 +72,16 @@ export function HistoryBar() {
       ${kept.filter((item) => item.kept).map((item) => html`<button key=${item.snapshot} type="button" class="kept" data-step=${item.step} tabindex="-1" aria-label=${`Kept state, step ${item.step}`} data-tip=${`Kept state: step ${item.step}`}
         onPointerDown=${(event) => { event.stopPropagation(); lookAt(item.step); }}><${Icon} name="bookmark" size=${12} /></button>`)}
       <div class="thumb"></div><span class="peek num" aria-hidden="true"></span>
-      <span class="invite">${step ? `Pictures are kept from step ${spaced(step)} on. Run the model, then drag here to look back.` : 'The run appears here as a time line. Drag it to look back.'}</span>
+      <span class="invite">${step ? `Kept from step ${spaced(step)} on` : 'Drag to look back'}</span>
     </div>
     <span class="end num to">0</span>
     ${at === null
-      ? html`<span class="live on" data-tip="The lattice shows the present step"><i></i>Live</span>
-        <${Button} kind="ghost" size="small" icon="bookmark-plus" tip="Keep this state, to come back to it later and try something else from here" disabled=${!info.value} onClick=${() => keepState()} />`
+      ? html`<span class="live on" data-tip="Present step"><i></i>Live</span>
+        <${Button} kind="ghost" size="small" icon="bookmark-plus" tip="Keep this state" disabled=${!info.value} onClick=${() => keepState()} />`
       : html`<span class="where">Step <b class="num">${spaced(at)}</b></span>
         <${Button} size="small" kind="primary" icon="git-branch" disabled=${!state} tip=${goOn} onClick=${() => continueFrom(at)}>Continue from here<//>
-        ${mine && html`<${Button} kind="ghost" size="small" icon="columns-2" tip="Compare this kept state with the present one" disabled=${!mine.frame} onClick=${() => { compared.value = mine; back(); }} />
+        ${mine && html`<${Button} kind="ghost" size="small" icon="columns-2" tip="Compare with the present" disabled=${!mine.frame} onClick=${() => { compared.value = mine; back(); }} />
           <${Button} kind="ghost" size="small" icon="bookmark-x" tip="Remove this bookmark" onClick=${() => dropState(mine)} />`}
-        <${Button} size="small" tip="Show the present step again" onClick=${() => back()}>Back to live<//>`}
+        <${Button} size="small" tip="Back to the present" onClick=${() => back()}>Back to live<//>`}
   </div>`;
 }

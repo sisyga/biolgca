@@ -2,14 +2,14 @@
  "format": "biolgca-studio",
  "version": 1,
  "gallery": {
-  "question": "How does a ball of cells grow, and what do the cells do that leave it?",
+  "question": "How does a ball of cells grow, and what becomes of the cells that leave it?",
   "level": "intermediate",
   "order": 15
  },
  "model": {
   "description": {
    "title": "A tumour in three dimensions",
-   "details": "Cells divide where there is room, rest among many others and move where they are alone. The ball grows at its surface, and cells that get away found new balls elsewhere.",
+   "details": "Cells divide where there is room, rest among many others and move when alone. Cells that get away found new balls.",
    "tags": ["tumour", "three dimensions", "blocks"]
   },
   "space": {"geometry": "cubic", "dims": [26, 26, 26], "boundary": "reflecting"},
@@ -73,6 +73,6 @@
  "studio": {
   "species": [{"name": "cells", "color": "#d07bff"}],
   "view": {"mode": "cells"},
-  "notes": "Turn the lattice with the mouse and cut it open to look inside. One rule made from two blocks does it all.\n\nTry:\n- threshold = 0.35: cells rest only in dense crowds. The ball falls apart into a cloud.\n- division = 0.02: how does the shape change when cells have more time to wander?\n- Open the rule and add the block “each cell dies with probability”."
+  "notes": "Drag to turn, and cut the lattice open.\n\nTry:\n- threshold = 0.35: the ball falls apart into a cloud.\n- division = 0.02: how does the shape change?\n- Add the block “each cell dies with probability”."
  }
 }

@@ -86,8 +86,8 @@ export function channelText({ info, index, counts, names, species, channel }) {
   let n = 0;
   if (species >= 0) for (let i = channel; i < (pooled ? K : channel + 1); i += 1) n += here[species * K + i];
   const what = n === 0 ? 'free' : `${n} ${n === 1 ? 'cell' : 'cells'}${S > 1 ? ` of ${names[species]}` : ''}`;
-  if (channel >= V) return `${pooled ? 'Rest channels' : `Rest channel${R > 1 ? ` ${channel - V + 1}` : ''}`}: ${what}.${n ? ' Resting cells stay on the node.' : ''}`;
+  if (channel >= V) return `${pooled ? 'Rest channels' : `Rest channel${R > 1 ? ` ${channel - V + 1}` : ''}`}: ${what}.${n ? '' : ''}`;
   const direction = directionName(info.c[channel]), target = neighbour(index, channel, info);
   if (!n) return `Channel “${direction}”: ${what}.`;
-  return `Channel “${direction}”: ${what}. When the cells move, ${n === 1 ? 'it goes' : 'they go'} one node ${direction}${target === null ? ', where the lattice ends' : ''}.`;
+  return `Channel “${direction}”: ${what}. Next, ${n === 1 ? 'it goes' : 'they go'} one node ${direction}${target === null ? ', where the lattice ends' : ''}.`;
 }

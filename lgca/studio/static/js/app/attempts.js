@@ -33,5 +33,5 @@ export function Attempt({ variable, value, words }) {
     if (!status.value.playing) play();
   };
   return html`<button type="button" class="attempt" aria-pressed=${on} onClick=${press}
-    data-tip=${on ? (back === undefined ? 'The model has this value' : `Back to ${formatNumber(back)}`) : `Try it: now ${formatNumber(variable.value)}`}>${words}</button>`;
+    data-tip=${on ? (back === undefined ? 'The model has this value' : `Back to ${formatNumber(back)}`) : `Now ${formatNumber(variable.value)}`}>${words}</button>`;
 }

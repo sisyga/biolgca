@@ -96,12 +96,12 @@
 .counter-rate { grid-column: 1 / -1; min-width: 11ch; color: var(--ink-3); font-size: var(--text-xs); }
 .transport-right { display: flex; align-items: center; justify-content: flex-end; gap: var(--s4); min-width: 0; }
 .seeds { display: flex; align-items: center; gap: 2px; }
-.seed { display: inline-flex; gap: 5px; align-items: baseline; height: 26px; padding: 0 7px; border: 0; border-radius: var(--r2); background: none; color: var(--ink-3); font-size: var(--text-s); line-height: 26px; cursor: pointer; }
+.seed { display: inline-flex; justify-content: center; min-width: 24px; gap: 5px; align-items: baseline; height: 26px; padding: 0 7px; border: 0; border-radius: var(--r2); background: none; color: var(--ink-3); font-size: var(--text-s); line-height: 26px; cursor: pointer; }
 .seed b { color: var(--ink-2); font-weight: 500; }
 .seed:hover { background: var(--panel-3); }
 .speed { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .speed input[type=range] { width: 104px; min-width: 50px; }
-.speed-end { display: grid; place-items: center; width: 24px; height: 26px; padding: 0; border: 0; border-radius: var(--r1); background: none; color: var(--ink-3); cursor: pointer; }
+.speed-end { display: grid; place-items: center; flex: none; width: 24px; height: 26px; padding: 0; border: 0; border-radius: var(--r1); background: none; color: var(--ink-3); cursor: pointer; }
 .speed-end:hover { color: var(--ink); }
 .popover-pad { padding: var(--s3); }
 .speed-panel, .seed-panel { width: 300px; } .speed-panel .cols-2 { align-items: end; }

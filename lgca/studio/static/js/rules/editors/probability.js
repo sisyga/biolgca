@@ -21,9 +21,9 @@ export const formOf = (value) => (value.hill ? 'hill' : 'rate' in value ? 'boltz
 export const cuesOf = (value) => value.hill || value.cues || [];
 
 const FORMS = [
-  { value: 'tanh', label: 'Switch', tip: 'Changes from low to high around a threshold: p = max · (1 + tanh(κ (cue − θ))) / 2' },
-  { value: 'hill', label: 'Saturating', tip: 'Rises and levels off, as uptake of a nutrient does: p = max · cueⁿ / (Kⁿ + cueⁿ)' },
-  { value: 'boltzmann', label: 'Exponential', tip: 'Every unit of the cue multiplies the odds: w = rate · exp(β · cue), p = w / (1 + w)' },
+  { value: 'tanh', label: 'Switch', tip: 'Around a threshold: p = max · (1 + tanh(κ (cue − θ))) / 2' },
+  { value: 'hill', label: 'Saturating', tip: 'Rises and levels off: p = max · cueⁿ / (Kⁿ + cueⁿ)' },
+  { value: 'boltzmann', label: 'Exponential', tip: 'Multiplies the odds: w = rate · exp(β · cue), p = w / (1 + w)' },
 ];
 const CUES = [
   { name: 'density', title: 'Crowding here', unit: 'crowding, 1: the node is full', parameters: [{ name: 'scope', label: 'Counted over', type: 'choice', default: 'node', options: [{ value: 'node', label: 'this node' }, { value: 'neighbourhood', label: 'node and neighbours' }] }] },
@@ -222,7 +222,7 @@ export function ResponseEditor({ value, onChange, rule }) {
     ${cues.length > 1 && html`<div class="cue-pills" role="group" aria-label="Cues">${cues.map((item, i) => html`<button type="button" class="rx-chip" aria-pressed=${i === index} onClick=${() => choose(i)}>${cueTitle(item)}</button>`)}</div>`}
     <div class="field"><span class="label">Responds to<${Help} text=${kind.summary} /></span><div class="row"><${Select} aria-label="Responds to" value=${cue.name} options=${kinds.map((item) => ({ value: item.name, label: item.title }))}
       onChange=${(name) => onChange({ ...value, [key]: cues.map((item, i) => (i === index ? newCue(form, name) : item)) })} />
-      <${Menu} align="end" button=${({ toggle }) => html`<${Button} size="small" kind="ghost" icon="plus" tip="Respond to a second cue as well" onClick=${toggle} />`}
+      <${Menu} align="end" button=${({ toggle }) => html`<${Button} size="small" kind="ghost" icon="plus" tip="Add a cue" onClick=${toggle} />`}
         items=${kinds.map((item) => ({ label: item.title, disabled: ['field', 'gradient'].includes(item.name) && !fieldNames.value.scalar.length, onClick: () => { onChange({ ...value, [key]: [...cues, newCue(form, item.name)] }); choose(cues.length); } }))} />
       ${cues.length > 1 && html`<${Button} size="small" kind="ghost" icon="trash-2" tip="Remove this cue" onClick=${() => { onChange({ ...value, [key]: cues.filter((_, i) => i !== index) }); choose(0); }} />`}</div></div>
     ${parameters.map((parameter) => { const Editor = { choice: ChoiceEditor, field: FieldEditor, species_list: SpeciesListEditor, species: SpeciesListEditor, boolean: BooleanEditor, trait: TraitField }[parameter.type]; return Editor && html`<${Editor} key=${parameter.name} parameter=${parameter} value=${cue[parameter.name]} onChange=${(next) => set({ [parameter.name]: next })} rule=${null} />`; })}
@@ -230,10 +230,10 @@ export function ResponseEditor({ value, onChange, rule }) {
     ${form !== 'boltzmann' && (typeof value.max === 'string' ? html`<${Field} label="Highest probability (per cell)"><${TraitSelect} value=${value.max} onChange=${(next) => onChange({ ...value, max: next })} /><//>`
       : html`<${NumberSlider} parameter=${{ name: 'max', type: 'probability', label: 'Highest probability', min: 0, max: 1, default: 1 }} value=${value.max ?? 1} onChange=${(next, live) => onChange({ ...value, max: next }, live)} />`)}
     ${form === 'boltzmann' && html`<${NumberSlider} parameter=${{ name: 'rate', type: 'number', label: 'Rate', help: 'The odds of the switch where the cue is 0; about its probability while it is small.', min: 0.0001, max: 10, log: true, default: 0.05, limits: [0, null] }} value=${value.rate} onChange=${(next, live) => onChange({ ...value, rate: next }, live)} />`}
-    ${form === 'tanh' && [slider('theta', { label: 'Threshold θ', help: 'The value of the cue at which half the highest probability is reached.', min: low, max: high, default: Number(((low + high) / 2).toPrecision(2)) }),
-      slider('kappa', { label: 'Steepness κ', help: 'Positive: more likely where the cue is large. Negative: more likely where it is small.', min: -Number((20 / span).toPrecision(2)), max: Number((20 / span).toPrecision(2)), default: 5 })]}
-    ${form === 'hill' && [slider('K', { label: 'Half at K', help: 'The value of the cue at which half the highest probability is reached.', min: Number((span / 100).toPrecision(1)), max: high, default: 0.5, limits: [0.000001, null] }),
-      slider('n', { label: 'Steepness n', help: 'Positive: rises with the cue. Negative: falls, for example death that rises as oxygen runs out. Not 0.', min: -8, max: 8, step: 0.5, default: 1 })]}
+    ${form === 'tanh' && [slider('theta', { label: 'Threshold θ', help: 'Cue at half the highest probability.', min: low, max: high, default: Number(((low + high) / 2).toPrecision(2)) }),
+      slider('kappa', { label: 'Steepness κ', help: 'Positive: rises with the cue. Negative: falls.', min: -Number((20 / span).toPrecision(2)), max: Number((20 / span).toPrecision(2)), default: 5 })]}
+    ${form === 'hill' && [slider('K', { label: 'Half at K', help: 'Cue at half the highest probability.', min: Number((span / 100).toPrecision(1)), max: high, default: 0.5, limits: [0.000001, null] }),
+      slider('n', { label: 'Steepness n', help: 'Positive: rises with the cue. Negative: falls. Not 0.', min: -8, max: 8, step: 0.5, default: 1 })]}
     ${form === 'boltzmann' && slider('beta', { label: 'Strength β', help: 'Every unit of the cue multiplies the odds by exp(β).', min: -Number((10 / span).toPrecision(2)), max: Number((10 / span).toPrecision(2)), default: 2 })}
     ${cues.length > 1 && html`<p class="hint">${form === 'hill' ? 'The responses to all cues are multiplied: each can hold the event back.' : 'The cues add up before the response; the curve shows one of them with the others at their threshold.'}</p>`}
   </div>`;

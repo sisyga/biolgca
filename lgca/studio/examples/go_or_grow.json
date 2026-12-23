@@ -9,7 +9,7 @@
  "model": {
   "description": {
    "title": "A tumour that moves or grows",
-   "details": "Tumour cells either move or rest and divide. In crowded places they rest; at the edge they set off and seed new tissue. Moving and resting cells have their own colours.",
+   "details": "Tumour cells rest and divide in crowded places and move at the edge.",
    "tags": ["tumour", "go-or-grow", "invasion"]
   },
   "space": {"geometry": "hex", "dims": [80, 80], "boundary": "reflecting"},
@@ -46,6 +46,6 @@
  "studio": {
   "species": [{"name": "moving cells", "color": "#3ddc84"}, {"name": "resting cells", "color": "#ff5d73"}],
   "view": {"mode": "species"},
-  "notes": "Green cells move, red cells rest and divide. The core is red, the rim is ragged and green.\n\nTry:\n- Threshold θ = 0.6: cells rest only where it is very crowded. This small tumour now dies out, although every resting cell can divide.\n- Steepness κ = -5: crowded cells flee, and the tumour spreads much faster.\n- Death probability r_d = 0.05: a treatment. Does the tumour survive it?"
+  "notes": "Green cells move, red cells rest and divide.\n\nTry:\n- Threshold θ = 0.6: cells rest only in dense crowds, and this small tumour dies out.\n- Steepness κ = -5: crowded cells flee, and the tumour spreads much faster.\n- Death probability r_d = 0.05, a treatment: does the tumour survive?"
  }
 }

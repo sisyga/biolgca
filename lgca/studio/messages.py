@@ -20,7 +20,7 @@ _WORDS = (
     (r"unknown plugin parameter\(s\): ([\w.]+(?:, [\w.]+)*); (\S+) takes: (.*)",
      lambda match: f"this rule has no setting {_names(match[1])}, only {_names(match[3])}; correct the name in the file"),
     (r"unknown operator '([^']+)'",
-     r"there is no rule '\1'; if it is a rule of your own, start the Studio with --plugins and the name of its module"),
+     r"there is no rule '\1'; if it is a rule of your own, start Studio with --plugins and the name of its module"),
     (r"model\.state\.(field|trait)s\.(\w+) collides with simulator state or methods",
      r"a \1 cannot be called '\2', because the model uses this name itself; rename it in Setup, for example to '\2_1'"),
     (r"model\.state\.density must be a finite non-negative scalar, got (.*)",

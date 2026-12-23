@@ -29,10 +29,10 @@ function Term({ rule, term, index }) {
   }, live);
   const { beta = 1, trait, sensed_species: sensed, species } = term;
   const parameters = [...cueParameters(term.name).map((parameter) => (parameter.name === 'beta' ? { ...parameter, advanced: false } : { ...parameter, advanced: !parameter.required && !['field', 'vector_field', 'probability'].includes(parameter.type) })),
-    ...(nSpecies() > 1 ? [{ name: 'species', type: 'species', label: 'Only for', advanced: true, help: 'The cells that follow this cue. The others ignore it.' }] : [])];
+    ...(nSpecies() > 1 ? [{ name: 'species', type: 'species', label: 'Only for', advanced: true, help: 'The cells that follow this cue' }] : [])];
   return html`<li class="cue"><div class="cue-head"><span class="cue-icon"><${Icon} name=${own ? 'blocks' : entry.icon} size=${14} /></span><span class="cue-title" data-tip=${entry.summary || undefined}>${cueTitle(term)}</span>
       <${Button} size="small" kind="ghost" icon="x" tip="Remove this cue" onClick=${() => removeTerm(rule, index)} /></div>
-    <div class=${`cue-body ${own ? "from-blocks" : ""}`}>${own ? html`<${Slider} label="Strength β" value=${beta} min=${-2} max=${6} step=${0.1} help="How much this cue counts against the others." onInput=${(value) => set({ name: 'beta' }, value, true)} onChange=${(value) => set({ name: 'beta' }, value, false)} />
+    <div class=${`cue-body ${own ? "from-blocks" : ""}`}>${own ? html`<${Slider} label="Strength β" value=${beta} min=${-2} max=${6} step=${0.1} help="Weight against the other cues" onInput=${(value) => set({ name: 'beta' }, value, true)} onChange=${(value) => set({ name: 'beta' }, value, false)} />
         <${OwnValues} values=${term.parameters?.values} ranges=${term.parameters?.ranges} onChange=${(name, value, live) => changeTerm(rule, index, `values.${name}`, `Change ${name}`, (draft) => { draft.parameters.values[name] = value; }, live)} />
         <div><${Button} size="small" icon="blocks" onClick=${() => openBuilder(rule._id, index)}>${term.parameters?.program?.length ? 'Edit blocks' : 'Build this cue'}<//></div>`
       : html`<${Parameters} parameters=${parameters} rule=${rule} most=${1} values=${{ ...term.parameters, beta, ...(isUnset(trait) ? {} : { trait }), ...(isUnset(sensed) ? {} : { sensed_species: sensed }), ...(isUnset(species) ? {} : { species }) }}

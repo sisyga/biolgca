@@ -92,7 +92,7 @@ export function addRule(name, { at = null, substance = null } = {}) {
   });
   if (doc.value.model.state.n_species > types) showTypes();
   fresh.value = id;
-  if (created.length) toast(`Added the field “${created[0]}” for this rule. You can change its shape in “Setup”.`, { duration: 6000 });
+  if (created.length) toast(`Added the field “${created[0]}” . Shape it in Setup.`, { duration: 6000 });
   return id;
 }
 
@@ -245,26 +245,26 @@ export function requirements(name, draft = doc.value) {
   if (families.length && !families.includes(familyOf(state))) {
     const every = (test) => families.every(test);
     if (every((item) => item.includes('ib')) && !state.identity_based) {
-      if (state.n_species > 1) add('This rule needs cells with an identity, which works with one cell type only.');
-      else add('This rule needs cells with an identity: each cell is followed and carries traits of its own.', 'Give cells an identity', (d) => { d.model.state.identity_based = true; });
+      if (state.n_species > 1) add('This rule needs individual cells, which works with one cell type only.');
+      else add('This rule needs individual cells with traits.', 'Use individual cells', (d) => { d.model.state.identity_based = true; });
     } else if (every((item) => !item.includes('ib')) && state.identity_based) {
-      add('This rule needs cells without an identity.', 'Remove the identity', (d) => { d.model.state.identity_based = false; });
+      add('This rule needs cells that are all alike.', 'Remove the identity', (d) => { d.model.state.identity_based = false; });
     }
     if (every((item) => !item.startsWith('nove')) && !state.volume_exclusion) {
-      add('This rule needs channels that hold one cell each (volume exclusion).', 'One cell per channel', (d) => { Object.assign(d.model.state, { volume_exclusion: true }); });
+      add('This rule needs one cell per channel (volume exclusion).', 'One cell per channel', (d) => { Object.assign(d.model.state, { volume_exclusion: true }); });
     }
     if (!found.length) add('This rule does not work with this kind of cells.');
   }
   const [least, most] = { several: [2, 99], two: [2, 2], 'one or two': [1, 2], one: [1, 1] }[entry.species] || [1, 99];
-  if (state.n_species < least) add(`This rule needs ${least === most ? 'two' : 'several'} cell types${state.identity_based ? ', which cells with an identity do not have' : ''}.`, 'Use two cell types', !state.identity_based && twoTypes(name));
+  if (state.n_species < least) add(`This rule needs ${least === most ? 'two' : 'several'} cell types${state.identity_based ? ', which individual cells do not have' : ''}.`, 'Use two cell types', !state.identity_based && twoTypes(name));
   else if (state.n_species > most) add(`This rule works with ${most === 1 ? 'one cell type' : 'at most two cell types'}.`);
   if (needs.includes('rest_channels') && state.restchannels < 1) {
-    add('This rule needs a rest channel, a place at the node where cells do not move.', 'Add a rest channel', (d) => { d.model.state.restchannels = 1; });
+    add('This rule needs a rest channel.', 'Add a rest channel', (d) => { d.model.state.restchannels = 1; });
   }
   if (name === 'go_or_grow.switch' && !(startOf(draft.model).regions || []).every((region) => region.channels === PLACES[region.species])) {
     add('The first cell type has to start in moving channels and the second in rest channels.', 'Start them so', placeByType);
   }
-  if (needs.includes('trait') && (state.identity_based || found.some((need) => need.action === 'Give cells an identity')) && !Object.keys(state.traits || {}).length) {
+  if (needs.includes('trait') && (state.identity_based || found.some((need) => need.action === 'Use individual cells')) && !Object.keys(state.traits || {}).length) {
     add('This rule changes a trait, and the cells have none.', 'Add a trait', (d) => { d.model.state.traits = { activity: 0 }; });
   }
   return found;

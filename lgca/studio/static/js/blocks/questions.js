@@ -8,7 +8,7 @@ import { ensure, isIdentityBased, question, remembered, rule } from './choices.j
 export function nameProblem(name, taken = []) {
   const text = name.trim();
   if (!text) return 'Give it a name.';
-  if (!/^[A-Za-z_]\w*$/.test(text)) return 'Use letters, digits and _ only, and start with a letter.';
+  if (!/^[A-Za-z_]\w*$/.test(text)) return 'Use letters, digits and _, and start with a letter.';
   if (taken.includes(text)) return `“${text}” exists already.`;
   if (/^(False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield)$/.test(text)) return `“${text}” has a meaning in Python: choose another name.`;
   return null;
@@ -43,7 +43,7 @@ function NewParameter({ editor, ask }) {
   const [name, setName] = useState(() => free('rate', taken)), [value, setValue] = useState(0.1), [low, setLow] = useState(0), [high, setHigh] = useState(1);
   const make = (own) => { editor.addParameter(own, value, [Math.min(low, value), Math.max(high, value)]); return own; };
   return html`<${NameDialog} title="New parameter" ask=${ask} name=${name} setName=${setName} taken=${taken} onMake=${make}>
-    <p class="hint">A number with a name. You change it with a slider while the model runs, and later vary it in a parameter study.</p>
+    <p class="hint">A number with a name and a slider.</p>
     <div class="cols-3"><${Field} label="Value"><${NumberField} aria-label="Value" value=${value} onChange=${setValue} /><//><${Field} label="Slider from"><${NumberField} aria-label="Slider from" value=${low} onChange=${setLow} /><//><${Field} label="to"><${NumberField} aria-label="Slider to" value=${high} onChange=${setHigh} /><//></div><//>`;
 }
 
@@ -61,15 +61,15 @@ function NewField({ ask }) {
   const vector = ask.type === 'vector_field', shapes = vector ? VECTOR : SCALAR, taken = Object.keys(doc.value.model.state.fields);
   const [name, setName] = useState(() => free(vector ? 'guide' : 'signal', taken)), [shape, setShape] = useState(shapes[vector ? 0 : 1].value);
   return html`<${NameDialog} title=${vector ? 'New direction field' : 'New field'} ask=${ask} name=${name} setName=${setName} taken=${taken} onMake=${(own) => ensure.field(own, structuredClone(shapes.find((item) => item.value === shape).pattern))}>
-    <p class="hint">${vector ? 'A direction at every node, such as fibres of the matrix or a flow.' : 'One number at every node, such as oxygen or a signal. Cells can read it and change it.'}</p>
-    <${Field} label="At the start" hint="Change the details later under Setup."><${Segmented} label="At the start" value=${shape} options=${shapes} onChange=${setShape} /><//><//>`;
+    <p class="hint">${vector ? 'A direction at every node, such as fibres.' : 'A number at every node, such as oxygen.'}</p>
+    <${Field} label="At the start" hint="Shape it in Setup."><${Segmented} label="At the start" value=${shape} options=${shapes} onChange=${setShape} /><//><//>`;
 }
 
 function NewTrait({ ask }) {
   const taken = Object.keys(doc.value.model.state.traits);
   const [name, setName] = useState(() => free('rate', taken)), [value, setValue] = useState(0.1);
   return html`<${NameDialog} title="New trait" ask=${ask} name=${name} setName=${setName} taken=${taken} onMake=${(own) => ensure.trait(own, value)}>
-    <p class="hint">A number that every cell carries and passes on to its daughters.</p>
+    <p class="hint">A number that each cell carries and passes on.</p>
     <${Field} label="Value of every cell at the start"><${NumberField} aria-label="Value at the start" value=${value} onChange=${setValue} /><//>
-    ${!isIdentityBased() && html`<${Note}>The model counts cells so far. With a trait it follows every cell on its own, and starts again.<//>`}<//>`;
+    ${!isIdentityBased() && html`<${Note}>The model will follow individual cells, and restart.<//>`}<//>`;
 }

@@ -87,13 +87,13 @@ def _disc(density, radius):
 TEMPLATES: list[dict[str, Any]] = [
     _template(
         "logistic_growth", "Logistic growth",
-        "Cells divide and die; the more cells there are at a node, the less they divide.",
+        "Cells divide and die; crowding slows division.",
         [_divide(_not_crowded(_parameter("division_rate"))), _die(_parameter("death_rate"))],
         {"division_rate": 0.2, "death_rate": 0.02}, {"division_rate": [0, 1], "death_rate": [0, 0.2]},
         keywords="proliferation apoptosis carrying capacity density dependent"),
     _template(
         "contact_inhibition", "Contact inhibition",
-        "Cells divide only as long as few cells touch them: here and at the neighbouring nodes together.",
+        "Cells divide only while few cells touch them.",
         [{"block": "if",
           "condition": {"block": "compare", "a": _count(where="both"), "op": "<",
           "b": _parameter("max_neighbours")},
@@ -102,8 +102,8 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="proliferation arrest confluence density dependent"),
     _template(
         "quorum_sensing", "Quorum sensing",
-        "Cells give off a signal that decays, and stop dividing where the signal is above a threshold. Add a rule "
-        "that lets the signal diffuse to make them sense cells further away.",
+        "Cells release a signal and stop dividing above a threshold. Let the signal diffuse to reach cells "
+        "further away.",
         [{"block": "change_field", "field": "signal", "low": 0, "by": _calculate(
             _calculate(_parameter("production"), "*", _count()), "-",
             _calculate(_parameter("decay"), "*", _field("signal")))},
@@ -115,7 +115,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="secretion bacteria autoinducer secrete"),
     _template(
         "infection", "Infection by contact",
-        "Healthy cells become infected by the infected cells at their node; infected cells recover and stay immune.",
+        "Infected cells infect others at their node, recover and stay immune.",
         [{"block": "become", "species": 0, "channels": "all", "to": 1, "into": "same",
           "p": _at_least_once(_parameter("infection"), _count(1))},
          {"block": "become", "species": 1, "channels": "all", "to": 2, "into": "same",
@@ -128,8 +128,8 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="epidemic virus contagion transmission sir disease spread"),
     _template(
         "quarantine", "Quarantine",
-        "Infected cells stop moving, each with the probability “quarantine” per step. Put this rule below the ones that "
-        "move the cells. Works for any cell type that settles.",
+        "Infected cells stop with the probability “quarantine” per step. Put this rule below those that "
+        "move cells.",
         [{"block": "move", "species": 1, "channels": "velocity", "to": "rest", "p": _parameter("quarantine")}],
         {"quarantine": 1}, {"quarantine": [0, 1]}, families=COUNTED, n_species=2, restchannels=1, species=[
             _cell_type("susceptible", "#3ddc84", _everywhere(0.3)), _cell_type("infected", "#ff5d73",
@@ -137,8 +137,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="isolation stop rest immobile infection settle attach arrest"),
     _template(
         "predator_prey", "Predators and prey",
-        "Prey divide and are eaten by the predators at their node; predators divide where they find prey, and "
-        "starve otherwise.",
+        "Predators eat prey at their node and divide, or starve.",
         [{"block": "remember", "value": _count(0), "name": "prey"},
          _divide(_not_crowded(_parameter("prey_birth")), species=0),
          _die(_at_least_once(_parameter("attack"), _count(1)), species=0),
@@ -152,7 +151,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="lotka volterra immune kill hunt competition"),
     _template(
         "go_or_grow", "Go or grow",
-        "Cells either rest and divide or move: the more crowded a node is, the more of them rest.",
+        "Cells rest and divide, or move. Crowded cells rest.",
         [{"block": "rest_or_move", "species": None, "p": {
             "block": "switch", "x": {"block": "crowding", "where": "here"}, "threshold": _parameter("threshold"),
             "steepness": _parameter("steepness")}},
@@ -164,8 +163,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="glioma migration proliferation dichotomy phenotype"),
     _template(
         "saturating_chemotaxis", "Chemotaxis that saturates",
-        "Cells climb the gradient of a signal, less so where there is much of it because their receptors are full. "
-        "A cue: combine it with others in one choice of direction.",
+        "Cells follow a signal, less so where their receptors are full.",
         [{"block": "cue_along", "strength": _parameter("strength"), "vector": {
             "block": "scale", "a": _calculate(1, "-", {
                 "block": "hill", "x": _field("signal"), "half": _parameter("half"), "n": 1}),
@@ -175,7 +173,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="gradient receptor oxygen haptotaxis"),
     _template(
         "sorting", "Differential adhesion",
-        "Cells of each type move towards their own type and away from the other: a mixture sorts itself into patches.",
+        "Cells move towards their own type and away from the other.",
         [_choose(0, _towards(0, _parameter("attraction")), _away(1, _parameter("repulsion"))),
          _choose(1, _towards(1, _parameter("attraction")), _away(0, _parameter("repulsion")))],
         {"attraction": 0.6, "repulsion": 0.6}, {"attraction": [0, 3], "repulsion": [0, 3]}, families=COUNTED,
@@ -185,7 +183,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="cell sorting different adhesion cadherin segregation demixing tissue"),
     _template(
         "sticky_or_mobile", "Sticky against mobile cells",
-        "Two types divide and die alike, but one sticks together while the other wanders. Who takes over the edge?",
+        "One type sticks together, the other wanders. Who takes over the edge?",
         [_choose(0, _towards(0, _parameter("adhesion"))), _choose(1),
          _divide(_not_crowded(_parameter("division_rate"))),
          _die(_parameter("death_rate"))],
@@ -196,7 +194,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="competition compete different adhesion motility invasion front edge migration expansion"),
     _template(
         "swirling", "Swirling",
-        "Cells align with their neighbours but turn a little to one side, so that they move in circles.",
+        "Cells align but turn a little to one side: circles.",
         [{"block": "choose_direction", "species": None, "channels": "all", "cues": [{
             "block": "cue_along", "strength": _parameter("alignment"), "vector": {
                 "block": "rotate", "angle": _parameter("angle"),
@@ -205,7 +203,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="rotation chirality alignment vortex"),
     _template(
         "wound_response", "Wound response",
-        "Cells move away from crowds, into the gap, and divide faster where their neighbourhood is empty.",
+        "Cells move into the gap and divide faster where it is empty.",
         [{"block": "choose_direction", "species": None, "channels": "all", "cues": [{
             "block": "cue_along", "strength": _parameter("migration"), "vector": {
                 "block": "scale", "a": -1, "vector": {"block": "density_gradient", "species": None}}}]},
@@ -217,7 +215,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="wound healing gap closure migration contact inhibition of locomotion"),
     _template(
         "drug", "Killing by a drug",
-        "A drug kills cells, more where there is more of it, and every cell takes up a share of the drug at its node.",
+        "The more drug, the more cells die. Cells take it up.",
         [_die(_calculate(_parameter("max_kill"), "*", {
             "block": "hill", "x": _field("drug"), "half": _parameter("half_dose"), "n": 2})),
          {"block": "set_field", "field": "drug", "value": _calculate(_field("drug"), "*", {
@@ -228,8 +226,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="therapy chemotherapy toxin dose response antibiotic uptake consume"),
     _template(
         "oxygen", "Cells that need oxygen",
-        "Oxygen arrives and cells use it up. They divide where there is enough of it and die where it runs out. Add "
-        "“Follow a signal” to let them move towards it.",
+        "Cells use up oxygen, divide where there is enough, and die where it runs out.",
         [{"block": "change_field", "field": "oxygen", "low": None, "by": _calculate(
             _parameter("supply"), "*", _calculate(1, "-", _field("oxygen")))},
          {"block": "change_field", "field": "oxygen", "low": 0, "by": _calculate(
@@ -246,8 +243,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="hypoxia necrosis nutrient consume uptake starvation die death glioma tumour survive"),
     _template(
         "evolution", "Evolving birth rate",
-        "Every cell has a birth rate of its own, and daughters differ a little from their mothers: faster cells "
-        "take over.",
+        "Daughters inherit a birth rate with small changes: faster cells take over.",
         [{"block": "divide_mutate", "channels": "all", "into": "all",
           "p": _not_crowded({"block": "own_trait", "trait": "r_b"}),
           "changes": [{"block": "daughter_change", "trait": "r_b", "low": 0, "high": 1, "p": 1, "by": {
@@ -258,7 +254,7 @@ TEMPLATES: list[dict[str, Any]] = [
         keywords="mutation selection fitness heredity competition"),
     _template(
         "persistent_cells", "Cells that keep their way",
-        "Every single cell tends to go on in its own direction and turns now and then.",
+        "Each cell keeps its direction and turns now and then.",
         [{"block": "choose_direction", "species": None, "channels": "velocity", "cues": [{
             "block": "cue_along", "strength": _parameter("persistence"), "vector": {"block": "own_direction"}}]}],
         {"persistence": 3}, {"persistence": [0, 10]}, families=LABELLED,

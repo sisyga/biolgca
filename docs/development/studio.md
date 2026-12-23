@@ -168,8 +168,8 @@ connection for ten minutes; a client that reconnects with the same session id go
 | `speed` | `steps_per_frame`, `fps` (0: as fast as possible, with up to 30 frames a second and as many steps between them as the model manages) | |
 | `subscribe` | `fields: [names]`, `traits: [names]`, `trait_values: name or null` | what frames carry besides the cells |
 | `ack` | `frame` | flow control: at most two frames are under way |
-| `paint` | `tool` (`add`, `erase`, `field`), `nodes` (flat indices, C order of `dims`), `species`, `channels`, `amount`, `field`, `value` or `values` (one per node), `fresh` | change the running state; `fresh`: with random numbers from outside the model |
-| `capture` | `cells` (bool), `fields: [names]` | references to the present cells and fields, for a document that starts from them |
+| `paint` | `tool` (`set`, `add`, `erase`, `fill`, `clear`, `trait`, `field`), `nodes` (flat indices, C order of `dims`), `species`, `over`, `direction`, `channels`, `amount`, `trait`, `field`, `value` or `values` (one per node), `fresh` | change the running state; `fresh`: with random numbers from outside the model |
+| `capture` | `cells` (bool), `fields: [names]` | references to the present cells, traits and fields, for a document that starts from them |
 | `inspect` | `node` (flat index) | channels, cells, traits and fields of one node |
 | `snapshot`, `restore` | `snapshot`, `keep`, `take`, `forget` | keep the state / go back to it |
 | `record` | `on`, `every`, `limit_mb` | keep the channel counts of the run for `/recording.npz` |
@@ -206,9 +206,12 @@ frame. `run` grows by one whenever the model is built again: clear histories whe
   model stays for ten.
 - `inspect` answers `{step, node, position, channels: [[cells in channel k] per species], total, neighbours, fields:
   {name: value}, cells: [{label, species, channel, traits}]}` (`cells` only for identity-based models).
-- `paint` answers `{changed, step}`: how many cells or nodes it changed. `values` gives a field another value at every
+- `paint` answers `{changed, step}`: how many cells or nodes it changed. `set` leaves `amount` cells of `species` on
+  every node and takes away those of `over` (null: of all types); with a `direction` (a vector) the cells are new and
+  their net flux points there. `fill` and `clear` change single channels: entry i of `channels` belongs to entry i of
+  `nodes`. `trait` gives all cells of the nodes the `value` of `trait`. `values` gives a field another value at every
   node: a stroke with a soft edge is one command.
-- `capture` answers `{nodes, fields: {name: reference}, count, step}`: `nodes` is a `{"$array"}` reference that `state.nodes`
+- `capture` answers `{nodes, fields: {name: reference}, traits: {name: reference}, count, step}`: `nodes` is a `{"$array"}` reference that `state.nodes`
   takes (null without `cells`), `count` the number of cells.
 - `values` (`program`, `values`, `node` or null for the busiest one) reads every value block of a rule at one node of
   the running model, before the rule acts: `{step, node, position, values: [{path, value, why}]}`. A vector is given as
@@ -508,6 +511,10 @@ its places by `data-tour="..."`. `autosave.js` keeps the model in the browser, w
 The pictures of the gallery, `static/thumbs/<id with - for :>.webp`, are drawn from short runs:
 `uv run python docs/studio_thumbs.py --missing`, or with the ids of examples that have changed.
 
+**Words.** A label is a noun or a verb, a help text one or two short sentences. Text says what cannot be seen: no
+sentence repeats a title, a picture or a control. One thing has one name everywhere (node, channel, type, strength), and
+a change of a label includes the lessons (`where`, `check`), the tour, the guide and the tests that name it.
+
 **Look.** The lattice and its cells are the picture, everything else is its frame. Text has four sizes (`--text-s` to
 `--text-xl`), distances come from `--s1` to `--s6`, and hierarchy comes from weight and space before boxes and lines.
 Colour belongs to the data; `--accent` says "this can be pressed" and nothing else. Things to press are at least 24
@@ -533,15 +540,18 @@ export const stage = {
   show(frame),                   // show this frame instead of the live one (history, anatomy); null: live again;
                                  // with `frame.glide` (ms) the cells glide in from the nodes they came from
   shown,                         // signal: the frame on view
-  highlight(nodes, colour, { key, width }),  // outline nodes; null: none; outlines with different keys stay side by side
+  highlight(nodes, colour, { key, width, channel }),  // outline nodes, or one channel of a node; null: none; outlines with different keys stay side by side
   focus(node, { across, bottom }),  // bring a node to the middle; bottom: height that a panel covers at the lower edge
   whereabouts(), place(at),      // remember where the view is; go back there
+  near,                          // signal: channels are large enough to be told apart
+  channelAt(clientX, clientY, node),  // the channel of the node under the pointer
   clicked,                       // signal: null, or a function told the node of a click while no tool is in hand
   fit(), zoom(factor), refresh(),  // show the whole lattice; zoom around the middle; draw soon
   toBlob({ scale, type, legend, title, background, width, dpi }),  // a picture of the view with its colour bar -> Promise<Blob>
   begin({ width, height, factor, legend, title, background }),     // many pictures of one size -> job, see below
   stream(fps),                   // MediaStream of the canvas, for video
-  tool,                          // signal: null (pan and zoom) or {name, cursor, down(node, event), move(node, event), up(event), hover(node)}
+  tool,                          // signal: null (pan and zoom) or {name, cursor, down(node, event), move(node, event), up(event), hover(node, event), fine}
+                                 // fine: told of every move of the pointer, also within a node
 };
 ```
 
@@ -575,14 +585,29 @@ or, for print, `width` in millimetres with `dpi` (85 mm and 300 by default): tex
 Tools that use it (`js/view/tools/`: painting, node inspector, history, anatomy, video) are components
 that the view places in its corners; they never touch the renderer.
 
+**Views and what a stroke means in them** (`look.js`, `tools/state.js`, `tools/brush.js`). There is one tool to draw and
+one to erase; `medium` says what they change, and it follows from the view:
+
+| `view.mode` | shows | a stroke |
+|---|---|---|
+| `density` | cells per node | sets the number of cells |
+| `species` | cell types, mixed by colour | sets the number of cells of the type in hand, in place of the others |
+| `flux` | direction of the net flux as colour | gives every node cells that head one way |
+| `flow` (2D) | the same as arrows, coloured by density | gives every node cells that head the way of the stroke |
+| `cells` | every channel ("Configuration") | with size 0 and channels in sight, fills or empties single ones; else fills all |
+| `field` | one field | sets its value, or its direction for a vector field |
+| `trait` | mean of a trait | sets the trait of the cells there |
+
+A new view needs an entry in `MODES`, a `medium`, and a hint in `tools/brushpanel.js`.
+
 **Drawing the start** (`tools/drawing.js`, `ui.drawing`). `startDrawing({ field, empty })` takes the model back to step 0
 and puts the brush in the hand; while it is drawn, `keeper` (`tools/state.js`) makes every stroke a part of the document
 (`capture`, then `edit`): so it is saved, exported and undone like every other change, and the model is built anew from
 it. The next stroke waits for that. The first step of a run ends the drawing. Without it, the brush changes the run
-and leaves the document alone; "Start from what the view shows now" (`setup/stage-start.js`) keeps that, too.
+and leaves the document alone; "Start from the view" (`setup/stage-start.js`) keeps that, too.
 
 **The network** (`network.js`, `ui.network`) lies over the lattice, which goes on below; every choice of a view, a tool or
-"Draw it yourself" closes it. `lgca/studio/network.py` reads it from the rules, and never fails: a rule that it cannot read
+"Draw" closes it. `lgca/studio/network.py` reads it from the rules, and never fails: a rule that it cannot read
 appears by its title at the cells and fields that it names. A new rule or block gets a reader there; until then its title
 stands in. A link is a `change` (cells become another type, a field is released or used up) or an `influence`, with a
 `sign`; an influence on the change into another type has `into` and points at the link of that change. What a node does

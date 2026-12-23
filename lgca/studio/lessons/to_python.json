@@ -3,7 +3,7 @@
  "title": "From the page to Python",
  "minutes": 8,
  "level": "intermediate",
- "summary": "Take your model along: as code to change and as a file to run on any computer.",
+ "summary": "Your model as code to change and as a file to run anywhere.",
  "learn": [
   "Your rule as Python",
   "A script and a model file",
@@ -135,7 +135,7 @@
  "steps": [
   {
    "title": "The rule as Python",
-   "text": "This is the growth rule of lesson 2. Open it with **Edit blocks** and choose **Python** below the blocks.",
+   "text": "This is the growth rule of lesson 2. Press **Edit blocks**, then **Python** below the blocks.",
    "where": {
     "at": [
      {
@@ -160,13 +160,13 @@
      "text": "Python"
     }
    ],
-   "hint": "The button is on the card “Logistic growth” in the left panel, on the tab Rules.",
+   "hint": "On the card “Logistic growth” in the left panel.",
    "question": "Which line lets the cells divide, and what does it read?",
-   "answer": "The one with `state.divide_cells`. It gets the probability, computed from `crowding`: the cells of each node (`state.density`) divided by its places (`state.capacity`). `state` is the lattice; a rule reads it and changes it."
+   "answer": "The one with `state.divide_cells`. It gets the probability, computed from `crowding`: the cells of each node (`state.density`) divided by its places (`state.capacity`). `state` is the lattice."
   },
   {
    "title": "Blocks and code are the same",
-   "text": "Change a number on the blocks, for example a probability or the value of `r_d`, and watch the code change.",
+   "text": "Change a number on the blocks, such as `r_d`, and watch the code change.",
    "where": {
     "screen": "builder",
     "at": [
@@ -183,12 +183,12 @@
     }
    ],
    "hint": "Move the slider of r_d, or edit any block.",
-   "question": "Why does the code compute all nodes at once, without a loop?",
-   "answer": "`crowding` holds one number for every node, and NumPy calculates with all of them in one go. That is short and fast. You write rules of your own in the same way."
+   "question": "Why does the code need no loop over the nodes?",
+   "answer": "`crowding` holds one number per node, and NumPy computes them all at once."
   },
   {
    "title": "The whole model as a script",
-   "text": "Open **Save** and choose **Python script**. It holds everything: lattice, cells, rules, seed and a plot.",
+   "text": "Open **Save** and choose **Python script**: lattice, cells, rules, seed and a plot.",
    "where": {
     "at": [
      {
@@ -206,13 +206,13 @@
      "dialog": "python"
     }
    ],
-   "hint": "Save is in the bar at the top.",
+   "hint": "Save is at the top.",
    "question": "How would you run the model for 500 steps with seed 7?",
-   "answer": "Change `TimeSpec(steps=…)` and call `build_spec(seed=7)`. The same seed gives the same run as in Studio, cell by cell."
+   "answer": "Change `TimeSpec(steps=…)` and call `build_spec(seed=7)`. The same seed repeats the run in Studio, cell by cell."
   },
   {
    "title": "The model as a file",
-   "text": "Close the script. **Save** also offers a **Model file**: data without code, the same for Studio, Python and the command line. Save it.",
+   "text": "Close the script. In **Save**, choose **Model file**: data without code, for Studio, Python and the terminal.",
    "where": {
     "at": [
      {
@@ -238,18 +238,18 @@
      "text": "^Model file"
     }
    ],
-   "hint": "The file is called growth_for_python.json and lands in your folder for downloads."
+   "hint": "growth_for_python.json lands in Downloads."
   },
   {
    "title": "Run the file",
    "text": "In Python, in the folder of the file:",
    "code": "from lgca.model import load_model_spec, run_model\n\nspec = load_model_spec(\"growth_for_python.json\")\nresult = run_model(spec)\nresult.lgca.plot_density()",
    "question": "Can you run it without writing Python?",
-   "answer": "Yes, in a terminal: `biolgca run growth_for_python.json --output results` writes the results into the folder results."
+   "answer": "Yes, in a terminal: `biolgca run growth_for_python.json --output results`."
   },
   {
    "title": "Compare parameter values",
-   "text": "One run is one possible outcome. Go back to the model, open **Compare parameter values** below the chart, choose `r_d` from 0 to 0.2, and run it.",
+   "text": "One run is one possible outcome. Back in the model, open **Compare parameter values** below the chart and vary `r_d` from 0 to 0.2.",
    "where": {
     "screen": "model",
     "at": [
@@ -297,20 +297,20 @@
     }
    ],
    "brief": "Vary r_d from 0 to 0.2",
-   "hint": "Choose the parameter in the first list, type the limits, then press the button that starts the simulations.",
+   "hint": "Choose the parameter in the first list and type the limits.",
    "question": "At which death rate does the population vanish?",
    "answer": "Between 0.1 and 0.15. Lesson 2 predicts about 0.14 for r_b = 0.2; near this limit it takes far longer than 100 steps until the last cell is gone."
   },
   {
    "title": "The same in Python",
-   "text": "For large comparisons use Python; `n_jobs` runs several at a time. The path leads to the number: rule 1 (the first one is rule 0), its values, `r_d`.",
+   "text": "Large comparisons run in Python; `n_jobs` sets how many at a time. The path names the number: rule 1 (the first is rule 0), its values, `r_d`.",
    "code": "from lgca.study import sweep\n\npath = \"dynamics.operators[1].parameters.values.r_d\"\ntable = sweep(spec, {path: [0, 0.05, 0.1, 0.15]},\n              seeds=range(10), n_jobs=4)\nprint(table.groupby(\"r_d\").population.mean())",
    "question": "The table has 40 rows. Why?",
    "answer": "4 values with 10 seeds each: one row per run."
   },
   {
    "title": "How to go on",
-   "text": "You know the way from an idea to blocks, from blocks to code, and from code to many runs.\n\n- Take the script, change the function under `@interaction`, and run it again. That is how rules begin that need more than blocks.\n- Close to what you need? Open an example and save it as a script.\n- **Help > Documentation of biolgca** explains what a rule can read from `state`.",
+   "text": "- Change the function under `@interaction` in the script and run it again.\n- Save an example as a script and start from it.\n- **Help > Documentation of biolgca** lists what a rule can read from `state`.",
    "where": {
     "at": [
      "[data-tour=\"examples\"]"

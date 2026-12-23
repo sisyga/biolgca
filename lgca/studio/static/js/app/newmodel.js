@@ -6,19 +6,19 @@ import { exampleId, playSoon, replaceDocument, setDialog } from './actions.js';
 import { startTour } from './tour.js';
 
 const LATTICES = [
-  { value: 'hex', label: 'Hexagonal', text: 'Six directions. The usual choice for cells on a surface.' },
-  { value: 'square', label: 'Square', text: 'Four directions. Simple and fast; patterns can follow the grid.' },
-  { value: 'lin', label: 'Line', text: 'Left and right only. Good for fronts and for theory.' },
-  { value: 'cubic', label: 'Cubic, 6 directions', text: '3D. Slower to compute and harder to see.' },
-  { value: 'moore', label: 'Cubic, 26 directions', text: '3D with diagonal steps. The slowest.' }];
+  { value: 'hex', label: 'Hexagonal', text: 'Six directions. The usual choice.' },
+  { value: 'square', label: 'Square', text: 'Four directions. Patterns can follow the grid.' },
+  { value: 'lin', label: 'Line', text: 'Left and right. For fronts and theory.' },
+  { value: 'cubic', label: 'Cubic, 6 directions', text: '3D, six directions.' },
+  { value: 'moore', label: 'Cubic, 26 directions', text: '3D with diagonals. The slowest.' }];
 const SIZES = { 1: { small: [60], medium: [150], large: [400] }, 2: { small: [30, 30], medium: [60, 60], large: [120, 120] }, 3: { small: [10, 10, 10], medium: [18, 18, 18], large: [30, 30, 30] } };
 const CELLS = [
-  { value: 'same', label: 'Identical cells', text: 'All cells follow the same rules with the same numbers.' },
-  { value: 'types', label: 'Several cell types', text: 'Two or more cell types, such as tumour and immune cells.' },
-  { value: 'individual', label: 'Individuals with traits', text: 'Every cell has values of its own, which daughters inherit and mutations change.' }];
+  { value: 'same', label: 'Identical cells', text: 'All cells follow the same rules.' },
+  { value: 'types', label: 'Several cell types', text: 'Such as tumour and immune cells.' },
+  { value: 'individual', label: 'Individuals with traits', text: 'Each cell has traits that daughters inherit.' }];
 const ROOM = [
-  { value: true, label: 'One cell per channel', text: 'Cells take up space: a node holds a limited number.' },
-  { value: false, label: 'Many cells per channel', text: 'Cells can pile up: for dense tissue or large populations.' }];
+  { value: true, label: 'One cell per channel', text: 'Cells take up space.' },
+  { value: false, label: 'Many cells per channel', text: 'Cells can pile up.' }];
 
 /** The document of the choices. */
 export function newDocument({ title, geometry, size, cells, types, exclusion, start, wander }) {
@@ -37,13 +37,13 @@ export function newDocument({ title, geometry, size, cells, types, exclusion, st
     studio: { species: Array.from({ length: n }, (_, index) => defaultSpecies(index, n)), view: {}, notes: NOTES({ wander, cells }) } };
 }
 const NOTES = ({ wander, cells }) => [
-  wander ? 'A model of your own. It begins with cells that wander: at every step each one picks a new direction at random.' : 'A model of your own. Without a rule every cell flies straight on, one node per step.',
+  wander ? 'Cells wander: each picks a random direction at every step.' : 'Without a rule, every cell moves straight on.',
   'Try:',
-  '- Stop and go on with the space bar; change the speed on the right of it.',
-  '- Under Rules, choose “Add a rule”: let cells align, attract each other, divide or die.',
-  '- Under Setup, change where the cells start.',
-  cells === 'individual' ? '- Give the cells a trait in Setup, then let a rule use it.' : null,
-  '- Nothing fits? Build your own rule from blocks.'].filter(Boolean).join('\n');
+  '- Press Space to play and pause.',
+  '- Add a rule: let cells align, divide or die.',
+  '- Draw where the cells start.',
+  cells === 'individual' ? '- Give the cells a trait in Setup, then use it in a rule.' : null,
+  '- Build your own rule from blocks.'].filter(Boolean).join('\n');
 
 /** Drawings from the Setup panel; the dialog also works without them. */
 function usePictures() {
@@ -75,13 +75,13 @@ export function NewModelDialog() {
     if (made) { exampleId.value = null; dirty.value = true; playSoon(); }
   };
   return html`<${Dialog} title="New model" width=${880} class="new-model" onClose=${() => setDialog(null)} footer=${html`
-      <button type="button" class="text-link" onClick=${() => { setDialog(null); startTour(); }}>New here? Take the tour first</button><span class="grow"></span>
+      <button type="button" class="text-link" onClick=${() => { setDialog(null); startTour(); }}>Take the tour first</button><span class="grow"></span>
       <${Button} onClick=${() => setDialog(null)}>Cancel<//><${Button} kind="primary" onClick=${create}>Create the model<//>`}>
     <div class="new-model-body">
       <div class="row wide"><${Field} label="Name" class="grow"><input class="input" type="text" value=${choice.title} autofocus maxlength="120" aria-label="Name of the model" onFocus=${(event) => event.target.select()}
         onInput=${(event) => set({ title: event.target.value })} onKeyDown=${(event) => { if (event.key === 'Enter') create(); }} /><//></div>
-      <${Choice} name="lattice" label="Where do the cells live?" columns=${5} value=${geometry} options=${LATTICES} onChange=${(value) => set({ geometry: value })} picture=${(value) => LatticePicture && html`<${LatticePicture} geometry=${value} size=${74} label=" " />`} />
-      <${Choice} name="cells" label="What are the cells like?" columns=${3} value=${cells} options=${CELLS} onChange=${(value) => set({ cells: value })} picture=${cellPicture} />
+      <${Choice} name="lattice" label="Lattice" columns=${5} value=${geometry} options=${LATTICES} onChange=${(value) => set({ geometry: value })} picture=${(value) => LatticePicture && html`<${LatticePicture} geometry=${value} size=${74} label=" " />`} />
+      <${Choice} name="cells" label="Cells" columns=${3} value=${cells} options=${CELLS} onChange=${(value) => set({ cells: value })} picture=${cellPicture} />
       <${Choice} name="room" label="How many fit?" columns=${2} value=${exclusion} options=${ROOM} onChange=${(value) => set({ exclusion: value })} picture=${roomPicture} />
       <div class="new-model-row">
         ${cells === 'types' && html`<${Field} label="Number of types"><${NumberField} integer min=${2} max=${8} value=${types} aria-label="Number of types" onChange=${(value) => set({ types: value })} /><//>`}

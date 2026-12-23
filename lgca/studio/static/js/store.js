@@ -28,7 +28,7 @@ export const setUi = (changes) => { ui.value = { ...ui.value, ...changes }; };
 
 /** The view settings; saved in the document without counting as a change of the model. */
 export const DEFAULT_VIEW = {
-  mode: 'cells',          // cells | density | flux | species | field | trait (js/view)
+  mode: 'cells',          // density | flux | flow | cells | species | field | trait (js/view)
   species: null,          // density of one species, or null for all
   field: null, trait: null, axes: true,
   background: 'dark',     // dark: the ground of the design, which is dark in most | bright: white, for print

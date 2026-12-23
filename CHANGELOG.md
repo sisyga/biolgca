@@ -210,9 +210,10 @@ same seed.
   `lgca.studio.launch` from Python (extra `gui`; JupyterLab installs what it
   needs). Run a model, stop it, change its rules and go on from the same
   cells; build an interaction from blocks and see it in words and as Python;
-  41 examples and guided lessons; draw the starting cells and fields; see the
-  model as a network of cell types and fields; paint cells and signals, look into a node,
-  take a time step apart, go back in time; compare parameter values (curves
+  41 examples and guided lessons; see the cells as density, flux, flow, full
+  configuration, types, fields or traits, and draw in each of these views, also
+  the start of the model; see the model as a network of cell types and fields;
+  look into a node, take a time step apart, go back in time; compare parameter values (curves
   and phase diagrams); save projects, model files, Python scripts, pictures,
   videos and data. Choose among 11 designs. It works through an SSH tunnel.
 - Rules built from blocks (`lgca.blocks`): an interaction as data in the

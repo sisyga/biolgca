@@ -9,7 +9,7 @@ import { exampleId, openExample, setDialog } from './actions.js';
 const examples = signal(null);
 /** The first example whose id fits one of the patterns, tried in turn. */
 export const firstOf = (list, ...patterns) => patterns.map((pattern) => list.find((item) => pattern.test(item.id))).find(Boolean) ?? list[0];
-const LEVELS = { beginner: 'Good first model', intermediate: 'Intermediate', advanced: 'Advanced' };
+const LEVELS = { beginner: 'Good first model', advanced: 'Advanced' };
 const LATTICES = { lin: '1D', square: 'Square', hex: 'Hexagonal', cubic: '3D', moore: '3D' };
 export const thumbnail = (id) => `/static/thumbs/${id.replace(/[^\w.-]+/g, '-')}.webp`;
 
@@ -30,11 +30,11 @@ export function Thumb({ id }) {
 }
 
 function Card({ item, busy, onOpen }) {
-  const here = exampleId.value === item.id, level = LEVELS[item.level] || (item.level ? label(String(item.level)) : null);
+  const here = exampleId.value === item.id, level = LEVELS[item.level];
   return html`<button type="button" class=${`example-card ${here ? 'here' : ''}`} disabled=${busy} onClick=${() => onOpen(item.id)} aria-label=${item.title}>
     <${Thumb} id=${item.id} />
     <span class="example-text"><strong>${item.title}</strong><span class="question">${item.question || item.summary}</span>${item.authors && html`<span class="example-source">${source(item)}</span>`}
-      <span class="example-meta">${here && html`<span class="badge here">Open now</span>`}${level && html`<span class="badge">${level}</span>`}${LATTICES[item.geometry] && html`<span class="badge">${LATTICES[item.geometry]}</span>`}</span></span></button>`;
+      <span class="example-meta">${here && html`<span class="badge here">Open now</span>`}${level && html`<span class="badge">${level}</span>`}${item.geometry !== 'hex' && LATTICES[item.geometry] && html`<span class="badge">${LATTICES[item.geometry]}</span>`}</span></span></button>`;
 }
 
 export function GalleryDialog() {
@@ -49,7 +49,7 @@ export function GalleryDialog() {
   const open = async (id) => { setBusy(true); const opened = await openExample(id); setBusy(false); if (opened) close(); };
   return html`<${Dialog} title="Examples" width=${1120} class="gallery" onClose=${close}>
     <div class="gallery-tools">
-      <label class="gallery-search"><${Icon} name="search" size=${15} /><input class="input" type="search" autofocus placeholder="Search, for example invasion or chemotaxis" aria-label="Search the examples" value=${search} onInput=${(event) => { setSearch(event.target.value); body.current?.scrollTo?.(0, 0); }}
+      <label class="gallery-search"><${Icon} name="search" size=${15} /><input class="input" type="search" autofocus placeholder="Search" aria-label="Search the examples" value=${search} onInput=${(event) => { setSearch(event.target.value); body.current?.scrollTo?.(0, 0); }}
         onKeyDown=${(event) => { if (event.key === 'Enter' && found.length === 1) open(found[0].id); }} /></label>
       <div class="topics" role="group" aria-label="Topics"><button type="button" aria-pressed=${!group} onClick=${() => setGroup(null)}>All <span class="num">${list.length || ''}</span></button>
         ${groups.value.map((name) => html`<button type="button" aria-pressed=${group === name} onClick=${() => setGroup(group === name ? null : name)}>${label(name)}</button>`)}</div></div>
@@ -58,7 +58,7 @@ export function GalleryDialog() {
     ${!examples.value && !error && html`<div class="example-grid">${Array.from({ length: 6 }, () => html`<div class="example-card skeleton"></div>`)}</div>`}
     <div ref=${body}>${groups.value.filter((name) => found.some((item) => (item.group || 'Examples') === name)).map((name) => html`<section class="example-group" key=${name}><h3>${label(name)}</h3>
       <div class="example-grid">${found.filter((item) => (item.group || 'Examples') === name).map((item) => html`<${Card} key=${item.id} item=${item} busy=${busy} onOpen=${open} />`)}</div></section>`)}</div>
-    ${examples.value && !found.length && html`<${Empty} icon="search" title="No example matches"><p class="hint">Try another word, or start a new model.</p>
+    ${examples.value && !found.length && html`<${Empty} icon="search" title="No example matches"><p class="hint">Try another word.</p>
       <div class="row"><${Button} size="small" onClick=${() => { setSearch(''); setGroup(null); }}>Show all examples<//><${Button} size="small" icon="plus" onClick=${() => setDialog('new')}>New model<//></div><//>`}
   <//>`;
 }

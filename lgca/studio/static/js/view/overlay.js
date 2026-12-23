@@ -52,9 +52,18 @@ function drawScaleBar(ctx, layout, camera, width, height, ink) {
   text(ctx, label, x + size / 2, y - 10, ink.strong);
 }
 
-function drawMark(ctx, layout, camera, { nodes, colour, width = 1.5 }, paper) {
+/** Centre and radius of a channel on the screen: `[x, y, radius]`. */
+export function channelPlace(layout, camera, node, channel) {
+  const [x, y, z, r] = layout.slots.rings.subarray(4 * channel, 4 * channel + 4), home = nodePosition(layout, node);
+  if (layout.d === 1) return [camera.toScreen(node, 0)[0], LANES * (0.5 - 0.27 * y), Math.max(5, Math.min(LANES * 0.12, camera.scale * 0.5))];
+  const [px, py, w = 1] = camera.toScreen(home[0] + x, home[1] + y, home[2] + z);
+  return [px, py, Math.max(4, (1.3 * r * (layout.d === 3 ? camera.pixelsPerUnit : camera.scale)) / w)];
+}
+
+function drawMark(ctx, layout, camera, { nodes, channel, colour, width = 1.5 }, paper) {
   if (!nodes?.length) return;
   ctx.lineWidth = width; ctx.strokeStyle = colour || (paper ? '#12181d' : '#ffffff');
+  if (channel !== undefined && channel !== null) { const [x, y, r] = channelPlace(layout, camera, nodes[0], channel); ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.stroke(); return; }
   if (layout.d === 1) { for (const node of nodes) { const [x] = camera.toScreen(node, 0), w = Math.max(3, camera.scale); ctx.strokeRect(x - w / 2, 4, w, LANES - 8); } return; }
   if (layout.d === 3) {
     for (const node of nodes) { const [x, y, z] = nodePosition(layout, node), [px, py, w] = camera.toScreen(x, y, z); ctx.beginPath(); ctx.arc(px, py, Math.max(4, (0.52 * camera.pixelsPerUnit) / w), 0, 2 * Math.PI); ctx.stroke(); }
