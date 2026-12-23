@@ -262,9 +262,9 @@ class Sweep:
         with self.lock:
             pool = self.pool
         if pool is not None:
-            processes = list((getattr(pool, "_processes", None) or {}).values())
-            pool.shutdown(wait=False, cancel_futures=True)
-            for process in processes:
+            processes = getattr(pool, "_processes", None)  # this very dict: a worker that is just being started joins it
+            pool.shutdown(wait=False, cancel_futures=True)  # waits for that worker, and lets no other start
+            for process in list((processes or {}).values()):
                 process.terminate()
 
     def state(self) -> dict:

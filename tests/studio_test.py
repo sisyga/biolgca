@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import struct
+import sys
 import zipfile
 from pathlib import Path
 
@@ -192,6 +193,7 @@ class Evil:
         return print, ("PWNED",)
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="Studio's server does not run there, and the stack is small")
 @pytest.mark.parametrize(("name", "data", "words"), [
     ("a.zip", lambda: zipped(m_json=model_text(initializer=FROM_NPZ), a_npz=npz(nodes=np.array([Evil()], dtype=object))), "can run code"),
     ("a.zip", lambda: zipped(m_json=model_text(initializer=FROM_NPZ), a_npz=npz(nodes=np.zeros(2 * 10 ** 6, dtype=np.uint8))), "too large"),
