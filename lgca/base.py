@@ -748,6 +748,12 @@ class LGCA_base(ABC):
         if model is not None:  # a user's function may read any array it was given
             from .rules import StackOperator
 
+            def shape(value):
+                try:
+                    return np.shape(value)
+                except ValueError:  # lists of unequal lengths
+                    return ()
+
             given, operators = [self.interaction_params], list(model.pipeline.operators)
             for operator in operators:  # those of the stacks are added on the way
                 if isinstance(operator, StackOperator):
@@ -755,7 +761,7 @@ class LGCA_base(ABC):
                     operators += operator.operators
             padded = self.cell_density.shape
             fixed |= {name for parameters in given for name, value in parameters.items()
-                      if np.shape(value)[:len(padded)] == padded}
+                      if shape(value)[:len(padded)] == padded}
         if fixed:
             raise ValueError(
                 f"the number of ghost layers cannot change from {self.r_int} to {r} in this model: "

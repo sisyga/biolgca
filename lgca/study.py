@@ -740,8 +740,9 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
         processes = backend == "processes"
         if processes:
             process = multiprocessing.current_process()
-            if getattr(process, "_inheriting", False):
-                # a worker that starts imports the script that called sweep, and the script calls sweep again
+            if getattr(process, "_inheriting", False) or _stopped is not None:
+                # a worker that starts imports the script that called sweep, or later a module of plugins=, and
+                # that calls sweep again: every worker would start workers of its own, without end
                 raise RuntimeError(_MAIN_GUARD)
             if process.daemon:
                 raise RuntimeError(f"this process ({process.name}) is daemonic, e.g. a worker of "
@@ -820,7 +821,7 @@ def _warn_of_other_code(session, outcome) -> bool:
     return bool(other)
 
 
-_stopped = None  # in a worker process: the flag of its sweep (see _start_worker)
+_stopped = None  # only in a worker process of a sweep: the flag of the sweep (see _start_worker)
 
 
 def _start_worker(stopped):

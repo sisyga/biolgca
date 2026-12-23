@@ -364,6 +364,19 @@ def test_set_r_int_is_refused_for_a_padded_array_of_a_model_from_a_spec(name, fi
         model.step()
 
 
+def test_set_r_int_accepts_a_stack_with_lists_of_unequal_lengths():
+    @stack(kind="reorientation", families=("classical",), name="mine.sets")
+    def sets(state, channel_sets=None):
+        return [{"name": "random_walk", "parameters": {}}]
+
+    model = build_model(ModelSpec(
+        space=SpaceSpec("square", (8, 6)), state=StateSpec(density=1.0), time=TimeSpec(seed=1),
+        dynamics=InteractionPipelineSpec(operators=[sets(channel_sets=[[0, 1], [2, 3, 4]])])))
+    model.lgca.set_r_int(2)
+    model.step()
+    assert model.lgca.r_int == 2
+
+
 @pytest.mark.parametrize("family", FAMILIES)
 def test_the_documentation_of_set_r_int_is_that_of_the_base_class(family):
     lgca = get_lgca(geometry="square", dims=(4, 4), interaction="only_propagation", **FAMILIES[family])

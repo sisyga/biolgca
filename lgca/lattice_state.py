@@ -241,17 +241,25 @@ class LatticeState:
         views of the returned state count only these cells. Its operations
         raise ``TypeError``, and it cannot be committed: change the state itself.
 
-        ``species`` always names species of the model, also on a state that shows
-        some species only, e.g. that of a reorientation term with
-        ``sensed_species``: ``state.sensing([1, 2]).sensing(2)`` shows species 2.
-        Of the named species it shows those that the state shows; if there are
-        none, it raises ``ValueError``.
+        ``species`` counts the species that this state shows, as the species axis of
+        ``counts`` does. A state of ``sensing`` shows only those it was asked for: a
+        reorientation term with ``sensed_species=[1, 2]`` finds the cells of species 1 in
+        ``counts[..., 0, :]`` and with ``state.sensing(0)``.
         """
+        return self._showing(_species_indices(species, self.n_species))
+
+    def _sensing_of_model(self, species) -> LatticeState:
+        """``sensing`` with the numbers of the model's species, for the ``sensed_species`` of a cue, whose term may
+        show some species only; of the named species, the state shows those that it shows itself."""
         rows = np.flatnonzero(np.isin(self._shown, _species_indices(species, self._model_species)))
         if not len(rows):
             raise ValueError(f"species {species!r} cannot be sensed here: this state shows only the cells of species "
                              f"{self._shown.tolist()}, e.g. the sensed_species of the term that a cue belongs to; name one "
                              "of these, or let the term sense the others too")
+        return self._showing(rows)
+
+    def _showing(self, rows) -> LatticeState:
+        """The state with only the given rows of the species axis, to read."""
         view = self._copy()
         view._counts = self._counts[..., rows, :]
         view._shown = self._shown[rows]
@@ -371,7 +379,8 @@ class LatticeState:
             def degradation(state, rate=0.1):
                 state.set_field("ecm", state.field("ecm") * (1 - rate * state.density / state.capacity))
 
-        A ``pde`` operator needs a field that is nowhere negative and raises ``ValueError`` otherwise. A
+        A ``pde`` operator (but for ``solver="steady"``, which does not go on from the values before) needs a
+        field that is nowhere negative and raises ``ValueError`` otherwise. A
         rule that takes a fixed amount per cell must not take more than is there, e.g.
         ``np.maximum(state.field("food") - rate * state.density, 0)``.
         """
@@ -1123,7 +1132,8 @@ def channel_mask(channels, K, velocitychannels):
             if not np.issubdtype(channels.dtype, np.integer) or np.any((channels < 0) | (channels >= K)):
                 raise ValueError(f"channel indices must be integers between 0 and {K - 1}, got {indices!r}")
             # an index may repeat and counts once: in 1D both neighbours of a direction are the same channel
-            if channels.size == K > 2 and channels.max() <= 1:
+            # (and with one rest channel, a direction and its two neighbours are as many entries as channels)
+            if channels.size == K > 2 and channels.max() <= 1 and (K, velocitychannels) != (3, 2):
                 raise ValueError(f"channels has one 0 or 1 for each of the {K} channels, a 0/1 mask of integers, but "
                                  "integers are channel indices: make a mask boolean, e.g. channels.astype(bool), or "
                                  "write a set of indices without repeats, e.g. np.unique(channels)")

@@ -289,6 +289,24 @@ def test_overwrite_does_not_write_through_links_to_files(command, names, hard, m
     assert _files(output) == sorted(names) and not any((output / name).is_symlink() for name in names)
 
 
+def test_overwrite_does_not_write_results_through_hard_links(models, tmp_path):
+    """A backup made with ``cp -al`` of a directory whose metadata.json does not list the files, as before."""
+    output, observers = tmp_path / "out", [CSVSnapshotObserver(), ScalarTimeSeriesRecorder()]
+    assert _command("run", _spec(observers), output) == 0
+    metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
+    del metadata["written_files"]
+    (output / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    names = [name for name in _files(output) if name.endswith(".csv")]
+    for name in names:
+        (output / name).write_text("mine", encoding="utf-8")
+        _link(tmp_path / "backup" / name, output / name, hard=True)
+    assert _command("run", _spec(observers), output, "--overwrite") == 0
+    assert len(names) > 1 and _files(tmp_path / "backup") == names
+    for name in names:
+        assert (tmp_path / "backup" / name).read_text(encoding="utf-8") == "mine"
+        assert (output / name).read_text(encoding="utf-8") != "mine"
+
+
 @pytest.mark.parametrize("command", ["run", "sweep"])
 def test_a_resources_folder_that_leads_out_of_the_output_directory_is_refused(command, models, tmp_path, capsys):
     output = tmp_path / "out"

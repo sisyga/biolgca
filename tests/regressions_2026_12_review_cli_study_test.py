@@ -188,6 +188,30 @@ def test_a_script_without_a_main_guard_is_told_so(tmp_path):
     assert "put the code that calls sweep under" in errors.splitlines()[-1]
 
 
+def test_a_plugin_that_sweeps_at_import_does_not_start_workers_without_end(tmp_path):
+    """Every worker imports it, sweeps again and would start workers that do the same."""
+    (tmp_path / "experiment.py").write_text(textwrap.dedent('''
+        import os
+        from pathlib import Path
+        from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
+        from lgca.study import sweep
+
+        log = Path(__file__).with_name("imports.txt")
+        with open(log, "a") as file:
+            file.write("imported ")
+        if len(log.read_text().split()) > 8:  # a brake, should it fail
+            os._exit(1)
+        spec = ModelSpec(space=SpaceSpec(geometry="lin", dims=30), state=StateSpec(density=0.5), time=TimeSpec(steps=2))
+        sweep(spec, seeds=[1, 2], n_jobs=2, plugins=["experiment"], showprogress=False)
+    '''), encoding="utf-8")
+    _, errors = _run_script(tmp_path, '''
+        if __name__ == "__main__":
+            import experiment
+    ''')
+    assert "put the code that calls sweep under" in errors
+    assert len((tmp_path / "imports.txt").read_text().split()) <= 3
+
+
 @pytest.mark.parametrize("error", [EOFError, ConnectionResetError, BrokenPipeError])
 def test_a_fork_server_that_ends_early_gives_the_advice_too(monkeypatch, error):
     """Where a script has no main guard, the pool can lose the fork server before it has a worker."""
@@ -349,19 +373,23 @@ def test_workers_that_keep_the_code_from_before_a_reload_are_reported(tmp_path):
 
 
         def versions():
+            """The warnings of a sweep, and whether its workers ran the rule from before the reload."""
             spec = ModelSpec(space=SpaceSpec(geometry="lin", dims=50), state=StateSpec(density=1.0),
                              time=TimeSpec(steps=1), dynamics=InteractionPipelineSpec(operators=[sweep_reloaded.die()]))
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                sweep(spec, seeds=[1, 2, 3], n_jobs=2, plugins=["sweep_reloaded"], showprogress=False)
-            return sum("another version" in str(warning.message) for warning in caught)
+                table = sweep(spec, seeds=[1, 2, 3], n_jobs=2, plugins=["sweep_reloaded"], showprogress=False)
+            return sum("another version" in str(warning.message) for warning in caught), int(table.population.min() > 0)
 
 
         if __name__ == "__main__":
-            print(versions())
+            print(*versions())
             path = Path("sweep_reloaded.py")
             path.write_text(path.read_text().replace("0 * p", "2.0 * p"))
             importlib.reload(sweep_reloaded)
-            print(versions())
+            print(*versions())
     ''')
-    assert lines == ["0", "1"], errors
+    # the fork server of older Pythons, e.g. 3.11, does not import the main script: its workers run the new rule
+    assert lines in (["0 1", "1 1"], ["0 1", "0 0"]), errors
+    if sys.version_info >= (3, 14):
+        assert lines[1] == "1 1", errors

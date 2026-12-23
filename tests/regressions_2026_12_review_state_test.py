@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from lgca import get_lgca, lattice_state
-from lgca.lattice_state import LatticeState, random_occupancy
+from lgca.lattice_state import LatticeState, channel_mask, random_occupancy
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import (
     InteractionPipelineSpec,
@@ -196,6 +196,23 @@ def test_a_repeated_channel_index_counts_once(family, geometry):
 
 
 @pytest.mark.parametrize("family", FAMILIES)
+def test_a_direction_and_its_neighbours_are_a_channel_set_with_one_rest_channel_in_1d(family):
+    """They are three indices 0 and 1 for three channels, like a mask."""
+
+    @interaction(kind="birth_death", families=tuple(FAMILIES))
+    def turn(state):
+        v = state.velocitychannels
+        for i in range(v):
+            state.shuffle_cells([i, (i + 1) % v, (i - 1) % v])
+
+    for geometry in ("lin", "hex"):
+        _step(turn, family, geometry, restchannels=1)
+    np.testing.assert_array_equal(channel_mask([1, 0, 0], 3, 2), [True, True, False])
+    with pytest.raises(ValueError, match="0/1 mask"):
+        channel_mask([1, 0, 0, 1], 4, 2)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
 def test_a_0_1_mask_of_integers_is_refused_as_a_channel_set(family):
     @interaction(kind="birth_death", families=tuple(FAMILIES))
     def aim(state):
@@ -257,18 +274,19 @@ def test_a_cue_inside_a_term_senses_the_species_it_names(outer, inner, crowded):
     np.testing.assert_array_equal(rests, (np.arange(40) < 20) == (crowded == 1))
 
 
-def test_a_view_of_a_view_names_the_species_of_the_model():
+def test_a_view_of_a_view_counts_the_species_that_it_shows():
+    """``sensing`` goes with ``n_species`` and the species axis, so that a term can visit every species it is shown."""
     lgca = build_model(_spec([], "nove", "lin", dims=(40,), nodes=_crowds(), density=None, n_species=3,
                              capacity=5)).lgca
     state = LatticeState(lgca)
-    for species in range(3):
-        np.testing.assert_array_equal(state.sensing([species, (species + 1) % 3]).sensing(species).counts,
-                                      state.sensing(species).counts)
-    np.testing.assert_array_equal(state.sensing([1, 2]).sensing([1, 2]).sensing(2).counts, state.sensing(2).counts)
-    with pytest.raises(ValueError, match=r"species 0 .*species \[1, 2\]"):
-        state.sensing([1, 2]).sensing(0)
-    with pytest.raises(ValueError, match="species 3 does not exist; the model has 3"):
-        state.sensing([1, 2]).sensing(3)
+    for shown in ([0], [1], [2], [0, 1], [0, 2], [1, 2], [0, 1, 2]):
+        view = state.sensing(shown)
+        assert view.n_species == len(shown)
+        for row, species in enumerate(shown):
+            np.testing.assert_array_equal(view.sensing(row).counts, state.sensing(species).counts)
+            np.testing.assert_array_equal(view.sensing(row).sensing(0).counts, state.sensing(species).counts)
+        with pytest.raises(ValueError, match="does not exist"):
+            view.sensing(len(shown))
 
 
 def test_a_cue_that_senses_none_of_the_terms_species_is_refused_at_build():

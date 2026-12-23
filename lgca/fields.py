@@ -538,6 +538,7 @@ class PDEOperator(FieldOperator):
         self.statistics = {"solver": self.solver, "calls": 0}
         self._warned = False
         self._largest = 0.0  # the largest value of the field so far, for the explicit solver's tolerance
+        self._stored_largest = 0.0  # that of the values stored last: the scale of a rule's rounding errors
         if self.solver != "explicit":
             self.statistics["backend"] = self._backend
             if self.reactions or any(term.saturation is not None for term in self.cell_terms):
@@ -629,6 +630,7 @@ class PDEOperator(FieldOperator):
         # rules that write the field pad it by this condition too (lattice_state._pad_field)
         lgca._field_sides = {**getattr(lgca, "_field_sides", {}), self.field: self._sides}
         setattr(lgca, self.field, self._pad(values))
+        self._stored_largest = np.max(values, initial=0.0)
         if solve and self.solver == "steady":  # the first operators see the field at equilibrium
             self._store(lgca, self._new_values(lgca, step))
 
@@ -662,6 +664,7 @@ class PDEOperator(FieldOperator):
 
     def _store(self, lgca, values):
         getattr(lgca, self.field)[...] = self._pad(values)
+        self._stored_largest = np.max(values, initial=0.0)
         # of several operators of one field, the one that stored it last gives the condition by which rules pad it
         # and take its gradient; a new dict, as the step may be rolled back
         owned = getattr(lgca, "_field_sides", {})
@@ -693,7 +696,9 @@ class PDEOperator(FieldOperator):
         if isinstance(self.advection, str) and not np.array_equal(self._read_velocity(lgca), self._velocity):
             self._assemble(lgca)  # the velocity field has changed
         c = np.array(getattr(lgca, self.field)[self._interior], dtype=float).ravel()
-        if c.min() < -1e-12 * c.max():  # (not rounding, which the solvers set to 0)
+        if self.solver == "steady":  # the values are only where the solution starts
+            c = np.maximum(c, 0.0)
+        elif c.min() < -1e-12 * max(c.max(), self._stored_largest):  # (not rounding, which the solvers set to 0)
             raise ValueError(f"pde {self.field!r}: the field has negative values (down to {c.min():.3g}) before its "
                              "update, probably as a rule took more from it than was there (state.set_field): limit "
                              "what the rule takes, or write np.maximum(values, 0)")

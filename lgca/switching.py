@@ -503,7 +503,7 @@ def _values(state, cue):
     """The cue at every node, shape ``state.dims``."""
     view = state._for_reading()  # the rule changes the cells, not its cues
     if cue.sensed_species is not None:
-        view = view.sensing(cue.sensed_species)
+        view = view._sensing_of_model(cue.sensed_species)
     function = _CUES[cue.name]
     try:  # only the parameters: a TypeError of the cue's own code keeps its type and traceback
         inspect.signature(function).bind(view, **cue.parameters)

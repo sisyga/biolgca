@@ -139,20 +139,50 @@ def _eat(amount):
 
 
 @pytest.mark.parametrize("pde", [
-    {}, {"solver": "explicit"}, {"solver": "steady", "decay": 0.1, "production": 0.1},
+    {}, {"solver": "explicit"},
     {"cells": [{"uptake": 0.1, "saturation": 0.5}]},
     {"cells": [{"uptake": 0.1, "saturation": 0.5}], "solver_options": {"nonlinear": "picard"}}], ids=str)
 def test_negative_values_that_a_rule_wrote_into_the_field_are_refused(pde):
     """The implicit solver set them to 0, which added the missing amount; the others blamed themselves."""
     model = _model(_eat(0.6), PDESpec(field="u", diffusion=0.2, **pde), dims=(5, 5), cells=np.ones((5, 5), int), u0=1.0)
-    if pde.get("solver") != "steady":  # (solved again at every step)
-        model.step()
-    else:
-        model.lgca.u[...] = 0.4
+    model.step()
     before = model.lgca.u.copy()
     with pytest.raises(ValueError, match=r"pde 'u'.*negative.*-0\.2.*set_field.*np\.maximum"):
         model.step()
     np.testing.assert_array_equal(model.lgca.u, before)
+
+
+@pytest.mark.parametrize("pde", [{"decay": 0.1, "production": 0.1}, {
+    "cells": [{"uptake": 0.1}], "boundary": {"value": 1.0}}, {
+    "cells": [{"uptake": 0.1, "saturation": 0.5}], "boundary": {"value": 1.0}}], ids=str)
+def test_a_steady_field_does_not_depend_on_negative_values_before(pde):
+    fields = []
+    for amount in (0.0, 1.2):
+        rule = _eat(amount)
+        model = _model(rule, PDESpec(field="u", diffusion=0.2, solver="steady", **pde), dims=(5, 5),
+                       cells=np.ones((5, 5), int), u0=1.0)
+        model.step()
+        fields.append(_u(model))
+        assert amount == 0 or (fields[-1] - amount).min() < 0  # what the next step starts from
+        model.step()
+        fields.append(_u(model))
+    for field in fields[1:]:
+        np.testing.assert_allclose(field, fields[0], rtol=1e-4)
+
+
+@pytest.mark.parametrize("solver", ["implicit", "explicit"])
+@pytest.mark.parametrize("scale", [1.0, 1e-9])
+def test_a_rule_may_empty_a_field_up_to_rounding(solver, scale):
+    """1 - 0.8 - 0.2 is -5.6e-17, and nothing else is left to compare it with."""
+    @interaction(kind="field", families="nove", name="review_fields.empty")
+    def empty(state):
+        u = state.field("u")
+        state.set_field("u", u - 0.8 * u - 0.2 * u)
+
+    model = _model(empty(), PDESpec(field="u", diffusion=0.2, solver=solver), dims=6, u0=scale)
+    model.step()
+    np.testing.assert_allclose(_u(model), 0, atol=1e-15 * scale)
+    model.step()
 
 
 def test_rounding_below_zero_is_no_negative_value():

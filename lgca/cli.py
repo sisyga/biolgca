@@ -199,7 +199,7 @@ def _run(args) -> int:
     spec, model_hash = _load(model_path)
     portable_spec = deepcopy(spec)
     _resolve_output_paths(spec, output_dir, trusted_paths=args.trusted_paths)
-    _preflight_output_namespace(spec, output_dir, trusted_paths=args.trusted_paths)
+    results = _preflight_output_namespace(spec, output_dir, trusted_paths=args.trusted_paths)
     # the inputs are copied before the run, which reads the copies: the archive holds what ran (staged until
     # the model is built, so that a model that fails leaves no output directory)
     with tempfile.TemporaryDirectory(prefix="biolgca-") as staging:
@@ -223,6 +223,8 @@ def _run(args) -> int:
         # the model and its inputs are read: they may be the files of the earlier run
         if _remove_earlier_files(output_dir, "metadata.json", other="sweep.json"):
             (output_dir / "metadata.json").unlink()  # it describes files that are gone
+        for path in results:  # those of an earlier run that is not known to have written them
+            _without_link(path)
         archived = _move_files(staging, output_dir)
     source = {"path": str(model_path), "sha256": model_hash}
     recordings = output_dir / "measurements.npz"
@@ -672,10 +674,11 @@ def _validate_relative_output(path, *, trusted_paths: bool) -> None:
 
 
 def _preflight_output_namespace(spec, output_dir, *, trusted_paths, reserved=_RUN_FILES):
-    """Reject file collisions before any archive or observer output is written.
+    """Reject file collisions before any archive or observer output is written; returns the observers' files.
 
     ``reserved`` names the files that the command itself writes next to those of the observers.
     """
+    results = []
     targets = {}
     directories = {}
 
@@ -695,7 +698,7 @@ def _preflight_output_namespace(spec, output_dir, *, trusted_paths, reserved=_RU
     for name in reserved:
         reserve(output_dir / name, "reserved archive " + name)
     if spec.analysis is None:
-        return
+        return results
     for index, observer in enumerate(spec.analysis.observers):
         owner = f"observer {index} ({type(observer).__name__})"
         if isinstance(observer, CSVSnapshotObserver):
@@ -709,8 +712,11 @@ def _preflight_output_namespace(spec, output_dir, *, trusted_paths, reserved=_RU
                 if not trusted_paths and not path.is_relative_to(output_dir):
                     raise ValueError("Snapshot output path escapes the run directory")
                 reserve(path, f"{owner} step {step}")
+                results.append(path)
         elif isinstance(observer, ScalarTimeSeriesRecorder):
             reserve(observer.output_path, owner)
+            results.append(observer.output_path)
+    return results
 
 
 def _output_path(path, output_dir: Path, *, trusted_paths: bool) -> Path:
