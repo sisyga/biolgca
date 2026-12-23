@@ -147,7 +147,7 @@ export function pushDocument({ restart = false, merged = false }) {
   timer = setTimeout(flush, pending.restart ? 0 : 60);
 }
 /** Hand over what is pending now; null if the server has it all. Without this, "play" would overtake the last change. */
-function settle() {
+export function settle() {
   if (timer) { clearTimeout(timer); flush(); }
   return sending;
 }

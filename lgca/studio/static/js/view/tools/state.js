@@ -14,6 +14,9 @@ export function setBrush(changes) {
   localStorage.setItem(KEY, JSON.stringify(brush.value));
 }
 
+/** While the start of the model is drawn (drawing.js): `{ready(), keep({tool, field})}`, else null. */
+export const keeper = signal(null);
+
 /** The node that the inspector follows, or null. */
 export const inspected = signal(null);
 /** One step taken apart (js/view/tools/anatomy.js), or null. */

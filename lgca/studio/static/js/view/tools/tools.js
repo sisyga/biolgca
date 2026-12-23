@@ -15,6 +15,7 @@ import { RecordButton } from './recording.js';
 import './sight.js';
 import { onCursorKey, takeUp } from './cursor.js';
 import { Compare } from './compare.js';
+import { DrawingBar } from './drawing.js';
 
 const TOOLS = [
   { name: 'pointer', key: 'V', icon: 'mouse-pointer-2', tip: 'Move and zoom: drag the lattice, turn the wheel' },
@@ -78,7 +79,7 @@ export function ToolBar() {
 }
 
 export function ToolPanels() {
-  return html`<div class="tool-panels"><${BrushPanel} /><${InspectHint} /><${Inspector} /><${Compare} /><${Anatomy} /><div class="chips"><${FilmingChip} /><${MakingChip} /></div></div><${MediaDialogs} />`;
+  return html`<div class="tool-panels"><${BrushPanel} /><${DrawingBar} /><${InspectHint} /><${Inspector} /><${Compare} /><${Anatomy} /><div class="chips"><${FilmingChip} /><${MakingChip} /></div></div><${MediaDialogs} />`;
 }
 
 /** What to do with the tool in hand, until a node is chosen. */

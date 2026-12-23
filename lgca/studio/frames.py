@@ -85,7 +85,7 @@ def channel_counts(lgca) -> np.ndarray:
 
 # --------------------------------------------------------------------- frames
 
-def _smallest(counts) -> np.ndarray:
+def smallest(counts) -> np.ndarray:
     if counts.dtype == bool:
         return counts.view(np.uint8)
     top = int(counts.max(initial=0))
@@ -128,7 +128,7 @@ def frame_arrays(lgca, fields=(), traits=(), trait_values=None, look=None) -> di
     """The arrays of a frame. Names that the model does not have (any more) are left out: the browser asks
     for the fields and traits of the model it knows, which may just have been replaced."""
     look = look or Look(lgca)
-    arrays = {"counts": _smallest(look.counts)}
+    arrays = {"counts": smallest(look.counts)}
     for name in fields:
         if isinstance(getattr(lgca, name, None), np.ndarray):
             arrays[f"field:{name}"] = look.field(name).astype(np.float32)

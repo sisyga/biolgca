@@ -1,16 +1,18 @@
 // Settings of the brush in hand: what it paints, how much and how wide.
 import { html, useEffect } from '../../lib.js';
-import { doc, info, frame } from '../../store.js';
-import { Button, NumberField, Segmented, Select, Switch, formatNumber } from '../../ui.js';
+import { doc, info, frame, past, ui } from '../../store.js';
+import { Button, NumberField, Segmented, Select, Switch, formatNumber, toast } from '../../ui.js';
 import { Icon } from '../../icons.js';
-import { active, brush, setBrush } from './state.js';
+import { active, brush, keeper, setBrush } from './state.js';
 import { isVector, strokes, undoStroke } from './brush.js';
 import { speciesOf } from './sensing.js';
+import { startFromStage } from '../../setup/stage-start.js';
 
 export const BIGGEST = 15;   // radius of the brush in node spacings
 
 const TITLES = { cells: ['Paint cells', 'spray-can'], erase: ['Erase cells', 'eraser'], field: ['Paint a field', 'paintbrush'] };
 const TEXTS = {
+  start: 'Click or drag on the lattice. What you draw is the start of the model.',
   cells: 'Click or drag on the lattice to drop cells, also while the model runs.',
   erase: 'Drag over the lattice to take cells away, for example to make a wound.',
   field: 'Drag over the lattice to change the field there.',
@@ -34,8 +36,8 @@ function CellSettings({ lattice, names }) {
   const { species, channels, amount } = brush.value, room = lattice.volume_exclusion;
   const places = [{ value: 'all', label: 'Any', tip: 'Cells land in any channel' }, { value: 'velocity', label: 'Moving', tip: 'Cells land in moving channels and set off in random directions' }, { value: 'rest', label: 'Resting', tip: lattice.restchannels ? 'Cells land in the rest channels and stay until a rule moves them' : 'This lattice has no rest channels', disabled: !lattice.restchannels }];
   return html`${lattice.n_species > 1 && html`<${Species} names=${names} value=${Math.min(species, lattice.n_species - 1)} onChange=${(value) => setBrush({ species: value })} />`}
-    <${Setting} label="Cells per node" tip=${room ? 'Every channel holds one cell of a type: a node takes as many as it has room for' : 'So many new cells at every node that the brush touches'}>
-      <${NumberField} integer min=${1} max=${1000} value=${amount} aria-label="Cells per node" onChange=${(value) => setBrush({ amount: value })} /><//>
+    <${Setting} label="Cells per node" tip=${`${room ? 'Every channel holds one cell of a type: a node takes as many as it has room for' : 'So many new cells at every node that the brush touches'}. 0.2 puts a cell on one node in five.`}>
+      <${NumberField} min=${0.01} max=${1000} value=${amount} aria-label="Cells per node" onChange=${(value) => setBrush({ amount: value })} /><//>
     <${Setting} label="Channels" tip="Where on their node the new cells sit"><${Segmented} label="Channels" value=${channels === 'rest' && !lattice.restchannels ? 'all' : channels} options=${places} onChange=${(value) => setBrush({ channels: value })} /><//>`;
 }
 
@@ -66,7 +68,8 @@ export function BrushPanel() {
       ${what === 'erase' && lattice.n_species > 1 && html`<${Species} all names=${names} value=${eraseSpecies} onChange=${(value) => setBrush({ eraseSpecies: value })} />`}
       <${Setting} label="Brush" tip="Radius of the brush in nodes. The keys [ and ] change it, too."><input type="range" min="0" max=${BIGGEST} step="0.5" value=${radius} aria-label="Radius of the brush in nodes" style=${{ '--fill': `${(100 * radius) / BIGGEST}%` }}
         onInput=${(event) => setBrush({ radius: Number(event.target.value) })} /><b class="num size">${radius}</b><//>
-      <span class="ends"><${Button} kind="ghost" size="small" icon="undo-2" disabled=${!last} tip=${last ? `Take the last stroke back: the model returns to step ${last.step}, as it was before` : 'Take the last stroke back'} onClick=${undoStroke} />
+      <span class="ends">${!keeper.value && html`<${Button} kind="ghost" size="small" icon="pin" disabled=${!last} tip="Make this the start: what the view shows now becomes the start of the model" onClick=${() => startFromStage().catch((error) => toast(error.message, { level: 'error' }))} />
+        <${Button} kind="ghost" size="small" icon="undo-2" disabled=${!last} tip=${last ? `Take the last stroke back: the model returns to step ${last.step}, as it was before` : 'Take the last stroke back'} onClick=${undoStroke} />`}
         <${Button} kind="ghost" size="small" icon="x" tip="Put the brush away (Esc)" onClick=${() => { active.value = 'pointer'; }} /></span></section>
-    ${!strokes.value.length && html`<div class="tool-hint over" role="status">${lattice.dims.length === 3 && what !== 'erase' ? 'The brush paints on the cut: move the cut to reach the other nodes.' : TEXTS[what]}</div>`}`;
+    ${!strokes.value.length && !(ui.value.drawing && past.value.length > ui.value.drawing.since) && html`<div class="tool-hint over" role="status">${lattice.dims.length === 3 && what !== 'erase' ? 'The brush paints on the cut: move the cut to reach the other nodes.' : TEXTS[keeper.value && what !== 'erase' ? 'start' : what]}</div>`}`;
 }

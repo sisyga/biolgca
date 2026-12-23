@@ -10,7 +10,7 @@ import numpy as np
 from ..fields import PDEOperator
 from ..model import ModelContext, _compile_running
 from ..pipeline import _apply_operators
-from .frames import Look, _smallest
+from .frames import Look, smallest
 
 
 def anatomy(model, ids=(), titles=()) -> list[dict]:
@@ -117,6 +117,6 @@ def _events(before, after) -> dict:
 
 
 def _encode(state) -> dict:
-    counts = np.ascontiguousarray(_smallest(state["counts"]))
+    counts = np.ascontiguousarray(smallest(state["counts"]))
     return {"counts": base64.b64encode(counts.astype(counts.dtype.newbyteorder("<"), copy=False).tobytes()).decode(),
             "dtype": counts.dtype.kind + str(counts.dtype.itemsize), "shape": list(counts.shape)}

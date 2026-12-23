@@ -1,7 +1,8 @@
 // Setup: fields - signals, oxygen, matrix, directions - with their pattern at the start and what changes them.
 import { html, useState, useEffect, useMemo } from '../lib.js';
-import { edit, sealEdit, frame, info, ui, newId, isVectorField } from '../store.js';
+import { edit, sealEdit, frame, info, status, ui, newId, isVectorField } from '../store.js';
 import { want } from '../connection.js';
+import { startDrawing } from '../view/tools/drawing.js';
 import { Section, Field, Select, Segmented, NumberField, Button, Menu, Help, confirm } from '../ui.js';
 import { Icon } from '../icons.js';
 import { LiveSlider, NameField, freeName, useThrottle } from './controls.js';
@@ -85,6 +86,7 @@ function FieldItem({ model, name, value: written, open, onToggle, onRename }) {
     });
   };
   const picture = (shown) => html`<${FieldPreview} value=${shown} array=${running} space=${space} vector=${vector} width=${300} height=${130} label=${`${name} at the start`} />`;
+  const draw = html`<div><${Button} size="small" icon="paintbrush" disabled=${!status.value.connected} tip="Paint its starting values on the lattice, over those that are there" onClick=${() => startDrawing({ field: name })}>Draw this field<//></div>`;
   const kind = vector ? 'Direction and strength at every node' : 'A number at every node';
   return html`<div class=${`su-item ${open ? 'open' : ''}`}>
     <button type="button" class="su-item-head" aria-expanded=${open} onClick=${onToggle}>
@@ -94,10 +96,10 @@ function FieldItem({ model, name, value: written, open, onToggle, onRename }) {
     ${open && html`<div class="su-item-body">
       <${Field} label="Name" help="Rules use the field by this name. Renaming it here changes the rules too."><${NameField} label="Name of the field" what="field" value=${name} taken=${[...Object.keys(state.fields), ...Object.keys(state.traits)].filter((other) => other !== name)} onChange=${rename} /><//>
       <div class="su-big-preview">${value?.center ? html`<${PlaceCentre} pattern=${value} onPlace=${(center) => put(`Centre of ${name}`, { ...value, center }, `setup.field.${name}.center`)}>${(shown) => picture(shown)}<//>` : picture(value)}<span class="hint">${kind}${given && !running ? '' : given ? ', now' : ', at the start'}</span></div>
-      ${given ? html`<div class="su-given"><${Icon} name="table" size=${16} /><div class="grow hint">The example or file gives a value for each of the ${dimsOf(space).join(' × ')} nodes.</div>
-          <${Menu} align="end" button=${({ toggle }) => html`<${Button} size="small" onClick=${toggle}>Replace<//>`} items=${choices.map((item) => ({ label: item.label, icon: item.icon, onClick: () => choose(item.value) }))} /></div>`
+      ${given ? html`<div class="su-given"><${Icon} name="table" size=${16} /><div class="grow hint">Drawn or read from a file: each of the ${dimsOf(space).join(' × ')} nodes has a value of its own.</div>
+          <${Menu} align="end" button=${({ toggle }) => html`<${Button} size="small" onClick=${toggle}>Replace<//>`} items=${choices.map((item) => ({ label: item.label, icon: item.icon, onClick: () => choose(item.value) }))} /></div>${draw}`
         : known && html`<${Field} label="At the start"><${Select} value=${pattern} options=${choices} aria-label="Pattern at the start" onChange=${choose} /><//>
-          <${PatternForm} name=${name} value=${value} d=${d} put=${put} />`}
+          <${PatternForm} name=${name} value=${value} d=${d} put=${put} />${draw}`}
       ${!vector && html`<div class="su-over-time"><div class="row"><span class="label grow">Over time</span>${pde ? html`<span class="badge">${pde._muted ? 'rule switched off' : 'changes'}</span>` : html`<${Button} size="small" icon="plus" onClick=${() => addPde(name)}>Let it change<//>`}</div>
         <span class="hint">${pde ? html`The rule “${ruleTitle(pde)}” spreads it (diffusion ${pde.parameters.diffusion ?? 0}) and lets it decay (${pde.parameters.decay ?? 0} per step). Production and uptake by cells are set there, under Rules.` : 'Stays as it is. “Let it change” adds a rule for diffusion, decay, and production and uptake by cells.'}</span></div>`}
       <div class="row su-used"><span class="hint grow">${uses.filter((rule) => rule !== pde).length ? `Used by ${list(uses.filter((rule) => rule !== pde))}.` : 'No rule names it yet.'}</span>

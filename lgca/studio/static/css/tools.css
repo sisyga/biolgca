@@ -179,3 +179,11 @@ body:has(.tool-panel.film) .toasts { top: 104px; bottom: auto; }
 
 
 .media-dialog .cols-2, .media-dialog .cols-3 { align-items: start; }
+
+/* drawing the start (drawing.js): one bar at the lower edge; lattice and bars do not overlap */
+.stage[data-drawing="true"] .stage-field { margin: var(--strip, 46px) 0 48px; overflow: visible; }
+.stage[data-drawing="true"] .tool-panels { inset: calc(6px - var(--strip, 46px)) 8px -44px 54px; }
+.stage[data-drawing="true"] .tool-bar { top: calc(6px - var(--strip, 46px)); max-height: calc(100% + var(--strip, 46px) + 36px); }
+.tool-panel.drawing-bar { grid-area: 3 / 1 / 4 / 4; place-self: end center; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 6px 6px 12px; border-color: var(--accent-line); }
+.drawing-bar > .icon { color: var(--accent); } .drawing-bar .told { display: flex; align-items: baseline; gap: 8px; margin-right: 6px; font-size: var(--text-s); }
+.drawing-bar .told small { min-width: 5.5em; color: var(--ink-2); font-size: inherit; font-variant-numeric: tabular-nums; }

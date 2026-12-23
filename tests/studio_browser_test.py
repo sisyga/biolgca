@@ -159,6 +159,57 @@ def test_a_pressed_suggestion_names_its_change(page):
     page.click('[data-tour="play"]')
 
 
+CELLS = "s.frame.value.counts.reduce((sum, n) => sum + n, 0)"
+
+
+def stroke(page, *points):
+    """Draw with the mouse through points given as parts of the width and height of the lattice view."""
+    box = page.locator("canvas.lattice").bounding_box()
+    places = [(box["x"] + x * box["width"], box["y"] + y * box["height"]) for x, y in points]
+    page.mouse.move(*places[0])
+    page.mouse.down()
+    for place in places[1:]:
+        page.mouse.move(*place, steps=6)
+    page.mouse.up()
+
+
+def test_a_drawing_is_the_start_of_the_model(page):
+    page.get_by_role("tab", name="Setup").click()
+    page.get_by_role("button", name="Draw it yourself").click()
+    page.get_by_role("region", name="Drawing the start").wait_for()
+    until(page, f"s.status.value.step === 0 && {CELLS} === 0")
+    stroke(page, (0.4, 0.4), (0.6, 0.6))
+    until(page, "s.past.value.length === 2")
+    first = state(page, CELLS)
+    stroke(page, (0.6, 0.4), (0.4, 0.6))
+    until(page, f"s.past.value.length === 3 && {CELLS} > {first}")
+    page.keyboard.press("Control+z")  # stroke by stroke
+    until(page, f"{CELLS} === {first}")
+    page.click('[data-tour="play"]')  # the run begins: the brush is put away
+    until(page, "s.status.value.step > 3 && !s.ui.value.drawing")
+    page.click('[data-tour="play"]')
+    page.click('[data-tour="transport"] .transport-main button:first-child')
+    until(page, f"s.status.value.step === 0 && {CELLS} === {first}")
+    page.wait_for_timeout(700)  # the browser keeps the model
+    page.reload()
+    until(page, f"!!s.frame.value && {CELLS} === {first}")
+
+
+def test_a_field_can_be_drawn(page):
+    page.evaluate("async () => { const a = await import('/static/js/app/actions.js'); await a.openExample('start:chemotaxis'); }")
+    until(page, "!!s.doc.value.model.state.fields.signal && s.info.value.fields.length === 1")
+    page.get_by_role("tab", name="Setup").click()
+    page.locator(".su-item-head").click()
+    page.get_by_role("button", name="Draw this field").click()
+    page.get_by_role("button", name="Empty", exact=True).click()
+    until(page, "!!s.doc.value.model.state.fields.signal.$array && s.frame.value.fields.signal?.max === 0")
+    stroke(page, (0.45, 0.5), (0.55, 0.5))
+    until(page, "s.past.value.length === 2 && s.frame.value.fields.signal.max > 0")
+    assert "$pattern" in state(page, "s.doc.value.model.state.nodes")  # the cells stay as they were
+    page.get_by_role("button", name="Done").click()
+    until(page, "!s.ui.value.drawing")
+
+
 def test_a_design_reaches_every_part_of_the_page_and_stays(page):
     ground = "getComputedStyle(document.querySelector('.topbar')).backgroundColor"
     before = state(page, ground)

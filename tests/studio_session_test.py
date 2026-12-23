@@ -563,6 +563,42 @@ def test_painting_one_species_and_fields(browser):
         assert page.refused("paint", **wrong)["message"]
 
 
+@pytest.mark.parametrize("n_species", [1, 2])
+@pytest.mark.parametrize("family", FAMILIES)
+def test_a_drawing_becomes_the_start_of_the_document(browser, family, n_species):
+    if n_species > 1 and FAMILIES[family].get("identity_based"):
+        pytest.skip("identity-based models have one species")
+    page = browser(make_spec(family, density=0.0, n_species=n_species, fields={"oxygen": np.zeros((6, 5)), "way": np.zeros((6, 5, 2))}))
+    page.ask("subscribe", fields=["oxygen", "way"])
+    page.ask("paint", tool="add", nodes=[0, 8, 8, 29], amount=3, species=n_species - 1, fresh=True)
+    page.ask("paint", tool="field", nodes=[7], field="oxygen", value=0.1)
+    page.ask("paint", tool="field", nodes=[7], field="way", value=[1, -2])
+    drawn = page.frames[-1]["data"]
+    taken = page.ask("capture", cells=True, fields=["oxygen", "way"])
+    assert taken["count"] == drawn["counts"].sum() == 9 and taken["step"] == 0
+    state = page.document["model"]["state"]
+    state.update(nodes=taken["nodes"], density=None, initializer=None)
+    state["fields"].update(taken["fields"])
+    page.ask("step", n=3)
+    assert page.ask("sync", document=page.document)["restarted"]
+    again = page.frames[-1]
+    assert again["step"] == 0 and np.array_equal(again["data"]["counts"], drawn["counts"])
+    assert np.array_equal(again["data"]["field:way"], drawn["field:way"]) and page.assets.get(taken["fields"]["oxygen"])[1, 2] == 0.1
+    page.ask("step", n=2)
+    assert page.ask("capture", cells=False)["nodes"] is None
+
+
+def test_fresh_paint_leaves_the_random_numbers_of_the_model_alone(browser):
+    page = browser(make_spec(density=0.0))
+    before = page.session.model.lgca.rng.bit_generator.state
+    seen = set()
+    for _ in range(12):  # the model is built anew after every stroke of a drawing: the channels still differ
+        page.ask("reset")
+        page.ask("paint", tool="add", nodes=[7], fresh=True)
+        seen.add(int(np.flatnonzero(page.frames[-1]["data"]["counts"][1, 2, 0])[0]))
+    assert len(seen) > 1 and page.session.model.lgca.rng.bit_generator.state == before
+
+
 def _snapshot_spec(family):
     operators = [{"name": "birth_death", "parameters": {"birth_rate": 0.2, "death_rate": 0.1}}, {"name": "random_walk"},
                  PDESpec(field="oxygen", diffusion=0.5, decay=0.1, solver="implicit")]

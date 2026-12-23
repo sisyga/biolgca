@@ -140,6 +140,7 @@ export function Switch({ checked, onChange, label, disabled, help }) {
 export function Section({ id, title, summary, open = true, actions, children }) {
   const key = id && `studio.section.${id}`;
   const [shown, setShown] = useState(() => (key && localStorage.getItem(key) !== null ? localStorage.getItem(key) === '1' : open));
+  useEffect(() => { if (open && !(key && localStorage.getItem(key) !== null)) setShown(true); }, [open]);   // a model with fields after one without
   const toggle = () => { if (key) localStorage.setItem(key, shown ? '0' : '1'); setShown(!shown); };
   return html`<section class="section"><button type="button" class="section-head" aria-expanded=${shown} onClick=${toggle}>
     <${Icon} name="chevron-right" size=${14} class="chevron" /><span>${title}</span>${!shown && summary && html`<span class="summary">${summary}</span>`}</button>

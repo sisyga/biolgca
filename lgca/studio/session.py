@@ -35,6 +35,7 @@ from .frames import (
     inspect,
     measure,
     pack,
+    smallest,
 )
 from .messages import collect_warnings, explain, explain_warnings
 
@@ -131,11 +132,10 @@ class Recording:
         self.about: dict | None = None  # the model that was recorded, noted when the recording ends
 
     def add(self, step, counts) -> None:
-        from .frames import _smallest
 
         if not self.on or step % self.every or self.steps and self.steps[-1] >= step:
             return
-        counts = np.array(_smallest(counts))
+        counts = np.array(smallest(counts))
         if self.size + counts.nbytes > self.limit:
             self.on, self.full = False, True
             return
@@ -374,7 +374,8 @@ class Session:
             try:
                 changed = paint(self.model, message.get("tool"), message.get("nodes", ()), species=message.get("species"),
                                 channels=message.get("channels") or "all", amount=message.get("amount"),
-                                field=message.get("field"), value=message.get("value"), values=message.get("values"))
+                                field=message.get("field"), value=message.get("value"), values=message.get("values"),
+                                fresh=bool(message.get("fresh")))
             except BaseException:
                 transaction.rollback()
                 raise
@@ -385,6 +386,17 @@ class Session:
                 self._note(f"painted ({message.get('tool')})")
                 self._show()
             return {"changed": changed, "step": self.step_number}
+
+    def do_capture(self, message):
+        """References to the present cells and fields, for a document that starts from them."""
+        with self._touch():
+            state, look = self.model.spec.state, self._look()
+            nodes, count = None, int(look.counts.sum())
+            if message.get("cells", True):
+                counts = look.counts if state.n_species > 1 else look.counts[..., 0, :]
+                nodes = self.assets.put(counts.astype(bool) if state.volume_exclusion else smallest(counts))
+            fields = {str(name): self.assets.put(look.field(name)) for name in message.get("fields") or ()}
+            return {"nodes": nodes, "fields": fields, "count": count, "step": self.step_number}
 
     def do_inspect(self, message):
         with self._touch():

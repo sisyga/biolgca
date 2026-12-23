@@ -1,7 +1,8 @@
 // "Start from what the view shows now": the cells of the picture on view (and the fields that rules have
-// changed) become the starting state of the model. The arrays reach the server as those of a project file do.
-import { doc, info, frame, edit } from '../store.js';
-import { api, want } from '../connection.js';
+// changed) become the starting state of the model. The server keeps the arrays and gives references to them.
+import { doc, info, edit } from '../store.js';
+import { api, send } from '../connection.js';
+import { touched } from '../view/tools/brush.js';
 import { toast } from '../ui.js';
 import { GEOMETRIES, channelCount, dimsOf, nodesOf, pdeOf, restOf } from './model.js';
 
@@ -19,19 +20,6 @@ async function pack(data, shape, dtype = NAMES.find(([type]) => data instanceof 
   return [{ $array: key, shape: [...shape], dtype }, { dtype, shape: [...shape], zlib: base64(new Uint8Array(packed)) }];
 }
 
-/** The next frame that carries all `fields`. */
-function frameWith(fields) {
-  const complete = (item) => item?.counts && fields.every((name) => item.fields[name]);
-  if (complete(frame.peek())) return Promise.resolve(frame.peek());
-  want('setup.stage', { fields });
-  return new Promise((resolve, reject) => {
-    let stop = () => {};
-    const done = (act) => { clearTimeout(timer); queueMicrotask(() => stop()); want('setup.stage', null); act(); };
-    const timer = setTimeout(() => done(() => reject(new Error('The state in the view did not arrive. Try again.'))), 5000);
-    stop = frame.subscribe((item) => { if (complete(item)) done(() => resolve(item)); });
-  });
-}
-
 /** Hands arrays to the server, which then knows them by their references: `nodes` and `fields` from `pack`. */
 async function deliver(model, nodes, fields = []) {
   const arrays = Object.fromEntries([nodes, ...fields.map(([, item]) => item)].map(([reference, entry]) => [reference.$array, entry]));
@@ -41,22 +29,24 @@ async function deliver(model, nodes, fields = []) {
 function begin(label, nodes, fields = []) {
   edit(label, (draft) => {
     const next = draft.model.state;
-    Object.assign(next, { nodes: nodes[0], density: null, initializer: null });
+    if (nodes) Object.assign(next, { nodes: nodes[0], density: null, initializer: null });
     for (const [name, [reference]] of fields) next.fields[name] = reference;
-    for (const [name, value] of Object.entries(next.traits)) if (value?.$array) next.traits[name] = 1;
+    if (nodes) for (const [name, value] of Object.entries(next.traits)) if (value?.$array) next.traits[name] = 1;
   });
 }
 
+/** What the running model holds now becomes its start: the cells, and these fields. Answers `{count, step}`. */
+export async function keepAsStart(label, { cells = true, fields = [] } = {}) {
+  const now = await send('capture', { cells, fields });
+  begin(label, now.nodes && [now.nodes], Object.entries(now.fields).map(([name, reference]) => [name, [reference]]));
+  return now;
+}
+
 export async function startFromStage() {
-  const { model } = doc.peek(), { state } = model;
-  const changing = Object.keys(state.fields).filter((name) => pdeOf(model, name) && info.peek()?.fields.some((item) => item.name === name && !item.vector));
-  const now = await frameWith(changing), dims = now.shape.slice(0, -2), [species, K] = now.shape.slice(-2);
-  const nodes = await pack(now.counts, species > 1 ? [...dims, species, K] : [...dims, K], state.volume_exclusion ? 'bool' : undefined);
-  const fields = await Promise.all(changing.map(async (name) => [name, await pack(Float64Array.from(now.fields[name].data), now.fields[name].shape)]));
-  await deliver(model, nodes, fields);
-  begin('Start from the view', nodes, fields);
-  const cells = now.counts.reduce((sum, n) => sum + n, 0);
-  toast(`The model now starts with the ${cells} cells of step ${now.step}.${state.identity_based ? ' Their traits start anew.' : ''}`);
+  const { model } = doc.peek(), { state } = model, known = info.peek()?.fields ?? [];
+  const changed = Object.keys(state.fields).filter((name) => known.some((item) => item.name === name && ((!item.vector && pdeOf(model, name)) || touched.has(name))));
+  const { count, step } = await keepAsStart('Start from the view', { fields: changed });
+  toast(`The model now starts with the ${count} cells of step ${step}.${state.identity_based ? ' Their traits start anew.' : ''}`);
 }
 
 /** One cell of the first type in the middle: exactly one, also where the number of cells in a region is random. */

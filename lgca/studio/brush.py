@@ -11,13 +11,14 @@ from ..lattice_state import LatticeState
 
 
 def paint(model, tool: str, nodes, *, species=0, channels="all", amount=None, field=None, value=None,
-          values=None) -> int:
+          values=None, fresh=False) -> int:
     """Change the cells or a field of a compiled model at ``nodes`` (flat indices in C order).
 
     ``"add"`` puts ``amount`` cells (default 1) on every node, as far as volume exclusion leaves room;
     ``"erase"`` removes the cells of a species (None: all) in ``channels``, at most ``amount`` per node if it
     is given; ``"field"`` sets a field to ``value`` (a vector for a vector field), or to ``values``, one for every
-    entry of ``nodes`` (a soft brush). Returns the number of cells added or removed, or of nodes set.
+    entry of ``nodes`` (a soft brush). ``fresh`` draws the channels with random numbers from outside the model,
+    whose own ones stay as they are. Returns the number of cells added or removed, or of nodes set.
     """
     lgca = model.lgca
     size = math.prod(int(n) for n in lgca.dims)
@@ -31,12 +32,25 @@ def paint(model, tool: str, nodes, *, species=0, channels="all", amount=None, fi
         raise ValueError(f"the lattice has the nodes 0 to {size - 1}")
     if not len(nodes):
         return 0
-    state = LatticeState(lgca)
+    own = lgca.rng
+    if fresh:
+        lgca.rng = np.random.default_rng()
+    try:
+        changed = _paint(model, tool, nodes, species, channels, amount, field, value, each=values is not None)
+    finally:
+        lgca.rng = own
+    lgca.apply_boundaries()  # as at the end of a step
+    lgca.update_dynamic_fields()
+    return changed
+
+
+def _paint(model, tool, nodes, species, channels, amount, field, value, each) -> int:
+    state = LatticeState(model.lgca)
     if species is not None and not 0 <= int(species) < state.n_species:
         raise ValueError(f"the model has {state.n_species} type{'s' if state.n_species > 1 else ''} of cells; "
                          f"there is no type {int(species) + 1}")
     if tool == "field":
-        changed = _set_field(state, model.spec.state.fields, nodes, field, value, each=values is not None)
+        changed = _set_field(state, model.spec.state.fields, nodes, field, value, each)
     elif tool == "add":
         amount = 1 if amount is None else int(amount)
         if not 1 <= amount <= 10_000:
@@ -47,8 +61,6 @@ def paint(model, tool: str, nodes, *, species=0, channels="all", amount=None, fi
     else:
         raise ValueError(f"unknown brush {tool!r}: use 'add', 'erase' or 'field'")
     state.commit()
-    lgca.apply_boundaries()  # as at the end of a step
-    lgca.update_dynamic_fields()
     return changed
 
 

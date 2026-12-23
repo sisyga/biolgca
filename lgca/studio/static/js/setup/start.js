@@ -7,6 +7,7 @@ import { LiveSlider } from './controls.js';
 import { StartMap, PLANES } from './map.js';
 import { GEOMETRIES, change, nodeRange, startOf, writeStart, expectedCells, measuredStart, cellLimit, channelCount, capacityOf, dimsOf, extents, radiusUnit, restOf, plural } from './model.js';
 import { startFromStage, startWithOneCell } from './stage-start.js';
+import { startDrawing } from '../view/tools/drawing.js';
 import { Problems } from './problems.js';
 
 const tidy = (value, digits = 5) => Number(value.toFixed(digits));
@@ -111,8 +112,10 @@ export function StartSection({ model, species }) {
     <div class="su-presets" role="group" aria-label="Ways to start">${PRESETS.map((item) => { const lacking = item.types > state.n_species; return html`
       <button type="button" class="su-preset" disabled=${lacking} data-tip=${lacking ? 'Needs two cell types. Add one under “Cells”.' : `Start with: ${item.label.toLowerCase()}`} onClick=${() => preset(item)}>
         <${PresetPicture} picture=${item.picture} species=${species} /><span>${item.short ?? item.label}</span></button>`; })}</div>
+    <div class="row su-wrap su-draw"><${Button} icon="pencil" disabled=${!status.value.connected || busy} tip="Any pattern you like: take the brush and draw it on an empty lattice." onClick=${() => wait(startDrawing({ empty: true }))}>Draw it yourself<//>
+      ${!(regions.length === 0 && start.regions) && html`<${Button} kind="ghost" disabled=${!status.value.connected || busy} tip="Add cells to the present start with the brush, or take some away." onClick=${() => wait(startDrawing())}>Draw on this start<//>`}</div>
     ${start.array && html`<div class="su-given"><${Icon} name="table" size=${18} /><div class="grow"><strong>${measured ? `Placed one by one: ${plural(measured, 'cell')}` : 'Cells placed one by one'}</strong>
-        <span class="hint">Every cell has its own place. To replace them, choose a start above.</span></div></div>`}
+        <span class="hint">Every cell has its own place. Draw on, or choose a start above to replace them.</span></div></div>`}
     ${start.initializer && html`<div class="su-given"><${Icon} name="file-code" size=${18} /><div class="grow"><strong>Read from ${start.initializer.name === 'from_npz' ? `the file ${start.initializer.parameters?.path}` : start.initializer.name}</strong>
         <span class="hint">The model file names this start. To replace it, choose one above.</span></div></div>`}
     ${start.regions && html`
@@ -125,7 +128,7 @@ export function StartSection({ model, species }) {
           <i class="dot" style=${{ background: species[region.species ?? 0]?.color }}></i><span class="grow">${shapeName(region.shape, d)}${species.length > 1 && html`<small>${species[region.species ?? 0]?.name}</small>`}</span><span class="hint num">${describe(region)}</span></button>
           <${Button} kind="ghost" size="small" icon="x" tip="Remove this region" onClick=${() => remove(index)} /></div>
         ${index === selected && html`<${RegionSettings} model=${model} region=${region} species=${species} put=${put(index)} />`}</div>`)}
-        ${!regions.length && html`<${Note}>The lattice starts empty. Add a region, or paint cells in the view while the model is paused.<//>`}</div>
+        ${!regions.length && html`<${Note}>The lattice starts empty. Add a region, or draw the cells yourself.<//>`}</div>
       <div class="row su-wrap"><${Menu} button=${({ toggle }) => html`<${Button} size="small" icon="plus" onClick=${toggle}>Add a region<//>`} items=${[
           { label: shapeName('disc', d), icon: 'circle', onClick: () => add('disc') }, { label: shapeName('rectangle', d), icon: 'square', onClick: () => add('rectangle') }, { label: 'Everywhere', icon: 'maximize', onClick: () => add('everywhere') }]} />
         <span class="hint num su-total" data-tip="Cells are placed at random with these densities, so the number differs a little from seed to seed.">${regions.length ? `about ${plural(about, 'cell')} in all` : ''}</span></div>`}

@@ -21,7 +21,7 @@ export const speed = signal({ steps_per_frame: 1, fps: 12 });
 
 /** What the window shows. `screen` is 'model' or 'builder'; the builder edits the rule `builder.id`. */
 export const ui = signal({
-  screen: 'model', tab: 'rules', builder: null, dialog: null, right: true,
+  screen: 'model', tab: 'rules', builder: null, dialog: null, right: true, drawing: null,
   theme: localStorage.getItem('studio.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
 });
 export const setUi = (changes) => { ui.value = { ...ui.value, ...changes }; };
@@ -52,7 +52,8 @@ export const series = { run: -1, steps: [], values: {}, changes: [], version: si
 
 // ---------------------------------------------------------------------- document
 
-const past = signal([]), future = signal([]);
+export const past = signal([]);
+const future = signal([]);
 export const canUndo = computed(() => past.value.length > 0);
 export const canRedo = computed(() => future.value.length > 0);
 export const undoLabel = computed(() => past.value.at(-1)?.label);
@@ -108,7 +109,7 @@ export function openDocument(next) {
     past.value = []; future.value = []; dirty.value = false;
     doc.value = normalizeDocument(next);
     view.value = { ...DEFAULT_VIEW, ...(next.studio?.view || {}) };
-    setUi({ screen: 'model', builder: null, dialog: null });
+    setUi({ screen: 'model', builder: null, dialog: null, drawing: null });
   });
   sync({ restart: true });
 }

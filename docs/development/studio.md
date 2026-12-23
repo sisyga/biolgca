@@ -167,7 +167,8 @@ connection for ten minutes; a client that reconnects with the same session id go
 | `speed` | `steps_per_frame`, `fps` (0: as fast as possible, with up to 30 frames a second and as many steps between them as the model manages) | |
 | `subscribe` | `fields: [names]`, `traits: [names]`, `trait_values: name or null` | what frames carry besides the cells |
 | `ack` | `frame` | flow control: at most two frames are under way |
-| `paint` | `tool` (`add`, `erase`, `field`), `nodes` (flat indices, C order of `dims`), `species`, `channels`, `amount`, `field`, `value` or `values` (one per node) | change the running state |
+| `paint` | `tool` (`add`, `erase`, `field`), `nodes` (flat indices, C order of `dims`), `species`, `channels`, `amount`, `field`, `value` or `values` (one per node), `fresh` | change the running state; `fresh`: with random numbers from outside the model |
+| `capture` | `cells` (bool), `fields: [names]` | references to the present cells and fields, for a document that starts from them |
 | `inspect` | `node` (flat index) | channels, cells, traits and fields of one node |
 | `snapshot`, `restore` | `snapshot`, `keep`, `take`, `forget` | keep the state / go back to it |
 | `record` | `on`, `every`, `limit_mb` | keep the channel counts of the run for `/recording.npz` |
@@ -206,6 +207,8 @@ frame. `run` grows by one whenever the model is built again: clear histories whe
   {name: value}, cells: [{label, species, channel, traits}]}` (`cells` only for identity-based models).
 - `paint` answers `{changed, step}`: how many cells or nodes it changed. `values` gives a field another value at every
   node: a stroke with a soft edge is one command.
+- `capture` answers `{nodes, fields: {name: reference}, count, step}`: `nodes` is a `{"$array"}` reference that `state.nodes`
+  takes (null without `cells`), `count` the number of cells.
 - `values` (`program`, `values`, `node` or null for the busiest one) reads every value block of a rule at one node of
   the running model, before the rule acts: `{step, node, position, values: [{path, value, why}]}`. A vector is given as
   `[length]`; `value` is null if there is one per cell (`why: "cells"`), if it is drawn at random (`"random"`), or if it
@@ -570,6 +573,12 @@ or, for print, `width` in millimetres with `dpi` (85 mm and 300 by default): tex
 
 Tools that use it (`js/view/tools/`: painting, node inspector, history, anatomy, video) are components
 that the view places in its corners; they never touch the renderer.
+
+**Drawing the start** (`tools/drawing.js`, `ui.drawing`). `startDrawing({ field, empty })` takes the model back to step 0
+and puts the brush in the hand; while it is drawn, `keeper` (`tools/state.js`) makes every stroke a part of the document
+(`capture`, then `edit`): so it is saved, exported and undone like every other change, and the model is built anew from
+it. The next stroke waits for that. The first step of a run ends the drawing. Without it, the brush changes the run
+and leaves the document alone; "Start from what the view shows now" (`setup/stage-start.js`) keeps that, too.
 
 A kept state can be compared with the present one (`tools/compare.js`): the same part of the lattice, drawn by
 `stage.begin` with the frame that `tools/past.js` kept with the bookmark.
