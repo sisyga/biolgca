@@ -10,9 +10,9 @@ authors:
     family-names: Syga
     affiliation: Technische Universität Dresden
     orcid: "https://orcid.org/0000-0001-9955-9012"
-version: 2.1.0
+version: 2.2.0
 doi: 10.5281/zenodo.23944994
-date-released: 2026-11-16
+date-released: 2026-12-23
 repository-code: "https://github.com/sisyga/biolgca"
 url: "https://biolgca.readthedocs.io/"
 identifiers:

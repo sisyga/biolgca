@@ -3,7 +3,12 @@
 This file records notable user-facing changes. Changes remain under
 `Unreleased` until a release version and date are selected.
 
-## Unreleased
+## 2.2.0 (2026-12-23)
+
+New: biolgca Studio, a graphical interface in the browser (`biolgca studio`), and
+the notebooks of the documentation run in the browser without an installation.
+A bug hunt corrected many problems; some simulations give other results and some
+wrong input is refused now, see "Changed".
 
 ### Changed
 
@@ -117,6 +122,9 @@ same seed.
   a cell trait, which the living cells keep.
 - `plot_prop_timecourse` opens a new figure and takes `ax=`; plots keep the size
   of a figure they are drawn into.
+- Switching between species with volume exclusion (`phenotype_switch`,
+  `LatticeState.switch_phenotype`) takes about half the time; runs with the same seed
+  are the same as before.
 - `plot_flow` takes `extend=`, `animate_config` takes `vmax=`, and 2D
   `animate_scalarfield` takes `mask=`.
 
@@ -210,12 +218,6 @@ same seed.
   sources: corrected author lists of Ilina et al. (2020) and Mao et al. (2018),
   and corrected claims in the tumour spheroid example and in the zoo entry
   `mutational_meltdown`. The text was revised for clarity.
-
-### Changed
-
-- Switching between species with volume exclusion (`phenotype_switch`,
-  `LatticeState.switch_phenotype`) takes about half the time; runs with the same seed
-  are the same as before.
 
 ### Added
 
