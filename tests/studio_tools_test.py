@@ -60,6 +60,7 @@ def test_a_classical_model_has_no_individuals_to_follow():
     assert all("cells" not in stage and "events" not in stage for stage in anatomy(model))
 
 
+@pytest.mark.needs_threads
 def test_states_that_the_user_keeps_outlive_the_automatic_ones():
     spec, _ = make_model()
     assets = AssetStore()

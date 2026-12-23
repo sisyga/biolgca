@@ -32,6 +32,7 @@ from .check import (
     Block,
     ProgramError,
     _leaves,
+    _oversized,
     analyse,
 )
 from .words import describe
@@ -144,6 +145,8 @@ def to_python(program, values=None, *, title: str = "", kind: str = "rule", cont
 
 def compile_program(program, values=None, title: str = "", kind: str = "rule", context=None) -> CompiledProgram:
     """Compile a program (see :func:`to_python`), once for the same program, values, title and model."""
+    if _oversized(program) or _oversized(values):  # `json` would follow it until the stack ends (early in a browser)
+        return _compile(program, values, str(title), kind, context)
     try:
         key = json.dumps([program, values, str(title), kind, context], default=_plain, sort_keys=False)
     except (TypeError, ValueError, RecursionError):  # malformed: the analysis says how
