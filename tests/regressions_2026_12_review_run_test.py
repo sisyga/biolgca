@@ -1,5 +1,7 @@
 """Regression tests for the review of the December 2026 fixes: runs, rollback, reconfigure and changed lattices."""
 
+import copy
+
 import numpy as np
 import pytest
 
@@ -83,3 +85,29 @@ def test_a_named_interaction_that_is_set_follows_changed_parameters_when_it_is_c
     lgca.interaction_params.update(r_b=0.0, r_d=1.0)
     lgca.interaction(lgca)
     assert _cells(lgca) == 0
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_a_function_that_changes_the_cells_before_a_named_interaction_is_rolled_back(family):
+    """The checkpoint of the named interaction overwrote the one of the step, so the change stayed."""
+    lgca = get_lgca(geometry="square", dims=(6, 6), density=1.0, seed=1, interaction="random_walk",
+                    **FAMILIES[family])
+    walk = lgca.interaction
+
+    def clear_and_walk(lattice):
+        for index in np.ndindex(lattice.nodes.shape):
+            lattice.nodes[index] = [] if family == "nove_ib" else 0  # in place
+        walk(lattice)
+        walk(lattice)
+        raise RuntimeError("after the named interaction")
+
+    before, density = copy.deepcopy(lgca.nodes), lgca.cell_density.copy()
+    lgca.set_interaction(interaction=clear_and_walk)
+    for _ in range(2):  # the second step uses the buffers of the first
+        with pytest.raises(RuntimeError, match="after the named interaction"):
+            lgca.timestep()
+        assert before.astype(bool).any() and np.array_equal(lgca.nodes, before)
+        np.testing.assert_array_equal(lgca.cell_density, density)
+    lgca.set_interaction(interaction=walk)
+    lgca.timestep()
+    assert _cells(lgca) == density[lgca.nonborder].sum()
