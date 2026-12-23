@@ -165,3 +165,42 @@ def test_reconfigure_without_analysis_says_that_living_cells_keep_their_trait():
         dynamics=InteractionPipelineSpec(operators=[_Counter(), {"name": "evo_steric"}])))
     with pytest.warns(UserWarning, match="initial trait 'r_b'.*living cells keep"):
         model.reconfigure({"r_b": 0.6})
+
+
+# ---------------------------------------------------------------- random_reset with a function as interaction
+
+@pytest.mark.parametrize(("name", "traits"), [("birthdeath", {"r_b"}), ("birthdeath_cancerdfe", {"r_b"}),
+                                              ("evo_steric", {"r_b", "family"})])
+def test_random_reset_refuses_traits_that_a_function_cannot_set_again(name, traits):
+    """The new cells got the traits of the cells they replaced, or none if they were more."""
+    family = "ib" if name == "birthdeath" else "nove_ib"
+    lgca = get_lgca(geometry="square", dims=(8, 8), density=1.0, seed=1, restchannels=1, interaction=name,
+                    **FAMILIES[family])
+    for _ in range(3):
+        lgca.timestep()
+    named = lgca.interaction
+    lgca.set_interaction(interaction=lambda lattice: None)
+    before, stream = copy.deepcopy(lgca.nodes), lgca.rng.bit_generator.state
+    assert traits <= set(lgca.props)
+    with pytest.raises(ValueError, match="the interaction is a function.*lgca.props.clear"):
+        lgca.random_reset(2.0)
+    assert np.array_equal(lgca.nodes, before) and lgca.rng.bit_generator.state == stream
+
+    # the two ways that the message names
+    other = copy.deepcopy(lgca)
+    other.props.clear()
+    other.random_reset(2.0)
+    assert _cells(other) > 64 and not other.props
+    assert not hasattr(other, "family_props") and not hasattr(other, "maxfamily")
+    other.timestep()
+
+    lgca.set_interaction(interaction=named.__name__)
+    lgca.random_reset(2.0)
+    assert {len(values) for values in lgca.props.values()} == {lgca.maxlabel + 1}
+    assert len(np.unique(np.asarray(lgca.props["r_b"])[1:])) == 1
+
+
+def test_random_reset_of_cells_without_traits_runs_with_a_function():
+    lgca = get_lgca(geometry="square", dims=(8, 8), density=1.0, seed=1, ib=True, interaction=lambda lattice: None)
+    lgca.random_reset(2.0)
+    assert _cells(lgca) == lgca.maxlabel > 64

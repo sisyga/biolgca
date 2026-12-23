@@ -358,7 +358,11 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         return tempnodes
 
     def random_reset(self, density):
-        """Populate the lattice from a Poisson distribution with mean ``density`` per node."""
+        """Populate the lattice from a Poisson distribution with mean ``density`` per node.
+
+        Raises a ``ValueError`` as :meth:`lgca.ib_base.IBLGCA_base.random_reset` does if the traits of the cells
+        cannot be set again for the new ones.
+        """
         _validate_density(density)
         self._check_cells_replaceable()
         lam = density / self.K
