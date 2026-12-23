@@ -71,3 +71,24 @@ def test_divisions_without_a_free_channel_of_the_set_take_no_room_from_the_other
                    restchannels=2, n_species=2, capacity=4)
     model.step()
     assert np.all(_species_cells(model) == [2, 2])
+
+
+def test_rare_deaths_with_volume_exclusion_happen_at_their_rate():
+    """Decided by a float32 random number, a multiple of 2**-24, a death probability of 1e-8 was 6e-8."""
+    class Zeros:
+        """A generator whose random numbers are the smallest: 0 or, as float64, just above the rate."""
+
+        def __init__(self, rng):
+            self.rng = rng
+
+        def __getattr__(self, name):
+            return getattr(self.rng, name)
+
+        def random(self, size=None, dtype=np.float64):
+            value = 0.0 if dtype == np.float32 else 2e-8  # float32 cannot tell 2e-8 from 0
+            return np.full(size, value, dtype=dtype)
+
+    model = _model(_birth_death(death_rate=1e-8), nodes=np.ones((4, 4, 5), dtype=bool), restchannels=1)
+    model.lgca.rng = Zeros(model.lgca.rng)
+    model.step()
+    assert np.all(_species_cells(model) == 5)

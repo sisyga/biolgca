@@ -286,7 +286,10 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
     death_rate : float, sequence, str or dict
         Probability per time step that a cell dies, given like ``birth_rate``;
         e.g. death under hypoxia, ``{"max": 0.05, "hill": [{"name": "field",
-        "field": "oxygen", "K": 0.05, "n": -2}]}``.
+        "field": "oxygen", "K": 0.05, "n": -2}]}``. Numbers must lie between 0
+        and 1; a trait that mutates beyond acts as 0 or 1. In models with
+        volume exclusion and without identities, probabilities that respond to
+        cues are resolved to about 1e-7.
     crowding : bool
         False: cells divide with ``birth_rate`` regardless of crowding;
         daughters take free channels, and a capacity is a hard limit on the
@@ -343,6 +346,9 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
         still = np.setdiff1d(np.arange(n_species), _species_indices(species, n_species))
         death, birth = death.copy(), birth.copy()  # not the caller's arrays
         death[..., still] = birth[..., still] = 0.0
+    # float32 random numbers are multiples of 2**-24 = 6e-8, too coarse for rare events
+    rare = any(rates.ndim == 1 and np.any((rates > 0) & (rates < 1e-4)) for rates in (birth, death))
+    dtype = np.float64 if rare else np.float32
     matrix = _mutation_matrix(mutation_matrix, n_species)
     in_set = channel_mask(channels, state.K, state.velocitychannels)
     every = in_set.all()
@@ -358,9 +364,9 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
     if state.volume_exclusion:  # a cell per channel: one random number decides both, independently
         # booleans and float32 keep the temporaries small, which is what makes this fast
         occupied = nodes.astype(bool)
-        b = np.asarray(birth[..., None], dtype=np.float32)
-        d = np.asarray(death[..., None], dtype=np.float32)
-        draw = rng.random(nodes.shape, dtype=np.float32)
+        b = np.asarray(birth[..., None], dtype=dtype)
+        d = np.asarray(death[..., None], dtype=dtype)
+        draw = rng.random(nodes.shape, dtype=dtype)
         dying = occupied & ((draw < b * d) | ((draw >= b) & (draw < b + d * (1 - b))))
         births = (occupied & (draw < b)).view(np.uint8) @ np.ones(state.K, dtype=np.int64)
     else:
