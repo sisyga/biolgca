@@ -461,8 +461,9 @@ optional soft limit on all cells of a node in addition to the channels. An
 operator capacity that conflicts with it is rejected. With volume exclusion,
 a node still holds at most ``K`` cells per species. The metadata record
 the number of channels as ``channel_capacity``, apart from the capacities of
-the growth operators, ``growth_capacities``; with one ``birth_death``
-operator, ``capacity`` is the one it uses.
+the ``birth_death`` operators, ``growth_capacities``; with one of them,
+``capacity`` is the one it uses. Every other rule, e.g. ``go_or_grow.growth``,
+reads ``state.capacity``.
 
 Recording and temporary-memory budgets
 --------------------------------------
