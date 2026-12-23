@@ -23,13 +23,22 @@
 .plots-foot { display: grid; gap: var(--s2); padding: var(--s4); }
 .plots-foot .btn { justify-content: flex-start; }
 
-.sweep-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: var(--s5); padding-top: var(--s1); }
+.sweep-grid { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: var(--s5); padding-top: var(--s1); }
 .sweep-form { display: grid; align-content: start; gap: var(--s3); }
-.sweep-result { display: grid; grid-template-rows: auto minmax(260px, 1fr) auto; gap: var(--s2); min-width: 0; min-height: 340px; }
-.sweep-result svg text { font: 11px var(--font); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
-.sweep-result svg .title { fill: var(--ink-2); font-weight: 500; }
+.sweep-axis { display: grid; gap: var(--s2); padding-bottom: var(--s3); border-bottom: 1px solid var(--line); }
+.sweep-result { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s2); min-width: 0; min-height: 400px; }
+.sweep-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.sweep-head .grow { flex: 1; width: auto; }
+.sweep-head .progress, .sweep-head .note { flex: 1 0 100%; }
+.sweep-figure svg { display: block; width: 100%; cursor: pointer; }
+.sweep-figure svg text { font: 11px var(--font); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.sweep-figure svg .title { fill: var(--ink-2); font-weight: 500; }
+.sweep-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); min-height: 30px; }
+.sweep-foot .grow { flex: 1; }
 .progress { height: 4px; border-radius: 2px; overflow: hidden; background: var(--panel-3); }
 .progress > i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 @media (max-width: 760px) { .sweep-grid { grid-template-columns: 1fr; } }
+.sweep-chip { display: flex; align-items: center; gap: var(--s2); }
+.sweep-chip .progress { flex: 1; }
 a.btn { text-decoration: none; color: inherit; }
 .sweep-result > .empty { align-content: center; }

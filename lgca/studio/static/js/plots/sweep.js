@@ -1,10 +1,12 @@
-// "Compare parameter values": runs the model for several values of one parameter, each with several seeds,
-// and draws the result against the parameter: every run as a dot, the mean with its standard error.
+// "Compare parameter values": runs the model for several values of one or two parameters, each with several
+// seeds. A click on the result puts the values into the model on the stage.
 import { html, useState, useEffect, useMemo, useRef } from '../lib.js';
 import { doc, catalogue, info } from '../store.js';
-import { api } from '../connection.js';
-import { Dialog, Button, Field, NumberField, Select, Note, Empty, formatNumber } from '../ui.js';
+import { saveBlob } from '../connection.js';
+import { Dialog, Button, Field, NumberField, Select, Switch, Note, Empty, Help, formatNumber, toast } from '../ui.js';
 import { Icon } from '../icons.js';
+import { job, startSweep, stopSweep, groups, canUse, useValues } from './sweepjob.js';
+import { SweepChart } from './sweepchart.js';
 
 /** The numbers of the model that can be varied: `{path, label, value, min, max, integer}`. */
 export function variables(model, rules, species = []) {
@@ -13,92 +15,92 @@ export function variables(model, rules, species = []) {
     if (operator._muted) continue;
     const add = (path, label, value, limits = {}) => { if (typeof value === 'number') found.push({ path: `${operator._id}.${path}`, value, label, ...limits }); };
     const known = rules.find((rule) => rule.name === operator.name), title = operator._label || operator.parameters?.title || known?.title || operator.name;
+    const own = (values, ranges, path, name) => Object.entries(values ?? {}).forEach(([key, value]) => add(`${path}.${key}`, `${name}: ${key}`, value, ranges?.[key] ? { min: ranges[key][0], max: ranges[key][1] } : {}));
     if (operator.type === 'reorientation') {
-      operator.terms.forEach((term, i) => { const cue = rules.find((rule) => rule.name === term.name); add(`terms[${i}].beta`, `${term.parameters?.title || cue?.title || term.name}: strength β`, term.beta ?? 1, { min: 0, max: 5 }); Object.entries(term.parameters?.values ?? {}).forEach(([name, value]) => add(`terms[${i}].parameters.values.${name}`, `${term.parameters.title || 'My cue'}: ${name}`, value, bounds(term.parameters.ranges?.[name]))); });
-    } else if (operator.parameters?.program) {
-      Object.entries(operator.parameters.values ?? {}).forEach(([name, value]) => add(`parameters.values.${name}`, `${title}: ${name}`, value, bounds(operator.parameters.ranges?.[name])));
-    } else {
-      for (const parameter of known?.parameters ?? []) {
-        if (!['number', 'integer', 'probability'].includes(parameter.type)) continue;
-        const value = operator.parameters?.[parameter.name] ?? parameter.default, path = `parameters.${parameter.name}`, name = `${title}: ${parameter.label || parameter.name}`;
-        const limits = { min: parameter.min, max: parameter.max, integer: parameter.type === 'integer' };
-        if (Array.isArray(value)) value.forEach((one, i) => add(`${path}[${i}]`, `${name} (${species[i]?.name || `type ${i + 1}`})`, one, limits)); else add(path, name, value, limits);
-      }
+      operator.terms.forEach((term, i) => {
+        const name = term.parameters?.title || rules.find((rule) => rule.name === term.name)?.title || term.name;
+        add(`terms[${i}].beta`, `${name}: strength β`, term.beta ?? 1, { min: 0, max: 5 });
+        own(term.parameters?.values, term.parameters?.ranges, `terms[${i}].parameters.values`, name);
+      });
+    } else if (operator.parameters?.program) own(operator.parameters.values, operator.parameters.ranges, 'parameters.values', title);
+    else for (const parameter of known?.parameters ?? []) {
+      if (!['number', 'integer', 'probability'].includes(parameter.type)) continue;
+      const value = operator.parameters?.[parameter.name] ?? parameter.default, path = `parameters.${parameter.name}`, name = `${title}: ${parameter.label || parameter.name}`;
+      const limits = { min: parameter.min, max: parameter.type === 'probability' ? 1 : parameter.max, integer: parameter.type === 'integer', advanced: parameter.advanced };
+      if (Array.isArray(value)) value.forEach((one, i) => add(`${path}[${i}]`, `${name} (${species[i]?.name || `type ${i + 1}`})`, one, limits)); else add(path, name, value, limits);
     }
   }
-  if (typeof model.state.density === 'number') found.push({ path: 'state.density', label: 'Starting cells per node', value: model.state.density, min: 0, max: 2 * model.state.density });
-  return found;
+  if (typeof model.state.density === 'number') found.push({ path: 'state.density', label: 'Starting cells per node', value: model.state.density, min: 0 });
+  model.state.nodes?.regions?.forEach((region, i, all) => { if (typeof region.density === 'number') found.push({ path: `state.nodes.regions[${i}].density`, label: `Starting cells per node${all.length > 1 ? `, group ${i + 1}` : ''}`, value: region.density, min: 0 }); });
+  return [...found.filter((item) => !item.advanced), ...found.filter((item) => item.advanced)];
 }
-const bounds = (range) => (range ? { min: range[0], max: range[1] } : {});
 
-export function spread(low, high, count, integer) {
-  const values = Array.from({ length: count }, (_, i) => low + ((high - low) * i) / Math.max(1, count - 1));
-  return [...new Set(values.map((v) => (integer ? Math.round(v) : Number(v.toPrecision(6)))))];
+/** `count` values from `low` to `high`, in equal steps or by equal factors. */
+export function spread(low, high, count, { integer = false, log = false } = {}) {
+  const share = Array.from({ length: count }, (_, i) => i / Math.max(1, count - 1));
+  const values = share.map((s) => (log ? low * (high / low) ** s : low + (high - low) * s));
+  return [...new Set(values.map((v) => (integer ? Math.round(v) : Number(v.toPrecision(4)))))];
 }
+
+/** The first suggestion for the range of a variable: around its present value. */
+function around({ value, min, max }) {
+  const wide = value ? Number((2.5 * value).toPrecision(2)) : 1;
+  return { from: min < 0 && value >= 0 ? 0 : min ?? 0, to: max === undefined || max === null ? wide : Math.min(max, value ? wide : max), count: 6, log: false };
+}
+
+function Axis({ label, options, axis, onChange }) {
+  const set = (changes) => onChange({ ...axis, ...changes });
+  return html`<div class="sweep-axis">
+    <${Field} label=${label}><${Select} value=${axis.path} options=${options.map(({ path, label: text }) => ({ value: path, label: text }))} onChange=${(path) => set({ path, ...around(options.find((item) => item.path === path)) })} /><//>
+    <div class="cols-3"><${Field} label="From"><${NumberField} value=${axis.from} onChange=${(from) => set({ from, log: axis.log && from > 0 })} /><//>
+      <${Field} label="To"><${NumberField} value=${axis.to} onChange=${(to) => set({ to })} /><//>
+      <${Field} label="Values"><${NumberField} value=${axis.count} integer min=${2} max=${40} onChange=${(count) => set({ count })} /><//></div>
+    <${Switch} checked=${axis.log} disabled=${!(axis.from > 0 && axis.to > 0)} onChange=${(log) => set({ log })} label="Equal factors instead of equal steps" help="For rates that span orders of magnitude, such as 0.001, 0.01, 0.1. “From” must be above 0." /></div>`;
+}
+
+/** Changes the number of cells or their type, so that the number of cells is worth measuring. */
+const usualMeasure = () => (info.value.operators.some(({ kind }) => kind === 'birth_death' || kind === 'phenotype_switch') || !info.value.measures.some(({ name }) => name === 'alignment') ? 'cells' : 'alignment');
 
 export function SweepDialog({ onClose }) {
   const options = useMemo(() => variables(doc.value.model, catalogue.value.rules, doc.value.studio.species), []);
-  const [chosen, choose] = useState(options[0]?.path), variable = options.find((item) => item.path === chosen);
-  const [limits, setLimits] = useState(() => start(options[0])), [count, setCount] = useState(6), [seeds, setSeeds] = useState(4);
-  const [steps, setSteps] = useState(100), [measure, setMeasure] = useState('cells');
-  const [job, setJob] = useState(null), [error, setError] = useState(null), polling = useRef(0), running = useRef(null);
-  const measures = info.value.measures.filter((item) => !item.name.startsWith('trait_sd')), values = variable ? spread(limits[0], limits[1], count, variable.integer) : [];
-  useEffect(() => () => { clearTimeout(polling.current); if (running.current) api(`sweep/${running.current}`, { method: 'DELETE' }).catch(() => {}); }, []);
-  const poll = async (id) => {
-    try {
-      const next = await api(`sweep/${id}`); setJob({ ...next, id });
-      if (next.state === 'running') polling.current = setTimeout(() => poll(id), 400); else running.current = null;
-      if (next.error) setError(typeof next.error === 'string' ? next.error : next.error.message);
-    } catch (exc) { setError(exc.message); running.current = null; }
+  const describe = (axis) => ({ path: axis.path, log: axis.log, label: options.find((item) => item.path === axis.path).label, values: spread(axis.from, axis.to, axis.count, { log: axis.log, integer: options.find((item) => item.path === axis.path).integer }) });
+  const [first, setFirst] = useState(() => options[0] && { path: options[0].path, ...around(options[0]) }), [second, setSecond] = useState(null);
+  const [seeds, setSeeds] = useState(4), [steps, setSteps] = useState(100), [measure, setMeasure] = useState(usualMeasure);
+  const [chosen, choose] = useState(null), [error, setError] = useState(null), figure = useRef(null);
+  const now = job.value, busy = now?.state === 'running', known = now?.measures.filter(({ name }) => !name.startsWith('trait_sd')) ?? [];
+  useEffect(() => { if (known.length && !known.some(({ name }) => name === measure)) setMeasure(known[0].name); }, [now?.id]);
+  if (!options.length && !now) return html`<${Dialog} title="Compare parameter values" onClose=${onClose}><${Empty} icon="sliders-horizontal" title="This model has no numbers to vary"><p>Add a rule with a parameter first.</p><//><//>`;
+  const axes = first ? [first, second].filter(Boolean).map(describe) : [], runs = axes.reduce((n, axis) => n * axis.values.length, seeds);
+  const run = async () => { setError(null); choose(null); try { await startSweep(axes, { seeds, steps }); } catch (exc) { setError(exc.message); } };
+  const results = now ? groups(now.rows, measure) : [], title = known.find(({ name }) => name === measure)?.label ?? measure, point = results.find((group) => group.key === chosen);
+  const use = () => { useValues(now.axes, point.values); toast(now.axes.map((axis, i) => `${axis.label} = ${formatNumber(point.values[i])}`).join(', ')); onClose(); };
+  const picture = () => {
+    const svg = figure.current.querySelector('svg').cloneNode(true), style = getComputedStyle(document.documentElement);
+    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    svg.insertAdjacentHTML('afterbegin', '<style>text{font:11px sans-serif;fill:var(--ink-3)}.title{fill:var(--ink-2);font-weight:500}</style>');
+    saveBlob(new Blob([new XMLSerializer().serializeToString(svg).replace(/var\((--[\w-]+)\)/g, (_, name) => style.getPropertyValue(name).trim())], { type: 'image/svg+xml' }), 'comparison.svg');
   };
-  const run = async () => {
-    setError(null); setJob(null);
-    try { const { id } = await api('sweep', { body: { document: doc.value, changes: { [chosen]: values }, seeds, steps, measure } }); running.current = id; poll(id); } catch (exc) { setError(exc.message); }
-  };
-  const stop = async () => { clearTimeout(polling.current); const id = running.current; running.current = null; await api(`sweep/${id}`, { method: 'DELETE' }).catch(() => {}); setJob({ ...job, state: 'cancelled' }); };
-  const busy = job?.state === 'running', title = measures.find((item) => item.name === measure)?.label || measure;
-  if (!options.length) return html`<${Dialog} title="Compare parameter values" onClose=${onClose}><${Empty} icon="sliders-horizontal" title="This model has no numbers to vary"><p>Add a rule with a parameter first.</p><//><//>`;
-  return html`<${Dialog} title="Compare parameter values" width=${860} onClose=${onClose}><div class="sweep-grid">
-    <div class="sweep-form">
-      <${Field} label="Parameter"><${Select} value=${chosen} options=${options.map(({ path, label }) => ({ value: path, label }))} onChange=${(path) => { choose(path); setLimits(start(options.find((item) => item.path === path))); setJob(null); }} /><//>
-      <div class="cols-3"><${Field} label="From"><${NumberField} value=${limits[0]} onChange=${(v) => setLimits([v, limits[1]])} /><//>
-        <${Field} label="To"><${NumberField} value=${limits[1]} onChange=${(v) => setLimits([limits[0], v])} /><//>
-        <${Field} label="Values"><${NumberField} value=${count} integer min=${2} max=${40} onChange=${setCount} /><//></div>
-      <div class="cols-3"><${Field} label="Steps" help="How long every run lasts."><${NumberField} value=${steps} integer min=${1} max=${100000} onChange=${setSteps} /><//>
+  return html`<${Dialog} title="Compare parameter values" width=${940} onClose=${onClose}><div class="sweep-grid">
+    <div class="sweep-form">${first && html`
+      <${Axis} label="Parameter" options=${options} axis=${first} onChange=${setFirst} />
+      ${second ? html`<${Axis} label="Second parameter" options=${options.filter((item) => item.path !== first.path)} axis=${second} onChange=${setSecond} />
+        <${Button} kind="ghost" size="small" icon="x" onClick=${() => setSecond(null)}>Only one parameter<//>`
+        : options.length > 1 && html`<${Button} size="small" icon="plus" onClick=${() => { const other = options.find((item) => item.path !== first.path); setSecond({ path: other.path, ...around(other) }); }}>Vary a second parameter<//>`}
+      <div class="cols-3"><${Field} label="Steps" help="How long every run lasts. The measurements are taken at the end."><${NumberField} value=${steps} integer min=${1} max=${100000} onChange=${setSteps} /><//>
         <${Field} label="Repeats" help="Runs for each value, with different random numbers. The spread between them shows how much is chance."><${NumberField} value=${seeds} integer min=${1} max=${100} onChange=${setSeeds} /><//></div>
-      <${Field} label="Measured at the end"><${Select} value=${measure} options=${measures.map((item) => ({ value: item.name, label: item.label || item.name }))} onChange=${setMeasure} /><//>
-      ${busy ? html`<${Button} icon="square" onClick=${stop}>Stop<//>` : html`<${Button} kind="primary" icon="play" onClick=${run} disabled=${values.length < 2}>Run ${values.length * seeds} simulations<//>`}
-      <p class="hint">The runs start from the model as it is set up, not from what is on the lattice now.</p></div>
+      ${busy ? html`<${Button} icon="square" onClick=${stopSweep}>Stop<//>` : html`<${Button} kind="primary" icon="play" onClick=${run} disabled=${axes.some((axis) => axis.values.length < 2)}>Run ${runs} simulations<//>`}
+      <p class="hint">The runs start from the model as it is set up, not from what is on the lattice now. They go on when you close this window.</p>`}</div>
     <div class="sweep-result">
-      <div>${busy && html`<div class="progress"><i style=${{ width: `${(100 * job.done) / job.total}%` }}></i></div>`}${error && html`<${Note} level="error">${error}<//>`}</div>
-      ${job?.rows?.length ? html`<${SweepChart} rows=${job.rows} x=${variable.label} y=${title} range=${limits} />` : html`<${Empty} icon="chart-column" title=${busy ? 'Running…' : 'No results yet'}><p>Every run becomes a dot; the line joins the means.</p><//>`}
-      <div class="row">${job?.rows?.length > 0 && !busy && html`<a class="btn small" href=${`/api/sweep/${job.id}.csv`} download><${Icon} name="download" size=${14} />Save the table (CSV)</a>`}
-        ${job && html`<span class="hint num">${job.done} of ${job.total} runs</span>`}</div></div></div><//>`;
-}
-function start(variable) {
-  if (!variable) return [0, 1];
-  const { value, min, max } = variable;
-  return [min ?? 0, max ?? (value ? Number((2 * value).toPrecision(3)) : 1)];
-}
-
-const W = 520, H = 320, M = { left: 58, right: 12, top: 26, bottom: 44 };
-function SweepChart({ rows, x, y, range }) {
-  const [hover, setHover] = useState(null);
-  const groups = [...rows.filter((row) => row.result !== null).reduce((map, row) => { const key = row.values[0]; map.set(key, [...(map.get(key) || []), row.result]); return map; }, new Map())].sort((a, b) => a[0] - b[0])
-    .map(([value, results]) => { const mean = results.reduce((s, v) => s + v, 0) / results.length; return { value, results, mean, error: results.length > 1 ? Math.sqrt(results.reduce((s, v) => s + (v - mean) ** 2, 0) / (results.length - 1) / results.length) : 0 }; });
-  const all = rows.map((row) => row.result).filter((v) => v !== null), low = Math.min(0, ...all), high = Math.max(...all, low + 1e-9);
-  const px = (v) => M.left + ((v - range[0]) / (range[1] - range[0] || 1)) * (W - M.left - M.right), py = (v) => H - M.bottom - ((v - low) / (high - low)) * (H - M.top - M.bottom);
-  const near = (event) => { const box = event.currentTarget.getBoundingClientRect(), at = ((event.clientX - box.left) / box.width) * W; setHover(groups.reduce((best, group) => (Math.abs(px(group.value) - at) < Math.abs(px(best.value) - at) ? group : best), groups[0])); };
-  const ticks = (from, to) => { const size = 10 ** Math.floor(Math.log10((to - from) / 4 || 1)), step = [1, 2, 5, 10].map((f) => f * size).find((s) => (to - from) / s <= 5); return Array.from({ length: Math.floor((to - from) / step + 1e-9) + 2 }, (_, i) => Number((Math.ceil(from / step - 1e-9) * step + i * step).toPrecision(8))).filter((v) => v <= to + 1e-9); };
-  if (!groups.length) return html`<${Empty} icon="triangle-alert" title="No run finished" />`;
-  return html`<svg viewBox=${`0 0 ${W} ${H}`} role="img" aria-label=${`${y} against ${x}`} onPointerMove=${near} onPointerLeave=${() => setHover(null)}>
-    <text class="title" x=${M.left} y="14">${hover ? `${x.split(': ').at(-1)} = ${formatNumber(hover.value)}: mean ${formatNumber(hover.mean)}${hover.error ? ` ± ${formatNumber(hover.error, 2)} (standard error, ${hover.results.length} runs)` : ''}` : `${y} at the end`}</text>
-    ${ticks(low, high).map((v) => html`<g><line x1=${M.left} x2=${W - M.right} y1=${py(v)} y2=${py(v)} stroke="var(--line)" /><text x=${M.left - 8} y=${py(v) + 4} text-anchor="end">${formatNumber(v, 3)}</text></g>`)}
-    ${ticks(range[0], range[1]).map((v) => html`<text x=${px(v)} y=${H - M.bottom + 17} text-anchor="middle">${formatNumber(v, 3)}</text>`)}
-    <text class="title" x=${(W + M.left) / 2} y=${H - 6} text-anchor="middle">${x}</text>
-    ${hover && html`<line x1=${px(hover.value)} x2=${px(hover.value)} y1=${M.top} y2=${H - M.bottom} stroke="var(--ink-3)" stroke-width="1" />`}
-    ${groups.flatMap((group) => group.results.map((v) => html`<circle cx=${px(group.value)} cy=${py(v)} r="3" fill="var(--ink-3)" opacity=".45" />`))}
-    <polyline points=${groups.map((group) => `${px(group.value)},${py(group.mean)}`).join(' ')} fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" />
-    ${groups.map((group) => html`<g stroke="var(--accent)" stroke-width="2"><line x1=${px(group.value)} x2=${px(group.value)} y1=${py(group.mean - group.error)} y2=${py(group.mean + group.error)} /><circle cx=${px(group.value)} cy=${py(group.mean)} r=${hover === group ? 6 : 4.5} fill="var(--accent)" stroke="var(--panel)" /></g>`)}
-  </svg>`;
+      <div class="sweep-head">${now && html`<${Select} aria-label="Measured at the end" value=${measure} options=${known.map((item) => ({ value: item.name, label: `${item.label || item.name} after ${now.steps} steps` }))} onChange=${setMeasure} class="grow" />
+        <span class="hint num">${now.done} of ${now.total} runs</span>`}
+        ${busy && html`<div class="progress"><i style=${{ width: `${(100 * now.done) / now.total}%` }}></i></div>`}
+        ${(error || now?.error) && html`<${Note} level="error">${error || now.error}<//>`}</div>
+      ${results.length ? html`<div ref=${figure} class="sweep-figure"><${SweepChart} job=${now} groups=${results} title=${title} chosen=${chosen} onChoose=${choose} /></div>`
+        : html`<${Empty} icon="chart-column" title=${busy ? 'Running…' : 'See what a parameter does'}><p>${second ? 'Two parameters give a phase diagram: one colour for every pair of values.' : 'Every run becomes a dot; the line joins the means.'}</p><//>`}
+      ${results.length > 0 && html`<div class="sweep-foot">
+        ${point ? html`<span class="num">${now.axes.map((axis, i) => `${axis.label.split(': ').at(-1)} = ${formatNumber(point.values[i])}`).join(', ')}: <b>${formatNumber(point.mean)}</b>${point.results.length > 1 && html` ± ${formatNumber(point.error, 2)} <${Help} text=${`Mean and standard error of ${point.results.length} runs.`} />`}</span>
+          <${Button} size="small" kind="primary" icon="check" onClick=${use} disabled=${!canUse(now.axes)}>Use in the model<//>` : html`<span class="hint">Click a point to read its value or to use it in the model.</span>`}
+        <span class="grow"></span><${Button} size="small" icon="image" tip="The diagram as a vector picture (SVG)" onClick=${picture}>Picture<//>
+        <a class="btn small" href=${`/api/sweep/${now.id}.csv`} download data-tip="Every run with all measurements"><${Icon} name="download" size=${14} />Table</a></div>`}
+    </div></div><//>`;
 }

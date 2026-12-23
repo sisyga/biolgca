@@ -8,6 +8,7 @@ import { Timeline } from './timeline.js';
 import { Histogram } from './histogram.js';
 import { lineColour, css } from './colour.js';
 import { SweepDialog } from './sweep.js';
+import { job } from './sweepjob.js';
 
 const range = signal(0);  // 0: the whole run, else the last so many steps
 
@@ -29,14 +30,16 @@ export function charts(model, species, theme) {
   return list;
 }
 
-/** Shown without a choice of the user: what this kind of model is usually looked at for. */
-function usual(list, model) {
-  const ids = list.map((chart) => chart.id), chosen = ['cells'];
-  chosen.push(...ids.filter((id) => /^(field|trait):/.test(id)).slice(0, 2));
-  if (chosen.length < 3 && ids.includes('alignment')) chosen.push('alignment');
-  if (chosen.length < 3 && ids.includes('moving')) chosen.push('moving');
-  if (model.volume_exclusion === false || chosen.length < 3) chosen.push('per-node');
-  return chosen;
+/** Shown without a choice of the user: what the rules of this model can change. */
+function usual(list, model, operators) {
+  const offered = new Set(list.map((chart) => chart.id)), chosen = [], add = (...ids) => chosen.push(...ids.filter((id) => offered.has(id) && !chosen.includes(id)));
+  const names = operators.filter((rule) => !rule._muted).flatMap((rule) => [rule.name, ...(rule.terms ?? []).map((term) => term.name)]).join(' '), kinds = new Set(model.operators.map(({ kind }) => kind));
+  if (kinds.has('birth_death') || kinds.has('phenotype_switch') || !operators.length) add('cells');
+  add(...list.map((chart) => chart.id).filter((id) => /^(field|trait):/.test(id)).slice(0, 2));
+  if (/align|nematic|persist|directed|guidance|blocks\.(cue|reorientation)/.test(names)) add('alignment');
+  if (kinds.has('phenotype_switch') || /rest|go_or/.test(names)) add('moving');
+  add('per-node', 'cells');
+  return chosen.slice(0, 4);
 }
 
 function Chart({ chart, onHide }) {
@@ -61,7 +64,7 @@ export function PlotsPanel() {
   const [sweeping, setSweeping] = useState(false);
   const model = info.value, species = doc.value?.studio.species ?? [];
   const list = charts(model, species, ui.value.theme);
-  const picked = doc.value?.studio.charts, shown = model ? (picked ?? usual(list, model)) : [];
+  const picked = doc.value?.studio.charts, shown = model ? (picked ?? usual(list, model, doc.value.model.dynamics.operators)) : [];
   const visible = list.filter((chart) => shown.includes(chart.id));
   const pick = (id, on) => edit(on ? 'Show a chart' : 'Hide a chart', (draft) => { draft.studio.charts = on ? [...shown, id] : shown.filter((item) => item !== id); });
   const trait = visible.find((chart) => chart.histogram && chart.trait)?.trait ?? null;
@@ -77,6 +80,7 @@ export function PlotsPanel() {
       ${model && !visible.length && html`<${Empty} icon="chart-line" title="Nothing is measured"><p>Choose with + what to follow while the model runs.</p><//>`}
       ${model && html`<div class="plots-foot">
         <${Button} icon="chart-column" onClick=${() => setSweeping(true)}>Compare parameter values<//>
+        ${job.value?.state === 'running' && html`<div class="sweep-chip hint num"><div class="progress"><i style=${{ width: `${(100 * job.value.done) / job.value.total}%` }}></i></div>${job.value.done} of ${job.value.total} runs</div>`}
         <a class="btn" href=${sessionUrl('timeseries.csv')} download><${Icon} name="download" />Save measurements (CSV)</a></div>`}
     </div>${sweeping && html`<${SweepDialog} onClose=${() => setSweeping(false)} />`}</div>`;
 }
