@@ -755,14 +755,16 @@ def _parameter_descriptions(doc: str) -> dict[str, str]:
                      if line.strip() == "Parameters" and set(lines[index + 1].strip()) == {"-"})
     except StopIteration:
         return {}
-    descriptions, current = {}, None
+    descriptions, current = {}, []  # current: the parameters of the entry, "r_b, r_d : float" has two
     for line in lines[start + 2:]:
         if line.strip() and set(line.strip()) == {"-"}:
-            descriptions.pop(current, None)  # that line was the title of the next section
+            for name in current:
+                descriptions.pop(name, None)  # that line was the title of the next section
             break
         if line and not line.startswith(" "):
-            current = re.split(r"\s*:", line, maxsplit=1)[0].strip()
-            descriptions[current] = ""
-        elif current and line.strip():
-            descriptions[current] = f"{descriptions[current]} {line.strip()}".strip()
+            current = [name.strip() for name in re.split(r"\s*:", line, maxsplit=1)[0].split(",")]
+            descriptions.update(dict.fromkeys(current, ""))
+        elif line.strip():
+            for name in current:
+                descriptions[name] = f"{descriptions[name]} {line.strip()}".strip()
     return {key: value for key, value in descriptions.items() if value}

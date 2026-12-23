@@ -19,7 +19,13 @@ from lgca.pipeline import (
     ReorientationSpec,
     ReorientationTermSpec,
 )
-from lgca.plugins import create_plugin, default_registry, describe_plugin
+from lgca.plugins import (
+    PluginInfo,
+    create_plugin,
+    default_registry,
+    describe_plugin,
+    validate_plugin_parameters,
+)
 from lgca.rules import CellWeights
 from lgca.switching import _CUES, parse_probability
 
@@ -307,7 +313,13 @@ def _in_a_new_process(code):
 def test_a_rule_that_another_thread_is_importing_is_found():
     names = _in_a_new_process("""
 import threading, time
-from lgca.plugins import create_plugin, default_registry, describe_plugin
+from lgca.plugins import (
+    PluginInfo,
+    create_plugin,
+    default_registry,
+    describe_plugin,
+    validate_plugin_parameters,
+)
 
 register, importing = default_registry.register, threading.Event()
 
@@ -453,3 +465,54 @@ def test_a_stack_of_another_family_adds_no_traits():
     inner, _ = _kappa_stacks()
     with pytest.raises(ValueError, match="test_inner is written for models identity-based"):
         build_model(_model(inner()))
+
+
+# Descriptions and checks of parameters
+
+
+@pytest.mark.parametrize("label, good, bad", [
+    ("probability", [0, 0.5, 1, np.float32(0.5), [0.1, 0.9], np.array([[0.0, 1.0]])],
+     ["0.5", "half", None, np.nan, np.inf, True, -0.1, [0.5, 1.5], [0.5, None], [[0.1], [0.1, 0.2]], {}]),
+    ("finite scalar", [0, -2.5, np.float64(1.0), np.int32(3), np.array(2.0)],
+     ["0.5", "half", None, np.nan, np.inf, True, [1.0], {}]),
+    ("positive integer", [1, 3.0, np.int64(2)], [0, 1.5, "2", None, np.nan, np.inf, True, [1], {}]),
+    ("non-negative integer", [0, 3.0, np.int64(2)], [-1, 1.5, "2", None, np.nan, np.inf, False, [1], {}]),
+])
+def test_numeric_parameters_are_checked_by_their_type_label(label, good, bad):
+    info = PluginInfo(name="test.rule", operator_kind="birth_death", backend_families=("classical",),
+                      parameters={"p": {"default": 1, "type_label": label}})
+    for value in good:
+        validate_plugin_parameters(info, {"p": value})
+    for value in bad:
+        with pytest.raises(ValueError, match=f"test.rule.p must be a {label}, got "):
+            validate_plugin_parameters(info, {"p": value})
+
+
+def test_a_model_names_the_parameter_that_is_no_number():
+    with pytest.raises(ValueError, match="custom.rest_or_align.beta must be a finite scalar, got None"):
+        build_model(_model({"name": "custom.rest_or_align", "parameters": {"beta": None}}))
+
+
+def test_parameters_described_together_share_the_description():
+    @interaction(kind="birth_death", families="classical", register=False, name="test_joint")
+    def joint(state, r_b=0.2, r_d=0.05, scale=1.0, mode="a"):
+        """Growth.
+
+        Parameters
+        ----------
+        r_b, r_d : float
+            Rates of division
+            and death.
+        scale : float
+            Scale of the crowding.
+        mode : {'a', 'b'}
+            Which one.
+
+        Notes
+        -----
+        None.
+        """
+
+    assert {name: spec.description for name, spec in joint.info.parameter_specs.items()} == {
+        "r_b": "Rates of division and death.", "r_d": "Rates of division and death.",
+        "scale": "Scale of the crowding.", "mode": "Which one."}

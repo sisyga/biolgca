@@ -165,27 +165,37 @@ def _validate_parameter_value(
         valid = ", ".join(str(item) for item in spec.allowed_values)
         raise ValueError(f"{info.name}.{name} must be one of: {valid}")
 
-    if spec.type_label == "probability":
-        values = np.asarray(value, dtype=float)
-        if np.any(~np.isfinite(values)) or np.any((values < 0.0) | (values > 1.0)):
-            raise ValueError(f"{info.name}.{name} must be a probability")
+    if spec.type_label == "probability":  # one value, or an array of them, e.g. one per species
+        if not _finite_numbers(value) or np.any(np.less(value, 0.0) | np.greater(value, 1.0)):
+            raise ValueError(f"{info.name}.{name} must be a probability, got {value!r}")
     elif spec.type_label == "finite scalar":
-        if isinstance(value, bool) or np.asarray(value).ndim != 0 or not np.isfinite(float(value)):
-            raise ValueError(f"{info.name}.{name} must be a finite scalar")
+        if not _finite_numbers(value, scalar=True):
+            raise ValueError(f"{info.name}.{name} must be a finite scalar, got {value!r}")
     elif spec.type_label == "positive integer":
-        if isinstance(value, bool) or int(value) != value or value < 1:
-            raise ValueError(f"{info.name}.{name} must be a positive integer")
+        if not _finite_numbers(value, scalar=True) or int(value) != value or value < 1:
+            raise ValueError(f"{info.name}.{name} must be a positive integer, got {value!r}")
     elif spec.type_label == "non-negative integer":
-        if isinstance(value, bool) or int(value) != value or value < 0:
-            raise ValueError(f"{info.name}.{name} must be a non-negative integer")
+        if not _finite_numbers(value, scalar=True) or int(value) != value or value < 0:
+            raise ValueError(f"{info.name}.{name} must be a non-negative integer, got {value!r}")
     elif spec.type_label == "string":
         if not isinstance(value, str):
             raise ValueError(f"{info.name}.{name} must be a string")
-    elif spec.type_label == "boolean":
-        if not isinstance(value, bool):
-            raise ValueError(f"{info.name}.{name} must be a boolean")
+    elif spec.type_label == "boolean" and not isinstance(value, bool):
+        raise ValueError(f"{info.name}.{name} must be a boolean")
 
     _validate_parameter_shape(info, name, spec, value, context)
+
+
+def _finite_numbers(value, scalar=False) -> bool:
+    """Whether ``value`` is a finite real number, or (unless ``scalar``) an array of them; text and booleans
+    are none."""
+    try:
+        values = np.asarray(value)
+    except ValueError:  # a list of lists of different lengths
+        return False
+    if not (np.issubdtype(values.dtype, np.integer) or np.issubdtype(values.dtype, np.floating)):
+        return False
+    return bool(np.all(np.isfinite(values))) and not (scalar and values.ndim)
 
 
 def _validate_parameter_shape(
