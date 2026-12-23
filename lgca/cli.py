@@ -17,7 +17,7 @@ import numpy as np
 
 from ._warnings import is_user_code, warn_user
 from .examples import describe_example, example_names, save_example_spec
-from .model import build_model, load_model_spec, save_model_spec
+from .model import ARRAY_FILE_SUFFIX, build_model, load_model_spec, save_model_spec
 from .provenance import sha256, vcs_commit
 from .simulation import (
     RECORDED,
@@ -163,10 +163,12 @@ def _examples_list(args) -> int:
 
 def _examples_export(args) -> int:
     target = args.path
-    if target.exists() and not args.overwrite:
-        raise ValueError(
-            f"Output file already exists: {target}. Use --overwrite to replace it."
-        )
+    # the arrays of the example would replace the array file of another model of the same name
+    for path in (target, target.with_name(target.stem + ARRAY_FILE_SUFFIX)):
+        if path.exists() and not args.overwrite:
+            raise ValueError(
+                f"Output file already exists: {path}. Use --overwrite to replace it."
+            )
     target.parent.mkdir(parents=True, exist_ok=True)
     save_example_spec(args.name, target)
     print(target)

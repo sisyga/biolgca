@@ -123,8 +123,9 @@ an array file next to the model file: ``save_model_spec(spec, "model.json")``
 also writes ``model.arrays.npz``, and the model file refers to its arrays by
 name. Keep the two files together; ``load_model_spec("model.json")`` reads the
 arrays from the file next to it. ``save_model_spec(...,
-max_inline_array=None)`` writes every array into the model file. Tuples are
-written as lists.
+max_inline_array=None)`` writes every array into the model file. Saving
+``model.json`` again without large arrays removes its old array file, unless
+another model file of the folder refers to it. Tuples are written as lists.
 
 Model files that use your own rules run from the command line with
 ``--plugins``, which imports trusted modules before the model is built:
@@ -150,6 +151,14 @@ per node.
    ``density / (n_species * K)``, so the density is at most
    ``n_species * K``; without it, channel populations are Poisson distributed.
 
+   In models without volume exclusion the channels are alike, with one
+   exception: without identities, with rest channels and with a ``capacity``
+   above ``K``, the means of the channels are ``density / capacity`` and the last
+   rest channel gets the remainder, so that a share
+   ``1 - velocity channels / capacity`` of the cells starts at rest (0.88 on a
+   hexagonal lattice with capacity 50). Identity-based models start with all
+   channels alike at every capacity. Give ``nodes`` for another start.
+
 ``initializer``
    A named initial condition (:func:`lgca.initializers.list_initializers`):
 
@@ -158,11 +167,14 @@ per node.
      ``density`` cells per node (default 1) and leaves the rest empty.
      ``"placement"`` puts the block in the ``"center"`` (default), at the
      ``"left"`` edge of the first axis, or in the ``"corner"`` at the
-     origin. The region fills all channels of all species at random; for
-     cells in particular channels or of one species, give ``nodes``.
+     origin. The region fills all channels of all species at random, as
+     ``density`` does; for cells in particular channels or of one species,
+     give ``nodes``.
    - ``{"name": "from_npz", "parameters": {"path": "state.npz", "key":
-     "nodes"}}`` reads a ``nodes`` array (see below) from an NPZ file, found
-     relative to the model file. Not yet for identity-based models.
+     "nodes"}}`` reads a ``nodes`` array (see below) from an NPZ file. The
+     ``biolgca`` command finds it relative to the model file, Python relative
+     to the working directory (see `Configuration, outputs and checkpoints`_).
+     Not yet for identity-based models.
 
 ``nodes``
    The channels of every node, without ghost nodes:
@@ -185,7 +197,8 @@ per node.
         - the label of the cell, 0 for an empty channel; labels start at 1
       * - identity-based, no volume exclusion
         - ``dims + (K,)``, one rest channel
-        - cells per channel; the cells get labels from 0
+        - cells per channel, and the cells get labels from 0; or an object
+          array with a list of labels per channel
 
    ``K`` is the number of velocity channels of the geometry plus
    ``restchannels``; the velocity channels come first. In the two-species
@@ -218,8 +231,17 @@ Configuration, outputs and checkpoints
 A ModelSpec is configuration, not a serialized simulator or trajectory. Keep
 it small enough to review and to keep under version control. Initial channel
 states can live in an NPZ file next to it, read by the ``from_npz``
-initializer. Such paths are relative to the model file and cannot leave its
-directory unless trusted paths are enabled explicitly.
+initializer. For the ``biolgca`` command such paths are relative to the model
+file and cannot leave its directory unless you give ``--trusted-paths``. In
+Python they are relative to the working directory, as for ``np.load``, unless
+you name the directory of the model file:
+
+.. code-block:: python
+
+   from pathlib import Path
+
+   path = Path("models/model.json")
+   result = run_model(load_model_spec(path), resource_base=path.parent)
 
 ``biolgca run`` writes ``model.resolved.json``, ``metadata.json`` and the
 outputs of the observers into the run directory you name. The resolved model
@@ -464,7 +486,8 @@ a node still holds at most ``K`` cells per species. The metadata record
 the number of channels as ``channel_capacity``, apart from the capacities of
 the ``birth_death`` operators, ``growth_capacities``; with one of them,
 ``capacity`` is the one it uses. Every other rule, e.g. ``go_or_grow.growth``,
-reads ``state.capacity``.
+reads ``state.capacity``. The capacity can also change the random start of a
+model without volume exclusion, see `Initial conditions`_.
 
 Recording and temporary-memory budgets
 --------------------------------------

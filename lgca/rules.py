@@ -31,7 +31,7 @@ import numpy as np
 
 from ._warnings import warn_user
 from .lattice_state import _WIDTH, ContractWarning, LatticeState
-from .operator_base import InteractionOperator, PluginInfo, array_defaults, read_only
+from .operator_base import InteractionOperator, PluginInfo, _named_fields, array_defaults, read_only
 from .operator_registry import UnknownPluginError
 from .plugins import (
     _law_for_kind,
@@ -290,6 +290,10 @@ class FunctionInteractionOperator(InteractionOperator):
             raise TypeError(f"{self.rule.name} returned an array of cell numbers, but the return value of a rule is "
                             "not used and the rule did not change the state; assign the array, state.counts = "
                             "counts, or use the operations of the state")
+
+    def dependencies(self) -> set[str]:
+        """The fields that the parameters name; those the rule reads in its code are not known."""
+        return _named_fields(self.parameters, self.info)
 
 
 def stack(

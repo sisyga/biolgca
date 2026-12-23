@@ -153,7 +153,9 @@
         },
         "advection": {
           "oneOf": [
+            {"type": "null"},
             {"type": "array", "items": {"type": "number"}, "minItems": 1, "maxItems": 3},
+            {"$ref": "#/$defs/inlineArray"},
             {"type": "string", "minLength": 1}
           ]
         },
@@ -165,6 +167,16 @@
         }
       }
     },
+    "inlineArray": {
+      "type": "object",
+      "required": ["__ndarray__"],
+      "additionalProperties": false,
+      "properties": {
+        "__ndarray__": {"type": "array"},
+        "dtype": {"type": "string"},
+        "shape": {"type": "array", "items": {"type": "integer", "minimum": 0}}
+      }
+    },
     "pdeRate": {"oneOf": [{"type": "number", "minimum": 0}, {"type": "string", "minLength": 1}]},
     "pdeCellTerm": {
       "type": "object",
@@ -172,18 +184,22 @@
       "properties": {
         "production": {"$ref": "#/$defs/pdeRate"},
         "uptake": {"$ref": "#/$defs/pdeRate"},
-        "saturation": {"type": "number", "exclusiveMinimum": 0},
+        "saturation": {"type": ["number", "null"], "exclusiveMinimum": 0},
         "n": {"type": "number", "minimum": 1},
         "species": {
           "oneOf": [
+            {"type": "null"},
             {"type": "integer", "minimum": 0},
-            {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1}
+            {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1},
+            {"$ref": "#/$defs/inlineArray"}
           ]
         },
         "channels": {
           "oneOf": [
             {"enum": ["all", "rest", "velocity"]},
-            {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1}
+            {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1},
+            {"type": "array", "items": {"type": "boolean"}, "minItems": 1},
+            {"$ref": "#/$defs/inlineArray"}
           ]
         }
       },

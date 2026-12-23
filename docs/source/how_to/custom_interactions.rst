@@ -430,7 +430,8 @@ An operator object of a registered interaction, for example one made with
 "parameters": {...}}``, which :func:`~lgca.study.vary` can change and a model
 file saves. It stays an object if it holds more than its name and parameters
 give (attributes set on it, or what it stored while it ran in a model), or if
-another operator object of the list refers to it.
+another operator object of the list refers to it. Saving a model with such an
+object warns, because a model file keeps only the name and parameters.
 
 An operator object in the spec is a template:
 every model built from the spec runs its own copy of it. ``validate`` and
