@@ -473,3 +473,14 @@ def test_the_recorded_source_is_the_code_that_ran(tmp_path, monkeypatch, edit):
     first, second = source.split("\n\n\n")[1:]
     for name, text in (("edited_a", first + "\n"), ("edited_b", second)):
         assert rules[name]["sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# -------------------------------------------------------------------------------------- warnings
+
+@pytest.mark.parametrize("script", ["_model.py", "_scripts" + os.sep + "run.py"])
+def test_warnings_name_a_script_beside_the_package(script):
+    path = _PACKAGE_DIR + script  # e.g. lgca_model.py in a checkout
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        exec(compile("\nwarn_user('look here')", path, "exec"), {"warn_user": warn_user})  # noqa: S102
+    assert (caught[0].filename, caught[0].lineno) == (path, 2)
