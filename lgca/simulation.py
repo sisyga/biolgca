@@ -512,9 +512,9 @@ class ChannelDensityRecorder(Observer):
     def _cells_per_channel(lgca):
         if not _has_unbounded_counts(lgca):
             raise RuntimeError("ChannelDensityRecorder records the cells per channel of models without volume "
-                               "exclusion (StateSpec(volume_exclusion=False), get_lgca(ve=False)); with volume "
-                               "exclusion a channel holds one cell at most: record the channels with "
-                               "NodeRecorder")
+                               "exclusion (StateSpec(volume_exclusion=False), get_lgca(ve=False)), as does "
+                               "CSVSnapshotObserver(kind='channel_pop'); with volume exclusion a channel holds "
+                               "one cell at most: record the channels with NodeRecorder, or with kind='nodes'")
         return lgca._channel_populations()[lgca.nonborder]
 
 
@@ -744,7 +744,20 @@ def run_timeevo(lgca, timesteps: int, observers, showprogress: bool) -> None:
 
 
 class CSVSnapshotObserver(Observer):
-    """Write lattice snapshots to one CSV file per observed timestep."""
+    """Write lattice snapshots to one CSV file per observed timestep.
+
+    Parameters
+    ----------
+    kind : {"density", "nodes", "channel_pop"}, default="density"
+        What to write: the cells per node (and species), the channel states, or the cells per
+        channel (models without volume exclusion).
+    schedule : Schedule, optional
+        The steps at which snapshots are written. Default: every step.
+    output_dir : str or Path, optional
+        Folder of the files, made if it does not exist. Default: the current one.
+    filename : str
+        Pattern of the file names, with the fields ``kind`` and ``step``.
+    """
 
     def __init__(
         self,
@@ -761,11 +774,19 @@ class CSVSnapshotObserver(Observer):
         self._output_root = None
 
     def setup(self, lgca, runner: SimulationRunner) -> None:
+        self._check(lgca)
         self.paths = []
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
+    def _check(self, lgca) -> None:
+        """Raise if the model has no snapshots of this kind (also ``biolgca validate`` and ``run``, before they
+        write a file)."""
+        reader = _snapshot_reader(self.kind)
+        if reader is not _interior_nodes:  # every model has them, but some build lists of labels for them
+            reader(lgca)
+
     def on_step(self, lgca, step: int) -> None:
-        values = _snapshot_values(lgca, self.kind)
+        values = _snapshot_reader(self.kind)(lgca)
         filename = self.filename.format(kind=self.kind, step=step)
         path = (self.output_dir / filename).resolve()
         if self._output_root is not None and (_leaves_its_directory(filename)
@@ -831,15 +852,16 @@ class ScalarTimeSeriesRecorder(Observer):
             writer.writerows(self.records)
 
 
-def _snapshot_values(lgca, kind: str):
+def _snapshot_reader(kind: str):
+    """The function that reads a CSV snapshot of ``kind`` from a model."""
     key = kind.replace("_", "").lower()
     if key == "density":
-        return _recorded_density(lgca)
+        return _recorded_density
     if key in {"nodes", "config", "configuration"}:
-        return lgca.nodes[lgca.nonborder]
+        return _interior_nodes
     if key in {"channelpop", "channelpopulation"}:
-        return lgca.channel_pop[lgca.nonborder]
-    raise ValueError("Unknown CSV snapshot kind {!r}.".format(kind))
+        return ChannelDensityRecorder._cells_per_channel
+    raise ValueError(f"Unknown CSV snapshot kind {kind!r}. Use one of: 'density', 'nodes', 'channel_pop'.")
 
 
 def _write_array_csv(path: Path, values) -> None:
@@ -860,6 +882,10 @@ def _leaves_its_directory(path) -> bool:
 def _total_population(lgca) -> int:
     """The number of cells on the lattice (``cell_density`` also counts every species)."""
     return int(lgca.cell_density[lgca.nonborder].sum())
+
+
+def _interior_nodes(lgca):
+    return lgca.nodes[lgca.nonborder]
 
 
 def _recorded_density(lgca):

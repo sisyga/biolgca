@@ -1,8 +1,11 @@
 """Regressions of the bug hunt of December 2026 in the observers, the recordings and ``timeevo``."""
 
+import csv
+
 import numpy as np
 import pytest
 from lgca import get_lgca, interaction
+from lgca.cli import _check_recorders
 from lgca.model import (
     AnalysisSpec,
     ModelSpec,
@@ -16,6 +19,7 @@ from lgca.pipeline import InteractionPipelineSpec
 from lgca.plotting import PlotSnapshotObserver
 from lgca.simulation import (
     ChannelDensityRecorder,
+    CSVSnapshotObserver,
     DensityRecorder,
     FamilyPopulationRecorder,
     NodeRecorder,
@@ -371,3 +375,36 @@ def test_timeevo_records_moving_and_resting_cells_of_every_family(family):
     lgca.timeevo(3, record=True, recordN=True, recordpertype=True, showprogress=False)
     np.testing.assert_array_equal(lgca.data["moving"] + lgca.data["resting"], lgca.data["density"])
     assert lgca.data["moving"].sum() > 0 < lgca.data["resting"].sum()
+
+
+def _read_values(path):
+    with open(path, encoding="utf-8") as handle:
+        return [float(row["value"]) for row in csv.DictReader(handle)]
+
+
+@pytest.mark.parametrize("family, n_species", [("nove", 1), ("nove", 2), ("nove_ib", 1)])
+@pytest.mark.parametrize("kind", ["channel_pop", "channel_population"])
+def test_csv_snapshots_of_the_cells_per_channel(tmp_path, family, n_species, kind):
+    """With one species and no identities: AttributeError: no attribute 'channel_pop'."""
+    snapshots = CSVSnapshotObserver(kind=kind, output_dir=tmp_path)
+    result = run_model(_spec(family, "random_walk", observers=[snapshots, ChannelDensityRecorder()], steps=2,
+                             n_species=n_species), showprogress=False)
+    assert len(snapshots.paths) == 3
+    for path, recorded in zip(snapshots.paths, result.data["channel_population"], strict=True):
+        assert _read_values(path) == recorded.ravel().tolist()
+
+
+@pytest.mark.parametrize("family, kind, error, message", [
+    ("classical", "channel_pop", RuntimeError, "volume exclusion.*kind='nodes'"),
+    ("ib", "channel_pop", RuntimeError, "volume exclusion.*kind='nodes'"),
+    ("nove", "densities", ValueError, "Unknown CSV snapshot kind 'densities'.*'channel_pop'"),
+])
+def test_csv_snapshots_that_a_model_does_not_have_fail_before_the_run(tmp_path, family, kind, error, message):
+    folder = tmp_path / "snapshots"
+    observer = CSVSnapshotObserver(kind=kind, output_dir=folder, schedule=Schedule(steps=[5]))
+    model = build_model(_spec(family, "random_walk", observers=[observer]))
+    with pytest.raises(error, match=message):
+        model.run(showprogress=False)
+    assert not folder.exists()
+    with pytest.raises(error, match=message):  # also biolgca validate and biolgca run
+        _check_recorders(model)

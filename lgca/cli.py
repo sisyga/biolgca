@@ -484,7 +484,7 @@ def _validate_output_declarations(spec, *, trusted_paths: bool) -> None:
 def _check_recorders(compiled) -> None:
     """What the recorders check when the run starts, before anything is written."""
     for observer in compiled.spec.analysis.observers if compiled.spec.analysis is not None else ():
-        if isinstance(observer, FieldRecorder):
+        if isinstance(observer, (CSVSnapshotObserver, FieldRecorder)):
             observer._check(compiled.lgca)
 
 
