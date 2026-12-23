@@ -623,8 +623,12 @@ def _template_memo(context) -> dict:
     """The memo for copying operator objects: the observers of the model are shared, not copied.
 
     An operator may refer to an observer of ``spec.analysis`` (e.g. to log events); its copy then refers to
-    the same observer, which records the run for the caller.
+    the same observer, which records the run for the caller. In the trial step of a changed model it refers
+    to the copy of the observer.
     """
+    copies = getattr(context, "_copies", None)
+    if copies is not None:
+        return dict(copies)
     analysis = getattr(getattr(context, "spec", None), "analysis", None)
     observers = () if analysis is None else analysis.observers
     return {id(observer): observer for observer in observers}

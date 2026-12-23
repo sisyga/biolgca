@@ -81,7 +81,8 @@ class TraitArray:
         journal = getattr(self, "_journal", None)  # TraitArrays pickled before it existed have none
         if journal is not None:
             old = self.values[index]
-            journal.append((self._data, index.copy() if isinstance(index, np.ndarray) else index,
+            # with the view that the index refers to: the buffer has spare room at its end
+            journal.append((self.values, index.copy() if isinstance(index, np.ndarray) else index,
                             old.copy() if isinstance(old, np.ndarray) else old))
         self._fit(value)
         self.values[index] = value

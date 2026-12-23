@@ -40,6 +40,7 @@ from .plugins import (
     register_plugin,
     validate_plugin_parameters,
 )
+from .provenance import source_hash
 
 __all__ = ["CellWeights", "Interaction", "ReorientationCue", "Stack", "interaction", "register_single_cue",
            "reorientation_term", "stack"]
@@ -153,6 +154,7 @@ class Interaction:
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
         self.function = function
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
         self.kind = kind
         self.families = _names("families", families, tuple(FAMILIES))
         self.geometries = GEOMETRIES if geometries is None else _names("geometries", geometries, GEOMETRIES)
@@ -454,6 +456,15 @@ class StackOperator(InteractionOperator):
                           f"stack's kind, e.g. in its metadata; declare the stack with "
                           f"kind={operator.operator_kind!r}", ContractWarning)
 
+    def initial_traits(self) -> dict[str, Any]:
+        """The parameters that give the first cells their traits, with those of nested stacks."""
+        values = {}
+        for operator in self.operators:
+            if isinstance(operator, StackOperator):
+                values.update(operator.initial_traits())
+        given = {**self.rule.defaults(), **self.parameters}
+        return {**values, **{name: given[name] for name in self.rule.traits}}
+
     def setup(self, context) -> None:
         for operator in self.operators:
             operator.setup(context)
@@ -609,6 +620,7 @@ class ReorientationCue:
         if coupling not in _COUPLINGS:
             raise ValueError(f"coupling must be one of {', '.join(_COUPLINGS)}, got {coupling!r}")
         self.function = function
+        source_hash(function)  # as for a rule
         self.coupling = coupling
         self.name = name or function.__name__
         self.aliases = (aliases,) if isinstance(aliases, str) else tuple(aliases)

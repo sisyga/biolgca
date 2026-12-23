@@ -231,14 +231,13 @@ class LegacyInteraction:
 
         compiled = self._compiled
         transaction = StepTransaction.of(lgca)  # applied as a whole or not at all, like a step
-        transaction.begin()
         try:
+            transaction.begin()
             for operator in compiled.pipeline.operators:
                 operator.apply(compiled.context, compiled._step + 1)
                 lgca.update_dynamic_fields()
         except BaseException as exc:
-            transaction.rollback()
-            exc.add_note("the interaction was rolled back: the model is in the state before it")
+            transaction.undo(exc, "the interaction")
             raise
         transaction.commit()
 
@@ -638,8 +637,9 @@ def _research(name, legacy_name=None, capacity=8):
         + [inspect.Parameter("capacity", inspect.Parameter.KEYWORD_ONLY, default=None)])
     translate.__name__ = f"_nove_ib_{name}"
     translate.__doc__ = model.__doc__
-    _legacy("nove_ib", legacy_name or name, kind="birth_death", capacity=capacity,
-            replacement=f"use '{name}'")(translate)
+    # under its name in this module, by which its operators are pickled
+    globals()[translate.__name__] = _legacy("nove_ib", legacy_name or name, kind="birth_death", capacity=capacity,
+                                            replacement=f"use '{name}'")(translate)
 
 
 _research("birthdeath_cancerdfe")

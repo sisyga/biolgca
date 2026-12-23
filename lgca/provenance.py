@@ -3,7 +3,8 @@
 ``build_model`` records a provenance block in ``model.metadata["provenance"]``:
 the versions of Python, the package and its main dependencies, the platform,
 a SHA-256 hash of the source of every rule the model runs (rules change more
-often than versions), the parameters of every operator with their defaults,
+often than versions; taken when the rule is defined, so that it is the code
+that runs also if the file is edited later), the parameters of every operator with their defaults,
 and the hashes of the files the model read. ``lgca.study.sweep`` and the
 ``biolgca`` command add theirs to the table and to the files they write. A
 person who compares two runs compares these blocks; the library itself
@@ -13,13 +14,14 @@ command-line run) and warns when they differ.
 
 from __future__ import annotations
 
-import functools
+import contextlib
 import hashlib
 import inspect
 import platform
 import subprocess
 import sys
 import tokenize
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -72,54 +74,103 @@ def vcs_commit() -> dict[str, Any] | None:
 
 def pipeline_record(pipeline) -> dict[str, Any]:
     """The operators of a pipeline with their parameters (defaults included), and the source hashes of
-    the rules, terms and reactions they run, by name."""
+    the rules, terms and reactions they run, by name; those of switch cues, mutation effects and other
+    functions among the parameters under ``switch_cue.<name>``, ``mutation_effect.<name>`` and
+    ``<module>.<function>``."""
     sources: dict[str, dict[str, Any]] = {}
     operators = [_operator_record(operator, sources) for operator in pipeline.operators]
     return {"operators": operators, "rules": sources}
 
 
 def _operator_record(operator, sources) -> dict[str, Any]:
-    info = operator.info
-    parameters = {name: spec.default for name, spec in getattr(info, "parameter_specs", {}).items()
-                  if not spec.required}
-    parameters.update(getattr(operator, "parameters", None) or {})
+    from .pipeline import BoltzmannReorientationOperator
+
+    parameters = _with_defaults(operator.info, getattr(operator, "parameters", None))
     record = {"name": operator.name, "kind": operator.operator_kind,
               "parameters": {str(name): describe(value) for name, value in parameters.items()}}
     rule = getattr(operator, "rule", None)
-    _add_source(sources, operator.name, getattr(rule, "function", None) or type(operator))
+    # an operator of one cue has the name of the cue, whose function is recorded with the terms below
+    name = "reorientation.boltzmann" if isinstance(operator, BoltzmannReorientationOperator) else operator.name
+    _add_source(sources, name, getattr(rule, "function", None) or type(operator))
+    _add_parameter_sources(sources, parameters)
     stacked = getattr(operator, "operators", None)
     if stacked:
         record["operators"] = [_operator_record(entry, sources) for entry in stacked]
     terms = getattr(operator, "terms", None)
     if terms:
-        record["terms"] = [{"name": term.name, "beta": term.beta,
-                            "parameters": {str(name): describe(value) for name, value in term.parameters.items()}}
-                           for term in terms]
+        record["terms"] = []
         for term in terms:
             definition = getattr(term, "definition", None)
+            values = _with_defaults(getattr(definition, "info", None), term.parameters)
+            record["terms"].append({
+                "name": term.name, "beta": term.beta,
+                "parameters": {str(name): describe(value) for name, value in values.items()},
+                **{key: describe(getattr(term, key, None)) for key in ("species", "sensed_species", "trait")}})
             _add_source(sources, term.name, getattr(definition, "function", None))
+            _add_parameter_sources(sources, values)
     for reaction in getattr(operator, "reactions", None) or ():
         _add_source(sources, reaction.name, getattr(reaction, "function", None))
     return record
 
 
+def _with_defaults(info, parameters) -> dict[str, Any]:
+    defaults = {name: spec.default for name, spec in getattr(info, "parameter_specs", {}).items()
+                if not spec.required}
+    return {**defaults, **(parameters or {})}
+
+
+def _add_parameter_sources(sources, value) -> None:
+    """The sources of the switch cues, mutation effects and other functions that parameters name or hold."""
+    from .mutations import _EFFECTS
+    from .switching import _CUES
+
+    if isinstance(value, dict):
+        for cue in (*_entries(value.get("cues")), *_entries(value.get("hill"))):
+            name = cue.get("name")
+            if isinstance(name, str):
+                _add_source(sources, f"switch_cue.{name}", _CUES.get(name))
+        effect = value.get("function")
+        if isinstance(effect, str):
+            _add_source(sources, f"mutation_effect.{effect}", _EFFECTS.get(effect))
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _add_parameter_sources(sources, item)
+    elif inspect.isfunction(value):
+        _add_source(sources, describe(value), value)
+
+
+def _entries(value) -> list[dict]:
+    return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, (list, tuple)) else []
+
+
 def _add_source(sources, name, code) -> None:
     if code is None or name in sources:
         return
-    sources[name] = {"module": getattr(code, "__module__", None), "sha256": _source_hash(code)}
+    sources[name] = {"module": getattr(code, "__module__", None), "sha256": source_hash(code)}
 
 
-@functools.cache
-def _source_hash(code) -> str | None:
-    """The hash of the source of a function or class; cached, as every model of a sweep asks (a rule
-    defined again is a new object)."""
+_SOURCE_HASHES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # function or class -> hash
+
+
+def source_hash(code) -> str | None:
+    """The hash of the source of a function or class, or None if there is no source file.
+
+    It is taken once, at the first call: the decorators of rules, terms, reactions, switch cues and
+    mutation effects ask when the function is defined, while its file still holds the code that runs
+    (a rule defined again is a new object).
+    """
+    with contextlib.suppress(KeyError, TypeError):  # TypeError: a callable object that cannot be a weak key
+        return _SOURCE_HASHES[code]
     try:
-        text = inspect.getsource(code)
+        digest = sha256(inspect.getsource(code).encode("utf-8"))
     # defined in an interactive session, or in a file that is not Python (Python 3.12 cannot tokenize
     # the text of a README around a rule defined in it)
     except (OSError, TypeError, SyntaxError, tokenize.TokenError):
-        return None
-    return sha256(text.encode("utf-8"))
+        digest = None
+    with contextlib.suppress(TypeError):
+        _SOURCE_HASHES[code] = digest
+    return digest
 
 
 def describe(value) -> Any:

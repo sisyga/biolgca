@@ -65,6 +65,7 @@ from .operator_base import (
 )
 from .operator_registry import register_function, reserved_parameters
 from .plugins import _law_for_kind, register_plugin
+from .provenance import source_hash
 
 __all__ = ["FieldSolverError", "PDEOperator", "PDESpec", "laplacian", "list_reactions", "reaction"]
 
@@ -163,6 +164,7 @@ def reaction(function=None, *, name: str | None = None, replace: bool = False):
         if reserved_parameters(function, ("name",), 2):
             raise TypeError(f"{function.__name__}: 'name' is the name of the reaction in a model and never "
                             "reaches the function; rename the parameter")
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
         register_function(_REACTIONS, name or function.__name__, function, replace, "reaction")
         return function
 
@@ -517,7 +519,7 @@ class PDEOperator(FieldOperator):
             self._A = (self._A + advection).tocsr()
             self._b = self._b + source
             self._velocity = velocity.copy()
-        self._lu = self._lu_matrix = self._amg = None
+        self._lu = self._lu_matrix = self._amg = self._amg_matrix = None
         self._base_dt = None
         if self.solver == "steady":
             self._steady_base = (-self._A).tocsr()
@@ -625,14 +627,19 @@ class PDEOperator(FieldOperator):
     # matrices that setup computes again for every model: a copy as a template for a new model leaves them out
     _SETUP_MATRICES: ClassVar[tuple[str, ...]] = (
         "laplacian", "_laplacian_source", "_A", "_b", "_base", "_base_dt", "_steady_base", "_amg",
-        "_amg_reference", "_amg_stale", "_velocity")
+        "_amg_matrix", "_amg_reference", "_amg_stale", "_velocity")
+    _amg_matrix = None  # in a copy: the matrix of the original's multigrid hierarchy, until that is needed
 
     def __getstate__(self):
-        """Copies and pickles, e.g. for the runs of a sweep, leave out the LU factors, which cannot be copied;
-        they are computed again when needed. A copy as a template for a new model (an operator object in a
+        """Copies and pickles, e.g. for the runs of a sweep, leave out the LU factors, which cannot be copied, and
+        the multigrid hierarchy, which cannot be pickled; they are computed again when needed, the hierarchy
+        from the matrix it was made for, so that a copy goes on exactly like the original. A copy as a template for a new model (an operator object in a
         spec, e.g. one that ran in another model) also leaves out the matrices, which its setup computes."""
         state = dict(self.__dict__)
         state["_lu"] = state["_lu_matrix"] = None
+        if state.get("_amg") is not None:
+            state["_amg_matrix"] = None if self._amg_stale else self._amg.levels[0].A
+            state["_amg"] = None
         if _COPYING_TEMPLATES.get():
             for name in self._SETUP_MATRICES:
                 state.pop(name, None)
@@ -1145,6 +1152,8 @@ class PDEOperator(FieldOperator):
         factor = (min(max(np.log(rtol) / np.log(outer), 0.05), 4.0)
                   if rtol != outer and 0 < rtol < 1 and 0 < outer < 1 else 1.0)
         if self._amg is None or self._amg_stale:
+            copied = self._amg_matrix if self._amg is None else None  # of the hierarchy that a copy left out
+            source = (matrix if copied is None else copied).tocsr()
             # with advection the matrix is not symmetric: approximate ideal restriction (AIR), made for
             # upwinded advection, needed 2-4 iterations where smoothed aggregation needed up to 945
             pyamg = _pyamg()
@@ -1152,12 +1161,14 @@ class PDEOperator(FieldOperator):
                 state = np.random.get_state()
                 np.random.seed(0)
                 try:
-                    self._amg = (pyamg.smoothed_aggregation_solver(matrix.tocsr()) if self._symmetric
-                                 else pyamg.air_solver(matrix.tocsr()))
+                    self._amg = (pyamg.smoothed_aggregation_solver(source) if self._symmetric
+                                 else pyamg.air_solver(source))
                 finally:
                     np.random.set_state(state)
-            self._amg_reference, self._amg_stale = None, False
-            self.statistics["amg_setups"] = self.statistics.get("amg_setups", 0) + 1
+            self._amg_matrix = None
+            if copied is None:
+                self._amg_reference, self._amg_stale = None, False
+                self.statistics["amg_setups"] = self.statistics.get("amg_setups", 0) + 1
         # an old hierarchy gets a few times its first number of iterations before it is rebuilt
         expected = None if self._amg_reference is None else max(1, int(np.ceil(self._amg_reference * factor)))
         limit = None if expected is None else 4 * expected + 10

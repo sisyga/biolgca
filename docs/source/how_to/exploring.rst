@@ -64,7 +64,9 @@ where the value lives:
   time series marks the change. A steady field is solved again at once.
 - **Everything else** (``density``, ``dims``, ``restchannels``,
   ``geometry``, ``seed``) builds the model again from a new initial state,
-  when the slider is released.
+  when the slider is released. So do parameters that give the first cells a
+  trait, e.g. ``r_b`` of ``evo_steric``: the living cells of a running model
+  keep the traits they have.
 
 A change is first tried on a copy of the model for one step. If the model
 rejects the value, e.g. a rate above 1, the message appears below the view,

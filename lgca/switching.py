@@ -90,6 +90,7 @@ import numpy as np
 
 from .operator_base import array_defaults, read_only
 from .operator_registry import register_function, reserved_parameters
+from .provenance import source_hash
 
 __all__ = ["Probability", "list_switch_cues", "parse_probability", "switch_cue"]
 
@@ -140,6 +141,7 @@ def switch_cue(function: Callable | None = None, *, name: str | None = None, rep
         if reserved:
             raise TypeError(f"{cue}: {', '.join(reserved)} are set on the response to the cue and never reach "
                             "the function; rename the parameter")
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
         register_function(_CUES, cue, function, replace, "switch cue")
         return function
 

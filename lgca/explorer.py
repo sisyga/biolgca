@@ -15,7 +15,8 @@ Sliders are named like the paths of :func:`lgca.study.vary`: full paths, or shor
 ``"beta"`` when only one place of the model has that name. A change of a parameter of the dynamics
 applies to the running lattice, which keeps its cells, so you can watch the transition from one
 regime to another. A change of the lattice, the state or the time (``density``, ``dims``,
-``restchannels``, ``seed``) builds the model again from a new initial state. ``explorer.spec`` is
+``restchannels``, ``seed``), or of a parameter that gives the first cells a trait, builds the model
+again from a new initial state. ``explorer.spec`` is
 the model with the current values, ready for :func:`~lgca.model.run_model` or
 :func:`~lgca.study.sweep`.
 """
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import sys
 import threading
 import time
@@ -37,6 +39,7 @@ from typing import Any
 import numpy as np
 
 from ._warnings import warn_user
+from .rules import StackOperator
 
 __all__ = ["Explorer", "explore"]
 
@@ -129,7 +132,7 @@ class _Control:
     name: str
     path: str
     widget: Any
-    live: bool  # a parameter of the dynamics, applied to the running model
+    live: bool  # a parameter of the dynamics, applied to the running model; others build a new one
 
 
 class Explorer:
@@ -222,6 +225,11 @@ class Explorer:
         self._turn = widgets.IntSlider(value=-60, min=-180, max=180, step=5, description="turn",
                                        continuous_update=False)
         self._build()  # also fills the options of the view
+        for control in self._controls:
+            if control.live and _gives_initial_trait(self.model, control.path):
+                control.live = False
+                if control.widget.has_trait("continuous_update"):
+                    control.widget.continuous_update = False
         if view not in self._view.options:
             raise ValueError(f"view {view!r} is not available for this model; choose one of "
                              f"{list(self._view.options)}")
@@ -833,6 +841,14 @@ def _control(spec, name, control):
     if widget.has_trait("style") and hasattr(widget.style, "description_width"):
         widget.style.description_width = "initial"
     return _Control(name=name, path=path, widget=widget, live=live)
+
+
+def _gives_initial_trait(model, path) -> bool:
+    """Whether the parameter at ``path`` gives the first cells a trait, which the living cells would keep."""
+    match = re.fullmatch(r"dynamics\.operators\[(\d+)\]\.parameters\.(\w+)", path)
+    operator = model.pipeline.operators[int(match[1])] if match else None
+    return (model.spec.state.identity_based and isinstance(operator, StackOperator)
+            and match[2] in operator.initial_traits())
 
 
 def _build_model(spec, resources):

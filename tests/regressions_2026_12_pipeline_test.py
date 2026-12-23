@@ -457,6 +457,7 @@ def test_two_stacks_that_set_a_trait_to_different_values_warn():
         build_model(_model(inner(kappa=3.0), outer(kappa=3.0), identity_based=True))
         model = build_model(_model(inner(kappa=3.0), outer(kappa=5.0), identity_based=True, traits={"kappa": 1.0}))
         model.step()
+    with pytest.warns(UserWarning, match="the living cells keep their values"):  # and no word about the two stacks
         model.reconfigure({"dynamics.operators[0].parameters.kappa": 4.0})
     assert np.all(model.lgca.props["kappa"][:] == 1.0)
 

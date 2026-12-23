@@ -403,8 +403,10 @@ new output directory without ``--trusted-paths``.
 ``metadata["provenance"]`` of every model (and ``metadata.json``) records where
 a result came from: the versions of Python and the packages, the platform, the
 operators with their parameters including defaults, the SHA-256 hashes of the
-source code of every rule, term and reaction the model runs (rules change more
-often than versions), and of the files it read. The command line adds the hash
+source code of every rule, term, reaction, switch cue and mutation effect the
+model runs (rules change more often than versions; the hash is taken when the
+function is defined, so later edits of its file do not change it), and of the
+files it read. The command line adds the hash
 of the model file, the git commit of biolgca when it runs from a checkout, and
 the hashes of the archived files. ``biolgca run`` and ``biolgca validate`` warn
 when an archived model has changed since the run that wrote it, as its results
@@ -442,6 +444,9 @@ Between runs, ``compiled.reconfigure({"birth_rate": 0.3})`` changes the
 dynamics of the running model, e.g. a rate after a burn-in, as the sliders of
 :func:`lgca.explore` do; paths are those of :func:`lgca.study.vary`. The change
 is tried on a copy of the model first and is applied only if that works.
+The living cells keep their traits: a parameter that gives the first cells a
+trait, e.g. ``r_b`` of ``evo_steric``, has no effect on them, and a warning
+says so; change them with ``compiled.lgca.props["r_b"][:] = value``.
 ``metadata["reconfigurations"]`` records the step and the old and new values,
 and ``compiled.initial_spec`` keeps the spec the model was built from, so the
 run can be repeated. A step that raises is rolled back: the model is then as
@@ -456,8 +461,9 @@ optional soft limit on all cells of a node in addition to the channels. An
 operator capacity that conflicts with it is rejected. With volume exclusion,
 a node still holds at most ``K`` cells per species. The metadata record
 the number of channels as ``channel_capacity``, apart from the capacities of
-the growth operators, ``growth_capacities``; with one ``birth_death``
-operator, ``capacity`` is the one it uses.
+the ``birth_death`` operators, ``growth_capacities``; with one of them,
+``capacity`` is the one it uses. Every other rule, e.g. ``go_or_grow.growth``,
+reads ``state.capacity``.
 
 Recording and temporary-memory budgets
 --------------------------------------

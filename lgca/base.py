@@ -914,8 +914,8 @@ class LGCA_base(ABC):
         from .transaction import StepTransaction
 
         transaction = StepTransaction.of(self)  # a step that raises is rolled back
-        transaction.begin()
         try:
+            transaction.begin()
             self.interaction(self)
             self.apply_boundaries()
             if getattr(self, "enable_propagation", True):
@@ -923,8 +923,7 @@ class LGCA_base(ABC):
                 self.apply_boundaries()
             self.update_dynamic_fields()
         except BaseException as exc:
-            transaction.rollback()
-            exc.add_note("the step was rolled back: the model is in the state before it")
+            transaction.undo(exc)
             raise
         transaction.commit()
 

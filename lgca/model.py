@@ -19,6 +19,7 @@ import numpy as np
 from . import get_lgca
 from .base import normalize_dims
 from .lattice_state import _pad_field
+from .operator_base import InteractionOperator
 from .operator_registry import UnknownPluginError
 from .pipeline import (
     BirthDeathSpec,
@@ -28,6 +29,7 @@ from .pipeline import (
     ReorientationTermSpec,
     compile_pipeline,
 )
+from .rules import StackOperator
 from .simulation import DEFAULT_RECORDING_LIMIT_BYTES, RunData, SimulationRunner
 
 
@@ -1192,6 +1194,8 @@ class ModelContext:
     fields: dict[str, Any]
     metadata: dict[str, Any]
     first_step: int = 1  # the first step that the operators compiled with this context run
+    # in a trial step: the memo with the copies of the lattice and the observers, for operators that refer to them
+    _copies: dict | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -1230,6 +1234,11 @@ class CompiledModel:
         runs one step on a copy of the model. If that fails, the error is
         raised and the model is unchanged.
 
+        Some stacks have parameters that give the first cells a trait, e.g.
+        ``r_b`` of ``evo_steric``. The living cells keep their traits, so a
+        new value has no effect on them, and a warning says so; set their
+        trait with ``model.lgca.props["r_b"][:] = value``.
+
         Parameters
         ----------
         changes : mapping
@@ -1267,7 +1276,9 @@ class CompiledModel:
         paths = {path: deepcopy(value) for path, value in paths.items()}  # the model's own, like its spec
         old = {path: deepcopy(_get(self.spec, _tokens(path))) for path in paths}
         spec = _normalize_and_validate_spec(vary(self.spec, paths))
-        _try_step(self, spec)
+        trial = _try_step(self, spec)
+        if trial is not None:
+            _warn_kept_traits(self.pipeline, trial)
         metadata = deepcopy(self.metadata)
         metadata["reconfigurations"] = [*metadata.get("reconfigurations", []), {
             "from_step": self._step + 1,
@@ -1302,15 +1313,17 @@ class CompiledModel:
             raise RuntimeError(f"step {self._step + 1} of this model failed ({self._failed}) and may have "
                                "been applied in part; rebuild the model to go on, e.g. with "
                                "build_model(model.spec) (Reset in lgca.explore)")
+        before = self._step
         transaction = self._begin() if self.rollback else None
         try:
-            self.pipeline.execute_step(self.context, self._step + 1, **timing)
+            self.pipeline.execute_step(self.context, before + 1, **timing)
+            self._step = before + 1
         except BaseException as exc:
+            self._step = before
             self._undo(exc, transaction)
             raise
-        if transaction is not None:
+        if transaction is not None:  # an interrupt from here on finds the step applied and counted
             transaction.commit()
-        self._step += 1
 
     def _begin(self):
         from .transaction import StepTransaction
@@ -1323,16 +1336,8 @@ class CompiledModel:
 
     def _undo(self, exc, transaction):
         """Roll the failed step back, or refuse further steps if it cannot be."""
-        step = self._step + 1
-        if transaction is not None:
-            try:
-                transaction.rollback()
-            except Exception as error:  # noqa: BLE001 - the step's own error is the one raised
-                exc.add_note(f"step {step} could not be rolled back ({type(error).__name__}: {error})")
-            else:
-                exc.add_note(f"step {step} was rolled back: the model is in the state before it")
-                return
-        self._failed = f"{type(exc).__name__}: {exc}"
+        if transaction is None or not transaction.undo(exc, f"step {self._step + 1}"):
+            self._failed = f"{type(exc).__name__}: {exc}"
 
     def run(self, showprogress: bool = True, *, max_recording_bytes=DEFAULT_RECORDING_LIMIT_BYTES):
         """Run with an explicit fixed-buffer recording budget (None disables it)."""
@@ -1528,17 +1533,48 @@ def _try_step(compiled, spec):
     """Run one step of a copy of the model with ``spec``, so that errors show before a change is made.
 
     Some values are checked only when the model steps, e.g. a rate that must be a probability.
+    Returns the pipeline of the trial, or None if the model could not be copied.
     """
-    try:  # the copy leaves out the running model, whose solvers may not be copied
-        lattice = deepcopy(compiled.lgca, {id(compiled): None})
+    from .pipeline import _copy_failure
+
+    copies = {id(compiled): None}  # the copy leaves out the running model, whose solvers may not be copied
+    try:
+        lattice = deepcopy(compiled.lgca, copies)
         metadata = deepcopy(compiled.metadata)
-    except TypeError as exc:
-        warn_user(f"the change could not be tried on a copy of the model ({exc}); it is applied unchecked",
-                  UncheckedChangeWarning)
-        return
+        if any(isinstance(operator, InteractionOperator) for operator in spec.dynamics.operators):
+            # operator objects may refer to observers of the spec: the trial must not write into those
+            deepcopy(spec.analysis.observers, copies)
+    except Exception as exc:  # noqa: BLE001 - whatever the user's objects raise when they are copied
+        warn_user(f"the change could not be tried on a copy of the model ({_copy_failure(exc)}); it is applied "
+                  "unchecked", UncheckedChangeWarning)
+        return None
     context = ModelContext(lgca=lattice, spec=spec, fields=dict(compiled.context.fields), metadata=metadata,
-                           first_step=compiled._step + 1)
-    _compile_running(context).execute_step(context, context.first_step)
+                           first_step=compiled._step + 1, _copies=copies)
+    pipeline = _compile_running(context)
+    pipeline.execute_step(context, context.first_step)
+    return pipeline
+
+
+def _initial_traits(pipeline) -> dict[str, list]:
+    """Trait -> the values that parameters of the stacks of ``pipeline`` give the first cells."""
+    traits = {}
+    for operator in pipeline.operators:
+        if isinstance(operator, StackOperator):
+            for name, value in operator.initial_traits().items():
+                traits.setdefault(name, []).append(value)
+    return traits
+
+
+def _warn_kept_traits(old, new) -> None:
+    """Warn if ``new`` changes a parameter that gives cells their initial trait: the living cells keep theirs."""
+    before = _initial_traits(old)
+    for name, values in _initial_traits(new).items():
+        if name in before and not (len(values) == len(before[name])
+                                   and all(map(np.array_equal, values, before[name]))):
+            warn_user(f"the changed parameter gives cells their initial trait {name!r}; the living cells keep "
+                      f"their values, and only what the rule computes from the parameter itself follows it (e.g. "
+                      f"a default death rate). To change the living cells, set lgca.props[{name!r}][:] = value; "
+                      "for a run with the new initial value, build a new model")
 
 
 def _draw_seed() -> int:

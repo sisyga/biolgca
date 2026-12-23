@@ -56,6 +56,7 @@ import numpy as np
 
 from .operator_base import array_defaults, read_only
 from .operator_registry import register_function, reserved_parameters
+from .provenance import source_hash
 from .switching import Probability, parse_probability
 
 __all__ = ["mutation_effect"]
@@ -98,6 +99,7 @@ def mutation_effect(function: Callable | None = None, *, name: str | None = None
         if reserved:
             raise TypeError(f"{name or function.__name__}: {', '.join(reserved)} are keys of the effect and never "
                             "reach the function; rename the parameter")
+        source_hash(function)  # for the provenance of runs, while the file holds the code that is defined
         register_function(_EFFECTS, name or function.__name__, function, replace, "mutation effect")
         return function
 
