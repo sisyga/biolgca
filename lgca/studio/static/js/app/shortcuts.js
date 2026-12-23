@@ -1,11 +1,10 @@
 // Keyboard shortcuts of the window, and the sheet that lists them.
-import { html } from '../lib.js';
+import { html, useState, useEffect } from '../lib.js';
 import { ui, setUi, undo, redo, setView, view, info, status, fieldNames, traitNames, doc, rules } from '../store.js';
 import { togglePlay, step, reset } from '../connection.js';
 import { Dialog } from '../ui.js';
 import { chooseFile, saveProject, newSeed, setDialog, toggleTheme } from './actions.js';
 import { changeSpeed } from './transport.js';
-import { TOOL_KEYS } from '../view/tools/tools.js';
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 /** How the main modifier key is written: "Ctrl+" or "⌘". */
@@ -87,8 +86,10 @@ export function listenForShortcuts() {
 }
 
 export function ShortcutsDialog() {
+  const [tools, setTools] = useState([]);   // asked for here, so that the window also works without the tools
+  useEffect(() => { import('../view/tools/tools.js').then(({ TOOL_KEYS }) => setTools([{ group: 'Tools of the view', items: TOOL_KEYS }]), () => {}); }, []);
   return html`<${Dialog} title="Keyboard shortcuts" width=${720} onClose=${() => setDialog(null)}>
-    <div class="shortcut-groups">${[...SHORTCUTS, { group: 'Tools of the view', items: TOOL_KEYS }].map(({ group, items }) => html`<section><h3>${group}</h3><dl>
+    <div class="shortcut-groups">${[...SHORTCUTS, ...tools].map(({ group, items }) => html`<section><h3>${group}</h3><dl>
       ${items.map((item) => html`<div><dt>${item.label}</dt><dd>${item.keys.map((key) => html`<kbd>${key}</kbd>`)}</dd></div>`)}</dl></section>`)}</div>
     <p class="hint">In the view: turn the wheel to zoom, drag to move. In number fields the arrow keys change the value, with Shift ten times as fast.</p><//>`;
 }

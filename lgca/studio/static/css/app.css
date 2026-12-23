@@ -216,3 +216,8 @@
   .ways, .concepts, .concept-words, .shortcut-groups { grid-template-columns: minmax(0, 1fr); } .pick-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 }
 @media (max-width: 700px) { .topbar .undo, .wordmark { display: none; } .model-name .sizer { max-width: 140px; } }
+
+/* a suggestion that can be pressed (js/app/attempts.js) */
+.attempt { padding: 1px 7px; margin-left: -4px; border: 1px solid var(--accent-line); border-radius: 999px; color: var(--accent); font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--panel); cursor: pointer; }
+.attempt:hover { border-color: var(--accent); }
+.attempt[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }

@@ -33,7 +33,7 @@ export function Timeline({ lines, spread, last, log, whole, unit, onCursor }) {
     const font = `11px ${css('--font')}`, first = spread ? 3 : 1;
     const spreadOf = (row, sign) => row[1].map((value, i) => (value === null || row[2][i] === null ? null : value + sign * row[2][i]));
     const options = {
-      width: Math.max(80, element.clientWidth), height: element.clientHeight, legend: { show: false }, pxAlign: true, padding: [6, 6, 0, 0],
+      width: Math.max(80, element.clientWidth), height: element.clientHeight, legend: { show: false }, pxAlign: true, padding: [6, 14, 0, 0],
       cursor: { sync: { key: linked.key, setSeries: false }, drag: { x: false, y: false }, points: { size: 7, width: 2, stroke: css('--panel'), fill: (u, i) => u.series[i]._colour } , y: false },
       scales: { x: { time: false, range: (u, low, high) => (high > low ? [low, high] : [low ?? 0, (low ?? 0) + 1]) },
         y: { distr: log ? 3 : 1, range: log ? undefined : (u, low, high) => limits(low, high, unit) } },

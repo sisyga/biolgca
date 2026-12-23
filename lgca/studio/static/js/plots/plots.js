@@ -33,11 +33,12 @@ export function charts(model, species, theme) {
 /** Shown without a choice of the user: what the rules of this model can change. */
 function usual(list, model, operators) {
   const offered = new Set(list.map((chart) => chart.id)), chosen = [], add = (...ids) => chosen.push(...ids.filter((id) => offered.has(id) && !chosen.includes(id)));
-  const names = operators.filter((rule) => !rule._muted).flatMap((rule) => [rule.name, ...(rule.terms ?? []).map((term) => term.name)]).join(' '), kinds = new Set(model.operators.map(({ kind }) => kind));
+  const names = operators.filter((rule) => !rule._muted).flatMap((rule) => [rule.name, ...(rule.terms ?? []).map((term) => term.name), ...[rule, ...(rule.terms ?? [])].flatMap((item) => [...JSON.stringify(item.parameters?.program ?? '').matchAll(/"block":"(\w+)"/g)].map((found) => found[1]))]).join(' '),
+    kinds = new Set(model.operators.map(({ kind }) => kind));
   if (kinds.has('birth_death') || kinds.has('phenotype_switch') || !operators.length) add('cells');
   add(...list.map((chart) => chart.id).filter((id) => /^(field|trait):/.test(id)).slice(0, 2));
-  if (/align|nematic|persist|directed|guidance|blocks\.(cue|reorientation)/.test(names)) add('alignment');
-  if (kinds.has('phenotype_switch') || /rest|go_or/.test(names)) add('moving');
+  if (/align|nematic|persist|directed|guidance|cue_(keep|nematic|neighbours)|flux/.test(names)) add('alignment');
+  if (kinds.has('phenotype_switch') || /rest_or_move|\bmove\b|resting|go_or/.test(names)) add('moving');
   add('per-node', 'cells');
   return chosen.slice(0, 4);
 }

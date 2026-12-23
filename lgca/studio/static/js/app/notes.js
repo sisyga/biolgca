@@ -5,6 +5,7 @@ import { doc, edit } from '../store.js';
 import { Button } from '../ui.js';
 import { Icon } from '../icons.js';
 import { showSide } from './actions.js';
+import { attempt, Attempt } from './attempts.js';
 
 const notes = computed(() => (doc.value?.studio.notes || '').trim());
 const title = computed(() => doc.value?.model.description.title);
@@ -40,14 +41,15 @@ export function parseNotes(text) {
   return blocks.filter((block) => block.kind !== 'gap');
 }
 
-const Block = ({ block }) => (block.kind === 'list' ? html`<ul>${block.items.map((item) => html`<li>${inline(item)}</li>`)}</ul>` : html`<p>${inline(block.text)}</p>`);
+const Suggestion = ({ text }) => { const found = attempt(text); return html`<li>${found && html`<${Attempt} ...${found} />`}${inline(found ? found.rest : text)}</li>`; };
+const Block = ({ block, attempts }) => (block.kind === 'list' ? html`<ul>${block.items.map((item) => (attempts ? html`<${Suggestion} text=${item} />` : html`<li>${inline(item)}</li>`))}</ul>` : html`<p>${inline(block.text)}</p>`);
 
 /** The text with its suggestions; further parts with a heading (reference, symbols) are folded away. */
 export function NotesText({ text }) {
   const parts = [{ title: null, blocks: [] }];
   for (const block of parseNotes(text)) { if (block.kind === 'head') parts.push({ title: block.text.replace(/:$/, ''), blocks: [] }); else parts.at(-1).blocks.push(block); }
   return html`<div class="notes-text">${parts.filter((part) => part.title || part.blocks.length).map(({ title: heading, blocks }) => {
-    const body = blocks.map((block) => html`<${Block} block=${block} />`);
+    const body = blocks.map((block) => html`<${Block} block=${block} attempts=${heading === 'Try'} />`);
     if (!heading) return body;
     return heading === 'Try' ? html`<h4>Try</h4>${body}` : html`<details key=${heading}><summary>${inline(heading)}</summary><div class="notes-more">${body}</div></details>`;
   })}</div>`;
