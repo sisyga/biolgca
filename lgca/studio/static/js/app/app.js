@@ -6,10 +6,11 @@ import { Window } from './layout.js';
 import { Dialogs } from './dialogs.js';
 import { Tour } from './tour.js';
 import { LessonWatch } from '../lessons/panel.js';
+import { themeOf } from './themes.js';
 import { listenForShortcuts } from './shortcuts.js';
 
 export function App() {
-  document.documentElement.dataset.theme = ui.value.theme;
+  document.documentElement.dataset.theme = themeOf(ui.value.theme).name;
   useEffect(() => listenForShortcuts(), []);
   const title = doc.value?.model.description.title;
   useEffect(() => { document.title = title ? `${title} – biolgca Studio` : 'biolgca Studio'; }, [title]);

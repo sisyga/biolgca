@@ -6,6 +6,7 @@ import { saveBlob } from '../../connection.js';
 import { Button, Dialog, Field, NumberField, Note, Segmented, Slider, Switch, toast } from '../../ui.js';
 import { Icon } from '../../icons.js';
 import { stage } from '../stage.js';
+import { paper } from '../look.js';
 import { store, rewritten } from './past.js';
 import { SIZES as PICTURES, fileStem, pictureOf, titleAt } from './picture.js';
 import { framesOfRun, bitrateFor, render, tweens } from './render.js';
@@ -23,7 +24,7 @@ export const openVideoDialog = () => { open.value = 'video'; };
 
 // ------------------------------------------------------------------ pictures
 
-const pictureDefaults = () => remembered(PICTURE, { size: 'screen', legend: true, title: true, background: view.value.background });
+const pictureDefaults = () => remembered(PICTURE, { size: 'screen', legend: true, title: true, background: paper.value ? 'bright' : 'dark' });
 
 /** Save the view as a PNG file at once, with the settings used last. */
 export async function savePicture(options = {}) {
@@ -97,7 +98,7 @@ const waiting = (left) => (left === null ? '' : left < 2 ? 'nearly done' : left 
 function VideoDialog() {
   void rewritten.value;
   const first = store.first, last = store.last, work = making.value, result = ready.value;
-  const [wish, setWish] = useState(() => ({ ...remembered(VIDEO, { format: 'mp4', fps: 15, size: 960, legend: true, title: true, glide: false, background: view.value.background, steps: 100 }), kind: store.length > 1 ? 'past' : 'next', from: first, to: last, every: 1 }));
+  const [wish, setWish] = useState(() => ({ ...remembered(VIDEO, { format: 'mp4', fps: 15, size: 960, legend: true, title: true, glide: false, background: paper.value ? 'bright' : 'dark', steps: 100 }), kind: store.length > 1 ? 'past' : 'next', from: first, to: last, every: 1 }));
   const [can, setCan] = useState(null), [shape, setShape] = useState(null);
   const change = (changes) => { const next = { ...wish, ...changes }, { format, fps, size, legend, title, glide, background, steps } = next; localStorage.setItem(VIDEO, JSON.stringify({ format, fps, size, legend, title, glide, background, steps })); setWish(next); };
   useEffect(() => { formats().then((known) => { setCan(known); setWish((now) => (known[now.format] ? now : { ...now, format: known.webm ? 'webm' : 'gif' })); }); }, []);

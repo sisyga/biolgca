@@ -6,6 +6,7 @@ import { send, pause } from '../../connection.js';
 import { Button, toast } from '../../ui.js';
 import { Icon } from '../../icons.js';
 import { stage } from '../stage.js';
+import { paper } from '../look.js';
 import { anatomy, inspected } from './state.js';
 import { mark } from './marks.js';
 import { changes, movers, speciesOf } from './sensing.js';
@@ -196,7 +197,7 @@ function Thumbnail({ stage: item, first, lattice, colours, crop }) {
 export function Anatomy() {
   const film = anatomy.value, lattice = info.value, list = useRef(null);
   const { stages, index, playing } = film || {};
-  const bright = view.value.background === 'bright', changes = stages && index > 0 && !stages[index].moves ? stages[index].changed.length : 0;
+  const bright = paper.value, changes = stages && index > 0 && !stages[index].moves ? stages[index].changed.length : 0;
   // outlines around nearly every node would only hide the cells
   const outlined = changes > 0 && changes <= (lattice.dims.length > 2 ? 400 : 0.6 * nodeCount(lattice.dims));
   useEffect(() => {
@@ -209,7 +210,7 @@ export function Anatomy() {
   const own = inspected.value;
   const { follow, cell } = film ?? {}, there = stages ? find(stages[index].cells, cell) : null;
   useEffect(() => {     // the cell takes the outline along when it moves; without identities the place stays
-    const node = there?.node ?? follow, dark = view.value.background !== 'bright';
+    const node = there?.node ?? follow, dark = !paper.value;
     mark('follow', stages && own !== node ? [node] : null, dark ? '#ffffff' : '#15202a', 2.25);
     const home = stages && stages[index].moves && there && there.node !== follow; mark('follow-home', home ? [follow] : null, dark ? 'rgba(255, 255, 255, .4)' : 'rgba(20, 32, 42, .4)', 1.25);
   }, [stages, index, own, follow, cell]);

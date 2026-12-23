@@ -159,7 +159,27 @@ def test_a_pressed_suggestion_names_its_change(page):
     page.click('[data-tour="play"]')
 
 
-@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_a_design_reaches_every_part_of_the_page_and_stays(page):
+    ground = "getComputedStyle(document.querySelector('.topbar')).backgroundColor"
+    before = state(page, ground)
+    page.get_by_role("button", name="Design", exact=True).click()
+    page.get_by_role("radio", name="Darcula").click()
+    page.get_by_role("radio", name="Darcula", checked=True).wait_for()
+    assert state(page, ground) == "rgb(49, 51, 53)" != before
+    page.keyboard.press("ArrowRight")  # the arrow keys try the next one
+    page.get_by_role("radio", name="VS Code dark", checked=True).wait_for()
+    page.get_by_role("radio", name="VS Code light").click()
+    page.keyboard.press("Escape")
+    assert state(page, "document.documentElement.dataset.theme") == "vscode-light"
+    assert page.locator(".centre").get_attribute("data-theme") == "vscode-dark"  # the lattice stays on dark ground
+    page.reload()
+    until(page, "!!s.frame.value")
+    assert state(page, "document.documentElement.dataset.theme") == "vscode-light"
+    page.keyboard.press("t")
+    assert state(page, "document.documentElement.dataset.theme") == "vscode-dark"
+
+
+@pytest.mark.parametrize("theme", ["dark", "light", "atelier"])
 def test_a_number_can_be_read_while_it_is_typed_into_a_block(page, theme):
     page.evaluate(f"async () => {{ {STORE} s.setUi({{ theme: '{theme}' }}); }}")
     page.click('[data-tour="add-rule"]')

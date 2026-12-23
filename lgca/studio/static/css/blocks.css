@@ -159,7 +159,7 @@
 .blocklyWidgetDiv .blocklyHtmlInput.names-parameter { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
 .studio-number-name { margin: 0; padding: 2px 8px 7px; color: var(--ink); font: 500 var(--text-s)/1.35 var(--font); }
 .studio-number-slider { display: grid; grid-template-columns: auto 160px auto; gap: 8px; align-items: center; padding: 6px 8px; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.blocklyTooltipDiv { max-width: 300px; padding: 7px 10px; border: 0; border-radius: var(--r2); background: #0d161c; color: #e6edf1; opacity: 1; font: 400 var(--text-s)/1.4 var(--font); box-shadow: var(--shadow-2); }
+.blocklyTooltipDiv { max-width: 300px; padding: 7px 10px; border: 0; border-radius: var(--r2); background: var(--tip); color: var(--tip-ink); opacity: 1; font: 400 var(--text-s)/1.4 var(--font); box-shadow: var(--shadow-2); }
 .blocklyTooltipDiv .example { margin-top: 4px; color: #9fb3bf; }
 .studio-number-slider button { grid-column: 1 / -1; justify-self: center; height: 24px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--r2); background: var(--panel-2); color: var(--ink); font: 500 var(--text-s)/1 var(--font); cursor: pointer; }
 .studio-number-slider button:hover { border-color: var(--accent); }

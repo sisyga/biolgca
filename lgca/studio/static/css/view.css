@@ -1,6 +1,6 @@
-/* The lattice view (js/view). The stage has colours of its own: a dark field in both themes, or white for
-   print (data-ground="bright"); --field is the colour behind the lattice, read by js/view/stage.js. */
-.stage { --field: #070d12; --on: #e4edf2; --on-2: #a3b4bf; --on-3: #7f929e; --bar: #0e1216; --hold: rgba(160, 195, 212, .14); --edge: rgba(160, 195, 212, .16); --lit: #eef1f3;
+/* The lattice view (js/view). The stage has colours of its own: the dark field of the design (--st-...),
+   or white for print (data-ground="bright"); --field is the colour behind the lattice, in js/app/themes.js for WebGL. */
+.stage { --field: var(--st-field); --on: var(--st-on); --on-2: var(--st-on-2); --on-3: var(--st-on-3); --bar: var(--st-bar); --hold: rgba(160, 195, 212, .14); --edge: rgba(160, 195, 212, .16); --lit: var(--st-lit);
   position: relative; display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--field); color: var(--on); container: stage / inline-size; }
 .stage[data-ground="bright"] { --field: #ffffff; --on: #15202a; --on-2: #46545f; --on-3: #677480; --bar: #f6f8f9; --hold: rgba(30, 55, 72, .09); --edge: rgba(30, 55, 72, .15); --lit: #12181d; }
 .stage :focus-visible { box-shadow: 0 0 0 2px var(--lit); }

@@ -4,6 +4,7 @@ import { api, saveBlob, sessionUrl, send, play } from '../connection.js';
 import { doc, dirty, edit, openDocument, view, info, status, setUi, ui } from '../store.js';
 import { toast } from '../ui.js';
 import { optional } from './lazy.js';
+import { counterpart } from './themes.js';
 
 export const setDialog = (dialog) => setUi({ dialog });
 
@@ -142,7 +143,6 @@ export function showRule(id) {
   };
   requestAnimationFrame(find);
 }
-export const toggleTheme = () => {
-  const theme = ui.value.theme === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('studio.theme', theme); setUi({ theme });
-};
+export const setTheme = (theme) => { localStorage.setItem('studio.theme', theme); setUi({ theme }); };
+/** From a dark design to its light counterpart, and back. */
+export const toggleTheme = () => setTheme(counterpart(ui.value.theme));

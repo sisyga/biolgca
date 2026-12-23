@@ -1,6 +1,8 @@
-// The look of the blocks: a Blockly theme made of the colours of css/tokens.css, in both modes, and a
+// The look of the blocks: a Blockly theme made of the colours of the design, and a
 // renderer (zelos with smaller measures and our type). Blocks are tinted paper with a coloured edge rather
 // than solid colour, so that long rules stay readable and calm.
+
+import { themeOf } from '../app/themes.js';
 
 const property = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -20,7 +22,7 @@ export function mix(first, second, share) {
 }
 
 export function makeTheme(Blockly, categories) {
-  const panel = property('--panel'), dark = document.documentElement.dataset.theme === 'dark', ink = property('--ink');
+  const panel = property('--panel'), design = document.documentElement.dataset.theme, dark = !!themeOf(design).dark, ink = property('--ink');
   const styles = {}, group = {};
   const style = (colour, strength = 1) => ({
     colourPrimary: mix(colour, panel, (dark ? 0.24 : 0.15) * strength), colourSecondary: property(dark ? '--bg' : '--panel'),
@@ -33,7 +35,7 @@ export function makeTheme(Blockly, categories) {
   }
   styles.studio = { ...style(property('--ink-3'), dark ? 0.8 : 0.9), hat: '' };
   group.studio = { colour: property('--ink-3') };
-  const name = `studio-${dark ? 'dark' : 'light'}`;
+  const name = `studio-${design}`;
   return new Blockly.Theme(name, styles, group, {
     workspaceBackgroundColour: property('--panel-2'), toolboxBackgroundColour: panel, toolboxForegroundColour: ink,
     flyoutBackgroundColour: panel, flyoutForegroundColour: ink, flyoutOpacity: 1, scrollbarColour: property('--line-2'), scrollbarOpacity: 0.9,

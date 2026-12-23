@@ -4,7 +4,7 @@ import { view, setView, info } from '../store.js';
 import { Button, Popover, Segmented, Select, Switch, Slider } from '../ui.js';
 import { Icon } from '../icons.js';
 import { stage, fitted } from './stage.js';
-import { MODES, fitting, look, speciesList, colormapOf } from './look.js';
+import { MODES, fitting, look, speciesList, colormapOf, paper } from './look.js';
 import { fresh } from './follow.js';
 import { COLORMAPS, SEQUENTIAL, stops, cssGradient, parseColour } from './colormaps.js';
 
@@ -49,7 +49,7 @@ function Overlay({ now, model }) {
 function Colormaps({ now, model }) {
   const mode = now.mode === 'cells' ? (now.colouring === 'trait' ? 'trait' : now.overlay === 'field' ? 'field' : null) : now.mode;
   if (!mode || mode === 'species' || (mode === 'flux' && now.d > 1)) return null;
-  const light = view.value.background === 'bright', current = colormapOf(view.value, mode, { d: now.d, species: now.species, S: model.n_species, paper: light });
+  const light = paper.value, current = colormapOf(view.value, mode, { d: now.d, species: now.species, S: model.n_species, paper: light });
   const tint = look.value.palette[now.species ?? 0] ?? parseColour('#3ddc84');
   const names = SEQUENTIAL.filter((name) => (name === 'glow' ? mode === 'density' && (model.n_species === 1 || now.species !== null) : name === 'sides' ? mode === 'flux' : name === 'fluorescence' ? mode !== 'density' || model.n_species > 1 || now.species !== null : true));
   return html`<div class="group"><div class="label">Colours</div><div class="maps" role="radiogroup" aria-label="Colours">${names.map((name) => html`
@@ -63,7 +63,7 @@ function Settings({ now, model }) {
     <div class="stack pad">
       <${Colormaps} now=${now} model=${model} />
       <div class="group"><div class="label">Background</div><${Segmented} label="Background" value=${settings.background} onChange=${on('background')}
-        options=${[{ value: 'dark', label: 'Dark field', icon: 'moon', tip: 'Luminous cells, like a fluorescence image' }, { value: 'bright', label: 'White, for print', icon: 'sun', tip: 'Dark cells on white paper' }]} /></div>
+        options=${[{ value: 'dark', label: 'Of the design', icon: 'palette', tip: 'Luminous cells on a dark field, like a fluorescence image; the design Atelier paints them on paper' }, { value: 'bright', label: 'White, for print', icon: 'sun', tip: 'Dark cells on white paper' }]} /></div>
       ${now.d === 3 && html`<${Cut} now=${now} model=${model} />`}
       <div class="group switches">
         <${Switch} label="Axes" checked=${settings.axes !== false} onChange=${on('axes')} />

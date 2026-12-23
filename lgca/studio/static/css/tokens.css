@@ -1,5 +1,6 @@
 /* Colours, type and spacing of biolgca Studio. The lattice is shown like a fluorescence image:
-   luminous cells on a dark field; the panels around it stay quiet. Colour belongs to the data: cells, fields,
+   luminous cells on a dark field; the panels around it stay quiet. This file has the two designs of Studio itself,
+   themes.css the others, painted.css the brushwork of the painted ones; js/app/themes.js lists them all. Colour belongs to the data: cells, fields,
    directions and the groups of rules have hues, and the controls around them have none. What can be pressed or
    is chosen is told by --accent, which is the ink itself; --ok, --warn and --danger only report a state. */
 @font-face { font-family: "Instrument Sans"; src: url("/static/vendor/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
@@ -25,9 +26,8 @@
   --ink: #12181d; --ink-2: #434e57; --ink-3: #5f6a73;
   --accent: #12181d; --accent-ink: #ffffff; --accent-soft: #e8ebee; --accent-line: #8a959e; --data: #33414c; --data-soft: #dfe4e8; --ok: #0b7a4b;
   --danger: #b3261e; --danger-soft: #fbe9e7; --warn: #8a5a00; --warn-soft: #fdf1d8; --info: #1d5fb8; --info-soft: #e5effc;
-  --stage: #0a1116; --stage-ink: #dbe6ec; --stage-ink-2: #8da0ac; --stage-panel: rgba(16, 26, 33, .86); --stage-line: rgba(160, 190, 205, .2);
+  --stage: #0a1116; --tip: #262d33; --tip-ink: #eef1f3; --stage-ink: #dbe6ec; --stage-ink-2: #8da0ac; --stage-panel: rgba(16, 26, 33, .86); --stage-line: rgba(160, 190, 205, .2);
   --shadow-1: 0 1px 2px rgba(20, 35, 48, .08); --shadow-2: 0 6px 24px rgba(20, 35, 48, .16), 0 1px 3px rgba(20, 35, 48, .1);
-  --focus: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
   /* groups of rules and blocks */
   --movement: #2563c9; --growth: #b93a4a; --switching: #7a45c4; --fields: #9a6200; --custom: #0b7a5e; --evolution: #a3357f;
   --sensing: #0f7186; --logic: #46545f; --maths: #5b6470; --directions: #2563c9;
@@ -40,10 +40,14 @@
   --accent: #eef1f3; --accent-ink: #12181d; --accent-soft: #282f36; --accent-line: #6b7781; --data: #c3cdd5; --data-soft: #333c44; --ok: #4cd493;
   --danger: #ff8a80; --danger-soft: #3a1c1b; --warn: #f3c05c; --warn-soft: #362a12; --info: #8bbcff; --info-soft: #182a41;
   --stage: #060b0f;
+  --st-field: #070d12; --st-on: #e4edf2; --st-on-2: #a3b4bf; --st-on-3: #7f929e; --st-bar: #0e1216; --st-lit: #eef1f3;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .4); --shadow-2: 0 8px 30px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .04);
   --movement: #79aaff; --growth: #ff8d99; --switching: #c39bff; --fields: #f0b955; --custom: #3ddc97; --evolution: #f092cf;
   --sensing: #56c7dc; --logic: #b1c0ca; --maths: #9fb0bb; --directions: #79aaff;
 }
+
+/* here, so that the ring has the colours of the design around the control */
+:root, [data-theme] { --focus: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }

@@ -83,14 +83,14 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 .menu-item.danger { color: var(--danger); } .menu-item.danger .icon { color: inherit; }
 .menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 
-.tip { position: fixed; z-index: 200; max-width: 300px; padding: 6px 9px; border-radius: var(--r2); background: #262d33; color: #eef1f3; font-size: var(--text-s); line-height: 1.4; box-shadow: var(--shadow-2); pointer-events: none; animation: fade .1s; }
+.tip { position: fixed; z-index: 200; max-width: 300px; padding: 6px 9px; border-radius: var(--r2); background: var(--tip); color: var(--tip-ink); font-size: var(--text-s); line-height: 1.4; box-shadow: var(--shadow-2); pointer-events: none; animation: fade .1s; }
 /* quiet beside its label, but 24 px to aim at */
 .help { display: inline-flex; margin: -5.5px; padding: 5.5px; border: 0; background: none; color: var(--ink-3); opacity: .75; cursor: help; }
 .help:hover, .help:focus-visible { opacity: 1; }
 .help:hover { color: var(--accent); }
 
 .toasts { position: fixed; z-index: 150; left: 50%; bottom: 76px; display: grid; justify-items: center; gap: var(--s2); transform: translateX(-50%); pointer-events: none; }
-.toast { display: flex; align-items: center; gap: var(--s2); max-width: min(560px, 90vw); padding: 8px 8px 8px 12px; border-radius: var(--r3); background: #262d33; color: #eef1f3; box-shadow: var(--shadow-2); pointer-events: auto; animation: rise .2s var(--ease); }
+.toast { display: flex; align-items: center; gap: var(--s2); max-width: min(560px, 90vw); padding: 8px 8px 8px 12px; border-radius: var(--r3); background: var(--tip); color: var(--tip-ink); box-shadow: var(--shadow-2); pointer-events: auto; animation: rise .2s var(--ease); }
 .toast .icon { color: #4cd493; } .toast.error .icon { color: #ff8a80; } .toast.warning .icon { color: #f3c05c; }
 .toast button { border: 0; padding: 2px 8px; border-radius: var(--r1); background: rgba(255, 255, 255, .12); color: inherit; cursor: pointer; }
 .toast button.close { background: none; } .toast .close .icon { color: inherit; }

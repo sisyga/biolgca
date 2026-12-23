@@ -72,7 +72,7 @@ function Body({ rule, entry }) {
 /** What the rule does now. A rule from many blocks has a long text: its beginning, and the rest on demand. */
 function Sentence({ text }) {
   const [whole, setWhole] = useState(false), long = text.length > 190;
-  return html`<div class="rule-sentence"><p class=${long && !whole ? 'clamp' : ''}>${text}</p>
+  return html`<div class="rule-sentence"><p class=${long && !whole ? 'clamp' : ''}>${text.replace(/ = /g, "\u00a0=\u00a0")}</p>
     ${long && html`<button type="button" class="link-button" aria-expanded=${whole} onClick=${() => setWhole(!whole)}>${whole ? 'Show less' : 'Read all'}</button>`}</div>`;
 }
 

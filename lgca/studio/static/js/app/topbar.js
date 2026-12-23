@@ -1,13 +1,14 @@
-// The top bar: name of the model, files, undo, state of the server, panels, theme, help.
+// The top bar: name of the model, files, undo, state of the server, panels, design, help.
 import { html, useState } from '../lib.js';
 import { ui, setUi, doc, dirty, edit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../store.js';
 import { Button, Menu } from '../ui.js';
 import { StateChip } from './connection_state.js';
 import { SaveMenu } from './savemenu.js';
-import { chooseFile, setDialog, toggleTheme, isNarrow, showSide } from './actions.js';
+import { chooseFile, setDialog, isNarrow, showSide } from './actions.js';
 import { notesOpen, showNotes } from './notes.js';
 import { startTour } from './tour.js';
 import { atHome } from '../lessons/state.js';
+import { ThemeMenu } from './thememenu.js';
 import { MOD } from './shortcuts.js';
 
 /** The name of the model; click it to change it. */
@@ -33,7 +34,7 @@ function UndoButtons() {
 }
 
 export function TopBar() {
-  const { screen, right, theme, drawer } = ui.value, building = screen === 'builder';
+  const { screen, right, drawer } = ui.value, building = screen === 'builder';
   const toggleRight = () => (isNarrow() ? setUi({ drawer: drawer === 'right' ? null : 'right' }) : setUi({ right: !right }));
   return html`<header class="topbar">
     ${!building && html`<${Button} class="only-narrow" kind="ghost" icon="panel-left" tip="Rules and setup" active=${drawer === 'left'} onClick=${() => (drawer === 'left' ? setUi({ drawer: null }) : showSide('left'))} />`}
@@ -51,7 +52,7 @@ export function TopBar() {
       ${!building && !atHome.value && html`<${Button} kind="ghost" icon="lightbulb" class="notes-button" active=${notesOpen.value && (right || drawer === 'right')} tip=${notesOpen.value ? 'Hide the notes about this model' : 'What this model shows and what to try'}
         onClick=${() => showNotes(!(notesOpen.value && (isNarrow() ? drawer === 'right' : right)))} />`}
       ${!building && html`<${Button} kind="ghost" icon="chart-line" active=${isNarrow() ? drawer === 'right' : right} tip=${right ? 'Hide the measurements' : 'Show the measurements'} onClick=${toggleRight} data-tour="measurements" />`}
-      <${Button} kind="ghost" icon=${theme === 'dark' ? 'sun' : 'moon'} tip=${theme === 'dark' ? 'Light panels' : 'Dark panels'} onClick=${toggleTheme} />
+      <${ThemeMenu} />
       <${Menu} align="end" button=${({ toggle, open }) => html`<${Button} kind="ghost" icon="circle-help" tip="Help" aria-expanded=${open} onClick=${toggle} />`} items=${[
         { label: 'Lessons', description: 'Build six models step by step', icon: 'book-open', onClick: () => setDialog('lessons') },
         { label: 'Take the tour', description: 'Two minutes, with your own hands', icon: 'graduation-cap', onClick: startTour },

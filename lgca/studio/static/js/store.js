@@ -30,7 +30,8 @@ export const setUi = (changes) => { ui.value = { ...ui.value, ...changes }; };
 export const DEFAULT_VIEW = {
   mode: 'cells',          // cells | density | flux | species | field | trait (js/view)
   species: null,          // density of one species, or null for all
-  field: null, trait: null, background: 'dark', axes: true,
+  field: null, trait: null, axes: true,
+  background: 'dark',     // dark: the ground of the design, which is dark in most | bright: white, for print
   overlay: 'none',        // none | field | contours (of the field) | arrows (of the flux)
   smooth: false,          // heat maps between the nodes too
   colouring: 'species',   // of the cells: species | direction | trait

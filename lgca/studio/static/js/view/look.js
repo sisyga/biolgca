@@ -1,9 +1,10 @@
 // What the view shows, worked out from the settings (store.view), the running model and the document:
 // settings that do not fit the model fall back to something that does, without changing the settings.
 import { computed } from '../lib.js';
-import { view, info, doc, SPECIES_COLORS } from '../store.js';
+import { view, info, doc, ui, SPECIES_COLORS } from '../store.js';
 import { parseColour, COLORMAPS } from './colormaps.js';
 import { DIMENSIONS } from './renderer/geometry.js';
+import { themeOf } from '../app/themes.js';
 
 /** The modes with their names; `when(info)` tells whether a model has something to show. */
 export const MODES = [
@@ -57,13 +58,13 @@ export const speciesList = computed(() => {
 });
 /** `fittingView` of the model that runs, or null. */
 export const fitting = computed(() => (info.value ? fittingView(view.value, info.value) : null));
-/** Whether the background is white, for print. */
-export const paper = computed(() => view.value.background === 'bright');
-/** What the renderer is told (renderer.js, `setLook`), without the colour of the stage. */
+/** Whether the cells are painted on a light ground: white, for print, or the sheet of a painted design. */
+export const paper = computed(() => view.value.background === 'bright' || !!themeOf(ui.value.theme).paper);
+/** What the renderer is told (renderer.js, `setLook`). */
 export const look = computed(() => {
   const now = fitting.value; if (!now) return null;
   const settings = view.value, S = info.value.n_species, mapped = now.mode === 'cells' ? 'trait' : now.mode;
-  return { ...now, axes: axes.value, paper: paper.value, smooth: !!settings.smooth, channels: settings.channels !== false, ranges: settings.ranges ?? {}, palette: speciesList.value.map((s) => parseColour(s.color)),
+  return { ...now, axes: axes.value, paper: paper.value, stage: parseColour(themeOf(ui.value.theme).field), smooth: !!settings.smooth, channels: settings.channels !== false, ranges: settings.ranges ?? {}, palette: speciesList.value.map((s) => parseColour(s.color)),
     colormap: colormapOf(settings, mapped, { d: now.d, species: now.species, S, paper: paper.value }), fieldmap: colormapOf(settings, 'field', { d: now.d }) };
 });
 /** Names for the scale `key` of the renderer: `density`, `density:1`, `flux`, `field:oxygen`, `trait:kappa`. */

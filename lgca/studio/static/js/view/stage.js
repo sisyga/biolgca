@@ -9,7 +9,6 @@ import { PlaneCamera, OrbitCamera } from './renderer/camera.js';
 import { drawOverlay } from './overlay.js';
 import { look, fitting, paper } from './look.js';
 import { begin, printSize, withResolution } from './press.js';
-import { parseColour } from './colormaps.js';
 
 /** Why there is no picture: null, 'webgl' (no WebGL2) or 'lost' (the graphics card took it away). */
 export const trouble = signal(null);
@@ -18,7 +17,6 @@ export const scale = signal(null);
 /** The same for what lies below: `{type: 'bar' | 'lines' | 'arrows', key, colours, range, every}`, or null. */
 export const scaleBelow = signal(null);
 /** The colour behind the lattice on the dark field; css/view.css has the same (--field). */
-const DARK = parseColour('#070d12');
 /** The node under the pointer (flat index), or null. */
 export const hovered = signal(null);
 /** Whether the view shows the whole lattice, as after "Fit". */
@@ -350,7 +348,7 @@ export function mountStage(element, canvas, layer) {
     effect(() => {
       const next = look.value; void view.value; if (!next) return;
       untracked(() => {
-        renderer.setLook({ ...next, stage: DARK });
+        renderer.setLook(next);
         measurePadding(); makeRoom(); if (plane.fitted) plane.fit(false); overlayStale = true; refresh();
       });
     }),

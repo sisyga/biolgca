@@ -504,6 +504,21 @@ its places by `data-tour="..."`. `autosave.js` keeps the model in the browser, w
 The pictures of the gallery, `static/thumbs/<id with - for :>.webp`, are drawn from short runs:
 `uv run python docs/studio_thumbs.py --missing`, or with the ids of examples that have changed.
 
+**Look.** The lattice and its cells are the picture, everything else is its frame. Text has four sizes (`--text-s` to
+`--text-xl`), distances come from `--s1` to `--s6`, and hierarchy comes from weight and space before boxes and lines.
+Colour belongs to the data; `--accent` says "this can be pressed" and nothing else. Things to press are at least 24
+pixels wide and high.
+
+**Designs** (`js/app/themes.js`, `css/themes.css`, `css/painted.css`). `THEMES` lists them for the menu
+(`thememenu.js`); a design is `data-theme="<name>"` on the page and sets every colour token of `css/tokens.css`. `centre`
+names the design of the lattice view where a light design keeps it on dark ground, `field` is the ground of the lattice
+for WebGL (the same as `--st-field`), `paper` a view that is bright by design: cells are then drawn as on white, darker
+where there are more. The two painted ones add grain, washes and a serif for headings in `painted.css`. Use tokens in
+style sheets, never a colour of your own; `tests/studio_themes_test.py` checks that every design has them all and that
+text on every ground has a contrast of at least 4.5 (WCAG AA). The choice is kept in the browser (`studio.theme`), not
+in the document. In a document, `view.background` is `'dark'` for the ground of the design, whatever its colour, and
+`'bright'` for white.
+
 **The stage** (`js/view/stage.js`) is what other modules may use of the lattice view:
 
 ```js

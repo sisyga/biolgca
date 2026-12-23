@@ -1,7 +1,7 @@
 // The lattice view as a component: the bar with its settings, the lattice, and the line below it with the
 // node under the pointer and the legend.
 import { html, useRef, useEffect, useState } from '../lib.js';
-import { info, problems, status } from '../store.js';
+import { info, problems, status, view } from '../store.js';
 import { Empty } from '../ui.js';
 import { mountStage, trouble } from './stage.js';
 import { OptionsBar, CutSlider } from './options.js';
@@ -31,7 +31,7 @@ export function StageView() {
   const element = useRef(null), canvas = useRef(null), layer = useRef(null), tools = useTools();
   useEffect(() => mountStage(element.current, canvas.current, layer.current), []);
   const light = paper.value, now = fitting.value;
-  return html`<section class="stage" data-ground=${light ? 'bright' : 'dark'} aria-label="Lattice">
+  return html`<section class="stage" data-ground=${light ? 'bright' : 'dark'} data-painted=${light && view.value.background !== 'bright'} aria-label="Lattice">
     <${OptionsBar} />
     <div class="stage-field" ref=${element}>
       <canvas class="lattice" ref=${canvas} tabindex="0" role="img" aria-label=${now ? `The lattice, shown as ${now.mode}. Arrow keys move the view, plus and minus zoom, 0 shows all.` : 'The lattice'}></canvas>

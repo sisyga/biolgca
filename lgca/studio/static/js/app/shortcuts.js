@@ -40,7 +40,7 @@ export const SHORTCUTS = [
     { keys: ['−', '+'], label: 'Slower, faster', when: (e) => ['-', '+'].includes(e.key), run: (e) => changeSpeed(e.key === '+' ? 1 : -1), repeat: true }] },
   { group: 'View', items: [
     ...MODES.map(([mode, label], index) => ({ keys: [String(index + 1)], label, when: (e) => e.key === String(index + 1), run: () => showMode(mode) })),
-    { keys: ['T'], label: 'Light or dark panels', when: (e) => e.key === 't', run: toggleTheme }] },
+    { keys: ['T'], label: 'Light or dark design', when: (e) => e.key === 't', run: toggleTheme }] },
   { group: 'Model', items: [
     { keys: ['B'], label: 'Block builder, and back', when: (e) => e.key === 'b', run: toggleBuilder },
     { keys: [MOD.replace('+', ''), 'Z'], label: 'Undo', mod: true, when: (e) => e.key.toLowerCase() === 'z' && !e.shiftKey, run: undo, native: true, repeat: true },

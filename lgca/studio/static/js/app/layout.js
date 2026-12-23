@@ -4,6 +4,7 @@ import { html, signal, useEffect, useRef } from '../lib.js';
 import { ui, setUi } from '../store.js';
 import { Button } from '../ui.js';
 import { lazy } from './lazy.js';
+import { themeOf } from './themes.js';
 import { TopBar } from './topbar.js';
 import { Transport } from './transport.js';
 import { Lost } from './connection_state.js';
@@ -92,7 +93,7 @@ function BuilderArea() {
 
 /** The stage never leaves the tree; the class of the window decides where it is shown. */
 export function Window() {
-  const { screen, right, drawer } = ui.value, building = screen === 'builder', size = widths.value;
+  const { screen, right, drawer } = ui.value, building = screen === 'builder', size = widths.value, theme = themeOf(ui.value.theme);
   const root = useRef(null);
   useEffect(() => {   // drawers close with Escape and are gone when the window is wide again
     const onKey = (event) => { if (event.key === 'Escape' && ui.value.drawer && !document.querySelector('.backdrop, .popover')) setUi({ drawer: null }); };
@@ -104,7 +105,7 @@ export function Window() {
     <${TopBar} key="top" />
     <${LeftPanel} key="left" hidden=${building} />
     ${building && html`<${BuilderArea} key="builder" />`}
-    <main class="centre" key="stage" data-theme="dark">
+    <main class="centre" key="stage" data-theme=${theme.centre ?? theme.name}>
       <${LessonPanel} at="stage" />
       <div class="stage-box"><${StageView} /><${Lost} /></div>
       <div class="deck"><div class="deck-row"><${HistoryBar} /><${Transport} /></div></div>

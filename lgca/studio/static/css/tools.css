@@ -1,11 +1,11 @@
 /* Tools on the lattice (js/view/tools): tool bar, brush, node inspector, one step slowly, history, pictures and
    videos. They lie on the stage and take its colours (view.css), so that they fit a dark and a white ground. */
 .tool-bar, .tool-panel, .tool-hint, .chip.filming {
-  --panel: var(--bar, #0e1216); --panel-2: var(--hold); --panel-3: var(--hold); --ink: var(--on); --ink-2: var(--on-2); --ink-3: var(--on-3);
+  --panel: var(--bar); --panel-2: var(--hold); --panel-3: var(--hold); --ink: var(--on); --ink-2: var(--on-2); --ink-3: var(--on-3);
   --line: var(--edge); --line-2: color-mix(in srgb, var(--on-3) 55%, transparent); --accent: var(--lit); --accent-soft: color-mix(in srgb, var(--lit) 18%, transparent); --accent-line: color-mix(in srgb, var(--lit) 45%, transparent);
   color: var(--ink); }
 [data-ground="bright"] :is(.tool-bar, .tool-panel) { --accent-ink: #ffffff; color-scheme: light; }
-[data-ground="dark"] :is(.tool-bar, .tool-panel) { --accent-ink: #12181d; color-scheme: dark; }
+[data-ground="dark"] :is(.tool-bar, .tool-panel) { color-scheme: dark; }
 
 .tool-bar { position: absolute; left: 6px; top: 8px; z-index: 3; display: grid; gap: 2px; max-height: calc(100% - 16px); padding: 4px; overflow: hidden auto; scrollbar-width: none; border: 1px solid var(--edge); border-radius: var(--r3); background: var(--panel); }
 .tool-bar .btn { width: 30px; height: 30px; }
@@ -134,18 +134,18 @@ body:has(.tool-panel.film) .toasts { top: 104px; bottom: auto; }
 .history-bar .track::before { content: ''; position: absolute; inset: 0 -9px; }   /* the whole knob can be grabbed, also at the ends */
 .history-bar .rail, .history-bar .done { position: absolute; left: 0; top: 10px; height: 4px; border-radius: 2px; background: var(--line-2); pointer-events: none; }
 .history-bar .rail { right: 0; } .history-bar .done { width: var(--now); background: var(--accent); }
-.history-bar .thumb { position: absolute; left: var(--now); top: 5px; width: 14px; height: 14px; margin-left: -7px; border: 3px solid var(--accent); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #0e1216; pointer-events: none; }
-.history-bar.past .done { background: var(--ink-3); } .history-bar.past .thumb { border-color: #f3c05c; background: #f3c05c; }
+.history-bar .thumb { position: absolute; left: var(--now); top: 5px; width: 14px; height: 14px; margin-left: -7px; border: 3px solid var(--accent); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--st-bar); pointer-events: none; }
+.history-bar.past .done { background: var(--ink-3); } .history-bar.past .thumb { border-color: var(--warn); background: var(--warn); }
 .history-bar .change { position: absolute; top: 5px; width: 9px; height: 14px; margin-left: -4.5px; padding: 0; border: 0; border-inline: 3.5px solid transparent; border-radius: 1px; background: #c39bff content-box; background-clip: padding-box; cursor: pointer; }
 .history-bar .change:hover { background-color: #dcc6ff; }
-.history-bar .kept { position: absolute; top: -3px; display: grid; place-items: center; width: 18px; height: 14px; margin-left: -9px; padding: 0; border: 0; background: none; color: #f3c05c; cursor: pointer; }
+.history-bar .kept { position: absolute; top: -3px; display: grid; place-items: center; width: 18px; height: 14px; margin-left: -9px; padding: 0; border: 0; background: none; color: var(--warn); cursor: pointer; }
 .history-bar .kept .icon { fill: currentColor; }
-.history-bar .peek { position: absolute; left: var(--at); bottom: 26px; padding: 2px 7px; border-radius: var(--r1); background: #262d33; color: #eef1f3; font-size: var(--text-xs); white-space: nowrap; transform: translateX(-50%); opacity: 0; pointer-events: none; transition: opacity .1s; box-shadow: 0 0 0 1px rgba(160, 195, 212, .2); }
+.history-bar .peek { position: absolute; left: var(--at); bottom: 26px; padding: 2px 7px; border-radius: var(--r1); background: var(--tip); color: var(--tip-ink); font-size: var(--text-xs); white-space: nowrap; transform: translateX(-50%); opacity: 0; pointer-events: none; transition: opacity .1s; box-shadow: 0 0 0 1px rgba(160, 195, 212, .2); }
 .history-bar .track.aimed .peek { opacity: 1; }
 .history-bar .invite { display: none; position: absolute; inset: 0; align-content: center; overflow: hidden; text-align: center; text-overflow: ellipsis; color: var(--ink-3); font-size: var(--text-s); white-space: nowrap; pointer-events: none; }
 .history-bar.empty-run .invite { display: block; } .history-bar.empty-run :is(.rail, .done, .thumb, .peek, .change, .kept) { display: none; } .history-bar.empty-run .track { cursor: default; } .history-bar.empty-run .end { visibility: hidden; }
 .history-bar .live { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-weight: 500; } .history-bar .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
-.history-bar .where { color: #f3c05c; white-space: nowrap; } .history-bar .where b { font-weight: 600; }
+.history-bar .where { color: var(--warn); white-space: nowrap; } .history-bar .where b { font-weight: 600; }
 /* in a narrow view the way back has to stay in reach: "Continue from here" keeps its icon and its tip */
 @container history (max-width: 520px) {
   .history-bar.past .end { display: none; } .history-bar.past .track { margin-left: 4px; }

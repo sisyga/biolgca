@@ -66,7 +66,7 @@
 .only-narrow { display: none; }
 
 /* -------------------------------------------- the deck: time line and transport */
-.deck { position: relative; z-index: 5; flex: none; background: #0e1216; border-top: 1px solid var(--stage-line); container: deck / inline-size; }
+.deck { position: relative; z-index: 5; flex: none; background: var(--st-bar); border-top: 1px solid var(--stage-line); container: deck / inline-size; }
 /* one row where there is room for it, so that the lattice gets the height */
 @container deck (min-width: 900px) {
   .deck-row { display: flex; align-items: center; gap: var(--s4); height: 56px; padding: 0 var(--s4); }
@@ -232,3 +232,17 @@
 .attempt { min-height: 24px; padding: 1px 9px; margin-left: -4px; border: 1px solid var(--accent-line); border-radius: 999px; color: var(--accent); font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--panel); cursor: pointer; }
 .attempt:hover { border-color: var(--accent); }
 .attempt[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+
+/* ----------------------------------------------------------------- designs */
+.theme-menu { width: 460px; max-width: calc(100vw - 16px); padding: var(--s2) var(--s3) var(--s3); }
+.theme-menu h3 { margin: var(--s2) 0 6px; color: var(--ink-2); font-size: var(--text-s); font-weight: 600; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: var(--s2); }
+.theme-grid button { display: grid; align-content: start; gap: 5px; padding: 4px 4px 6px; border: 1px solid transparent; border-radius: var(--r2); background: none; color: var(--ink); font-size: var(--text-s); font-weight: 500; text-align: left; cursor: pointer; }
+.theme-grid button:hover { background: var(--panel-2); } .theme-grid button[aria-checked=true] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.theme-grid button:focus-visible { box-shadow: var(--focus); }
+.theme-grid small { display: block; color: var(--ink-3); font-size: var(--text-xs); font-weight: 400; line-height: 1.3; }
+.theme-mini { display: grid; grid-template: 9px 41px / 34% 1fr; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r1); background: var(--panel); }
+.theme-mini .bar { grid-column: 1 / 3; border-bottom: 1px solid var(--line); background: var(--panel); }
+.theme-mini .side { display: grid; align-content: start; gap: 4px; padding: 5px; background: var(--panel); } .theme-mini .side b { height: 3px; border-radius: 2px; background: var(--ink-3); } .theme-mini .side b:first-child { width: 70%; background: var(--ink); } .theme-mini .side em { width: 14px; height: 7px; margin-top: 3px; border-radius: 3px; background: var(--accent); }
+.theme-mini .field { position: relative; background: var(--st-field); } .theme-mini .field u { position: absolute; width: 8px; height: 8px; border-radius: 50%; }
+.theme-mini .field u:nth-child(1) { left: 24%; top: 16px; } .theme-mini .field u:nth-child(2) { left: 48%; top: 8px; } .theme-mini .field u:nth-child(3) { left: 60%; top: 24px; }
