@@ -186,12 +186,13 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         e.g. ``snapshots/kappa=2_seed=1/density_00010.png``.
     errors : {"raise", "record"}, default="raise"
         What a run that fails does. ``"raise"`` stops the sweep with the run's error, naming its
-        values and seed; runs that have not started are cancelled. ``"record"`` goes on: the
-        failed run gets a row with its values, its seed and the error (type and message) in a
-        column ``error``, without measures (NaN), and a warning counts the failed runs; the other
-        rows have ``None`` there (``table[table.error.isna()]`` selects them). If a worker process
-        ends abruptly, e.g. because memory ran out, the runs that had not finished count as failed.
-        Interrupting the sweep (Ctrl-C) always stops it.
+        values and seed; runs that have not started are cancelled, and those under way finish
+        first. ``"record"`` goes on: the failed run gets a row with its values, its seed and the
+        error (type and message) in a column ``error``, without measures (NaN), and a warning
+        counts the failed runs; the other rows have ``None`` there (``table[table.error.isna()]``
+        selects them). If a worker process ends abruptly, e.g. because memory ran out, the runs
+        that had not finished count as failed.
+        Interrupting the sweep (Ctrl-C) always stops it, in the same way.
 
     Returns
     -------
@@ -738,34 +739,39 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
                 # a worker imports the script that called sweep, and the script calls sweep again
                 raise RuntimeError(_MAIN_GUARD)
             _check_picklable(spec, measures)
-            pool = ProcessPoolExecutor(n_jobs, mp_context=_start_method())
+            context = _start_method()
+            stopped = context.RawValue("b", 0)  # shared with the workers: whether the sweep ended early
+            pool = ProcessPoolExecutor(n_jobs, mp_context=context, initializer=_start_worker, initargs=(stopped,))
         else:
             pool = ThreadPoolExecutor(n_jobs)
         run = _guarded_strictly if processes and is_error(ContractWarning) else _guarded
         try:
-            with pool:
+            try:
                 futures = {pool.submit(run, spec, job, measures, plugins if processes else (), columns,
                                        backend, resources, errors, preloaded[index] if preloaded else None,
                                        long): index
                            for index, job in enumerate(jobs)}
                 broken = None
-                try:
-                    for future in as_completed(futures):
-                        try:
-                            results[futures[future]] = future.result()
-                        except BrokenProcessPool as exc:  # the error of every run that has not finished
-                            if errors == "raise":
-                                raise
-                            broken = exc
-                        progress.update()
-                    if broken is not None:
-                        if all(result is None for result in results):
-                            raise broken  # perhaps the script has no main guard
-                        results = [_RunError(f"the run did not finish: {_WORKER_ENDED}.") if result is None
-                                   else result for result in results]
-                except BaseException:
-                    pool.shutdown(wait=False, cancel_futures=True)  # the runs that have not started do not
-                    raise
+                for future in as_completed(futures):
+                    try:
+                        results[futures[future]] = future.result()
+                    except BrokenProcessPool as exc:  # the error of every run that has not finished
+                        if errors == "raise":
+                            raise
+                        broken = exc
+                    progress.update()
+                if broken is not None:
+                    if all(result is None for result in results):
+                        raise broken  # perhaps the script has no main guard
+                    results = [_RunError(f"the run did not finish: {_WORKER_ENDED}.") if result is None
+                               else result for result in results]
+            finally:
+                # after an error or Ctrl-C the runs that have not started do not: the pool cancels those it still
+                # holds, and the flag stops those it has handed to the workers already. One call: a second
+                # shutdown, as at the end of "with pool", would take the cancelling back
+                if processes:
+                    stopped.value = 1
+                pool.shutdown(wait=True, cancel_futures=True)
         except BrokenProcessPool as exc:
             raise RuntimeError(f"{_WORKER_ENDED}, or the script that runs the sweep has no main guard. "
                                f"{_MAIN_GUARD}") from exc
@@ -782,6 +788,15 @@ _WORKER_ENDED = ("a worker process ended abruptly: it crashed or the system kill
 _MAIN_GUARD = ("Worker processes import the script that runs the sweep; in a script, put the code that "
                "calls sweep under  if __name__ == \"__main__\":  so that it runs only once. In a notebook, "
                "define measures and rules in a module, or use backend=\"threads\".")
+
+
+_stopped = None  # in a worker process: the flag of its sweep (see _start_worker)
+
+
+def _start_worker(stopped):
+    """Keep the flag that the sweep ended early, for the runs that a worker process takes up after that."""
+    global _stopped
+    _stopped = stopped
 
 
 def _start_method():
@@ -814,6 +829,8 @@ class _RunError:
 def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="raise", preloaded=None,
              long=False):
     """One run, with the run named in errors; with ``errors="record"`` a failure gives a :class:`_RunError`."""
+    if backend == "processes" and _stopped.value:
+        return None  # nobody waits for the run
     combination, seed, folder = job
     try:
         for module in plugins:

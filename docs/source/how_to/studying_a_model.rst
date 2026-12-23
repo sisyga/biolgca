@@ -142,10 +142,11 @@ platform and the hashes of the rules' source code, and ``biolgca sweep``
 writes the same into ``sweep.json``.
 
 A run that fails stops the sweep with its error, which names the run's values
-and seed; runs that have not started are cancelled. With ``errors="record"``
-the sweep goes on instead: a failed run gets a row with its values, its seed
-and the error in a column ``error``, and a warning says how many runs failed,
-e.g. to find the parameter values for which a model breaks down;
+and seed; runs that have not started are cancelled, and the sweep ends when
+those under way have finished. Interrupting a sweep (Ctrl-C) does the same. With
+``errors="record"`` the sweep goes on instead: a failed run gets a row with its
+values, its seed and the error in a column ``error``, and a warning says how
+many runs failed, e.g. to find the parameter values for which a model breaks down;
 ``table[table.error.isna()]`` selects the runs that worked. If the operating
 system kills a worker process, mostly because memory ran out, the runs that had
 not finished count as failed: repeat them with a smaller ``n_jobs``.
