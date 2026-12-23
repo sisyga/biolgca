@@ -2,6 +2,7 @@
 
 import inspect
 import re
+import warnings
 
 import numpy as np
 import pytest
@@ -644,7 +645,6 @@ def _alias_spec(geometry="square", dims=(6, 6), boundary="periodic", seed=1, **s
     return replace(spec, space=replace(spec.space, boundary=boundary))
 
 
-@pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("model, name, control, start", [
     ({"volume_exclusion": False}, "capacity", (1, 20), 5),
     ({"volume_exclusion": False}, "capacity", [2, 5, 9], 5),
@@ -667,7 +667,11 @@ def test_a_control_starts_at_the_value_of_the_model(explore, model, name, contro
         control = (widgets.Dropdown(options=[(str(option), option) for option in control]) if isinstance(control, list)
                    else widgets.IntSlider(min=control[0], max=control[1]))
 
-    explorer = explore(_alias_spec(**model), {name: control})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # an animation of another test that the garbage collector deletes here
+        warnings.filterwarnings("ignore", "Animation was deleted")
+        explorer = explore(_alias_spec(**model), {name: control})
 
     assert explorer._controls[0].widget.value == start
 
