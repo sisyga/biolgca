@@ -50,8 +50,14 @@ with a hybrid cellular automaton. In Silico Biology 2:393-406.
 Freyer JP (1988) Role of necrosis in regulating the growth saturation of
 multicellular spheroids. Cancer Research 48:2432-2439.
 
+Klank RL, Rosenfeld SS, Odde DJ (2018) A Brownian dynamics tumor progression
+simulator with application to glioblastoma. Convergent Science Physical
+Oncology 4:015001. https://doi.org/10.1088/2057-1739/aa9e6e
+
 McElwain DLS, Pettet GJ (1993) Cell migration in multicell spheroids:
 swimming against the tide. Bulletin of Mathematical Biology 55:655-674.
+
+The notebook *Tumour spheroid* lists the other sources with their DOIs.
 """
 
 from __future__ import annotations
@@ -109,7 +115,7 @@ class Parameters:
         with ``capacity`` cells, about 12 for this size (below).
     cell_volume : float, default=1.4
         Volume of a cell in pL: DLD1 cells of radius 7 µm (Grimes et al.
-        2014); HCT116 1.2 pL (Mao et al. 2018).
+        2014a); HCT116 1.2 pL (Mao et al. 2018).
     packing : float, default=0.65
         Volume fraction of the cells in the tissue, about 4.6e8 cells per
         cm³.
@@ -119,7 +125,7 @@ class Parameters:
         2018).
     oxygen_diffusion : float, default=2000
         Diffusion coefficient of oxygen in µm²/s (2e-9 m²/s; Grimes et al.
-        2014; 1.75e-9 m²/s in tumour tissue, Grote et al. 1977), also in the
+        2014a; 1.75e-9 m²/s in tumour tissue, Grote et al. 1977), also in the
         unstirred medium.
     medium_oxygen : float, default=140
         Oxygen of the medium: in air with 5 % CO2 at 37 °C, 141 mmHg (Wenger
@@ -127,35 +133,38 @@ class Parameters:
     unstirred_layer : float, default=90
         Thickness in µm of the medium around the spheroid that is not
         stirred, through which oxygen diffuses to it: a diffusion-depleted
-        zone of up to about 100 µm (Mueller-Klieser & Sutherland 1982;
-        Grimes et al. 2014, who measured 100 mmHg next to DLD1 spheroids).
+        zone of up to about 100 µm (Mueller-Klieser & Sutherland 1982).
+        Grimes et al. (2014a) measured 100 mmHg next to DLD1 spheroids.
         Farther out the medium keeps ``medium_oxygen``.
     uptake : float, default=22
         Oxygen consumption of tissue of proliferating cells, in mmHg/s
         (about 0.03 mol per m³ and s): 22 mmHg/s for DLD1 spheroids (Grimes
-        et al. 2014); 11 to 28 mmHg/s for four other lines (Grimes et al.
+        et al. 2014a); 11 to 28 mmHg/s for four other lines (Grimes et al.
         2016).
     michaelis_constant : float, default=1
         Oxygen at which the consumption is half its maximum (Michaelis–Menten;
-        at most about 1 mmHg, Grimes et al. 2014).
+        at most about 1 mmHg, Grimes et al. 2014b).
     quiescent_uptake : float, default=0.4
-        Consumption of quiescent relative to proliferating cells: 2.5 times
-        less in large EMT6/Ro spheroids (Freyer & Sutherland 1985), 5 times
-        less for V79 cells (Freyer et al. 1984).
+        Consumption of quiescent relative to proliferating cells. The mean
+        consumption per cell falls 2.5-fold as EMT6/Ro spheroids grow,
+        mostly because cells turn quiescent (Freyer & Sutherland 1985);
+        plateau-phase V79 cells consume 5 times less than growing ones
+        (Freyer et al. 1984).
     quiescence_oxygen : float, default=5
         Oxygen below which cells stop dividing and become quiescent: 0.5 to
         5 mmHg, depending on glucose (Grimes et al. 2016, after Höckel &
         Vaupel 2001).
     quiescence_time : float, default=4
         Mean time until a cell below ``quiescence_oxygen`` stops in the cycle
-        (an assumption: cells arrest in late G1 within hours).
+        (an assumption: cells arrest in late G1, Amellem & Pettersen 1991).
     recovery_time : float, default=10
         Mean time until a quiescent cell above ``quiescence_oxygen`` divides
-        again (an assumption; DNA synthesis resumes hours after
-        reoxygenation, Amellem & Pettersen 1991).
+        again (an assumption; DNA synthesis resumes about 2 h after
+        reoxygenation, later in cells that were in G2, Amellem & Pettersen
+        1993).
     necrosis_oxygen : float, default=0.5
         Oxygen below which cells die: severe hypoxia at 0.8 mmHg and below
-        (Grimes et al. 2014); HCT116 cells die after a day below 0.1 mmHg
+        (Grimes et al. 2014a); HCT116 cells die after a day below 0.1 mmHg
         (Mao et al. 2018).
     necrosis_time : float, default=48
         Mean time until a cell below ``necrosis_oxygen`` dies: a day below
@@ -167,8 +176,8 @@ class Parameters:
         Fraction of the capacity above which most cells of a node move to
         neighbouring nodes: the relaxation of a tissue that division
         compresses (an assumption of the model). Below it, cells rest: they
-        move about 10 µm²/h or less, as single tumour cells in tissue do
-        (Klank et al. 2018).
+        move about 10 µm²/h or less, as mouse glioma cells in brain slices
+        do (Klank et al. 2018).
     """
 
     node_size: float = 30.0
@@ -236,7 +245,7 @@ def stir(state, field="medium", layer=3.0):
     cell, 0 elsewhere.
 
     The nodes in between are an unstirred layer around the spheroid, through which oxygen diffuses (in
-    culture up to about 100 µm thick; Grimes et al. 2014), and gaps within the tissue are not medium.
+    culture up to about 100 µm thick; Mueller-Klieser & Sutherland 1982), and gaps within the tissue are not medium.
 
     Parameters
     ----------

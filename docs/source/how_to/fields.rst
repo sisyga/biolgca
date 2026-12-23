@@ -7,8 +7,8 @@ fields through cues (chemotaxis, switching probabilities, birth and death
 rates). A field changes when the ``pde`` operator updates it: one LGCA step
 of a reaction–advection–diffusion equation, in its listed place among the
 cell operators, with the cells as sources and sinks. Tutorials 7 (growth
-limited by oxygen) and 8 (aggregation toward a secreted signal) build
-complete models; this page collects the options.
+limited by oxygen) and 8 (aggregation toward a secreted signal) build complete
+models; this page collects the options.
 
 A field and its equation
 ------------------------
@@ -170,11 +170,11 @@ Choosing a solver
 
 A steady state needs something that removes the field: decay, uptake, a
 reaction's loss rate or a fixed value at the boundary; otherwise the operator
-says so. The linear systems are solved by SciPy; the steady solver uses an
-algebraic multigrid preconditioner (pyamg) and costs about as much as one
-go-or-grow step on lattices of 100² to 400² nodes (``benchmarks/fields.py``).
-``solver_options`` sets tolerances and the method; see
-:class:`~lgca.fields.PDESpec`. After a run, ``result.metadata["fields"]``
+stops with an error. The linear systems are solved by SciPy; the steady solver
+uses an algebraic multigrid preconditioner (pyamg) and costs about as much as
+one go-or-grow step on lattices of 100² to 400² nodes
+(``benchmarks/fields.py``). ``solver_options`` sets tolerances and the method;
+see :class:`~lgca.fields.PDESpec`. After a run, ``result.metadata["fields"]``
 reports per field how it was solved, e.g. the number of iterations.
 
 Saturating uptake and reactions make the equation nonlinear. The implicit and
@@ -184,7 +184,7 @@ one to three linear solves per step, also for steep uptake with ``n > 1``.
 Where a reaction enhances itself, the solver is more careful and slower (see
 `Reactions of your own`_). A steady field that only the cells remove (no
 decay, no fixed boundary value) has a steady state only if the cells can take
-up more than is produced; otherwise the operator says so.
+up more than is produced; otherwise the operator stops with an error.
 
 ``solver_options={"nonlinear": "picard"}`` uses Picard iteration instead, as
 earlier versions did: the terms are evaluated at the last iterate and the
