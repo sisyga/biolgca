@@ -1539,7 +1539,9 @@ def _try_step(compiled, spec):
     Some values are checked only when the model steps, e.g. a rate that must be a probability.
     """
     try:  # the copy leaves out the running model, whose solvers may not be copied
-        lattice = deepcopy(compiled.lgca, {id(compiled): None})
+        # the list of all nodes never changes, and copying its thousands of tuples takes longer than a step
+        nodes = getattr(compiled.lgca, "coord_pairs", None)
+        lattice = deepcopy(compiled.lgca, {id(compiled): None, id(nodes): nodes})
         metadata = deepcopy(compiled.metadata)
     except TypeError as exc:
         warn_user(f"the change could not be tried on a copy of the model ({exc}); it is applied unchecked",

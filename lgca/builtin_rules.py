@@ -1025,7 +1025,13 @@ def _check_layout(state):
 
 def _pick(rng, candidates, number):
     """Indicator of ``number`` uniformly chosen channels among ``candidates`` at every node."""
-    scores = rng.random(candidates.shape)
-    scores[~candidates] = np.inf
-    ranks = np.argsort(np.argsort(scores, axis=-1), axis=-1)
-    return (ranks < number[..., None]).astype(np.int64)
+    number = np.broadcast_to(number, candidates.shape[:-1])
+    scores = rng.random(candidates.shape)  # one number per channel, whether or not it is needed: runs repeat by seed
+    chosen = np.zeros(candidates.shape, dtype=np.int64)
+    rows = np.nonzero(number)
+    if len(rows[0]):
+        order = np.argsort(np.where(candidates[rows], scores[rows], np.inf), axis=-1)
+        picked = np.zeros(order.shape, dtype=np.int64)
+        np.put_along_axis(picked, order, np.arange(order.shape[-1]) < number[rows][:, None], axis=-1)
+        chosen[rows] = picked
+    return chosen
