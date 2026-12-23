@@ -179,16 +179,13 @@ class LGCA_Cubic(LGCA_base):
         self.nodes = newnodes
 
     def _apply_pbc_x(self):
-        self.nodes[: self.r_int, ...] = self.nodes[-2 * self.r_int : -self.r_int, ...]
-        self.nodes[-self.r_int :, ...] = self.nodes[self.r_int : 2 * self.r_int, ...]
+        self._wrap_ghosts(0)
 
     def _apply_pbc_y(self):
-        self.nodes[:, : self.r_int, ...] = self.nodes[:, -2 * self.r_int : -self.r_int, ...]
-        self.nodes[:, -self.r_int :, ...] = self.nodes[:, self.r_int : 2 * self.r_int, ...]
+        self._wrap_ghosts(1)
 
     def _apply_pbc_z(self):
-        self.nodes[:, :, : self.r_int, ...] = self.nodes[:, :, -2 * self.r_int : -self.r_int, ...]
-        self.nodes[:, :, -self.r_int :, ...] = self.nodes[:, :, self.r_int : 2 * self.r_int, ...]
+        self._wrap_ghosts(2)
 
     def apply_pbc(self):
         self._apply_pbc_x()

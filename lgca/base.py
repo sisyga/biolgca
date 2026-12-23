@@ -722,24 +722,51 @@ class LGCA_base(ABC):
 
     def set_r_int(self, r):
         """
-        Change the interaction radius. Update shadow border nodes accordingly.
+        Change the number of layers of ghost nodes around the lattice.
 
         Extended Summary
         ----------------
-        This has effects on :py:attr:`self.nodes`, the coordinates and the computed fields.
+        This has effects on :py:attr:`self.nodes`, the coordinates and the computed fields, and on the fields of
+        the model that are stored with ghost nodes. The built-in rules sense the nearest neighbours whatever the
+        number of layers.
 
         Parameters
         ----------
         r : int
-            New interaction radius.
+            New number of layers of ghost nodes, at least 1.
+
+        Raises
+        ------
+        ValueError
+            If the model has a field that cannot follow: one of a ``pde`` operator, or an array with ghost nodes
+            that was given to a built-in interaction, as ``gradient`` and ``director``. The model is then
+            unchanged; build it with the wanted number of layers.
 
         """
         r = _validate_positive_int(r, "r_int")
+        if r == self.r_int:
+            return
+        self._check_fields_follow(r)
+        fields = self._named_fields()
         old_nodes = deepcopy(self.nodes[self.nonborder])
         self.r_int = r
         self.init_coords()
         self.init_nodes(density=0, nodes=old_nodes)
         self.update_dynamic_fields()
+        self._pad_fields(fields)
+
+    def _check_fields_follow(self, r):
+        """Refuse ``r`` layers of ghost nodes if a field was set up for the present number."""
+        fixed = set(self.__dict__.get("_field_sides", {}))
+        if self.__dict__.get("_compiled_model") is not None:  # a user's function may read any array it was given
+            padded = self.cell_density.shape
+            fixed |= {name for name, value in self.interaction_params.items()
+                      if np.shape(value)[:len(padded)] == padded}
+        if fixed:
+            raise ValueError(
+                f"the number of ghost layers cannot change from {self.r_int} to {r} in this model: "
+                f"{', '.join(sorted(fixed))} is set up for {self.r_int}; build a new model with "
+                f"StateSpec(parameters={{'r_int': {r}}}) or get_lgca(r_int={r})")
 
     def _set_callable_interaction(self, kwargs):
         """Use a user-defined function as the interaction; return whether one was given.
@@ -877,6 +904,17 @@ class LGCA_base(ABC):
         wrapped = _wrapped_axes(self)
         sides = [("periodic", "periodic") if axis in wrapped else (0, 0) for axis in range(len(self.dims))]
         return _pad_by_sides(values, sides, self.r_int)
+
+    def _wrap_ghosts(self, axis):
+        """Fill the ghost nodes at both ends of a periodic ``axis`` with the nodes at the other end."""
+        nodes = np.moveaxis(self.nodes, axis, 0)  # a view
+        r, size = self.r_int, self.dims[axis]
+        if size >= r:
+            nodes[:r] = nodes[-2 * r:-r]
+            nodes[-r:] = nodes[r:2 * r]
+        else:  # the ghost layers wrap around the axis more than once
+            nodes[:r] = nodes[r + np.arange(-r, 0) % size]
+            nodes[-r:] = nodes[r + np.arange(size, size + r) % size]
 
     def _check_ghosts(self, qty):
         """Refuse an array without ghost nodes, where the neighbours of a node cannot be found."""

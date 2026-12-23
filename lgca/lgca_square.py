@@ -343,8 +343,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
 
         Written for :py:meth:`self.apply_pbc`.
         """
-        self.nodes[:self.r_int, ...] = self.nodes[-2 * self.r_int:-self.r_int, ...]  # left boundary
-        self.nodes[-self.r_int:, ...] = self.nodes[self.r_int:2 * self.r_int, ...]  # right boundary
+        self._wrap_ghosts(0)
 
     def _apply_pbcy(self):
         """
@@ -352,8 +351,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
 
         Written for :py:meth:`self.apply_pbc` and :py:meth:`self.apply_inflowbc`.
         """
-        self.nodes[:, :self.r_int, ...] = self.nodes[:, -2 * self.r_int:-self.r_int, ...]  # upper boundary
-        self.nodes[:, -self.r_int:, ...] = self.nodes[:, self.r_int:2 * self.r_int, ...]  # lower boundary
+        self._wrap_ghosts(1)
 
     def apply_pbc(self):
         # documented in parent class

@@ -260,8 +260,7 @@ class LGCA_1D(LGCA_base):
 
     def apply_pbc(self):
         # documented in parent class
-        self.nodes[:self.r_int, ...] = self.nodes[-2 * self.r_int:-self.r_int, ...]
-        self.nodes[-self.r_int:, ...] = self.nodes[self.r_int:2 * self.r_int, ...]
+        self._wrap_ghosts(0)
 
     def apply_rbc(self):
         # documented in parent class

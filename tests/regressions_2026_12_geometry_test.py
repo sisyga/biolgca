@@ -371,3 +371,66 @@ def test_flow_measures_of_a_recorded_state(name, geometry, family, bc):
     np.testing.assert_allclose(measure(lgca.nodes_t[-1]), present[lgca.nonborder])
     with pytest.raises(ValueError, match="one state of the lattice"):
         measure(lgca.nodes_t)
+
+
+# --------------------------------------------------------------------------- number of ghost layers
+
+
+@pytest.mark.parametrize("read_nodes", [False, True])
+@pytest.mark.parametrize("r_int", [1, 3, 5])
+@all_families
+@pytest.mark.parametrize("geometry, dims", [("lin", (2,)), ("square", (6, 1)), ("square", (2, 4)), ("hex", (3, 2)),
+                                            ("cubic", (4, 2, 1)), ("moore", (2, 4, 1))])
+def test_periodic_ghosts_wrap_around_short_axes(geometry, dims, family, r_int, read_nodes):
+    """With more ghost layers than nodes along an axis, the outer layers were empty or out of date."""
+    if family == "nove_ib" and geometry == "moore" and r_int == 5:
+        pytest.skip("the lookup tables of the padded lattice need too much memory")
+    lgca = _lgca(geometry, dims, family, r_int=r_int, interaction="random_walk")
+    for _ in range(2):
+        lgca.timestep()
+        if read_nodes:
+            lgca.nodes
+        lgca.apply_boundaries()
+        nodes = lgca.nodes
+        if nodes.dtype == object:
+            nodes = lgca._channel_counts(nodes)
+        width = [(r_int, r_int)] * len(dims) + [(0, 0)] * (nodes.ndim - len(dims))
+        np.testing.assert_array_equal(nodes, np.pad(nodes[lgca.nonborder], width, mode="wrap"))
+
+
+@pytest.mark.parametrize("old, new", [(1, 3), (3, 1)])
+@pytest.mark.parametrize("boundary", ["periodic", "reflecting"])
+def test_set_r_int_pads_the_fields_again(boundary, old, new):
+    """The next step raised an error on the shape of the field, although the user's field was right."""
+    model, untouched = (_model_with_field(boundary, r_int=old) for _ in range(2))
+    model.lgca.set_r_int(new)
+    np.testing.assert_array_equal(model.lgca.signal, _model_with_field(boundary, r_int=new).lgca.signal)
+    for _ in range(3):
+        model.step()
+        untouched.step()
+    np.testing.assert_array_equal(_counts(model.lgca), _counts(untouched.lgca))
+
+
+def test_set_r_int_is_refused_where_a_field_cannot_follow():
+    pde = {"name": "pde", "parameters": {"field": "signal", "diffusion": 0.2, "decay": 0.01}}
+    models = [_model_with_field(operators=[pde]).lgca,
+              _lgca("square", (6, 8), "ve", interaction="chemotaxis", gradient=np.ones((8, 10, 2))),
+              _lgca("square", (6, 8), "ve", interaction="contact_guidance", director=np.ones((8, 10, 2)))]
+    for lgca, name in zip(models, ("signal", "gradient", "director")):
+        before = lgca.nodes.copy()
+        with pytest.raises(ValueError, match=f"{name} is set up for 1; build a new model"):
+            lgca.set_r_int(2)
+        assert lgca.r_int == 1
+        np.testing.assert_array_equal(lgca.nodes, before)
+        lgca.set_r_int(1)  # no change
+        lgca.timestep()
+
+
+@pytest.mark.parametrize("interaction", ["chemotaxis", "contact_guidance"])
+def test_set_r_int_keeps_the_default_fields_of_an_interaction(interaction):
+    lgca, untouched = (_lgca("square", (6, 8), "ve", interaction=interaction) for _ in range(2))
+    lgca.set_r_int(3)
+    for _ in range(2):
+        lgca.timestep()
+        untouched.timestep()
+    np.testing.assert_array_equal(_counts(lgca), _counts(untouched))
