@@ -151,6 +151,10 @@ change their species (``switch_phenotype``), keeping the cells at every node;
 a ``birth_death`` rule may do everything. A rule of kind ``field`` changes
 fields only (``state.set_field``).
 
+A name that the state does not have, such as ``state.count = new`` for
+``state.counts``, changes nothing in the model; the rule gets a warning that
+names the attribute it may mean. Keep values of your own in local variables.
+
 A rule that does what its kind does not allow, e.g. a reorientation that
 removes cells, gets a :class:`~lgca.lattice_state.ContractWarning` once per
 model, and the step goes on as with the wider kind. The model still reports

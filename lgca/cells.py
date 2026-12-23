@@ -206,6 +206,13 @@ class Cells:
         self._lgca = state._lgca
         self._positions = state._positions
 
+    def __setattr__(self, name, value):
+        from .lattice_state import _unknown_attribute
+
+        if not (name.startswith("_") or name in self.__dict__ or hasattr(type(self), name)):  # e.g. cells.r_b = 0.1
+            self._state._warn_once(f"cells attribute {name}", _unknown_attribute(self._state, "state.cells", name))
+        object.__setattr__(self, name, value)
+
     # ------------------------------------------------------------------ views
 
     def __len__(self) -> int:

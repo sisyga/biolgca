@@ -802,15 +802,14 @@ class LGCA_base(ABC):
         from a :class:`~lgca.model.ModelSpec` does.
 
         In identity-based models some parameters are the initial value of a
-        cell trait, e.g. ``r_b`` of ``'birthdeath'``. A given one is set for all
-        cells and replaces the values they have. Without it, cells that have the
-        trait already, e.g. because the population has evolved, keep theirs, and
-        ``self.interaction_params`` shows the default, which only cells of a new
-        population (``random_reset``) get.
+        cell trait, e.g. ``r_b`` of ``'birthdeath'``. Setting the interaction gives
+        all cells the given value, or the default without one, also if the
+        population has evolved.
 
         An entry of ``self.interaction_params`` can also be changed directly, e.g.
         ``lgca.interaction_params['r_d'] = 0.1``; the next step uses it. This does
-        not reach the traits of living cells.
+        not reach the traits of living cells, so it is the way to change a
+        parameter for a population that has evolved.
 
         If the interaction cannot be set, e.g. because of a wrong value, the
         error is raised and the model stays as it was.
@@ -825,15 +824,16 @@ class LGCA_base(ABC):
             parameters from ``lgca.interaction_params``, which receives all
             other keyword arguments. Or an interaction kept from before
             (``kept = lgca.interaction``): as its name, with the parameters it
-            was set with where no others are given. The cells keep their
-            traits, and the capacity stays the one the model has now.
+            was set with where no others are given. The cells then keep the
+            traits that are not given, and the capacity stays the one the
+            model has now.
         **kwargs
             Interaction parameters.
 
         """
         from .legacy_names import LegacyInteraction, compile_legacy_interaction
 
-        interaction, kept = kwargs.get("interaction"), {}
+        interaction, kept = kwargs.get("interaction"), None
         if isinstance(interaction, LegacyInteraction):  # kept from before: its name with its parameters
             interaction, kept = interaction.__name__, interaction.given_parameters(self)
         elif self._set_callable_interaction(kwargs):
