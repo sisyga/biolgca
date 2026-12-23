@@ -680,7 +680,7 @@ def colorbar_axes(ax, size="5%", pad=0.1):
     """
     fig = ax.figure  # or a subfigure
     if isinstance(fig.get_layout_engine(), ConstrainedLayoutEngine):
-        width = ax.get_window_extent().width / fig.dpi
+        width = ax.get_position().width * fig.bbox.width / fig.dpi
         fraction = float(size.rstrip("%")) / 100 if isinstance(size, str) else size / width
         return ax.inset_axes([1 + pad / width, 0, fraction, 1])
     return make_axes_locatable(ax).append_axes("right", size=size, pad=pad)

@@ -516,15 +516,21 @@ def test_plots_with_colour_bars_fit_into_subfigures(geometry, method, ve):
         assert result.to_jshtml(fps=5)
 
 
-def test_a_colour_bar_in_a_constrained_figure_keeps_its_width():
+@pytest.mark.parametrize("subfigure", [False, True])
+@pytest.mark.parametrize("aspect", ["auto", "equal"])
+def test_a_colour_bar_in_a_constrained_figure_keeps_its_width(aspect, subfigure):
+    """Its width in inches holds for the axes as drawn: with an equal aspect they are narrower than their slot."""
     from lgca.plots import colorbar_axes
 
-    figure, axes = plt.subplots(1, 2, figsize=(9, 4), layout="constrained")
+    figure = plt.figure(figsize=(9, 4), layout="constrained")
+    axes = (figure.subfigures(1, 2)[1] if subfigure else figure).subplots()
+    axes.set_aspect(aspect)
+
+    cax = colorbar_axes(axes, size=0.3, pad=0.1)
+
+    figure.set_layout_engine("none")  # the layout is made for the first draw, from this width
     figure.canvas.draw()
-
-    cax = colorbar_axes(axes[0], size=0.3, pad=0.1)
-
-    left, right = axes[0].get_window_extent(), cax.get_window_extent()
+    left, right = axes.get_window_extent(), cax.get_window_extent()
     np.testing.assert_allclose([right.width / figure.dpi, (right.x0 - left.x1) / figure.dpi], [0.3, 0.1])
 
 
