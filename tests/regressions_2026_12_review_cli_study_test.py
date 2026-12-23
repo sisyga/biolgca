@@ -3,6 +3,7 @@
 import importlib
 import multiprocessing
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -106,6 +107,7 @@ def test_an_interrupt_cancels_the_waiting_runs_in_processes(logged):
     import _thread
 
     start, started = logged
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)  # a shell job in the background ignores it
 
     def interrupt():
         while started() < 3:
@@ -119,6 +121,7 @@ def test_an_interrupt_cancels_the_waiting_runs_in_processes(logged):
             start(range(1, 41), pause=0.2)
     finally:
         thread.join()
+        signal.signal(signal.SIGINT, before)
     at_interrupt = started()
     assert at_interrupt < 30
     time.sleep(1)
@@ -183,6 +186,17 @@ def test_a_script_without_a_main_guard_is_told_so(tmp_path):
     """)
     assert lines == []
     assert "put the code that calls sweep under" in errors.splitlines()[-1]
+
+
+@pytest.mark.parametrize("error", [EOFError, ConnectionResetError, BrokenPipeError])
+def test_a_fork_server_that_ends_early_gives_the_advice_too(monkeypatch, error):
+    """Where a script has no main guard, the pool can lose the fork server before it has a worker."""
+    def submit(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr("lgca.study.ProcessPoolExecutor.submit", submit)
+    with pytest.raises(RuntimeError, match=f"{error.__name__}.*put the code that calls sweep under"):
+        sweep(_model(), seeds=[1, 2], n_jobs=2, showprogress=False)
 
 
 def test_worker_processes_know_the_rules_of_the_script_by_their_names(tmp_path):
