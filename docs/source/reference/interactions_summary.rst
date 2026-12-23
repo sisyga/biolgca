@@ -136,15 +136,16 @@ distribution (``tests/legacy_names_test.py``):
      - ``go_or_rest``, ``go_or_grow.growth``, ``random_walk`` over the
        velocity channels; identity-based models give every cell its own
        ``kappa`` and ``theta``, which daughters inherit with a normal change
-       (``kappa_std``, ``theta_std``); with several species, every species has
-       its own ``kappa`` and daughters change species (``kappa_std`` or
-       ``mutation_matrix``)
+       (``kappa_std``, ``theta_std``); with several species (only without
+       volume exclusion), every species has its own ``kappa`` and daughters
+       change species (``kappa_std`` or ``mutation_matrix``)
    * - ``birth``, ``birthdeath``, ``go_and_grow``
-     - ``birth_death``, then ``random_walk`` (``resting_bias`` with
-       ``gamma``); identity-based models give every cell its own birth rate,
-       which daughters inherit with a normal change (``std``, truncated to
-       ``[0, a_max]``); with several species, daughters change species
-       (``std`` or ``mutation_matrix``)
+     - ``birth_death``, then ``random_walk`` (without volume exclusion,
+       ``resting_bias`` with ``gamma``); identity-based models give every cell
+       its own birth rate, which daughters inherit with a normal change
+       (``std``, truncated to ``[0, a_max]``); with several species and
+       without volume exclusion, daughters change species (``std`` or
+       ``mutation_matrix``)
    * - ``birthdeath_discrete``, ``go_and_grow_mutations``,
        ``birthdeath_cancerdfe``, ``go_or_grow_kappa``,
        ``go_or_grow_kappa_chemo``, ``go_or_grow_glioblastoma``,
@@ -164,11 +165,21 @@ species:
 .. legacy-names-table::
 
 The defaults depend on the family, as before: without an ``interaction``,
-models without volume exclusion align (``dd_alignment``), the others walk at
-random. ``lgca.print_interactions()`` lists the names of a model, and
-``lgca.interaction_params`` holds the parameters with their defaults.
-Multi-species models accept every name whose rules work with several species.
+models of one species without volume exclusion and without identities align
+(``dd_alignment``), all others walk at random. ``lgca.print_interactions()``
+lists the names of a model. Multi-species models accept every name whose rules
+work with their number of species (the table is for two).
 ``contact_guidance`` needs a lattice of two or three dimensions.
+
+``lgca.interaction_params`` holds the parameters with their defaults. A default
+that is computed from other parameters is listed only when it is given: ``r_d``
+of ``evo_steric``, ``s_d`` and ``s_p`` of ``birthdeath_cancerdfe``. An entry
+changed between two steps, e.g. ``lgca.interaction_params["r_d"] = 0.1``, is
+used from the next step on. In identity-based models, the parameters that are
+the initial value of a cell trait (``r_b``, ``kappa`` or ``theta``, depending
+on the interaction) reach the living cells only through
+``lgca.set_interaction(interaction=name, r_b=0.3)``, which sets the trait of
+all of them.
 
 Model files of earlier versions name these stacks with the family as a
 prefix, e.g. ``"classical.alignment"`` or ``"nove_ib.go_or_grow"``. The

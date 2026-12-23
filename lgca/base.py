@@ -792,7 +792,8 @@ class LGCA_base(ABC):
         ----------
         kwargs['interaction'] : str or callable, optional
             Name of the interaction, by default ``'random_walk'`` (``'dd_alignment'``
-            without volume exclusion). Or a function ``f(lgca)`` that updates
+            for models of one species without volume exclusion and without
+            identities). Or a function ``f(lgca)`` that updates
             ``lgca.nodes`` in place of the interaction step; it reads its
             parameters from ``lgca.interaction_params``, which receives all
             other keyword arguments.

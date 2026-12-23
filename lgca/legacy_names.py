@@ -201,6 +201,8 @@ def compile_legacy_interaction(lgca, name, parameters) -> None:
         if not ve:
             capacity = _model_capacity(lgca, legacy, parameters.get("capacity"))
             lgca.interaction_params["capacity"] = capacity
+            if "_legacy_capacity" in lgca.__dict__:
+                logger.info("%s: capacity set to %r (default)", name, capacity)
         lgca._validate_interaction_params()
         # an interaction that is set starts with its own default field, not with that of the one before
         lgca._legacy_fields = {field: False for field in ("concentration", "director") if hasattr(lgca, field)}
@@ -227,8 +229,8 @@ def _compile_stack(lgca, stack, given, capacity):
     spec = ModelSpec(
         space=SpaceSpec(geometry=lgca.geometry, dims=tuple(lgca.dims), boundary=lgca.bc),
         state=StateSpec(restchannels=lgca.restchannels, volume_exclusion=not isinstance(lgca, NoVE_LGCA_base),
-                        identity_based=legacy_family(lgca) in ("ib", "nove_ib"), n_species=getattr(lgca, "n_species", 1),
-                        capacity=capacity),
+                        identity_based=legacy_family(lgca) in ("ib", "nove_ib"),
+                        n_species=getattr(lgca, "n_species", 1), capacity=capacity),
         dynamics=InteractionPipelineSpec(operators=[StackOperator(stack, given)],
                                          propagation=getattr(lgca, "enable_propagation", True)))
     context = ModelContext(lgca=lgca, spec=spec, fields={}, metadata={})
@@ -301,10 +303,10 @@ class LegacyInteraction:
         family, ve = legacy_family(lgca), not isinstance(lgca, NoVE_LGCA_base)
         legacy = legacy_interaction(family, self.__name__, ve=ve)
         accepted = set(legacy.stack.parameters) - {"capacity"} | (set() if ve else {"capacity"})
-        if changed - accepted:
-            raise ValueError(f"lgca.interaction_params has {', '.join(map(repr, sorted(changed - accepted, key=str)))}, "
-                             f"which {self.__name__!r} does not take; its parameters are "
-                             f"{', '.join(sorted(accepted)) or 'none'}")
+        unknown = ", ".join(sorted(map(repr, changed - accepted)))
+        if unknown:
+            raise ValueError(f"lgca.interaction_params has {unknown}, which {self.__name__!r} does not take; "
+                             f"its parameters are {', '.join(sorted(accepted)) or 'none'}")
         given = {key: value for key, value in parameters.items()
                  if key in self._given | changed and key != "capacity"}
         with _unchanged_on_error(lgca):
@@ -569,7 +571,17 @@ def _classical_birthdeath(state, r_b=0.2, r_d=0.05):
 @_legacy("classical", "excitable_medium", kind="birth_death", species=(1, 2), rest=True,
          replacement="use 'excitable_medium'")
 def _excitable_medium(state, beta=0.05, alpha=1.0, N=50):
-    """Excitable medium after Barkley."""
+    """Excitable medium after Barkley.
+
+    Parameters
+    ----------
+    alpha : float
+        Excitability of the medium.
+    beta : float
+        Threshold of excitation.
+    N : int
+        Fast activator reactions per time step.
+    """
     return [{"name": "excitable_medium", "parameters": {"alpha": alpha, "beta": beta, "N": N}}]
 
 
@@ -653,7 +665,17 @@ def _multispecies_go_or_grow(state, r_b=0.2, r_d=0.01, kappa=5.0, theta=0.5, kap
          rest=True,
          replacement="use 'excitable_medium'")
 def _excitable_medium_ms(state, beta=0.05, alpha=1.0, N=50):
-    """Excitable medium after Barkley: activators (species 0) move, inhibitors (species 1) rest."""
+    """Excitable medium after Barkley: activators (species 1) move, inhibitors (species 0) rest.
+
+    Parameters
+    ----------
+    alpha : float
+        Excitability of the medium.
+    beta : float
+        Threshold of excitation.
+    N : int
+        Fast activator reactions per time step.
+    """
     return [{"name": "excitable_medium", "parameters": {"alpha": alpha, "beta": beta, "N": N}}]
 
 

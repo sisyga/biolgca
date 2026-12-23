@@ -318,7 +318,8 @@ def get_lgca(geometry: str = 'hex', ib: bool = False, ve: bool = True, n_species
     >>> from lgca import get_lgca
     >>> lgca = get_lgca(interaction='random_walk')
 
-    Default values chosen for interaction parameters are logged at INFO level.
+    Default values chosen for interaction parameters are logged at INFO level, except those
+    computed from other parameters, e.g. ``r_d`` of ``evo_steric``.
     To see them, enable logging:
 
     >>> import logging

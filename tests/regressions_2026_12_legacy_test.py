@@ -9,8 +9,8 @@ from lgca import get_lgca
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
 from lgca.pipeline import InteractionPipelineSpec
 
-FAMILIES = {"classical": dict(), "nove": dict(ve=False), "ib": dict(ib=True), "nove_ib": dict(ib=True, ve=False),
-            "species": dict(n_species=2), "nove species": dict(ve=False, n_species=2)}
+FAMILIES = {"classical": {}, "nove": {"ve": False}, "ib": {"ib": True}, "nove_ib": {"ib": True, "ve": False},
+            "species": {"n_species": 2}, "nove species": {"ve": False, "n_species": 2}}
 
 
 def _model(name, family="classical", geometry="lin", dims=30, density=1.0, restchannels=None, seed=1, **parameters):
@@ -81,8 +81,8 @@ def test_set_interaction_without_the_trait_keeps_the_evolved_cells(family):
     np.testing.assert_array_equal(_trait(lgca, "own"), _labels(lgca))  # a trait of the user's
 
 
-@pytest.mark.parametrize("parameters, error", [(dict(r_b=[0.1, 0.2]), "initial cells"), (dict(r_d=2.0), "r_d"),
-                                               (dict(r_b=0.4, a_max=-1), "a_max")])
+@pytest.mark.parametrize("parameters, error", [({"r_b": [0.1, 0.2]}, "initial cells"), ({"r_d": 2.0}, "r_d"),
+                                               ({"r_b": 0.4, "a_max": -1}, "a_max")])
 def test_a_failed_set_interaction_leaves_the_model_as_it_was(parameters, error):
     lgca, unchanged = (_model("birthdeath", "nove_ib", r_b=0.3, capacity=20) for _ in range(2))
     with pytest.raises(ValueError, match=error):
@@ -113,11 +113,11 @@ def test_reconfigure_warns_that_an_initial_trait_does_not_reach_the_cells():
 
 
 @pytest.mark.parametrize("family, name, changes", [
-    ("classical", "birthdeath", dict(r_d=0.6)), ("classical", "alignment", dict(beta=0.0)),
-    ("nove", "dd_alignment", dict(beta=0.0, include_center=True)), ("nove", "go_or_grow", dict(capacity=3)),
-    ("ib", "birthdeath", dict(r_d=0.6)), ("nove_ib", "birthdeath", dict(r_d=0.6, capacity=3)),
-    ("nove_ib", "evo_steric", dict(r_d=0.4)), ("species", "birth", dict(r_b=0.9)),
-    ("nove species", "birthdeath", dict(r_b=[0.1, 0.9]))])
+    ("classical", "birthdeath", {"r_d": 0.6}), ("classical", "alignment", {"beta": 0.0}),
+    ("nove", "dd_alignment", {"beta": 0.0, "include_center": True}), ("nove", "go_or_grow", {"capacity": 3}),
+    ("ib", "birthdeath", {"r_d": 0.6}), ("nove_ib", "birthdeath", {"r_d": 0.6, "capacity": 3}),
+    ("nove_ib", "evo_steric", {"r_d": 0.4}), ("species", "birth", {"r_b": 0.9}),
+    ("nove species", "birthdeath", {"r_b": [0.1, 0.9]})])
 def test_a_changed_entry_of_interaction_params_is_used(family, name, changes):
     """The dictionary was a copy: a change showed in print(lgca), but the model ran with the old value."""
     changed, expected, untouched = (_model(name, family, dims=100) for _ in range(3))
@@ -151,8 +151,8 @@ def test_a_deleted_entry_of_interaction_params_returns_to_its_default():
     assert lgca.interaction_params == {"r_b": 0.2, "r_d": 0.05}
 
 
-@pytest.mark.parametrize("changes, error", [(dict(r_d=2.0), "r_d"), (dict(rd=0.1), "'rd', which 'birthdeath' does not"),
-                                            (dict(capacity=-1), "capacity")])
+@pytest.mark.parametrize("changes, error", [({"r_d": 2.0}, "r_d"), ({"rd": 0.1}, "'rd', which 'birthdeath' does not"),
+                                            ({"capacity": -1}, "capacity")])
 def test_a_wrong_entry_of_interaction_params_is_refused_and_can_be_corrected(changes, error):
     lgca, unchanged = (_model("birthdeath", "nove_ib") for _ in range(2))
     before = dict(lgca.interaction_params)
@@ -377,8 +377,9 @@ MODELS = [(family, 1 if "species" not in family else n) for family in FAMILIES
 @pytest.mark.parametrize("family, n_species", MODELS)
 def test_every_listed_interaction_runs(family, n_species, geometry, dims):
     """go_or_grow with volume exclusion and several species, and excitable_medium with three, failed at every step."""
-    keywords = {**FAMILIES[family], **(dict(n_species=n_species) if n_species > 1 else {})}
-    model = dict(geometry=geometry, dims=dims, density=1.0, restchannels=1 if family == "nove_ib" else 2, seed=1)
+    keywords = {**FAMILIES[family], **({"n_species": n_species} if n_species > 1 else {})}
+    model = {"geometry": geometry, "dims": dims, "density": 1.0, "seed": 1,
+             "restchannels": 1 if family == "nove_ib" else 2}
     names = get_lgca(interaction="only_propagation", **model, **keywords).interactions
     for name in names:
         get_lgca(interaction=name, **model, **keywords).timeevo(2, showprogress=False)
@@ -417,7 +418,7 @@ def test_excitable_medium_ms_takes_the_rest_channels_of_the_nodes():
     """It asked for restchannels=4 although the nodes have them."""
     nodes = np.random.default_rng(1).random((6, 6, 2, 8)) < 0.4
     models = [get_lgca(geometry="square", n_species=2, nodes=nodes, interaction="excitable_medium_ms", seed=1, **rest)
-              for rest in ({}, dict(restchannels=4))]
+              for rest in ({}, {"restchannels": 4})]
     for lgca in models:
         assert lgca.restchannels == 4
         lgca.timeevo(2, showprogress=False)
@@ -446,3 +447,40 @@ def test_a_given_capacity_survives_random_reset(give):
     lgca.random_reset(1.0)
     lgca.set_interaction(interaction="evo_steric")
     assert lgca.capacity == lgca.interaction_params["capacity"] == 20
+
+
+# ---------------------------------------------------------------------------------- descriptions and messages
+
+
+@pytest.mark.parametrize("name", ["classical.excitable_medium", "multispecies.excitable_medium_ms"])
+def test_the_excitable_medium_stacks_describe_the_species_and_parameters_of_the_rule(name):
+    """Species 0 and 1 were swapped, and beta, a threshold, was the 'sensitivity to the directional cue'."""
+    from lgca.plugins import describe_plugin
+
+    stack, rule = describe_plugin(name), describe_plugin("excitable_medium")
+    assert "Barkley" in stack.description
+    if name.endswith("_ms"):
+        assert "activators (species 1) move, inhibitors (species 0) rest" in stack.description
+    for parameter in ("alpha", "beta", "N"):
+        description = rule.parameter_specs[parameter].description
+        assert description and stack.parameter_specs[parameter].description == description
+
+
+def test_the_default_capacity_and_kept_traits_are_logged(caplog):
+    with caplog.at_level("INFO", logger="lgca"):
+        lgca = _model("evo_steric", "nove_ib")
+        assert "evo_steric: capacity set to 512 (default)" in caplog.messages
+        assert "evo_steric: r_b set to 0.1 (default)" in caplog.messages
+        caplog.clear()
+        lgca.set_interaction(interaction="birthdeath", capacity=20)
+        assert not [message for message in caplog.messages if "capacity" in message]
+        assert [message for message in caplog.messages if "keep their trait r_b" in message]
+        caplog.clear()
+        _model("random_walk", "nove_ib")  # the capacity is that of the model
+        assert not [message for message in caplog.messages if "capacity" in message]
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_default_interaction_is_the_documented_one(family):
+    lgca = get_lgca(geometry="lin", dims=6, seed=1, **FAMILIES[family])
+    assert lgca.interaction.__name__ == ("dd_alignment" if family == "nove" else "random_walk")
