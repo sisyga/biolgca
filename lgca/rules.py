@@ -164,7 +164,8 @@ class Interaction:
             raise ValueError(f"n_species must be a positive integer, got {n_species!r}")
         self.n_species = None if n_species is None else int(n_species)
         module = getattr(function, "__module__", None)
-        self.name = name or (function.__name__ if module in (None, "__main__")
+        # worker processes import the script that started them as __mp_main__
+        self.name = name or (function.__name__ if module in (None, "__main__", "__mp_main__")
                              else f"{module}.{function.__name__}")
         self.registered = False  # set by the decorators
         self.parameters = _parameters(function)

@@ -119,3 +119,37 @@ def test_an_interrupt_cancels_the_waiting_runs_in_processes(logged):
     assert at_interrupt < 30
     time.sleep(1)
     assert started() == at_interrupt
+
+
+def test_worker_processes_know_the_rules_of_the_script_by_their_names(tmp_path):
+    """The workers import the script as ``__mp_main__``; its rules have the names they have in the script."""
+    lines, errors = _run_script(tmp_path, '''
+        from lgca import interaction, stack
+        from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec
+        from lgca.pipeline import InteractionPipelineSpec
+        from lgca.study import sweep
+
+
+        @interaction(kind="birth_death", families="classical")
+        def die(state, p=0.3):
+            """Cells die."""
+            state.remove_cells(p)
+
+
+        @stack(kind="birth_death", families="classical")
+        def die_twice(state, p=0.3):
+            """Cells die twice."""
+            return [die(p=p), die(p=p)]
+
+
+        if __name__ == "__main__":
+            for rule in (die, die_twice):
+                spec = ModelSpec(space=SpaceSpec(geometry="lin", dims=50), state=StateSpec(density=0.5),
+                                 time=TimeSpec(steps=2), dynamics=InteractionPipelineSpec(operators=[rule()]))
+                for n_jobs in (1, 2):
+                    table = sweep(spec, seeds=[1, 2], n_jobs=n_jobs, showprogress=False)
+                    print(table.population.tolist(), sorted(table.attrs["provenance"]["rules"]))
+    ''')
+    assert len(lines) == 4, errors
+    assert lines[0] == lines[1] and lines[2] == lines[3]
+    assert "version" not in errors  # the same code, although its module has two names
