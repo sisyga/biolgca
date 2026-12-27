@@ -1,36 +1,37 @@
-"""biolgca studio without a server: what server.py does, on the event loop of Pyodide in a web worker.
+"""biolgca Studio without a server: what lgca/studio/server.py does, on the event loop of Pyodide in a web worker.
 
-Prototype. The page calls `request` (instead of HTTP) and `Connection` (instead of the WebSocket). There are no
+The page calls `request` (instead of HTTP) and `Connection` (instead of the WebSocket). There are no
 threads here, so a session runs as a task that gives way to messages between two steps.
 """
-import asyncio, io, json, re, threading, time, types
+import asyncio
+import io
+import json
+import re
+import time
+
 import numpy as np
 
-import lgca.studio.session as session_module
-import lgca.studio.sweeps as sweeps_module
 from lgca.studio import catalogue, course, documents, export, gallery, python_rules
 from lgca.studio.frames import finite
-from lgca.studio.messages import collect_warnings, explain, explain_warnings
+from lgca.studio.messages import collect_warnings, explain
 from lgca.studio.network import network
-from lgca.studio.session import Session, StudioError, _nobody, UNDER_WAY, FASTEST, LONGEST_BATCH
+from lgca.studio.session import (
+    FASTEST,
+    LONGEST_BATCH,
+    UNDER_WAY,
+    Session,
+    _nobody,
+)
+from lgca.studio.sweeps import Sweep, run
 
 python_rules.enable()  # Python runs in this worker, without access to files or to the machine
 SLICE = 0.012  # seconds of steps between two looks at the messages
 
 
-class _NoThread:
-    def __init__(self, *args, **kwargs): pass
-    def start(self): pass
-
-
-# Session and Sweep start a thread in __init__; a version for the package would make that a method to override
-_threading = types.SimpleNamespace(**{name: getattr(threading, name) for name in ("RLock", "Lock", "Condition", "Event")}, Thread=_NoThread)
-session_module.threading = sweeps_module.threading = _threading
-
-
 class BrowserSession(Session):
-    def __init__(self, assets, emit):
-        super().__init__(assets, emit)
+    """A running model as a task that gives way to messages every few steps."""
+
+    def _start(self):
         self.wake = asyncio.Event()
         self.breath = time.monotonic()
         self.task = asyncio.ensure_future(self._run())
@@ -43,7 +44,7 @@ class BrowserSession(Session):
     async def _rest(self, seconds):
         try:
             await asyncio.wait_for(self.wake.wait(), seconds)
-        except (asyncio.TimeoutError, TimeoutError):
+        except TimeoutError:
             pass
         self.wake.clear()
         self.breath = time.monotonic()
@@ -54,7 +55,7 @@ class BrowserSession(Session):
         answer = {"re": message.get("id"), "ok": True}
         try:
             answer.update(finite(await self._steps(message)))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - as Session.answer
             answer.update(ok=False, error=explain(exc, getattr(exc, "_studio_ids", self.ids)))
         return answer
 
@@ -90,7 +91,7 @@ class BrowserSession(Session):
                     due = time.monotonic()
                     continue
                 due = await self._frame(due)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - as Session._loop
                 self.playing = False
                 self._notice("error", f"The run stopped: {type(exc).__name__}: {exc}")
 
@@ -121,31 +122,11 @@ class BrowserSession(Session):
         return due
 
 
-async def _one_run(spec, names):
-    """What `_run` of sweeps.py does through lgca.study.sweep, whose table needs pandas (4 MB more to download)."""
-    from lgca.model import build_model
+class BrowserSweep(Sweep):
+    """One run after another; bridge.js gives them a worker of their own where the memory allows it."""
 
-    with collect_warnings():
-        model, left, number = build_model(spec, backend="fast"), spec.time.steps, 1
-    while left > 0:
-        before = time.monotonic()
-        with collect_warnings():
-            model.backend.advance(model, number := min(number, left), sync=False)
-        left -= number
-        took = time.monotonic() - before
-        if took < SLICE / 2:
-            number *= 2
-        await asyncio.sleep(0)
-    model.backend.export()
-    return sweeps_module.Measured(names)(types.SimpleNamespace(lgca=model.lgca, spec=spec))
-
-
-class BrowserSweep(sweeps_module.Sweep):
-    """One run after another; a second worker would keep the model playing meanwhile."""
-
-    def begin(self):
+    def _start(self):
         self.task = asyncio.ensure_future(self._all())
-        return self
 
     async def _all(self):
         for index, (values, seed) in enumerate(self.jobs):
@@ -153,10 +134,15 @@ class BrowserSweep(sweeps_module.Sweep):
             if self.status != "running":
                 return
             try:
-                results, error = await _one_run(self._spec(values, seed), self.measures), None
-            except Exception as exc:
-                results, error = None, explain(exc, self.ids)["message"]
-            self._finish(index, results, error)
+                going = run(self._spec(values, seed), self.measures, self.backend)
+                while True:
+                    with collect_warnings():
+                        next(going)
+                    await asyncio.sleep(0)
+            except StopIteration as end:
+                self._finish(index, *end.value, None)
+            except Exception as exc:  # noqa: BLE001 - told in the row of the run
+                self._finish(index, None, None, explain(exc, self.ids)["message"])
         failed = [row for row in self.rows if row["error"]]
         if len(failed) == len(self.rows):
             self.error = failed[0]["error"]
@@ -237,9 +223,7 @@ def _route(method, path, query, body):
         case ["start"]: return _json(gallery.document("start:flocking", assets))
         case ["open"]: return _json(documents.open_file(query.get("name", "model.json"), body, assets))
         case ["export", kind]:
-            document = data()
-            write = {"model": export.model_file, "python": export.python_script, "project": export.project_file}[kind]
-            return _file(*write(document.get("document", document), assets))
+            return _file(*export.write(kind, data(), assets, sessions.get(data().get("session"))))
         case ["blocks", "check"]: return _json(catalogue.check_blocks(data()))
         case ["python", "check"]: return _json(python_rules.check(data()["source"]))
         case ["operators", "describe"]: return _json(catalogue.describe_operators(data().get("document", data())))
@@ -257,7 +241,7 @@ def _route(method, path, query, body):
         case ["sweep"]:
             if any(sweep.status == "running" for sweep in sweeps.values()):
                 raise Refused(409, "another comparison is running; stop it or wait for its end")
-            sweep = BrowserSweep(data(), assets).begin()
+            sweep = BrowserSweep(data(), assets)
             sweeps[sweep.id] = sweep
             return _json(sweep.state())
         case ["sweep", name] if name.endswith(".csv"):
@@ -276,7 +260,7 @@ def request(method, path, query, body):
             return _route(method, path, dict(query), body)
     except Refused as exc:
         return _json({"error": exc.detail}, exc.status)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - the user's to read, as in server.py
         return _json({"error": explain(exc)}, 400)
 
 

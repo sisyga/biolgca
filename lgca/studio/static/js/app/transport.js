@@ -2,11 +2,11 @@
 // the page, because it changes with every frame.
 import { html, computed, effect, useEffect, useRef } from '../lib.js';
 import { status, info, speed, doc, rules } from '../store.js';
-import { togglePlay, step, reset, setSpeed, setFast } from '../connection.js';
+import { togglePlay, step, reset, setSpeed } from '../connection.js';
 import { Button, Popover, NumberField, Field, Switch } from '../ui.js';
 import { Icon } from '../icons.js';
 import { ruleTitle } from '../rules/facts.js';
-import { newSeed, setSeed, record, saveData } from './actions.js';
+import { newSeed, setSeed, setFast, record, saveData } from './actions.js';
 
 // -------------------------------------------------------------------- speed
 
@@ -28,6 +28,13 @@ const position = computed(() => {
 export const changeSpeed = (direction) => setSpeed(SPEEDS[Math.max(0, Math.min(TOP, position.value + direction))]);
 const speedText = (item) => (item.fps === 0 ? 'as fast as it can' : `${Number(perSecond(item).toPrecision(3))} ${perSecond(item) === 1 ? 'step' : 'steps'} per second`);
 
+/** What runs the rules, in a word or two. */
+const engine = computed(() => {
+  const { backend, operators = [] } = info.value || {}, compiled = operators.filter((item) => item.compiled).length;
+  if (!backend) return '';
+  return !backend.fast || backend.reason || (operators.length && !compiled) ? 'NumPy' : compiled === operators.length ? 'compiled' : 'mixed';
+});
+
 function Speed() {
   const now = speed.value, at = position.value;
   return html`<div class="speed" data-tour="speed">
@@ -35,27 +42,27 @@ function Speed() {
     <input type="range" min="0" max=${TOP} step="1" value=${at} aria-label="Speed" aria-valuetext=${speedText(now)} data-tip=${`Speed: ${speedText(now)}`}
       style=${{ '--fill': `${(100 * at) / TOP}%` }} onInput=${(event) => setSpeed(SPEEDS[Number(event.target.value)])} />
     <button type="button" class="speed-end" aria-label="Faster" data-tip="Faster (+)" onClick=${() => changeSpeed(1)}><${Icon} name="rabbit" size=${17} /></button>
-    <${Popover} align="end" class="speed-panel" button=${({ toggle, open }) => html`<${Button} kind="ghost" size="small" icon="gauge" tip="Speed" aria-expanded=${open} onClick=${toggle} />`}>
+    <${Popover} align="end" class="speed-panel" button=${({ toggle, open }) => html`<button type="button" class="engine-button" aria-label=${`Speed, ${engine.value}`} aria-expanded=${open} onClick=${toggle}
+        data-tip=${ENGINES[engine.value]}><${Icon} name="gauge" size=${16} /><span>${engine.value}</span></button>`}>
       <div class="popover-pad stack">
         <strong>Speed</strong>
         <p class="hint">Now: ${speedText(now)}. Skipping steps between pictures shows slow changes sooner; the model itself is the same.</p>
         <div class="cols-2">
           <${Field} label="Steps per picture"><${NumberField} integer min=${1} max=${10000} value=${now.steps_per_frame} aria-label="Steps per picture" onChange=${(value) => setSpeed({ steps_per_frame: value })} /><//>
           <${Field} label="Pictures per second" help="0: as fast as it can"><${NumberField} min=${0} max=${60} value=${now.fps} aria-label="Pictures per second" onChange=${(value) => setSpeed({ fps: value })} /><//>
-        </div></div><//></div>`;
+        </div><${Engine} /></div><//></div>`;
 }
+const ENGINES = { compiled: 'Speed. The compiled core runs the rules', mixed: 'Speed. The compiled core runs some of the rules, NumPy the others', NumPy: 'Speed. NumPy runs the rules' };
 
-/** How the rules run: in the compiled core, or in NumPy as in the biolgca package. */
+/** Below the speed: the compiled core, on or off, and the rules that it cannot take. */
 function Engine() {
   const { backend, operators = [] } = info.value || {};
-  if (!backend?.available) return null;
-  const titles = new Map(rules.value.map((rule) => [rule._id, ruleTitle(rule)])), slow = operators.filter((item) => !item.compiled);
-  return html`<${Popover} align="end" button=${({ toggle, open }) => html`<${Button} class="engine-button" kind="ghost" size="small" icon="zap" active=${backend.fast} tip=${backend.fast ? 'Compiled core: on' : 'Compiled core: off'} aria-expanded=${open} onClick=${toggle} />`}>
-    <div class="popover-pad stack engine-panel"><strong>Compiled core</strong>
-      <${Switch} checked=${backend.fast} label="Run the rules in the compiled core" onChange=${setFast} />
-      <p class="hint">${backend.reason || 'Switch it off to run biolgca’s own NumPy code instead. Both follow the same rules, but the same seed gives different random numbers.'}</p>
-      ${backend.fast && !backend.reason && slow.length > 0 && html`<p class="hint">These rules run in NumPy:</p><ul>${slow.map((item) => html`<li key=${item.id}><${Icon} name="turtle" size=${14} /><span>${titles.get(item.id) || item.name}<small>${item.reason}</small></span></li>`)}</ul>`}
-      </div><//>`;
+  if (!backend) return null;
+  if (!backend.available) return html`<p class="hint engine-panel">NumPy runs the rules. With the compiled core (the package <code>lgca_core</code>) they run faster.</p>`;
+  const titles = new Map(rules.value.map((rule) => [rule._id, ruleTitle(rule)])), slow = backend.fast && !backend.reason ? operators.filter((item) => !item.compiled) : [];
+  return html`<div class="engine-panel"><${Switch} checked=${backend.fast} label="Compiled core" onChange=${setFast} help="Much faster than NumPy, by the same rules. A seed gives other random numbers in each of them, so another run." />
+    ${backend.fast && backend.reason && html`<p class="hint">NumPy runs this model: ${backend.reason}.</p>`}
+    ${slow.map((item) => html`<p class="hint" key=${item.id}>NumPy runs “${titles.get(item.id) || item.name}”: ${item.reason}.</p>`)}</div>`;
 }
 
 // -------------------------------------------------------------------- seed
@@ -115,6 +122,6 @@ export function Transport() {
     </div>
     <div class="transport-right">
       <div class="seeds"><${Button} kind="ghost" icon="dices" iconSize=${18} tip="Restart with a new seed (Shift+R)" disabled=${off} onClick=${newSeed} /><${Seed} /></div>
-      <${Engine} /><${Speed} /></div>
+      <${Speed} /></div>
   </div></div>`;
 }

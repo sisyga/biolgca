@@ -139,6 +139,6 @@ function LooseHint() {
 
 function Zoom() {
   const own = editor.value.board;
-  return html`<div class="blk-zoom" role="group" aria-label="Zoom"><${Button} kind="ghost" icon="zoom-in" tip="Larger" onClick=${() => own.zoom(1)} /><${Button} kind="ghost" icon="zoom-out" tip="Smaller" onClick=${() => own.zoom(-1)} />
+  return html`<div class="blk-zoom" role="group" aria-label="Zoom"><${Button} kind="ghost" icon="zoom-in" class="pinched" tip="Larger" onClick=${() => own.zoom(1)} /><${Button} kind="ghost" icon="zoom-out" class="pinched" tip="Smaller" onClick=${() => own.zoom(-1)} />
     <${Button} kind="ghost" icon="maximize" tip="Show the whole rule" onClick=${() => own.fit()} /></div>`;
 }

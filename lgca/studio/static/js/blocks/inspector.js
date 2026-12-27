@@ -13,7 +13,7 @@ const HEIGHT = 'studio.builder.inspector';
 
 export function Inspector({ editor, templates }) {
   const [tab, setTab] = useState('words'), [wide, setWide] = useState(false), root = useRef(null);
-  const [height, setHeight] = useState(() => Number(localStorage.getItem(HEIGHT)) || 216);
+  const [height, setHeight] = useState(() => Math.min(Number(localStorage.getItem(HEIGHT)) || 216, Math.max(116, Math.round(innerHeight * (innerWidth > 700 ? 0.3 : 0.2)))));
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 760));
     observer.observe(root.current);

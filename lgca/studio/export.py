@@ -1,8 +1,12 @@
 """Files that take a model out of the interface: a model file, a project and a Python script.
 
-The script gives the same run as the interface with the same seed. It shows the patterns of cells and fields as
-the lines of NumPy that filled the lattice (:mod:`lgca.studio.patterns`) and rules made of blocks as the
-functions that ran (:func:`lgca.blocks.to_python`), so that a student can go on from there.
+The script gives the same run as the interface, also where the rules were changed on the way
+(:mod:`lgca.studio.replay`). It shows the patterns of cells and fields as the lines of NumPy that filled the lattice
+(:mod:`lgca.studio.patterns`) and rules made of blocks as the functions that ran (:func:`lgca.blocks.to_python`), so
+that a student can go on from there.
+
+All three say what ran the model: ``run`` is what :meth:`Session.what_ran <lgca.studio.session.Session.what_ran>`
+tells, or None where the document does not run.
 """
 
 from __future__ import annotations
@@ -10,10 +14,12 @@ from __future__ import annotations
 import ast
 import base64
 import builtins
+import io
 import json
 import keyword
 import re
 import textwrap
+import tokenize
 import zlib
 from collections.abc import Mapping
 from typing import NamedTuple
@@ -21,7 +27,7 @@ from typing import NamedTuple
 import numpy as np
 
 from ..fields import _REACTIONS
-from ..model import AnalysisSpec, model_spec_to_dict
+from ..model import AnalysisSpec, _package_version, model_spec_to_dict
 from ..pipeline import _REORIENTATION_TERMS, _TERM_ALIASES
 from ..plugins import default_registry
 from ..rules import Interaction
@@ -33,8 +39,9 @@ from .patterns import (
     field_lines,
     lattice_of,
 )
+from .replay import core_version, engine
 
-__all__ = ["model_file", "project_file", "python_script"]
+__all__ = ["model_file", "project_file", "python_script", "write"]
 
 WIDTH = 110  # characters of a line of the script
 INLINE = 60  # values of an array that are written as a list
@@ -42,14 +49,33 @@ FRAMES = 200  # recorded densities of a run
 COLOURS = ("#2a9d5c", "#d1495b", "#3a7bd5", "#e0a100", "#9b59d0", "#1597a5")
 
 
-def model_file(document: Mapping, assets) -> tuple[str, bytes]:
-    """The model as a model file that ``biolgca run`` takes: patterns are filled in, muted rules are left out."""
+def write(kind: str, body: Mapping, assets, session=None) -> tuple[str, bytes]:
+    """The name and the content of the file that the page asks for with ``{document, repeat}``: "model", "project" or
+    "python"; ``session`` is the one that shows the document. ``repeat`` false: the script runs the model from its
+    start, instead of the run in the window with what was changed on the way."""
+    document = body.get("document", body)
+    documents.checked(document)
+    run = None if session is None else session.what_ran(document)
+    if kind == "python":
+        return python_script(document, assets, run, repeat=bool(body.get("repeat", True)))
+    return {"model": model_file, "project": project_file}[kind](document, assets, run)
+
+
+def model_file(document: Mapping, assets, run: Mapping | None = None) -> tuple[str, bytes]:
+    """The model as a model file that ``biolgca run`` takes: patterns are filled in, muted rules are left out.
+
+    A model file has no place for what ran it, so that it is the last line of the details.
+    """
     from dataclasses import replace
 
     from ..simulation import DensityRecorder, PopulationRecorder
 
     spec, _ = documents.spec_from_document(document, assets)
     spec = replace(spec, analysis=AnalysisSpec(observers=[PopulationRecorder(), DensityRecorder()]))
+    if run is not None:
+        details = documents.without_engine(spec.description.details or "")[0]
+        line = documents.engine_line(engine(run["backend_now"], run["core"]), run["seed"])
+        spec = replace(spec, description=replace(spec.description, details=f"{details}\n\n{line}".strip()))
     return f"{_stem(document)}.json", (_json(_short_arrays(model_spec_to_dict(spec))) + "\n").encode(
         errors="backslashreplace")  # half of a surrogate pair, which UTF-8 has no code for, becomes \ud83d as JSON writes it
 
@@ -63,11 +89,17 @@ def _short_arrays(value):
     return [_short_arrays(item) for item in value] if isinstance(value, list) else value
 
 
-def project_file(document: Mapping, assets) -> tuple[str, bytes]:
-    """The document with its arrays: opened again, it is the same."""
+def project_file(document: Mapping, assets, run: Mapping | None = None) -> tuple[str, bytes]:
+    """The document with its arrays: opened again, it is the same. ``studio.ran`` tells what ran it."""
     documents.checked(document)
     packed = documents.pack_arrays(document, assets)
-    content = {**{key: value for key, value in document.items() if key != "arrays"}, "arrays": packed}
+    studio = {key: value for key, value in (document.get("studio") or {}).items() if key != "ran"}
+    if run is not None:
+        studio |= {"backend": run["wanted"], "ran": {
+            "backend": run["backend"], **({"lgca_core": run["core"]} if run["backend"] == "fast" else {"numpy": np.__version__}),
+            "biolgca": _package_version(), "seed": run["seed"], "steps": run["step"],
+            "changes": [f"step {step}: {text}" for step, text in run["changes"]]}}
+    content = {**{key: value for key, value in document.items() if key != "arrays"}, "studio": studio, "arrays": packed}
     return f"{_stem(document)}.biolgca.json", (_json(content) + "\n").encode(errors="backslashreplace")
 
 
@@ -165,25 +197,39 @@ def _flat(value) -> str:
 # ------------------------------------------------------------------ the script
 
 RESERVED = {"seed", "rng", "np", "plt", "nodes", "spec", "result", "x", "y", "z", "X", "Y", "Z", "dx", "dy", "dz",
-            "inside", "distance", "channel", "interaction", "reorientation_term", "run_model", "build_spec", "unpack",
+            "inside", "distance", "channel", "interaction", "reorientation_term", "replay", "build_spec", "unpack",
             "ARRAYS", "base64", "zlib", "density", "cells", "steps", "axes", "fig", "panel", "names", "colours", "number",
-            "name", "colour", "picture", "middle", "Schedule", *dir(builtins)}
+            "name", "colour", "picture", "middle", "Schedule", "changes", *dir(builtins)}
+# names at the top of the script, which the code of a rule written in Python must leave alone
+GLOBALS = {"np", "plt", "build_spec", "changes", "replay", "unpack", "ARRAYS", "base64", "zlib"}
 
 
 class _Script:
-    """Collects the parts of the script; the arrays without a pattern go to its end."""
+    """Collects the parts of the script; the arrays without a pattern go to its end.
 
-    def __init__(self, document, assets):
+    With ``repeat``, the script repeats ``run`` up to the step it has reached; else it runs the model of the
+    document from the start, for as many steps as that says.
+    """
+
+    def __init__(self, document, assets, run=None, repeat=True):
+        self.now, self.run = run, run if repeat and run is not None and run["step"] else None
+        run = self.run
+        if run is not None:  # its start; names and texts as they are now
+            now, start = document["model"], run["document"]
+            document = {**start, "model": {**start["model"], "description": now.get("description") or {},
+                                           "time": {**now["time"], "seed": run["seed"], "steps": run["step"]}}}
         self.spec, _ = documents.spec_from_document(document, assets)
         self.document, self.model, self.assets = document, document["model"], assets
         self.studio = document.get("studio") or {}
         self.lattice = lattice_of(self.model, self.studio)
         self.names = set(RESERVED)  # variables and functions of the script
         self.imports: dict[str, set[str]] = {"lgca.model": {"AnalysisSpec", "Description", "ModelSpec", "SpaceSpec",
-                                                            "StateSpec", "TimeSpec", "run_model"},
-                                             "lgca.pipeline": {"InteractionPipelineSpec"},
+                                                            "StateSpec", "TimeSpec"},
+                                             "lgca.studio.replay": {"replay"}, "lgca.pipeline": {"InteractionPipelineSpec"},
                                              "lgca.simulation": {"DensityRecorder"}}
         self.functions: list[str] = []
+        self.written: dict[tuple, str] = {}  # rules made of blocks and sources in Python -> the names of their functions
+        self.globals = set(GLOBALS)
         self.own: dict[str, str | None] = {}  # rules of the user that the model names -> their modules
         self.arrays: dict[str, np.ndarray] = {}
 
@@ -266,6 +312,9 @@ class _Script:
         """Adds the function of a rule made of blocks; its name."""
         from .. import blocks
 
+        key = (kind, json.dumps([parameters.get("program"), parameters.get("title"), sorted(parameters.get("values") or {})]))
+        if key in self.written:  # the same rule with other values, which are given where it is used
+            return self.written[key]
         source = blocks.to_python(parameters.get("program") or [], parameters.get("values") or {},
                                   title=str(parameters.get("title") or ""), kind=kind,
                                   context=blocks.model_context(self.model, studio=self.studio))
@@ -280,19 +329,90 @@ class _Script:
             at = definition.lineno - definition.decorator_list[0].lineno
             lines[at] = lines[at].replace(f"def {definition.name}(", f"def {name}(", 1)
         self.functions.append("\n".join(lines))
+        self.globals.add(name)
+        self.written[key] = name
         return name
 
     def python(self, parameters) -> str:
         """Adds the code of a rule written in Python; the name of its function."""
         source = str(parameters.get("source") or "").strip()
+        if ("python", source) in self.written:  # two cards may hold the same code
+            return self.written["python", source]
         rule = python_rules.load(str(parameters.get("source") or ""))
-        name = rule.function.__name__
         decorator = "interaction" if isinstance(rule, Interaction) else "reorientation_term"
         self.imports.setdefault("lgca", set()).add(decorator)
-        if source not in self.functions:  # two cards may hold the same code
-            self.functions.append(source)
-        self.names.add(name)
+        # two versions of a rule, or two cards from one template, define the same names
+        others = {name: self.variable(name, "rule") for name in sorted(_defined(source) & self.globals)}
+        self.functions.append(_renamed(source, others))
+        name = rule.function.__name__
+        self.written["python", source] = name = others.get(name, name)
+        self.globals |= {others.get(one, one) for one in _defined(source)}
+        self.names |= self.globals
         return name
+
+    # ............................................................ what was changed on the way
+
+    def plain(self, operator):
+        return documents.without_marks(documents.resolved(operator, self.assets))
+
+    def changes(self) -> list[str]:
+        """The function that lists what was changed while the model ran."""
+        if self.run is None or not self.run["log"]:
+            return []
+        now, lines = self.model["dynamics"], []
+        for step, kind, value in self.run["log"]:
+            if kind == "rules":
+                before, now = now, value["model"]["dynamics"]
+                change = self.changed_rules(before, now, step)
+            elif kind == "paint":
+                change = {"paint": {name: self.array(np.asarray(item), f"{name}_{step}") if isinstance(item, list)
+                                    and len(item) > INLINE else item for name, item in value.items() if item is not None
+                                    or name == "species"}}
+            else:
+                change = {kind: value}
+            lines.append(f"        ({step}, {_write(change, 8, len(str(step)) + 5)}),")
+        return ["\n".join(["def changes():", '    """What was changed while the model ran: after which step, and what."""',
+                           "    return [", *lines, "    ]"])]
+
+    def changed_rules(self, before, now, step) -> dict:
+        """Paths of the dynamics and their new values, as short as possible."""
+        change = {f"dynamics.{key}": now.get(key) or usual for key, usual in (
+            ("propagation", "default"), ("field_updates", "simultaneous")) if (now.get(key) or usual) != (before.get(key) or usual)}
+        old, new = (_running(dynamics) for dynamics in (before, now))
+        if len(old) != len(new):
+            return {**change, "dynamics.operators": [self.rule(self.plain(rule), f"rule_{step}") for rule in new]}
+        for index, (one, other) in enumerate(zip(old, new)):
+            path = f"dynamics.operators[{index}]"
+            if documents.without_marks(one) != documents.without_marks(other):
+                change.update(self.changed_values(one, other, path) or {path: self.rule(self.plain(other), f"rule_{step}")})
+        return change
+
+    def changed_values(self, one, other, path) -> dict | None:
+        """The new values of a rule or cue whose parameters alone have changed; None if it has to be written anew."""
+        one, other = documents.without_marks(one), documents.without_marks(other)
+        name = str(other.get("name"))
+        if name.startswith("blocks.") or name == python_rules.NAME:
+            return None  # a function of the script, called with its values
+        found = {}
+        for key in dict.fromkeys([*one, *other]):
+            old, new = one.get(key), other.get(key)
+            if old == new:
+                continue
+            if key == "beta" and new is not None:
+                found[f"{path}.beta"] = new
+            elif key == "parameters" and isinstance(old or {}, Mapping) and isinstance(new, Mapping) and not set(old or {}) - set(new):
+                if not all(str(name).isidentifier() for name in new):
+                    return None
+                found |= {f"{path}.parameters.{name}": self.value(documents.resolved(value, self.assets), name)
+                          for name, value in new.items() if name not in (old or {}) or old[name] != value}
+            elif key == "terms" and old and new and len(old) == len(new):
+                for index, (term, changed) in enumerate(zip(old, new)):
+                    if term != changed:
+                        here = f"{path}.terms[{index}]"
+                        found |= self.changed_values(term, changed, here) or {here: self.term(self.plain(changed), f"cue_{index}")}
+            else:
+                return None
+        return found or None
 
     def cells(self) -> tuple[dict, list[str]]:
         """The arguments of StateSpec for the initial cells, and the lines before it."""
@@ -344,14 +464,11 @@ class _Script:
     # ............................................................ the text
 
     def text(self) -> str:
-        operators = [operator for operator in self.model["dynamics"].get("operators") or ()
-                     if not operator.get("_muted")]
         entries = []
-        for number, operator in enumerate(operators):  # first, because the functions take their names
-            label = _comment(operator.get("_label") or "")
-            plain = documents.without_marks(documents.resolved(operator, self.assets))
-            entries.append((label, self.rule(plain, f"rule_{number + 1}")))
+        for number, operator in enumerate(_running(self.model["dynamics"])):  # first, because the functions take their names
+            entries.append((_comment(operator.get("_label") or ""), self.rule(self.plain(operator), f"rule_{number + 1}")))
         state, lines = self.state()
+        changes = self.changes()
         spec, steps = self.spec, int(self.spec.time.steps)
         every = max(1, -(-steps // FRAMES))
         if every > 1:
@@ -362,7 +479,7 @@ class _Script:
             dynamics["propagation"] = spec.dynamics.propagation
         if spec.dynamics.field_updates != "simultaneous":
             dynamics["field_updates"] = spec.dynamics.field_updates
-        seed = 0 if spec.time.seed is None else int(spec.time.seed)
+        seed = int(spec.time.seed or 0)
         space = {"geometry": self.lattice.geometry, "dims": _Code(repr(self.lattice.dims)),
                  "boundary": spec.space.boundary}
         model = ["return ModelSpec(",
@@ -377,17 +494,27 @@ class _Script:
         body = [f"def build_spec(seed={seed}):", '    """The model; another seed gives another random run."""',
                 *(f"    {line}" if line else "" for line in lines), *([""] if lines else []),
                 *(f"    {line}" for line in model)]
-        parts = [self.docstring(), self.import_lines(bool(arrays)), *self.functions, *helper, "\n".join(body), *arrays,
-                 self.main()]
+        parts = [self.docstring(), self.import_lines(bool(arrays)), *self.functions, *helper, "\n".join(body), *changes,
+                 *arrays, self.main()]
         return "\n\n\n".join([f"{parts[0]}\n\n{parts[1]}", *parts[2:]]) + "\n"
 
     def docstring(self) -> str:
-        details = str((self.model.get("description") or {}).get("details") or "")
+        details = documents.without_engine(str((self.model.get("description") or {}).get("details") or ""))[0]
+        ran = f"{engine(*self.engine())}, with biolgca {_package_version()}"
         paragraphs = [_title(self.document), *details.split("\n"),
-                      "Written by biolgca Studio. Run it with Python; it gives the same run as Studio with the same seed."]
+                      f"Written by biolgca Studio. The script repeats the run in its window up to step {self.run['step']}, cell by "
+                      f"cell. It was run by {ran}." if self.run is not None else
+                      f"Written by biolgca Studio, which runs the model by {ran}. The same seed gives the same run."]
         text = "\n\n".join(textwrap.fill(_comment(part), WIDTH) for part in paragraphs if _comment(part))
         text = text.replace("\\", "\\\\").replace('"', "'") if '"""' in text or "\\" in text or text.endswith('"') else text
         return f'"""{text}\n"""'
+
+    def engine(self) -> tuple[str, str | None]:
+        """What runs the model, and the version of the compiled core."""
+        if self.now is not None:
+            return self.now["backend" if self.run else "backend_now"], self.now["core"]
+        core = core_version()
+        return "numpy" if core is None or self.studio.get("backend") == "numpy" else "fast", core
 
     def import_lines(self, stored) -> str:
         first = ["import base64", "import zlib", ""] if stored else []
@@ -437,7 +564,10 @@ class _Script:
         colours = [str(species[i].get("color") or "") if i < len(species) else "" for i in range(n)]
         colours = [colour if re.fullmatch(r"#[0-9a-fA-F]{6}", colour) else COLOURS[i % len(COLOURS)]
                    for i, colour in enumerate(colours)]
-        lines = ["result = run_model(build_spec())", "",
+        backend, core = self.engine()
+        how = {"backend": backend, "core": core} if backend == "fast" else {}
+        how |= {"changes": _Code("changes()")} if self.run is not None and self.run["log"] else {}
+        lines = [f"result = {_flat(_Call('replay', {'spec': _Code('build_spec()'), **how})).replace('spec=', '', 1)}", "",
                  'steps = result.data.steps("density")', 'density = result.data["density"]  # one value per '
                  + ("time step, node and cell type" if n > 1 else "time step and node"),
                  f"cells = density.reshape(len(steps), -1, {n}).sum(axis=1)", "",
@@ -463,6 +593,39 @@ class _Script:
         return "\n".join(['if __name__ == "__main__":', *(f"    {line}" if line else "" for line in lines)])
 
 
+def _running(dynamics) -> list:
+    return [operator for operator in dynamics.get("operators") or () if not operator.get("_muted")]
+
+
+def _defined(source) -> set[str]:
+    """The names that code in Python defines at its top, imports aside."""
+    names = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif not isinstance(node, (ast.Import, ast.ImportFrom)):
+            names |= {part.id for part in ast.walk(node) if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)}
+    return names
+
+
+def _renamed(source, names: Mapping[str, str]) -> str:
+    """Code with other names for what it defines at its top; its layout and its comments stay."""
+    if not names:
+        return source
+    arguments = {part.arg for part in ast.walk(ast.parse(source)) if isinstance(part, ast.arg)}
+    lines, depth, places = source.splitlines(keepends=True), 0, []
+    tokens = [token for token in tokenize.generate_tokens(io.StringIO(source).readline) if token.type != tokenize.COMMENT]
+    for before, token, after in zip([None, *tokens], tokens, tokens[1:]):
+        depth += (token.string in ("(", "[", "{")) - (token.string in (")", "]", "}")) if token.type == tokenize.OP else 0
+        if (token.type == tokenize.NAME and token.string in names and token.string not in arguments
+                and not (before and before.string == ".") and not (depth and after.string == "=")):
+            places.append((*token.start, token.string))
+    for row, column, name in reversed(places):
+        line = lines[row - 1]
+        lines[row - 1] = line[:column] + names[name] + line[column + len(name):]
+    return "".join(lines)
+
+
 def _operators(entries) -> str:
     """The list of rules, one per line, with the names that the user gave them."""
     if not entries:
@@ -480,7 +643,10 @@ def _comment(text) -> str:
     return " ".join("".join(char if char.isprintable() else " " for char in str(text)).split())
 
 
-def python_script(document: Mapping, assets) -> tuple[str, bytes]:
-    """A script that builds, runs and plots the model."""
+def python_script(document: Mapping, assets, run: Mapping | None = None, repeat: bool = True) -> tuple[str, bytes]:
+    """A script that builds, runs and plots the model; with ``repeat``, as it ran in the window (``run``)."""
     documents.checked(document)
-    return f"{_stem(document)}.py", _Script(document, assets).text().encode(errors="backslashreplace")
+    if run is not None and repeat and run["log"] is None:
+        raise documents.DocumentError("Too much was changed in this run for a script. Restart the model, or save the script "
+                                      "of the model.")
+    return f"{_stem(document)}.py", _Script(document, assets, run, repeat).text().encode(errors="backslashreplace")
