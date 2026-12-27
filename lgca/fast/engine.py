@@ -10,6 +10,7 @@ import types
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy.sparse.linalg import cg
 
 from .. import switching
 from ..blocks.operators import BlocksOperator, _compile_for, _plain_values
@@ -41,6 +42,8 @@ def available() -> bool:
 
 def _conjugate_gradients(matrix, right, x0, rtol, atol, M, callback, maxiter):
     """``scipy.sparse.linalg.cg`` for a diagonal preconditioner, in the core; ``callback`` counts the iterations."""
+    if not hasattr(M, "diagonal"):  # a multigrid cycle
+        return cg(matrix, right, x0=x0, rtol=rtol, atol=atol, M=M, callback=callback, maxiter=maxiter)
     matrix = matrix.tocsr()
     values, count, converged = lgca_core.conjugate_gradients(
         matrix.indptr.astype(np.int32, copy=False), matrix.indices.astype(np.int32, copy=False), matrix.data,
@@ -483,7 +486,8 @@ class FastBackend:
         kind = "f" if values.dtype.kind == "f" else "b" if values.dtype == bool else "i"
         ids = [recorder.source("global", ("field", name, k), (0.0, 1.0) if kind == "b" else None, kind != "f", kind == "b")
                for k in range(int(np.prod(trailing, dtype=int)))]
-        self.fields.setdefault(name, None)
+        if name not in self.fields:  # the core gets these values, see _place
+            self.fields[name] = values.copy()
         return Traced(recorder, np.reshape(np.array(ids, dtype=np.int64), trailing), kind)
 
     def _field(self, name):
