@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..cells import TraitArray, _found_families, slot_maps, trait_array
+from ..cells import TraitArray, _require_family_tree, slot_maps, trait_array
 from .record import TraceError
 
 __all__ = ["CellTable"]
@@ -157,8 +157,14 @@ class CellTable:
                 trait.extend(own[old - first:])
         lgca.maxlabel = count - 1
         ancestors = core.new_ancestors()
-        if len(ancestors):
-            _found_families(lgca, ancestors)
+        if len(ancestors):  # as cells._found_families, but some descend from others of them
+            _require_family_tree(lgca)
+            tree, first = lgca.family_props, int(lgca.maxfamily) + 1
+            tree["descendants"].extend([] for _ in ancestors)
+            for family, parent in enumerate(ancestors.tolist(), first):
+                tree["ancestor"].append(parent)
+                tree["descendants"][parent].append(family)
+            lgca.maxfamily = first + len(ancestors) - 1
         if self.lists:
             labels, slots = self.table()
             lgca._set_cell_table(labels, self.maps["padded"][slots])

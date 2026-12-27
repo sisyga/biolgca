@@ -77,6 +77,8 @@ def assemble(recorder, cells, fields) -> Program:
     for name, results, operands, _ in recorder.instructions:
         own = domain[results[0]]
         before = max((stage_of.get(value, 0) for value in operands), default=0)
+        if own is not None and own > 1 and name != "divide":  # after the division that makes this version
+            before = max(before, stage_of[population.divided[own]])
         if name in ("cell", "global", "step"):
             stage = 0
         elif name in LATTICE:
@@ -209,7 +211,7 @@ def assemble(recorder, cells, fields) -> Program:
             else:
                 goals.append(("put", value, target))
         code = writers.write(goals, stage, recorder, stage_of, places, place)
-        program.stages.append((before, code, stage % kinds))
+        program.stages.append((before, code, stage % kinds if len(code) else 0))
     if population is not None:
         program.table = (population.version, kept.get(("table", "alive")), kept.get(("table", "channel")),
                          [(place(("trait", key[2])), own) for key, own in kept.items() if key[1] == "trait"])
