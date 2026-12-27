@@ -1,6 +1,7 @@
 """Fields with an equation (the pde operator) in the compiled core: against the NumPy solver and analytic solutions."""
 
 import copy
+import importlib.util
 import warnings
 
 import numpy as np
@@ -15,6 +16,7 @@ pytest.importorskip("lgca_core")
 
 GEOMETRIES = {"lin": (60,), "square": (14, 11), "hex": (13, 12), "cubic": (6, 7, 5), "moore": (6, 5, 7)}
 EXACT = {"backend": "direct", "rtol": 1e-10}
+SOLVERS = ("auto", "cg", "amg" if importlib.util.find_spec("pyamg") else "auto")  # PDESpec checks that pyamg is there
 FIXED = {"x-": {"value": 1.0}, "default": "no_flux"}
 
 
@@ -98,7 +100,7 @@ def test_the_core_solves_the_same_equations(geometry, boundary):
             slow, fast = (
                 _model([PDESpec(**equation, solver_options={**options, **own})], backend, geometry, boundary=cells,
                        propagation=False, volume_exclusion=number % 3 > 0)
-                for backend, own in (("numpy", EXACT), ("fast", {"backend": ("auto", "cg", "amg")[number % 3]})))
+                for backend, own in (("numpy", EXACT), ("fast", {"backend": SOLVERS[number % 3]})))
             for _ in range(2):
                 slow.step()
                 fast.step()
@@ -123,6 +125,26 @@ def test_the_explicit_methods_are_those_of_scipy(geometry, boundary, method):
         _assert_in_the_core(fast)
         assert _statistics(fast) == _statistics(slow)
         np.testing.assert_allclose(_field(fast), _field(slow), rtol=1e-7)
+
+
+@pytest.mark.parametrize("solver", ["implicit", "explicit"])
+@pytest.mark.parametrize("geometry, boundary", [("lin", "periodic"), ("square", "mixed"), ("hex", "fixed"), ("moore", "no flux")])
+def test_fields_that_a_flow_carries(geometry, boundary, solver):
+    """A uniform flow, and one given by a field, which Python changes in between."""
+    (cells, sides), dims = BOUNDARIES[boundary], GEOMETRIES[geometry]
+    rng = np.random.default_rng(5)
+    fields = {"u": rng.random(dims), "w": rng.random(dims), "flow": rng.normal(size=(*dims, len(dims)))}
+    for flow, D in ((0.7,) * len(dims), 0.5), ("flow", 4.0):
+        operator = {"field": "u", "diffusion": D, "solver": solver, "boundary": sides, "advection": flow, **TERMS["saturating"]}
+        slow, fast = (_model([PDESpec(**operator, solver_options=options)], backend, geometry, boundary=cells, fields=fields)
+                      for backend, options in (("numpy", EXACT if solver == "implicit" else {}), ("fast", {})))
+        for step in range(4):
+            for model in (slow, fast):
+                if step == 2:
+                    model.lgca.flow = -0.5 * model.lgca.flow
+                model.step()
+        _assert_in_the_core(fast)
+        np.testing.assert_allclose(_field(fast), _field(slow), rtol=0, atol=5e-6 * _field(slow).max())
 
 
 @pytest.mark.parametrize("field_updates", ["simultaneous", "sequential"])
@@ -240,13 +262,20 @@ def test_changes_from_outside_are_seen_and_the_backend_can_be_changed():
 
 @pytest.mark.parametrize("parameters, reason", [
     ({"solver_options": {"backend": "direct"}}, "factorization"),
-    ({"advection": (0.1, 0.0)}, "advection"),
+    ({"advection": (0.1, 0.0), "solver": "steady"}, "advection"),
+    ({"advection": "v"}, "advection"),
     ({"solver": "explicit", "solver_options": {"method": "BDF"}}, "BDF"),
 ])
 def test_equations_that_numpy_solves(parameters, reason):
     """They give the same result, next to rules in the core, and the report says why."""
-    operators = [follow_the_cells(), PDESpec("u", diffusion=1.0, decay=0.1, production="w", **parameters)]
-    slow, fast = (_model(operators, backend) for backend in ("numpy", "fast"))
+    @interaction(kind="field", families=("classical", "nove"))
+    def stir(state):
+        state.set_field("w", 0.5 * state.field("w") + 0.1 * state.density)
+        state.set_field("v", 0.9 * state.field("v"))
+
+    fields = {"u": 1.0, "w": 1.0, "v": np.random.default_rng(3).normal(size=(14, 11, 2))}
+    operators = [stir(), PDESpec("u", diffusion=1.0, decay=0.1, production="w", **parameters)]
+    slow, fast = (_model(operators, backend, fields=fields) for backend in ("numpy", "fast"))
     for _ in range(3):
         slow.step()
         fast.step()

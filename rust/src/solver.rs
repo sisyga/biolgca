@@ -313,7 +313,70 @@ fn any_multigrid(matrix: &Stencil<f64>, diagonal: &[f64], cycle: &mut Multigrid,
     None
 }
 
-/// The entries of a matrix that couples every node with the one before and the one after it, in a line or a ring.
+/// As `jacobi`, for a matrix that is not symmetric (BiCGSTAB). The residual that the iteration carries along may part
+/// from the true one: that is computed at the end, and None the answer if it is too large.
+#[inline(never)]
+pub fn stabilized(matrix: &Stencil<f64>, diagonal: &[f64], x: &mut [f64], space: &mut Space, limit: f64, most: usize) -> Option<usize> {
+    widest(#[inline(always)] || any_stabilized(matrix, diagonal, x, space, limit, most))
+}
+
+#[inline(always)]
+fn any_stabilized(matrix: &Stencil<f64>, diagonal: &[f64], x: &mut [f64], space: &mut Space, limit: f64, most: usize) -> Option<usize> {
+    let Space { r, p, q, z, inverse } = space;
+    let nodes = r.len();
+    let mut size = dot(r, r).sqrt();
+    if size < limit {
+        return Some(0);
+    }
+    for (i, &d) in inverse.iter_mut().zip(diagonal) {
+        *i = 1.0 / d;
+    }
+    let start = r.clone();
+    let (mut change, mut t) = (vec![0.0; nodes], vec![0.0; nodes]);
+    p.copy_from_slice(r);
+    let mut rho = dot(r, r);
+    for count in 1..=most {
+        z.iter_mut().zip(p.iter()).zip(inverse.iter()).for_each(|((z, &p), &i)| *z = i * p);
+        matrix.apply(diagonal, z, q);
+        let alpha = rho / dot(&start, q);
+        if !alpha.is_finite() || alpha == 0.0 {
+            return None;
+        }
+        for (((c, r), &z), &q) in change.iter_mut().zip(r.iter_mut()).zip(z.iter()).zip(q.iter()) {
+            *c += alpha * z;
+            *r -= alpha * q;
+        }
+        z.iter_mut().zip(r.iter()).zip(inverse.iter()).for_each(|((z, &r), &i)| *z = i * r);
+        matrix.apply(diagonal, z, &mut t);
+        let square = dot(&t, &t);
+        let omega = if square > 0.0 { dot(&t, r) / square } else { 0.0 };
+        for (((c, r), &z), &t) in change.iter_mut().zip(r.iter_mut()).zip(z.iter()).zip(t.iter()) {
+            *c += omega * z;
+            *r -= omega * t;
+        }
+        size = dot(r, r).sqrt();
+        if size < limit {
+            matrix.residual(diagonal, &change, &start, r);
+            if !(dot(r, r).sqrt() < 2.0 * limit) {
+                return None;
+            }
+            x.iter_mut().zip(&change).for_each(|(x, &c)| *x += c);
+            return Some(count);
+        }
+        let new = dot(&start, r);
+        let beta = new / rho * (alpha / omega);
+        if !beta.is_finite() || new == 0.0 {
+            return None;
+        }
+        for ((p, &r), &q) in p.iter_mut().zip(r.iter()).zip(q.iter()) {
+            *p = r + beta * (*p - omega * q);
+        }
+        rho = new;
+    }
+    None
+}
+
+/// The entries of a symmetric matrix that couples every node with the one before and the one after it, in a line or a ring.
 pub struct Chain {
     before: Vec<f64>, // weight to the node before; that of the first closes the ring
     factor: Vec<f64>,

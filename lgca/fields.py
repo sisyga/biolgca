@@ -396,7 +396,9 @@ class PDESpec:
     gradients with the Jacobi preconditioner and ``"amg"`` for the
     multigrid cycle. ``model.metadata["fields"][field]["backend"]`` names
     the method of the last step. The explicit methods ``"RK45"`` and
-    ``"RK23"`` take the same steps as SciPy's. Advection, Picard iteration,
+    ``"RK23"`` take the same steps as SciPy's, and an implicit step with
+    advection uses BiCGSTAB with the Jacobi preconditioner. Steady fields
+    with advection, flows that a rule changes, Picard iteration,
     ``backend="direct"`` and the other explicit methods run in NumPy and
     SciPy, as does every step that the compiled solver cannot finish, which
     then warns or raises :class:`FieldSolverError` as described above.

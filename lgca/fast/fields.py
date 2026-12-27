@@ -40,8 +40,8 @@ def reason_against(operators, pipeline) -> str | None:
         options = operator.options
         if operator.solver == "explicit" and options["method"] not in _EXPLICIT:
             return f"fields with solver='explicit' and method={options['method']!r} are integrated by SciPy"
-        if operator.advection is not None:
-            return "fields that are carried by a flow (advection) are solved by SciPy"
+        if operator.advection is not None and operator.solver == "steady":
+            return "steady fields that are carried by a flow (advection) are solved by SciPy"
         if options.get("backend") == "direct":
             return "solver_options backend='direct' asks for SciPy's factorization"
         if options.get("nonlinear", "newton") != "newton":
@@ -67,9 +67,19 @@ class FieldGroup:
 
     def prepare(self) -> None:
         """Record the sources and hand the matrices to the core; raises ``TraceError`` for what it cannot run."""
-        if self._ready:
-            return
         engine = self.engine
+        flows = [operator for operator in self.operators if isinstance(operator.advection, str)]
+        if any(operator.advection in engine.written for operator in flows):
+            raise TraceError("a flow (advection) that a rule changes")
+        changed = [operator for operator in flows
+                   if not np.array_equal(operator._read_velocity(engine.lgca), operator._velocity)]  # by Python
+        for operator in changed:
+            operator._assemble(engine.lgca)
+        if self._ready:
+            if changed:
+                self.solvers = [(operator, self._solver(operator) if operator in changed else solver, sources)
+                                for operator, solver, sources in self.solvers]
+            return
         self.order = np.arange(engine.nodes).reshape(engine.dims).ravel(order="F")  # node of the core -> of lgca
         recorder, outputs, reactions = self._recorded()
         places = {}
@@ -110,7 +120,8 @@ class FieldGroup:
         return lgca_core.FieldSolver(
             list(engine.dims[::-1]), matrix.indptr.astype(np.int32), matrix.indices.astype(np.int32), matrix.data,
             np.ascontiguousarray(source), implicit, substeps, operator._singular, options["rtol"],
-            options.get("max_iterations", 0), _ITERATIONS[options.get("backend", "auto")])
+            options.get("max_iterations", 0),
+            _ITERATIONS[options.get("backend", "auto")] if operator._symmetric else "bicgstab")
 
     def _recorded(self):
         """The sources of all operators: the recorder, the values to store, and the programs of the reactions."""

@@ -40,6 +40,7 @@ enum Iteration {
     Gradients, // conjugate gradients with the diagonal as preconditioner
     Chebyshev,
     Multigrid,
+    Stabilized, // for a matrix that is not symmetric, as a flow makes it
 }
 
 /// Uptake by the cells that saturates: `w c^n / (K^n + c^n)` per node.
@@ -373,7 +374,7 @@ pub struct FieldSolver {
     dims: Vec<usize>,
     matrix: Stencil<f64>,
     base: Vec<f64>,   // the diagonal of the matrix without cells
-    around: Vec<f64>, // the sum of the other entries of every row
+    around: Vec<f64>, // the sum of the other entries of every row, or column where that differs
     source: Vec<f64>, // production per step, whatever the cells do
     method: Method,
     implicit: bool,
@@ -440,6 +441,7 @@ impl Method {
             Method::Lattice { used, chebyshev, multigrid, .. } => match (used, chebyshev, multigrid) {
                 (Iteration::Chebyshev, Some(own), _) => own.solve(matrix, diagonal, x, space, limit)?,
                 (Iteration::Multigrid, _, Some(own)) => solver::multigrid(matrix, diagonal, own, x, space, limit, 200)?,
+                (Iteration::Stabilized, ..) => solver::stabilized(matrix, diagonal, x, space, limit, 500)?,
                 _ => solver::jacobi(matrix, diagonal, x, space, limit, 10 * diagonal.len())?,
             },
         };
@@ -458,6 +460,7 @@ impl Method {
             Method::Lattice { used: Iteration::Gradients, .. } => "cg",
             Method::Lattice { used: Iteration::Chebyshev, .. } => "chebyshev",
             Method::Lattice { used: Iteration::Multigrid, .. } => "multigrid",
+            Method::Lattice { used: Iteration::Stabilized, .. } => "bicgstab",
             _ => "direct",
         }
     }
@@ -795,7 +798,7 @@ impl FieldSolver {
     /// The matrix is given in rows (CSR), in the order of the nodes in the core, in which the first of `dims` runs
     /// fastest. An implicit step solves `(matrix + dt L) c = c_old + dt (source + production)` with `dt = 1 /
     /// substeps`, a steady field `(matrix + L) c = source + production`. `iteration`: "cg", "chebyshev",
-    /// "multigrid" or "auto".
+    /// "multigrid" or "auto"; "bicgstab" for a matrix that is not symmetric.
     #[new]
     #[allow(clippy::too_many_arguments)]
     fn new(dims: Vec<usize>, starts: PyReadonlyArray1<i32>, columns: PyReadonlyArray1<i32>, values: PyReadonlyArray1<f64>,
@@ -822,16 +825,23 @@ impl FieldSolver {
         if rows.iter().flatten().any(|&(_, w)| !(w > 0.0 && w.is_finite())) {
             return Err(wrong("not the matrix of a field equation"));
         }
-        let around = rows.iter().map(|row| row.iter().map(|&(_, w)| w).sum()).collect();
+        let symmetric = iteration != "bicgstab";
+        let mut around = vec![0.0; size];
+        for (node, row) in rows.iter().enumerate() {
+            for &(to, w) in row {
+                around[if symmetric { node } else { to }] += w; // what a flow takes from a node, others get
+            }
+        }
         let method = if rows.iter().all(|row| row.is_empty()) {
             Method::Nodes
-        } else if let Some(chain) = (dims.len() == 1).then(|| Chain::new(&rows)).flatten() {
+        } else if let Some(chain) = (symmetric && dims.len() == 1).then(|| Chain::new(&rows)).flatten() {
             Method::Line(chain)
         } else {
             let wanted = match iteration {
                 "cg" => Some(Iteration::Gradients),
                 "multigrid" => Some(Iteration::Multigrid),
                 "chebyshev" => Some(Iteration::Chebyshev),
+                "bicgstab" => Some(Iteration::Stabilized),
                 _ => None,
             };
             Method::Lattice { wanted, used: Iteration::Gradients, chebyshev: None, multigrid: None }
