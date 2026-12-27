@@ -27,7 +27,7 @@ import numpy as np
 
 from ..fast import available
 from ..model import CompiledModel, ModelContext, _compile_running, build_model
-from . import documents
+from . import documents, python_rules
 from .frames import (
     Look,
     describe_measures,
@@ -185,7 +185,11 @@ class Session:
         self.snapshot_number = 0
         self.recording: Recording | None = None
         self.noticed: set = set()
+        self.tried: set = set()             # the code of rules in Python that made a step
         self.look: Look | None = None
+        self._start()
+
+    def _start(self) -> None:
         self.thread = threading.Thread(target=self._loop, daemon=True, name="biolgca-studio-session")
         self.thread.start()
 
@@ -270,6 +274,8 @@ class Session:
                 # before the first step nothing has happened yet: the model starts with the new rules
                 anew = not keep or changed and not self.step_number and not self.log
                 model = self._built(spec) if anew else None
+                if anew or changed:
+                    self._try_code(spec, model)
                 with self._touch():
                     if anew and not (keep and self.step_number):
                         self._replace(model, document, same_run=keep)
@@ -289,6 +295,27 @@ class Session:
         names = [operator.name for operator in self.model.pipeline.operators]
         return {"info": self.info(), "restarted": not keep, "changed": changed, "warnings": explain_warnings(found, ids, names)}
 
+    def _try_code(self, spec, model) -> None:
+        """Make one step with a rule in Python whose code is new, on a copy: a mistake in it shows when it is written,
+        not when the model plays."""
+        code = {str(rule["parameters"].get("source")) for rule in spec.dynamics.operators
+                if isinstance(rule, Mapping) and rule.get("name") == python_rules.NAME} - self.tried
+        if not code:
+            return
+        if model is None:
+            with self._touch():
+                copy = _copy_model(self.model)
+            copy.reconfigure(_dynamics(spec))
+        else:
+            copy = _copy_model(model)
+        copy.use_backend("numpy")
+        try:
+            copy.step()
+        except Exception as error:
+            if python_rules.line_of(error):
+                raise
+        self.tried |= code
+
     def _same_start(self, document) -> bool:
         """Whether the document gives the lattice and starting cells that the model was built from."""
         old, new = self.document["model"], document["model"]
@@ -299,8 +326,7 @@ class Session:
 
     def _reconfigure(self, spec, document):
         fields = any(operator.operator_kind == "field" for operator in self.model.pipeline.operators)
-        self.model.reconfigure({"dynamics.operators": spec.dynamics.operators, "dynamics.propagation": spec.dynamics.propagation,
-                                "dynamics.field_updates": spec.dynamics.field_updates})
+        self.model.reconfigure(_dynamics(spec))
         # the session keeps its own, short log; this one holds all rules, old and new, for every move of a slider
         self.model.metadata.pop("reconfigurations", None)
         self.noticed.clear()
@@ -935,6 +961,12 @@ class Session:
             counts, steps = list(self.recording.counts), list(self.recording.steps)
             head = {"steps": np.array(steps), **(self.recording.about or self._about_run())}
         return {"counts": np.stack(counts).astype(np.result_type(*counts), copy=False), **head}
+
+
+def _dynamics(spec) -> dict:
+    """The parts of a model that may change while it runs."""
+    return {"dynamics.operators": spec.dynamics.operators, "dynamics.propagation": spec.dynamics.propagation,
+            "dynamics.field_updates": spec.dynamics.field_updates}
 
 
 def _prepare(model) -> None:

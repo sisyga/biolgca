@@ -1,20 +1,45 @@
-# biolgca Studio without a server (prototype)
+# biolgca Studio without a server
 
-Python (Pyodide 314.0.8) and the compiled core run in a web worker of the page; the interface's own files are unchanged except
-for addresses, one hook for saving files, and fixes for phones (`phone.css` and a line in `store.js`, see `build.py`).
-
-- `browser.py`: what `lgca/studio/server.py` does, without tornado and threads. It allows rules written in Python.
-- `worker.js` loads Python; `bridge.js` replaces `fetch('/api/')`, `WebSocket` and downloads in the page.
-- `build.py` makes a static site; `build_artifact.py` turns it into files that a claude.ai artifact serves (no `.zip`,
-  `.whl` or `.py`; `mods.json`, made by `rec.mjs`, lists the modules that all examples use).
+The interface of `biolgca studio` as a folder of static files. Python (Pyodide 314.0.8) and the compiled core run in a
+web worker of the page. The files of the interface are those of `lgca/studio/static/`; only their addresses change.
 
 ```bash
-# the core for the browser: Rust with the target wasm32-unknown-emscripten, emsdk 5.0.3, maturin; from rust/
-export MATURIN_PYEMSCRIPTEN_PLATFORM_VERSION=2026_0
-CARGO_PROFILE_RELEASE_PANIC=abort RUSTFLAGS="-C link-arg=-sSIDE_MODULE=2 -C target-feature=+simd128" \
-    maturin build --release --target wasm32-unknown-emscripten -i python3.14 -o CORE
-# the site; PYODIDE is the unpacked pyodide-314.0.8.tar.bz2 of the GitHub release
-uv build --wheel -o WHEEL
-python browser/build.py . PYODIDE WHEEL/biolgca-*.whl CORE/lgca_core-*.whl SITE
-python browser/build_artifact.py SITE PYODIDE browser/mods.json ARTIFACT
+python browser/build.py OUT              # makes OUT/site; says what is missing, and how to get it
+python browser/build.py OUT --install    # gets it: Pyodide, emsdk (together 2.1 GB), the Rust target
+python -m http.server -d OUT/site        # to look at it
 ```
+
+The build needs `uv`, `git` and Rust (`rustup`). What it downloads goes to `--tools FOLDER`, or to the folder in the
+variable `BIOLGCA_BROWSER_TOOLS`, by default `~/.cache/biolgca-browser`. The versions of emsdk and Python are those that
+Pyodide names; for another Pyodide change `PYODIDE` in `build.py`. `--artifact` also makes `OUT/artifact` (needs `node`),
+for a place that serves no `.zip`, `.whl` and `.py` files, such as an artifact of claude.ai: the archives are unpacked
+into files that it does serve, without the modules that no example uses.
+
+| File | Content |
+| --- | --- |
+| `build.py` | the build |
+| `browser.py` | in the worker: what `lgca/studio/server.py` does, without tornado and threads. It allows rules written in Python |
+| `worker.js` | loads Python and calls `browser.py` |
+| `bridge.js` | in the page: replaces `fetch('/api/…')`, `WebSocket` and downloads |
+| `modules.mjs` | runs all examples in Node and lists the modules that they use, for `--artifact` |
+| `tests/` | checks in real browsers |
+
+A comparison of parameter values runs in a second worker, so that the model on the stage goes on at its speed. It takes
+about 300 MB, and is closed after a minute without work. Phones and tablets do without it: there the model and the
+comparison take turns.
+
+## Checks
+
+```bash
+python browser/tests/reference.py REFERENCE.json              # what the examples do on this machine; needs lgca_core
+node browser/tests/check.mjs OUT/site chromium REFERENCE.json
+node browser/tests/check.mjs OUT/site firefox REFERENCE.json
+xvfb-run -a node browser/tests/check.mjs OUT/site webkit REFERENCE.json
+```
+
+They start the page, run all examples and compare the cells with those of the reference, write a rule in Python, run a
+comparison, and save and open files. Chromium runs through the npm package `playwright`, Firefox needs `geckodriver`, and
+WebKit is WebKitGTK (package `webkit2gtk-driver` of Debian and Ubuntu). Safari itself has to be tried on a Mac or iPhone.
+
+The core of the browser is built from the same Rust code as the one of the desktop, and gives the same run for the same
+seed; the comparison with the reference checks this for 20 steps of every example.

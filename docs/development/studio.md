@@ -277,7 +277,8 @@ Python only for a frame (`model.step(export=False)`).
 `@reorientation_term`, with `np` and both decorators at hand, and `values` those of its parameters that differ from the
 defaults. Opening a document must not run code on the user's machine, so the operator exists only after
 `python_rules.enable()`, which the browser version calls: there, Python runs in a worker of the page. Elsewhere the
-document is refused with an explanation. A loop is stopped after 10 seconds.
+document is refused with an explanation. A loop is stopped after 10 seconds. The first sync with new code makes one step
+on a copy of the model (`Session._try_code`), so that a mistake is shown with its line at "Run" and changes nothing.
 
 `check` answers `{ok, error, line}` and, of a rule that is right, `name, kind, families, summary, parameters` (as in the
 catalogue). `catalogue.python` (null where such rules are not allowed) holds the `templates` and the `words` of the
@@ -302,6 +303,15 @@ failed; `backend` is what ran it, e.g. `lgca_core 0.1.0`. The table has one row 
 calculates means, standard errors and 95% intervals (t distribution) from the rows, and the picture says which it shows.
 `DELETE` stops the runs; the rows so far stay, also for the `.csv`. One sweep runs at a time (otherwise 409), in at
 most eight processes and half of the processors that the server may use (`taskset` limits them).
+
+## Without a server
+
+`browser/` puts the interface on a page without a server (`browser/README.md`: build and checks). `browser.py` answers
+the same requests as `server.py`, in Pyodide, so a new address of `/api` belongs in both. A worker has no threads: there
+`Session._start` and `Sweep._start`, which start a thread here, start a task of the event loop, and a comparison runs one
+run after another. The page gives comparisons a second worker where there is memory for it (`bridge.js`): it is started
+when the window for comparisons opens (`window.studioPrepare`), gets the arrays of the document as a project file, and
+is closed after a minute without work. `browser/tests/check.mjs` tries the built page in Chromium, Firefox and WebKit.
 
 ## Starting
 

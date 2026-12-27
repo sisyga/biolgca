@@ -77,6 +77,7 @@ export function SweepDialog({ onClose }) {
   const [first, setFirst] = useState(() => options[0] && { path: options[0].path, ...around(options[0]) }), [second, setSecond] = useState(null);
   const [seeds, setSeeds] = useState(5), [steps, setSteps] = useState(100), [measure, setMeasure] = useState(usualMeasure);
   const [range, setRange] = useState('interval'), [single, setSingle] = useState(true), [hovered, hover] = useState(null);
+  useEffect(() => { window.studioPrepare?.(); }, []);   // the browser version starts a worker for the runs
   const [chosen, choose] = useState(null), [error, setError] = useState(null), figure = useRef(null);
   const now = job.value, busy = now?.state === 'running', known = now?.measures.filter(({ name }) => !name.startsWith('trait_sd')) ?? [];
   useEffect(() => { if (known.length && !known.some(({ name }) => name === measure)) setMeasure(known[0].name); }, [now?.id]);

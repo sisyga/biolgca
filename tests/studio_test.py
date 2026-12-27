@@ -272,6 +272,28 @@ def test_two_versions_of_a_rule_in_python_stay_apart(monkeypatch):
     assert np.array_equal(channel_counts(repeated), channel_counts(expected.lgca))
 
 
+def test_a_mistake_in_a_rule_in_python_shows_before_the_model_plays(browser, monkeypatch):
+    from lgca.studio import python_rules
+
+    monkeypatch.setitem(python_rules._state, "enabled", False)
+    python_rules.enable()
+    wrong = VERSIONS.replace("remove_cells", "remove_cels")
+    assert python_rules.check(wrong)["ok"]  # only a step can tell
+
+    def made(source):
+        return document("hex", density=4.0, operators=[{"name": python_rules.NAME, "_id": "mine", "parameters": {"source": source}}])
+
+    page = browser()
+    page.ask("sync", document=made(VERSIONS))
+    page.ask("step", n=2)
+    cells = channel_counts(page.session.model.lgca).copy()
+    for restart in (False, True):
+        answer = page.session.answer({"type": "sync", "id": 1, "document": made(wrong), "restart": restart})
+        assert not answer["ok"] and answer["error"]["operator"] == "mine"
+        assert answer["error"]["message"].startswith("Line 11: AttributeError") and "remove_cels" in answer["error"]["message"]
+        assert page.session.step_number == 2 and np.array_equal(channel_counts(page.session.model.lgca), cells)
+
+
 @pytest.mark.parametrize("text", HOSTILE)
 def test_names_and_texts_cannot_write_code_into_the_script(text):
     """A model of a stranger may be exported and run: its texts stay texts."""

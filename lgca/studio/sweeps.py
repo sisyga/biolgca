@@ -206,6 +206,9 @@ class Sweep:
         self.started, self.ended = time.time(), None
         self.pool: ProcessPoolExecutor | None = None
         self.lock = threading.Lock()
+        self._start()
+
+    def _start(self) -> None:
         self.thread = threading.Thread(target=self._work, daemon=True, name="biolgca-studio-sweep")
         self.thread.start()
 
