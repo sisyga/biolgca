@@ -432,8 +432,7 @@ class SimulationRunner:
         """Let the observers scheduled for ``step`` read the model; ``backend`` is the compiled core that ran it."""
         if backend is not None and backend.ahead:
             observing = [observer for observer in self.observers if self._observes(observer, step)]
-            counted = not hasattr(self.lgca, "props")  # the core holds numbers of cells, not cells with labels
-            if counted and all(_reads_core(observer) for observer in observing):  # cheaper than all arrays
+            if all(_reads_core(observer) for observer in observing):  # cheaper than all arrays
                 for observer in observing:
                     observer._read_core(self.lgca, backend, step)
                 return
@@ -505,7 +504,14 @@ class NodeRecorder(Observer):
             lgca.nodes_t[index, ...] = lgca.nodes[lgca.nonborder]
 
     def _read_core(self, lgca, backend, step: int) -> None:
-        lgca.nodes_t[self._sample_indices[step], ...] = backend.cells().reshape(lgca.nodes_t.shape[1:])
+        index = self._sample_indices[step]
+        if self._cells:
+            lgca.cells_t.record(index, *backend.table.table())
+            lgca.nodes_t = None  # built from the cells when it is read
+        elif backend.table is not None:
+            lgca.nodes_t[index, ...] = backend.table.labels()
+        else:
+            lgca.nodes_t[index, ...] = backend.cells().reshape(lgca.nodes_t.shape[1:])
 
 
 def _records_cell_tables(lgca) -> bool:

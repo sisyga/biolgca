@@ -627,7 +627,7 @@ class FastBackend:
                 self._places[key] = self.core.add_global(self.nodes)
                 self.core.set_global(self._places[key], np.ascontiguousarray(values))
         elif key[0] == "trait":
-            return self.table.traits[key[1]]
+            return self.table.number(key[1])
         elif key not in self._places:
             self._places[key] = self.core.add_global({"one": 1, "cells": 0}.get(key[0], self.nodes))
             if key[0] == "field":

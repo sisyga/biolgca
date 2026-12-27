@@ -77,6 +77,12 @@ class CellTable:
                 changed = True
         return changed
 
+    def number(self, name) -> int:
+        """The number of a trait in the core."""
+        if name not in self.traits:
+            self.traits[name] = self.core.add_trait()
+        return self.traits[name]
+
     # --------------------------------------------------------------- to the core
 
     def _to_core(self, slots):
@@ -116,11 +122,9 @@ class CellTable:
             self.last, self.counters = now, counters
         for name in lgca.props:
             values = trait_array(lgca, name).values
-            if name not in self.traits:
-                self.traits[name] = core.add_trait()
-            last = self.sent.get(name)
+            index, last = self.number(name), self.sent.get(name)
             if force or last is None or len(last) != len(values) or not np.array_equal(last.values, values, equal_nan=True):
-                core.set_trait(self.traits[name], values.astype(float))
+                core.set_trait(index, values.astype(float))
                 self.sent[name] = TraitArray(values.astype(float))
 
     # ------------------------------------------------------------- from the core

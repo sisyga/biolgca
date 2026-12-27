@@ -292,25 +292,23 @@ impl Population {
                 self.counts[slot as usize + 1] += 1;
             }
         }
-        let (node, label, channel) = &mut self.spare;
-        node.clear();
-        channel.clear();
         let mut total = 0;
-        for (at, count) in self.counts[1..].iter_mut().enumerate() {
+        for count in &mut self.counts[1..] {
             let own = *count;
-            if own > 0 {
-                node.extend(std::iter::repeat_n((at / k) as u32, own as usize));
-                channel.extend(std::iter::repeat_n((at % k) as u8, own as usize));
-            }
             *count = total; // counts[slot + 1]: where the cells of the slot begin
             total += own;
         }
+        let (node, label, channel) = &mut self.spare;
+        node.resize(total as usize, 0);
         label.resize(total as usize, 0);
+        channel.resize(total as usize, 0);
         for (&slot, &own) in self.slots.iter().zip(&self.label) {
             if slot != OUT {
-                let at = &mut self.counts[slot as usize + 1];
-                label[*at as usize] = own;
-                *at += 1;
+                let count = &mut self.counts[slot as usize + 1];
+                let at = *count as usize;
+                *count += 1;
+                let here = slot / k as u32;
+                (label[at], node[at], channel[at]) = (own, here, (slot - here * k as u32) as u8);
             }
         }
         std::mem::swap(node, &mut self.node);
