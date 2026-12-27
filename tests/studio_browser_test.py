@@ -9,10 +9,13 @@ Needs Playwright and its Chromium, which are not dependencies of the project; sk
 ``STUDIO_BROWSER=msedge`` or ``chrome`` takes the browser that is installed on the computer.
 """
 
+import csv
 import json
 import os
 
+import numpy as np
 import pytest
+from scipy import stats
 
 pytest.importorskip("tornado")
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -124,6 +127,29 @@ def test_a_rule_from_a_template_runs_and_is_saved(page, tmp_path):
 
 
 CELLS = "s.frame.value.counts.reduce((sum, n) => sum + n, 0)"
+
+
+def test_a_comparison_shows_what_its_table_says(page, tmp_path):
+    """The mean and the 95% interval on the screen, calculated again from the file."""
+    page.click("text=Compare parameter values")
+    page.fill(".sweep-axis input >> nth=2", "3")
+    page.press(".sweep-axis input >> nth=2", "Tab")
+    page.click("text=/Run \\d+ simulations/")
+    page.wait_for_selector("text=15 of 15 runs", timeout=60_000)
+    box = page.locator(".sweep-figure svg").bounding_box()
+    page.mouse.click(box["x"] + 0.98 * box["width"], box["y"] + 0.5 * box["height"])  # the highest value
+    shown = page.locator(".sweep-foot .num").inner_text()
+    assert "Band: 95% interval of the mean." in page.locator(".sweep-figure").inner_text()
+    with page.expect_download() as download:
+        page.click("text=Table")
+    download.value.save_as(tmp_path / "runs.csv")
+    with open(tmp_path / "runs.csv", newline="") as file:
+        rows = list(csv.DictReader(file))
+    parameter = next(iter(rows[0]))
+    values = [float(row["alignment"]) for row in rows if float(row[parameter]) == max(float(row[parameter]) for row in rows)]
+    mean, half = np.mean(values), stats.t.ppf(0.975, 4) * stats.sem(values)
+    found = [float(number) for number in shown.partition(": ")[2].split(" ± ")]
+    assert len(values) == 5 and found == [pytest.approx(mean, rel=1e-3), pytest.approx(half, rel=0.05)]
 
 
 def stroke(page, *points):

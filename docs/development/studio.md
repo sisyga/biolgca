@@ -292,9 +292,14 @@ the document. Runs start from the document, not from the running model. A path i
 `state.density` or `dynamics.operators[0].parameters.beta` (counted without the muted rules, as in
 `lgca.study`), or begins with the `_id` of a rule: `r3.parameters.values.r_b`, `r3.terms[0].beta`.
 
+Runs use the compiled core if the document does (`studio.backend`), in the worker processes too. All values get the
+same seeds, so that they can be compared run by run.
+
 The answer, and that of `GET /api/sweep/<id>`, is `{id, state, done, total, paths, steps, measures, rows, failed,
 error, seconds}` with `state` one of `running`, `done`, `failed`, `cancelled`, and a row `{values: [one per path],
-seed, result, results: {measure: value}, error}`: `result` is the first measure at the end, null if the run failed.
+seed, result, results: {measure: value}, backend, error}`: `result` is the first measure at the end, null if the run
+failed; `backend` is what ran it, e.g. `lgca_core 0.1.0`. The table has one row per run, with numbers in full. The page
+calculates means, standard errors and 95% intervals (t distribution) from the rows, and the picture says which it shows.
 `DELETE` stops the runs; the rows so far stay, also for the `.csv`. One sweep runs at a time (otherwise 409), in at
 most eight processes and half of the processors that the server may use (`taskset` limits them).
 

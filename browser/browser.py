@@ -121,25 +121,6 @@ class BrowserSession(Session):
         return due
 
 
-async def _one_run(spec, names):
-    """What `_run` of sweeps.py does through lgca.study.sweep, whose table needs pandas (4 MB more to download)."""
-    from lgca.model import build_model
-
-    with collect_warnings():
-        model, left, number = build_model(spec, backend="fast"), spec.time.steps, 1
-    while left > 0:
-        before = time.monotonic()
-        with collect_warnings():
-            model.backend.advance(model, number := min(number, left), sync=False)
-        left -= number
-        took = time.monotonic() - before
-        if took < SLICE / 2:
-            number *= 2
-        await asyncio.sleep(0)
-    model.backend.export()
-    return sweeps_module.Measured(names)(types.SimpleNamespace(lgca=model.lgca, spec=spec))
-
-
 class BrowserSweep(sweeps_module.Sweep):
     """One run after another; a second worker would keep the model playing meanwhile."""
 
@@ -153,10 +134,15 @@ class BrowserSweep(sweeps_module.Sweep):
             if self.status != "running":
                 return
             try:
-                results, error = await _one_run(self._spec(values, seed), self.measures), None
+                going = sweeps_module.run(self._spec(values, seed), self.measures, self.backend)
+                while True:
+                    with collect_warnings():
+                        next(going)
+                    await asyncio.sleep(0)
+            except StopIteration as end:
+                self._finish(index, *end.value, None)
             except Exception as exc:
-                results, error = None, explain(exc, self.ids)["message"]
-            self._finish(index, results, error)
+                self._finish(index, None, None, explain(exc, self.ids)["message"])
         failed = [row for row in self.rows if row["error"]]
         if len(failed) == len(self.rows):
             self.error = failed[0]["error"]

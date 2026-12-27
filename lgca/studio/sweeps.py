@@ -1,7 +1,7 @@
 """Sweeps of the interface: the model of a document for several values and seeds, in processes of their own.
 
-Every run is a call of :func:`lgca.study.sweep` for one model and seed, in one of a few worker processes.
-Values are set in the document, not in the finished model: patterns of starting cells and fields are then
+Runs go to a few worker processes and use the compiled core where the model does (:func:`run`). Values are set in the
+document, not in the finished model: patterns of starting cells and fields are then
 drawn for the size of the lattice and the seed of the run.
 """
 
@@ -27,13 +27,16 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import documents
+from ..fast import available
+from . import documents, python_rules
 from .messages import explain
+from .replay import core_version
 from .session import StudioError
 
 MAX_RUNS = 5000
 MAX_JOBS = 20  # finished sweeps that are kept for their tables
 MAX_WORKERS = 8
+AT_ONCE = 0.01  # seconds of steps between two looks at what else there is to do
 
 
 def _processors() -> int:
@@ -41,23 +44,33 @@ def _processors() -> int:
     return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
 
 
-class Measured:
-    """Measurements of the last state of a run, by the names of :func:`lgca.studio.frames.measure`."""
+def run(spec, names, backend):
+    """One run, in pieces of about ``AT_ONCE``: a generator that yields after each of them and returns the
+    measurements ``names`` (:func:`lgca.studio.frames.measure`) of the last state, and what ran it."""
+    from ..model import build_model
+    from .frames import finite, measure
 
-    def __init__(self, names):
-        self.names = tuple(names)
+    model, left, number = build_model(spec, backend=backend), spec.time.steps, 1
+    while left > 0:
+        started, number = time.perf_counter(), min(number, left)
+        if model.backend is not None:
+            model.backend.advance(model, number)
+        else:
+            for _ in range(number):
+                model.step()
+        left -= number
+        if time.perf_counter() - started < AT_ONCE / 2:
+            number *= 2
+        yield
+    values = measure(model.lgca, list(spec.state.fields))
+    unknown = [name for name in names if name not in values]
+    if unknown:
+        raise ValueError(f"the model has no measurement {unknown[0]!r}; it has {', '.join(values)}")
+    numpy = model.backend is None or model.backend.unsupported
+    return finite([values[name] for name in names]), f"numpy {np.__version__}" if numpy else f"lgca_core {core_version()}"
 
-    def __call__(self, result):
-        from .frames import finite, measure
 
-        values = measure(result.lgca, list(result.spec.state.fields))
-        unknown = [name for name in self.names if name not in values]
-        if unknown:
-            raise ValueError(f"the model has no measurement {unknown[0]!r}; it has {', '.join(values)}")
-        return finite([values[name] for name in self.names])
-
-
-def _prepare(path, plugins):
+def _prepare(path, plugins, python):
     """In a worker process, before its first run: find and import the user's own rules."""
     from importlib import import_module
 
@@ -72,6 +85,8 @@ def _prepare(path, plugins):
     sys.path[:] = path
     for module in plugins:
         import_module(module)
+    if python:
+        python_rules.enable()
 
 
 def _end_with_parent():
@@ -82,15 +97,16 @@ def _end_with_parent():
         os._exit(1)
 
 
-def _run(spec, seed, names, ids=()):
-    """One run in a worker process: the measurements, in the order of ``names``, or what went wrong."""
-    from ..study import sweep
-
+def _run(spec, names, backend, ids=()):
+    """One run in a worker process: ``(measurements, what ran it, None)``, or ``(None, None, what went wrong)``."""
+    going = run(spec, names, backend)
     try:
-        table = sweep(spec, seeds=[seed], measure={"result": Measured(names)}, showprogress=False)
+        while True:
+            next(going)
+    except StopIteration as end:
+        return *end.value, None
     except Exception as exc:  # noqa: BLE001 - explained here, where its traceback is
-        return None, explain(exc.__cause__ or exc, ids)["message"]  # sweep names the run in an error around it
-    return table["result"][0], None
+        return None, None, explain(exc, ids)["message"]
 
 
 # ---------------------------------------------------------------- the values
@@ -183,6 +199,7 @@ class Sweep:
         if not self.jobs:
             raise StudioError("give at least one repeat")
         self.assets, self.plugins = assets, tuple(plugins)
+        self.backend = "fast" if available() and (document.get("studio") or {}).get("backend") != "numpy" else "numpy"
         self._spec(*self.jobs[0])  # a document or path that is wrong is told at once, not by every run
         self.rows: list[dict | None] = [None] * len(self.jobs)
         self.status, self.error = "running", None
@@ -211,7 +228,7 @@ class Sweep:
                 if self.status != "running":
                     return
                 self.pool = ProcessPoolExecutor(workers, mp_context=_start_method(), initializer=_prepare,
-                                                initargs=(list(sys.path), self.plugins))
+                                                initargs=(list(sys.path), self.plugins, python_rules.enabled()))
             futures, waiting = {}, deque(range(len(self.jobs)))
             with environment:
                 while futures or waiting:
@@ -223,16 +240,16 @@ class Sweep:
                         try:
                             spec = self._spec(values, seed)
                         except Exception as exc:  # noqa: BLE001 - this value is not possible; others may be
-                            self._finish(index, None, explain(exc, self.ids)["message"])
+                            self._finish(index, None, None, explain(exc, self.ids)["message"])
                             continue
-                        futures[self.pool.submit(_run, spec, seed, self.measures)] = index
+                        futures[self.pool.submit(_run, spec, self.measures, self.backend, self.ids)] = index
                     for future in wait(futures, return_when=FIRST_COMPLETED).done:
                         if self.status != "running":
                             return
                         error = future.exception()
                         if isinstance(error, BrokenProcessPool):
                             raise error
-                        self._finish(futures.pop(future), *((None, explain(error)["message"]) if error else future.result()))
+                        self._finish(futures.pop(future), *((None, None, explain(error)["message"]) if error else future.result()))
             failed = [row for row in self.rows if row["error"]]
             if len(failed) == len(self.rows):
                 self.error = failed[0]["error"]
@@ -246,10 +263,10 @@ class Sweep:
             if self.pool is not None:
                 self.pool.shutdown(wait=False, cancel_futures=True)
 
-    def _finish(self, index, results, error):
+    def _finish(self, index, results, engine, error):
         values, seed = self.jobs[index]
         self.rows[index] = {"values": list(values), "seed": seed, "result": None if results is None else results[0],
-                            "results": None if results is None else dict(zip(self.measures, results)), "error": error}
+                            "results": None if results is None else dict(zip(self.measures, results)), "backend": engine, "error": error}
 
     def _end(self, status):
         with self.lock:
@@ -274,22 +291,27 @@ class Sweep:
                 "seconds": round((self.ended or time.time()) - self.started, 1)}
 
     def csv(self) -> str:
-        file = io.StringIO()
+        """One row per run, from which all that is shown can be calculated again."""
+        from ..model import _package_version
+
+        file, version = io.StringIO(), _package_version()
         writer = csv.writer(file, lineterminator="\n")
         rows = [row for row in self.rows if row is not None]
         failed = any(row["error"] for row in rows)
-        writer.writerow([*(self._name(path) for path in self.paths), "seed", "steps", *self.measures, *(["error"] if failed else [])])
+        writer.writerow([*(self._name(path) for path in self.paths), "seed", "steps", *self.measures, "backend", "biolgca",
+                         *(["error"] if failed else [])])
         for row in rows:
             results = row["results"] or {}
             writer.writerow([*row["values"], row["seed"], self.steps, *(results.get(name) for name in self.measures),
-                             *([row["error"] or ""] if failed else [])])
+                             row["backend"], version, *([row["error"] or ""] if failed else [])])
         return file.getvalue()
 
     def _name(self, path) -> str:
         """The path with the name of the rule in place of its id, which means nothing outside this document."""
         identifier, _, rest = path.partition(".")
         rule = next((rule for rule in self.document["model"]["dynamics"]["operators"] if rule.get("_id") == identifier), None)
-        return path if rule is None else f"{rule.get('_label') or rule.get('name') or rule.get('type')}.{rest.removeprefix('parameters.')}"
+        titled = ((rule or {}).get("parameters") or {}).get("title")
+        return path if rule is None else f"{rule.get('_label') or titled or rule.get('name') or rule.get('type')}.{rest.removeprefix('parameters.')}"
 
 
 class _single_threaded:

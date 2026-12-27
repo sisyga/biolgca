@@ -1,6 +1,7 @@
 """biolgca Studio: a run, a sweep and the command through the server, which answers nobody else."""
 
 import asyncio
+import csv
 import io
 import json
 import time
@@ -211,20 +212,24 @@ def test_a_sweep_runs_in_the_background(studio):
     # the same run by hand
     from dataclasses import replace
 
-    from lgca.model import run_model
     from lgca.studio.documents import spec_from_document
+    from lgca.studio.replay import core_version, replay
 
     row = next(row for row in job["rows"] if row["values"] == [4.0, 1.0])
     changed = with_value(with_value(document, f"{rule}.parameters.beta", 4.0), "state.density", 1.0)
     changed["model"]["time"]["seed"] = row["seed"]
     spec = spec_from_document(changed, studio.studio.assets)[0]
-    result = run_model(replace(spec, time=replace(spec.time, steps=12)), showprogress=False)
+    result = replay(replace(spec, time=replace(spec.time, steps=12)), backend="fast" if core_version() else "numpy", showprogress=False)
     values = measure(result.lgca)
     assert row["results"] == {"alignment": pytest.approx(values["alignment"]), "cells": values["cells"]}
     assert row["result"] == row["results"]["alignment"]
 
-    lines = ask(studio, f"/api/sweep/{job['id']}.csv")[2].decode().splitlines()
-    assert lines[0].endswith("state.density,seed,steps,alignment,cells") and "beta" in lines[0] and len(lines) == 9
+    table = list(csv.DictReader(io.StringIO(ask(studio, f"/api/sweep/{job['id']}.csv")[2].decode())))
+    assert list(table[0])[1:] == ["state.density", "seed", "steps", "alignment", "cells", "backend", "biolgca"] and len(table) == 8
+    engine = f"lgca_core {core_version()}" if core_version() else f"numpy {np.__version__}"
+    for line, row in zip(table, job["rows"]):  # numbers in full
+        assert [float(line[name]) for name in list(table[0])[:5]] == [*row["values"], row["seed"], 12, row["results"]["alignment"]]
+        assert line["backend"] == row["backend"] == engine
 
 
 def test_the_command_starts_the_interface(tmp_path, monkeypatch, capsys):
