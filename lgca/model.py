@@ -1457,8 +1457,11 @@ class CompiledModel:
         self.context, self.pipeline, self.spec, self.metadata = context, pipeline, spec, metadata
         self.lgca.enable_propagation = spec.dynamics.propagation not in (False, None, "none", "disabled")
 
-    def step(self, **timing):
+    def step(self, *, export: bool = True, **timing):
         """Advance the compiled dynamics once, retaining RNG and model time.
+
+        With ``export=False``, a model that runs with the compiled core (:meth:`use_backend`) leaves ``lgca`` as it
+        was until ``model.backend.export()``: faster, where only some steps are looked at.
 
         A step is applied as a whole or not at all: if it raises (also when
         interrupted), the model is put back in the state before the step,
@@ -1479,7 +1482,7 @@ class CompiledModel:
                                "been applied in part; rebuild the model to go on, e.g. with "
                                "build_model(model.spec) (Reset in lgca.explore)")
         if self.backend is not None and not timing:
-            self.backend.advance(self)
+            self.backend.advance(self, sync=export)
             return
         self._numpy_step(**timing)
 

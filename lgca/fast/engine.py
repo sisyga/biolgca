@@ -87,7 +87,9 @@ class FastBackend:
     """
 
     def __init__(self):
-        self.lgca = None
+        self.lgca, self.unsupported = None, None
+        self.ahead = False  # of the arrays of the model
+        self.written = set()  # fields that programs change
         self.refused = {}  # id of an operator -> why NumPy runs it
 
     def __deepcopy__(self, memo):
@@ -117,6 +119,18 @@ class FastBackend:
             steps -= 1
         if sync:
             self.export()
+
+    def prepare(self, model) -> None:
+        """Record the rules now rather than in the next step, so that :meth:`report` knows them all."""
+        self._bind(model)
+        plan = None
+        while not self.unsupported and plan is not self.plan:
+            plan = self.plan
+            for segment in plan:
+                if segment.compiled and not segment.programs:
+                    self._record(segment, model._step + 1)
+                if self.plan is not plan:  # a rule turned out to need NumPy
+                    break
 
     def _mixed_step(self, model):
         """One step in which NumPy runs some of the rules; applied as a whole or not at all."""
@@ -234,9 +248,10 @@ class FastBackend:
         self.n_species = lgca.nodes.shape[-2] if self.species_axis else 1
         self.K, self.nodes = int(lgca.K), int(np.prod(self.dims))
         self.core = lgca_core.Core(self.nodes, self.n_species * self.K, bool(self.exclusion))
-        self.seed = 0 if seed is None else int(seed)
+        # without a seed, the generator of the model gives one, which it does not notice
+        self.seed = int(copy.deepcopy(lgca.rng).integers(2 ** 63)) if seed is None else int(seed)
         self.changed, self.ahead, self.last, self.fields, self._places = True, False, None, {}, {}
-        self.written = set()  # fields that programs change
+        self.written = set()
         self._tables = {}
         moves = self._moves()
         if moves is None:
@@ -280,12 +295,12 @@ class FastBackend:
         self.seed = int(seed)
         self._give_seeds(self.plan)
 
-    def report(self) -> list[dict]:
-        """For every rule of the pipeline whether the core runs it, and if not, why."""
+    def report(self, operators=None) -> list[dict]:
+        """For every rule of the pipeline, or of ``operators``, whether the core runs it, and if not, why."""
         if self.lgca is None:
             return []
         rows = []
-        for operator in _flat(self.pipeline.operators):
+        for operator in _flat(self.pipeline.operators if operators is None else operators):
             reason = self.unsupported or self.refused.get(id(operator))
             if reason is None:
                 for segment in self.plan:
@@ -522,7 +537,7 @@ class FastBackend:
 
     def export(self) -> None:
         """Bring the arrays of the model up to date."""
-        if self.lgca is None or self.unsupported or not self.ahead:
+        if not self.ahead:
             return
         lgca = self.lgca
         nodes = np.zeros_like(lgca.nodes)

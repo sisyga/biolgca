@@ -24,7 +24,8 @@ from ..fields import _REACTIONS
 from ..model import AnalysisSpec, model_spec_to_dict
 from ..pipeline import _REORIENTATION_TERMS, _TERM_ALIASES
 from ..plugins import default_registry
-from . import documents
+from ..rules import Interaction
+from . import documents, python_rules
 from .patterns import (
     cell_lines,
     coordinates,
@@ -240,6 +241,8 @@ class _Script:
         parameters = operator.get("parameters") or {}
         if str(operator["name"]).startswith("blocks."):
             return _Call(self.blocks(parameters, "rule"), self.value(parameters.get("values") or {}))
+        if operator["name"] == python_rules.NAME:
+            return _Call(self.python(parameters), self.value(parameters.get("values") or {}))
         registered = default_registry._plugins.get(default_registry._aliases.get(operator["name"], operator["name"]))
         self.note_own(operator["name"], registered and registered[1])
         for reaction in parameters.get("reactions") or () if operator["name"] == "pde" else ():
@@ -277,6 +280,18 @@ class _Script:
             at = definition.lineno - definition.decorator_list[0].lineno
             lines[at] = lines[at].replace(f"def {definition.name}(", f"def {name}(", 1)
         self.functions.append("\n".join(lines))
+        return name
+
+    def python(self, parameters) -> str:
+        """Adds the code of a rule written in Python; the name of its function."""
+        source = str(parameters.get("source") or "").strip()
+        rule = python_rules.load(str(parameters.get("source") or ""))
+        name = rule.function.__name__
+        decorator = "interaction" if isinstance(rule, Interaction) else "reorientation_term"
+        self.imports.setdefault("lgca", set()).add(decorator)
+        if source not in self.functions:  # two cards may hold the same code
+            self.functions.append(source)
+        self.names.add(name)
         return name
 
     def cells(self) -> tuple[dict, list[str]]:

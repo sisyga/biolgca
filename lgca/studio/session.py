@@ -25,6 +25,7 @@ from copy import deepcopy
 
 import numpy as np
 
+from ..fast import available
 from ..model import CompiledModel, ModelContext, _compile_running, build_model
 from . import documents
 from .frames import (
@@ -159,6 +160,7 @@ class Session:
         self.document = None
         self.ids: list = []
         self.playing = self.closed = False
+        self.fast = available()             # run what the compiled core can
         self.steps_per_frame, self.fps = 1, 12.0
         # unlike the run of an earlier server that the same page may have watched
         self.run_number = int(time.time()) % 10_000_000
@@ -288,6 +290,17 @@ class Session:
         # the session keeps its own, short log; this one holds all rules, old and new, for every move of a slider
         self.model.metadata.pop("reconfigurations", None)
         self.noticed.clear()
+        _prepare(self.model)
+
+    def do_backend(self, message):
+        """Run with the compiled core or with NumPy; both give the same model, but other random numbers."""
+        with self.commands, self._touch():
+            self.fast = bool(message.get("fast")) and available()
+            self.model.use_backend("fast" if self.fast else "numpy")
+            _prepare(self.model)
+            self._note(f"run with {'the compiled core' if self.fast else 'NumPy'}")
+            self.pace.clear()
+            return {"info": self.info()}
 
     def do_play(self, message):
         if message.get("interrupts", self.interrupts) != self.interrupts:
@@ -504,6 +517,7 @@ class Session:
             with self.turn:
                 self.waiting -= 1
                 self.turn.notify_all()
+            self._export()
             yield
 
     @contextlib.contextmanager
@@ -521,7 +535,14 @@ class Session:
         if channels > MAX_CHANNELS:
             raise StudioError(f"this lattice is too large to watch ({np.prod(dims):,.0f} nodes); choose a smaller one here and "
                               "run the large one with 'biolgca run'")
-        return build_model(spec)
+        model = build_model(spec, backend="fast" if self.fast else "numpy")
+        _prepare(model)
+        return model
+
+    def _export(self) -> None:
+        """The compiled core keeps the cells to itself while the model runs."""
+        if self.model is not None and self.model.backend is not None:
+            self.model.backend.export()
 
     def _replace(self, model) -> None:
         self.model = model
@@ -551,18 +572,24 @@ class Session:
 
     def _look(self) -> Look:
         """What the browser is shown of the present state, computed once per step."""
+        self._export()
         if self.look is None or self.look.lgca is not self.model.lgca:
             self.look = Look(self.model.lgca)
         return self.look
 
     def _measure(self, again=False) -> None:
         if again or self.history.wants(self.step_number):
-            self.history.add(self.step_number, measure(self.model.lgca, self.model.spec.state.fields, self._look()))
+            backend, fields = self.model.backend, self.model.spec.state.fields
+            if backend is not None and backend.ahead and backend.written.isdisjoint(fields):
+                look, totals = Look(self.model.lgca), backend.measure()  # without a copy of all cells
+            else:
+                look, totals = self._look(), None
+            self.history.add(self.step_number, measure(self.model.lgca, fields, look, totals))
 
     def _advance(self) -> None:
         """One step; one that fails is rolled back by the model."""
         with collect_warnings() as found:
-            self.model.step()
+            self.model.step(export=False)
         self.look = None
         self._measure()
         if self.recording is not None and self.recording.on and self.step_number % self.recording.every == 0:
@@ -642,8 +669,10 @@ class Session:
                 "c": np.asarray(lgca.c, dtype=float).reshape(-1, lgca.velocitychannels).T.tolist(),
                 "fields": [{"name": name, "vector": look.is_vector(name)} for name in state.fields], "traits": look.traits(),
                 "measures": describe_measures(self.history.values, self._species_names()),
-                "operators": [{"id": identifier, "name": operator.name, "kind": operator.operator_kind}
+                "operators": [{"id": identifier, "name": operator.name, "kind": operator.operator_kind, **_engine(model, operator)}
                               for identifier, operator in zip(self.ids, model.pipeline.operators)],
+                "backend": {"available": available(), "fast": self.fast,
+                            "reason": model.backend.unsupported if model.backend is not None else None},
                 "snapshots": self._snapshot_list()}
 
     # ------------------------------------------------------------- the log
@@ -847,6 +876,19 @@ class Session:
             counts, steps = list(self.recording.counts), list(self.recording.steps)
             head = {"steps": np.array(steps), **(self.recording.about or self._about_run())}
         return {"counts": np.stack(counts).astype(np.result_type(*counts), copy=False), **head}
+
+
+def _prepare(model) -> None:
+    if model.backend is not None:
+        model.backend.prepare(model)
+
+
+def _engine(model, operator) -> dict:
+    """Whether the compiled core runs a rule, and if not, why."""
+    if model.backend is None:
+        return {"compiled": False, "reason": ""}
+    rows = model.backend.report([operator])
+    return {"compiled": all(row["compiled"] for row in rows), "reason": next((row["reason"] for row in rows if not row["compiled"]), "")}
 
 
 def _nobody(message) -> None:
