@@ -119,6 +119,9 @@ observers and operator objects.
   notebook, but threads run only partly in parallel (about 1.5 to 2 times
   faster).
 
+The compiled core makes the runs themselves faster: ``backend="fast"`` works
+with any ``n_jobs``, best with worker processes (see :doc:`running_faster`).
+
 Because the workers import the script that started the sweep, a script must
 run the sweep under a main guard, or every worker would start the sweep again:
 
