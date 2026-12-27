@@ -183,6 +183,8 @@ export async function reset(seed = 'same') {
   if (answer?.info) info.value = answer.info;
   return answer;
 }
+/** Run the rules in the compiled core, or in NumPy; the model goes on from where it is. */
+export const setFast = (fast) => quiet(send('backend', { fast }));
 export function setSpeed(changes) { speed.value = { ...speed.value, ...changes }; quiet(send('speed', speed.value)); }
 
 /** Which fields and traits the frames carry: those that the view shows, and what panels ask for. */

@@ -5,8 +5,9 @@ import { catalogue, doc, family, ruleById } from '../store.js';
 import { Dialog, Button } from '../ui.js';
 import { Icon } from '../icons.js';
 import { groupOf, isCombined, describeName } from './facts.js';
-import { requirements, missingFields, addRule, addOwnRule, addTerm, combineWith, templateMisfit, templateAlso } from './actions.js';
+import { requirements, missingFields, addRule, addOwnRule, addPythonRule, addTerm, combineWith, templateMisfit, templateAlso } from './actions.js';
 import { Picture, BlocksPicture } from './pictures.js';
+import { pythonRules } from './python.js';
 import { score, substanceIn, wordsOf } from './search.js';
 
 /** `{mode: 'rule' | 'cue', rule: id}` while the library is open. */
@@ -30,19 +31,22 @@ function Item({ entry, onPick }) {
       ${!blocked && also && html`<span class="library-also"><${Icon} name="plus" size=${12} />Will also: ${also[0].toLowerCase() + also.slice(1)}</span>`}</span></button>`;
 }
 
-function Own({ cue, words, onPick }) {
+function Own({ cue, words, onPick, onPython }) {
   const [all, showAll] = useState(false);
   const templates = (catalogue.value?.blocks?.templates || []).filter((template) => (template.kind === 'cue') === cue && score(template, words) > 0).sort((a, b) => score(b, words) - score(a, words));
   const shown = all || words.length ? templates : templates.slice(0, 6);
-  const searching = words.length > 0;
+  const searching = words.length > 0, code = (!cue && pythonRules()?.templates || []).filter((template) => score(template, words) > 0);
   return html`${!searching && html`<section class="own"><div class="own-words"><h3>${cue ? 'Create your own cue' : 'Create your own interaction'}</h3>
       <p>${cue ? 'Build from blocks what attracts a cell.' : 'Build from blocks who acts, on what, and how likely.'}</p>
-      <${Button} kind="primary" icon="blocks" onClick=${() => onPick(null)}>${cue ? 'Build a cue' : 'Start with an empty rule'}<//></div><${BlocksPicture} cue=${cue} /></section>`}
+      <${Button} kind="primary" icon="blocks" onClick=${() => onPick(null)}>${cue ? 'Build a cue' : 'Start with an empty rule'}<//>
+      ${code.length > 0 && html`<${Button} icon="file-code" onClick=${() => onPython(code[0])}>Write it in Python<//>`}</div><${BlocksPicture} cue=${cue} /></section>`}
     ${templates.length > 0 && html`<section class="library-group" style=${{ '--group': 'var(--custom)' }}><h3><span class="group-dot"></span>Start from a template<small>${cue ? 'Cues' : 'Rules'} built from blocks, to change as you like</small></h3>
       <div class="templates">${shown.map((template) => { const why = templateMisfit(template), also = !why && templateAlso(template);
         return html`<button type="button" class="template" aria-disabled=${!!why} onClick=${() => { if (!why) onPick(template); }}><strong>${template.title}</strong><span>${template.summary}</span>
           ${why && html`<span class="library-why"><${Icon} name="lock" size=${12} />${why}</span>`}${also && html`<span class="library-also"><${Icon} name="plus" size=${12} />Will also: ${also}</span>`}</button>`; })}</div>
-      ${templates.length > shown.length && html`<button type="button" class="link-button" onClick=${() => showAll(true)}>Show all ${templates.length} templates</button>`}</section>`}`;
+      ${templates.length > shown.length && html`<button type="button" class="link-button" onClick=${() => showAll(true)}>Show all ${templates.length} templates</button>`}</section>`}
+    ${code.length > 0 && html`<section class="library-group" style=${{ '--group': 'var(--custom)' }}><h3><span class="group-dot"></span>Start from Python code<small>For what blocks cannot say</small></h3>
+      <div class="templates">${code.map((template) => html`<button type="button" class="template" onClick=${() => onPython(template)}><strong>${template.title}</strong><span>${template.summary}</span></button>`)}</div></section>`}`;
 }
 
 export function Library() {
@@ -76,7 +80,7 @@ function LibraryDialog({ mode, rule: id }) {
     <div class="library-find"><label class="search"><${Icon} name="search" size=${15} /><input type="search" class="input" autofocus placeholder=${cue ? 'Search cues' : 'What should the cells do?'} aria-label="Search" value=${query} onInput=${(event) => setQuery(event.target.value)} /></label>
       ${groups.length > 1 && html`<div class="rx-chips" role="group" aria-label="Groups"><button type="button" class="rx-chip" aria-pressed=${!only} onClick=${() => setOnly(null)}>All</button>
         ${groups.map((group) => html`<button type="button" class="rx-chip" aria-pressed=${only === group.name} data-tip=${group.help} onClick=${() => setOnly(only === group.name ? null : group.name)}><span class="group-dot" style=${{ '--group': group.color }}></span>${group.title}</button>`)}</div>`}</div>
-    ${!only && html`<${Own} cue=${cue} words=${words} onPick=${pickOwn} />`}
+    ${!only && html`<${Own} cue=${cue} words=${words} onPick=${pickOwn} onPython=${(template) => { close(); addPythonRule(template); }} />`}
     ${shown.map((group) => html`<section class="library-group" key=${group.name} style=${{ '--group': group.color }}><h3><span class="group-dot"></span>${group.title}<small>${group.help}</small></h3>
       <div class="library-grid">${group.rules.map((entry) => html`<${Item} key=${entry.name} entry=${entry} onPick=${pick} />`)}</div></section>`)}
     ${!shown.length && html`<div class="empty"><strong>No ready-made ${cue ? 'cue' : 'rule'} matches “${query}”</strong><p class="hint">Try another word, or build it from blocks.</p><${Button} icon="blocks" onClick=${() => pickOwn(null)}>Create your own<//></div>`}

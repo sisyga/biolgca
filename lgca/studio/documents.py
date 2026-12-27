@@ -195,6 +195,9 @@ def checked(document) -> Mapping:
     if not isinstance(operators, (list, tuple)) or not all(isinstance(operator, Mapping) for operator in operators):
         raise DocumentError("The list of rules is damaged. Open the file again or start from an example.",
                             "dynamics.operators")
+    from .python_rules import refuse_if_disabled
+
+    refuse_if_disabled(operators)
     for name in ("fields", "traits", "parameters", "initializer"):
         if not isinstance(model.get("state", {}).get(name) or {}, Mapping):
             raise DocumentError(f"The {name} of the model are damaged. Open the file again or start from an example.",

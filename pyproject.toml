@@ -95,7 +95,7 @@ Changelog = "https://github.com/sisyga/biolgca/blob/master/CHANGELOG.md"
 biolgca = "lgca.cli:main"
 
 [tool.setuptools]
-packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.schemas", "lgca.studio", "lgca.zoo"]
+packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.fast", "lgca.schemas", "lgca.studio", "lgca.zoo"]
 
 [tool.setuptools.package-data]
 "lgca.schemas" = ["*.json"]
@@ -107,7 +107,7 @@ testpaths = ["tests"]  # not the ignored outputs/ (probe scripts, pytest temp fo
 # a rule that breaks its kind's contract fails the test instead of warning once
 filterwarnings = ["error::lgca.ContractWarning"]
 markers = [
-    "slow: the zoo's paper reproductions and the 3D explorer views; run only with --run-slow",
+    "slow: the zoo's paper reproductions; run only with --run-slow",
     "needs_processes: starts processes (CLI in a subprocess, process sweeps); skipped under Pyodide",
     "needs_threads: needs threads (the explorer's play thread, thread sweeps, biolgca Studio); skipped under Pyodide",
 ]

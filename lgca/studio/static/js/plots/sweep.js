@@ -6,6 +6,7 @@ import { saveBlob } from '../connection.js';
 import { Dialog, Button, Field, NumberField, Select, Switch, Note, Empty, Help, formatNumber, toast } from '../ui.js';
 import { Icon } from '../icons.js';
 import { job, startSweep, stopSweep, groups, canUse, useValues } from './sweepjob.js';
+import { detailsOf, isPython } from '../rules/python.js';
 import { SweepChart } from './sweepchart.js';
 
 /** The numbers of the model that can be varied: `{path, label, value, min, max, integer}`. */
@@ -23,13 +24,13 @@ export function variables(model, rules, species = []) {
         own(term.parameters?.values, term.parameters?.ranges, `terms[${i}].parameters.values`, name);
       });
     } else if (operator.parameters?.program) own(operator.parameters.values, operator.parameters.ranges, 'parameters.values', title);
-    else for (const parameter of known?.parameters ?? []) {
+    else for (const parameter of (isPython(operator) ? detailsOf(operator) : known)?.parameters ?? []) {
       if (parameter.type === 'pde_cells') {   // what cells release or take up: one rate for each entry
         const terms = operator.parameters?.[parameter.name] ?? [];
         terms.forEach((term, i) => { for (const [key, name] of [['production', 'Release per cell'], ['uptake', 'Uptake per cell']]) add(`parameters.${parameter.name}[${i}].${key}`, `${title}: ${name}${terms.length > 1 ? `, ${i + 1}` : ''}`, term[key], { min: 0 }); });
       }
       if (!['number', 'integer', 'probability'].includes(parameter.type)) continue;
-      const value = operator.parameters?.[parameter.name] ?? parameter.default, path = `parameters.${parameter.name}`, name = `${title}: ${parameter.label || parameter.name}`;
+      const inside = isPython(operator) ? 'parameters.values' : 'parameters', value = (isPython(operator) ? operator.parameters.values : operator.parameters)?.[parameter.name] ?? parameter.default, path = `${inside}.${parameter.name}`, name = `${title}: ${parameter.label || parameter.name}`;
       const limits = { min: parameter.min, max: parameter.type === 'probability' ? 1 : parameter.max, integer: parameter.type === 'integer', advanced: parameter.advanced };
       if (Array.isArray(value)) value.forEach((one, i) => add(`${path}[${i}]`, `${name} (${species[i]?.name || `type ${i + 1}`})`, one, limits)); else add(path, name, value, limits);
     }

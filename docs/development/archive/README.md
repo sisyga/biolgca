@@ -35,6 +35,8 @@ came about and why; they are not updated. Open items from them are in the
 - `reviews/2026-12-23-bug-hunt.md`: the bug hunt over the whole package in
   December 2026: method, every change item by item, and what was left for the
   maintainer.
+- `reviews/2026-12-23-smaller-test-suite.md`: why the test suite was cut to 15
+  files, what it keeps, and which of the fixed bugs it would miss.
 
 ## Release notes
 

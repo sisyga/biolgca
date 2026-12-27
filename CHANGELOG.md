@@ -3,6 +3,17 @@
 This file records notable user-facing changes. Changes remain under
 `Unreleased` until a release version and date are selected.
 
+## Unreleased
+
+### Added
+
+- A compiled core (prototype): `build_model(spec, backend="fast")` or `model.use_backend("fast")` runs the rules of
+  models without identities in Rust, typically 6 to 20 times faster. It needs the package in `rust/`
+  (`maturin build --release`). Rules written with `@interaction` and `@reorientation_term` are
+  taken over by themselves; the core leaves those that it cannot take to NumPy. The same seed gives other random numbers than
+  NumPy, with the same statistics. biolgca Studio uses the core when it is installed.
+- biolgca Studio as a web page without a server (prototype, `browser/`), where rules can also be written in Python.
+
 ## 2.2.0 (2026-12-23)
 
 New: biolgca Studio, a graphical interface in the browser (`biolgca studio`), and

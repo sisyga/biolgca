@@ -1,10 +1,11 @@
 // Play, pause, step, restart, seed and speed, under the stage. The step counter is written straight into
 // the page, because it changes with every frame.
 import { html, computed, effect, useEffect, useRef } from '../lib.js';
-import { status, info, speed, doc } from '../store.js';
-import { togglePlay, step, reset, setSpeed } from '../connection.js';
-import { Button, Popover, NumberField, Field } from '../ui.js';
+import { status, info, speed, doc, rules } from '../store.js';
+import { togglePlay, step, reset, setSpeed, setFast } from '../connection.js';
+import { Button, Popover, NumberField, Field, Switch } from '../ui.js';
 import { Icon } from '../icons.js';
+import { ruleTitle } from '../rules/facts.js';
 import { newSeed, setSeed, record, saveData } from './actions.js';
 
 // -------------------------------------------------------------------- speed
@@ -42,6 +43,19 @@ function Speed() {
           <${Field} label="Steps per picture"><${NumberField} integer min=${1} max=${10000} value=${now.steps_per_frame} aria-label="Steps per picture" onChange=${(value) => setSpeed({ steps_per_frame: value })} /><//>
           <${Field} label="Pictures per second" help="0: as fast as it can"><${NumberField} min=${0} max=${60} value=${now.fps} aria-label="Pictures per second" onChange=${(value) => setSpeed({ fps: value })} /><//>
         </div></div><//></div>`;
+}
+
+/** How the rules run: in the compiled core, or in NumPy as in the biolgca package. */
+function Engine() {
+  const { backend, operators = [] } = info.value || {};
+  if (!backend?.available) return null;
+  const titles = new Map(rules.value.map((rule) => [rule._id, ruleTitle(rule)])), slow = operators.filter((item) => !item.compiled);
+  return html`<${Popover} align="end" button=${({ toggle, open }) => html`<${Button} class="engine-button" kind="ghost" size="small" icon="zap" active=${backend.fast} tip=${backend.fast ? 'Compiled core: on' : 'Compiled core: off'} aria-expanded=${open} onClick=${toggle} />`}>
+    <div class="popover-pad stack engine-panel"><strong>Compiled core</strong>
+      <${Switch} checked=${backend.fast} label="Run the rules in the compiled core" onChange=${setFast} />
+      <p class="hint">${backend.reason || 'Switch it off to run biolgca’s own NumPy code instead. Both follow the same rules, but the same seed gives different random numbers.'}</p>
+      ${backend.fast && !backend.reason && slow.length > 0 && html`<p class="hint">These rules run in NumPy:</p><ul>${slow.map((item) => html`<li key=${item.id}><${Icon} name="turtle" size=${14} /><span>${titles.get(item.id) || item.name}<small>${item.reason}</small></span></li>`)}</ul>`}
+      </div><//>`;
 }
 
 // -------------------------------------------------------------------- seed
@@ -101,6 +115,6 @@ export function Transport() {
     </div>
     <div class="transport-right">
       <div class="seeds"><${Button} kind="ghost" icon="dices" iconSize=${18} tip="Restart with a new seed (Shift+R)" disabled=${off} onClick=${newSeed} /><${Seed} /></div>
-      <${Speed} /></div>
+      <${Engine} /><${Speed} /></div>
   </div></div>`;
 }

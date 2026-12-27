@@ -1365,6 +1365,25 @@ class CompiledModel:
     _failed: str | None = field(default=None, repr=False)
     _transaction: Any = field(default=None, repr=False, compare=False)
     _initial_spec: ModelSpec | None = field(default=None, repr=False, compare=False)
+    backend: Any = field(default=None, repr=False, compare=False)  # lgca.fast.FastBackend, or None for NumPy
+
+    def use_backend(self, name: str) -> None:
+        """Run the next steps with ``"numpy"``, or with the compiled core, ``"fast"`` (see :mod:`lgca.fast`).
+
+        The compiled core draws other random numbers than NumPy: the same seed then gives another run of the
+        same model, with the same statistics. Rules that it cannot run, and models it does not support, run
+        with NumPy; ``model.backend.report()`` names them after the first step.
+        """
+        if name not in ("numpy", "fast"):
+            raise ValueError(f"backend must be 'numpy' or 'fast', got {name!r}")
+        if name == "numpy":
+            self.backend = None
+            return
+        from .fast import FastBackend, available
+
+        if not available():
+            raise ImportError("the fast backend needs the package lgca_core (rust/ in the repository)")
+        self.backend = FastBackend()
 
     @property
     def initial_spec(self) -> ModelSpec:
@@ -1438,8 +1457,11 @@ class CompiledModel:
         self.context, self.pipeline, self.spec, self.metadata = context, pipeline, spec, metadata
         self.lgca.enable_propagation = spec.dynamics.propagation not in (False, None, "none", "disabled")
 
-    def step(self, **timing):
+    def step(self, *, export: bool = True, **timing):
         """Advance the compiled dynamics once, retaining RNG and model time.
+
+        With ``export=False``, a model that runs with the compiled core (:meth:`use_backend`) leaves ``lgca`` as it
+        was until ``model.backend.export()``: faster, where only some steps are looked at.
 
         A step is applied as a whole or not at all: if it raises (also when
         interrupted), the model is put back in the state before the step,
@@ -1459,6 +1481,12 @@ class CompiledModel:
             raise RuntimeError(f"step {self._step + 1} of this model failed ({self._failed}) and may have "
                                "been applied in part; rebuild the model to go on, e.g. with "
                                "build_model(model.spec) (Reset in lgca.explore)")
+        if self.backend is not None and not timing:
+            self.backend.advance(self, sync=export)
+            return
+        self._numpy_step(**timing)
+
+    def _numpy_step(self, **timing):
         before = self._step
         transaction = self._begin() if self.rollback else None
         try:
@@ -1535,6 +1563,7 @@ def build_model(
     *,
     resource_base: str | Path | None = None,
     trusted_paths: bool = False,
+    backend: str = "numpy",
 ) -> CompiledModel:
     """Build an LGCA instance and compile its interaction pipeline.
 
@@ -1565,10 +1594,15 @@ def build_model(
     ``resource_base``, as the ``biolgca`` command does: relative paths are then
     found from there and must stay inside it, so that a model file from
     someone else reads no other files, unless ``trusted_paths=True``.
+
+    ``backend="fast"`` runs the steps with the compiled core, see :meth:`CompiledModel.use_backend`.
     """
 
-    return _build_owned_model(_owned_spec(_normalize_and_validate_spec(spec)), resource_base=resource_base,
-                              trusted_paths=trusted_paths)
+    model = _build_owned_model(_owned_spec(_normalize_and_validate_spec(spec)), resource_base=resource_base,
+                               trusted_paths=trusted_paths)
+    if backend != "numpy":
+        model.use_backend(backend)
+    return model
 
 
 def _build_owned_model(spec: ModelSpec, *, resource_base=None, trusted_paths=False) -> CompiledModel:

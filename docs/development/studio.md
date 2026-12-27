@@ -41,11 +41,14 @@ Decisions:
 | `lgca/studio/documents.py` | documents: patterns and arrays, to and from `ModelSpec` |
 | `lgca/studio/catalogue.py` | what the interface shows about rules, cues, parameters, lattices |
 | `lgca/studio/patterns.py` | patterns of cells and fields as lines of NumPy, run by `documents.py` and shown by `export.py` |
+| `lgca/studio/python_rules.py`, `python_templates.py` | rules written in Python inside a document; code to start from |
 | `lgca/studio/describe.py` | every rule in one sentence; checks of blocks |
 | `lgca/studio/gallery.py`, `lgca/studio/examples/*.json` | examples of the gallery; a file is a document with `gallery: {question, level, order}` |
 | `lgca/studio/course.py`, `lgca/studio/lessons/*.json` | the guided lessons (below) |
 | `lgca/studio/export.py` | model file, Python script, project file, data |
 | `lgca/studio/static/index.html`, `css/`, `js/` | the interface |
+| `lgca/fast/`, `rust/` | the compiled core that runs the rules, if `lgca_core` is installed ("Compiled core") |
+| `browser/` | the interface as a web page without a server (`browser/README.md`) |
 
 ## The document
 
@@ -147,6 +150,7 @@ user's own rules, cues and reactions; for those of a notebook it says where to c
 | `POST /api/open` (raw file body, `?name=`) | a document, from a project, model (JSON/YAML) or `.npz`-backed file |
 | `POST /api/export/model`, `/python`, `/project` (a document) | the file, as attachment |
 | `POST /api/blocks/check` `{"kind": "rule" or "cue", "program", "values", "document"}` | see "Blocks" |
+| `POST /api/python/check` `{"source"}` | see "Rules written in Python"; only in the browser version |
 | `POST /api/operators/describe` `{"document"}` | `[{id, summary}]`, one line per rule |
 | `POST /api/network` `{"document"}` | `{nodes, links}`: cell types and fields, and what the rules make them do to each other (`network.py`) |
 | `GET /api/session/<id>/timeseries.csv`, `/state.npz`, `/recording.npz` | data of the running model |
@@ -165,6 +169,7 @@ connection for ten minutes; a client that reconnects with the same session id go
 | `play`, `pause` | | |
 | `step` | `n` | `n` steps, then a frame |
 | `reset` | `seed` (`"same"`, `"new"` or a number) | build again; `"new"` draws a seed, returned as `info.seed` |
+| `backend` | `fast` (bool) | run the rules in the compiled core or in NumPy, from the present state on; answer: `info` |
 | `speed` | `steps_per_frame`, `fps` (0: as fast as possible, with up to 30 frames a second and as many steps between them as the model manages) | |
 | `subscribe` | `fields: [names]`, `traits: [names]`, `trait_values: name or null` | what frames carry besides the cells |
 | `ack` | `frame` | flow control: at most two frames are under way |
@@ -235,11 +240,35 @@ frame. `run` grows by one whenever the model is built again: clear histories whe
 **`info`** (answer of `sync` and `reset`): `run, step, seed, geometry, dims, boundary, n_species, K,
 velocitychannels, restchannels, volume_exclusion, identity_based, family` (`classical`, `nove`, `ib`,
 `nove_ib`), `capacity, c` (velocity vectors, one `[x, y, ...]` per velocity channel), `fields: [{name,
-vector}]`, `traits: [names]`, `measures: [{name, label}]`, `operators: [{id, name, kind}]`.
+vector}]`, `traits: [names]`, `measures: [{name, label}]`, `operators: [{id, name, kind, compiled,
+reason}]` (`reason`: why a rule runs in NumPy), `backend: {available, fast, reason}` (`reason`: why the whole model does).
 
 Lattice geometry in the plane (y points up): square `(x, y)`; hex `(x + 0.5 * (y % 2 == 0), y * sqrt(3)/2)`;
 1D `x`. After a step, a cell in velocity channel `i` at node `r` came from `r - c_i`: views may let it
 glide there without further data.
+
+## Compiled core
+
+With `lgca_core` installed (`rust/`, built with `maturin`), a session runs its model with `backend="fast"`
+(`lgca/fast/`). Every rule is run once on arrays that write down what is done to them; the core repeats this program
+for the whole lattice, together with the propagation. What cannot be written down runs in NumPy as before: rules that
+loop over cells or nodes, `pde` (whose linear systems the core solves), the inflow boundary, and all identity-based models.
+A seed gives other random numbers in the core than in NumPy, so another run of the same model: an exported script
+repeats the statistics of what was seen, not the cells. The session measures in the core and copies the cells to
+Python only for a frame (`model.step(export=False)`).
+
+## Rules written in Python
+
+`{"name": "python.rule", "parameters": {"title", "source", "values"}}`: `source` holds a function with `@interaction` or
+`@reorientation_term`, with `np` and both decorators at hand, and `values` those of its parameters that differ from the
+defaults. Opening a document must not run code on the user's machine, so the operator exists only after
+`python_rules.enable()`, which the browser version calls: there, Python runs in a worker of the page. Elsewhere the
+document is refused with an explanation. A loop is stopped after 10 seconds.
+
+`check` answers `{ok, error, line}` and, of a rule that is right, `name, kind, families, summary, parameters` (as in the
+catalogue). `catalogue.python` (null where such rules are not allowed) holds the `templates` and the `words` of the
+reference beside the editor. The editor is `js/blocks/pythoneditor.js`. A rule made of blocks goes on as Python with the
+code that `blocks/check` gives. The exported script defines the function.
 
 ## Sweeps
 
@@ -320,7 +349,7 @@ A guided lesson is a file `lgca/studio/lessons/<id>.json`. `GET /api/lessons` li
 ```
 
 Only `title` and `text` are required; texts are written like notes (`**bold**`, `` `code` ``, `- ` lists). A step with a
-`check` also has `where`, `hint` and `do` (`tests/studio_lessons_test.py`). `brief` is the task in one line, shown while a
+`check` also has `where`, `hint` and `do`; `tests/studio_test.py` runs what the lessons claim. `brief` is the task in one line, shown while a
 dialog hides the panel. The page (`js/lessons/`) marks the document with `studio.lesson: "<id>"`, so that the lesson pauses
 while another model is open. The place in the lesson and the finished lessons are in `localStorage` (`studio.lesson`,
 `studio.lessons`; the step at which a lesson was left in `studio.lesson.left`).
@@ -449,7 +478,7 @@ How programs run (`lgca/blocks/compiler.py`):
   out (`if oxygen > 0` protects the logarithm of the oxygen). Powers of cell numbers are calculated with decimal
   numbers where NumPy's integers would overflow.
 
-What blocks mean, where one could think otherwise (tests: `tests/blocks_semantics_test.py`):
+What blocks mean, where one could think otherwise (tests: `tests/blocks_test.py`):
 
 - Statements act **one after the other**. In `divide`, then `die`, daughters can die in the step of their birth; in two
   `divide` blocks they divide again; a cell that was infected can recover in the next statement (put the recovery first
@@ -525,8 +554,8 @@ pixels wide and high.
 names the design of the lattice view where a light design keeps it on dark ground, `field` is the ground of the lattice
 for WebGL (the same as `--st-field`), `paper` a view that is bright by design: cells are then drawn as on white, darker
 where there are more. The two painted ones add grain, washes and a serif for headings in `painted.css`. Use tokens in
-style sheets, never a colour of your own; `tests/studio_themes_test.py` checks that every design has them all and that
-text on every ground has a contrast of at least 4.5 (WCAG AA). The choice is kept in the browser (`studio.theme`), not
+style sheets, never a colour of your own. Every design needs them all, and text on every ground a contrast of at least
+4.5 (WCAG AA); no test checks this. The choice is kept in the browser (`studio.theme`), not
 in the document. In a document, `view.background` is `'dark'` for the ground of the design, whatever its colour, and
 `'bright'` for white.
 
