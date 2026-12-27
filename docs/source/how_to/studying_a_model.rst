@@ -107,7 +107,7 @@ Running in parallel
 depend on it: every run has its own seed and its own copy of the model's
 observers and operator objects.
 
-- ``backend="processes"`` (the default) runs in worker processes, one run per
+- ``workers="processes"`` (the default) runs in worker processes, one run per
   processor core at a time; on 8 cores, a sweep runs about six times faster.
   The workers start fresh and import what they need, on every operating
   system. Measures must therefore be functions defined with ``def`` at the
@@ -115,7 +115,7 @@ observers and operator objects.
   your own rules must be registered in a module that the workers import,
   named with ``plugins=["my_project.rules"]``. Operator objects in the model go
   to the workers too: their rules are sent by name, like functions.
-- ``backend="threads"`` accepts any function and the rules defined in a
+- ``workers="threads"`` accepts any function and the rules defined in a
   notebook, but threads run only partly in parallel (about 1.5 to 2 times
   faster).
 
@@ -138,7 +138,7 @@ restart Python and repeat the sweep.
 
 A sweep in a process that you started yourself starts its own workers. A
 daemonic process, such as a worker of :class:`multiprocessing.pool.Pool`, may
-not start any: use ``n_jobs=1`` or ``backend="threads"`` there.
+not start any: use ``n_jobs=1`` or ``workers="threads"`` there.
 
 A sweep keeps no files by default: observers that only draw or write files
 (plot snapshots, movies, CSV snapshots) do not run, and the files of time

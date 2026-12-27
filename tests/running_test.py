@@ -114,12 +114,12 @@ def test_a_sweep_has_one_row_per_run_in_order():
     assert table.attrs["biolgca_version"]
 
 
-@pytest.mark.parametrize("backend", ["processes", "threads"])
-def test_results_do_not_depend_on_the_number_of_workers(backend):
+@pytest.mark.parametrize("workers", ["processes", "threads"])
+def test_results_do_not_depend_on_the_number_of_workers(workers):
     grid = {"birth_rate": [0.0, 0.2, 0.4]}
     measure = {"final": final_population, "population": "population"}
     serial = sweep(_growth(), grid=grid, seeds=range(3), measure=measure, showprogress=False)
-    parallel = sweep(_growth(), grid=grid, seeds=range(3), measure=measure, n_jobs=3, backend=backend,
+    parallel = sweep(_growth(), grid=grid, seeds=range(3), measure=measure, n_jobs=3, workers=workers,
                      showprogress=False)
     pd.testing.assert_frame_equal(serial.drop(columns="population"), parallel.drop(columns="population"))
     for a, b in zip(serial.population, parallel.population):
