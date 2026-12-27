@@ -10,24 +10,16 @@ for path in (out / "static").rglob("*"):
     if path.suffix in (".js", ".css") and "vendor" not in path.parts:
         text = path.read_text(encoding="utf-8")
         new = text.replace("/static/", "../" if path.suffix == ".css" else "static/")
-        if path.name == "connection.js":  # the one place that saves files; the package would get a small hook here
-            old = "export function saveBlob(blob, name) {\n"
-            assert old in new
-            new = new.replace(old, old + "  if (window.studioSave) return window.studioSave(blob, name);\n")
-        if path.name == "store.js":  # small windows: the panel that opened the block editor stayed open over it
-            old = "ui.value = { ...ui.value, ...changes };"
-            assert old in new
-            new = new.replace(old, "ui.value = { ...ui.value, ...changes, ...(changes.screen === 'builder' ? { drawer: null } : {}) };")
         if new != text:
             path.write_text(new, encoding="utf-8")
 page = (out / "static/index.html").read_text(encoding="utf-8")
 (out / "static/index.html").unlink()
-page = page.replace('"/static/', '"./static/').replace('<script type="importmap">', '<link rel="stylesheet" href="./phone.css">\n<script type="importmap">', 1)
+page = page.replace('"/static/', '"./static/')
 (out / "py").mkdir()
 config = {"pyodide": "py/", "packages": PACKAGES, "wheels": [f"py/{wheel.name}", f"py/{core.name}"]}
 page = page.replace('<script type="importmap">', f"<script>window.studioBrowser = {json.dumps(config)};</script>\n<script src=\"./bridge.js\"></script>\n<script type=\"importmap\">", 1)
 (out / "index.html").write_text(page, encoding="utf-8")
-for name in ("bridge.js", "worker.js", "browser.py", "phone.css"):
+for name in ("bridge.js", "worker.js", "browser.py"):
     shutil.copy(here / name, out / name)
 shutil.copy(wheel, out / "py")
 shutil.copy(core, out / "py")

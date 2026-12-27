@@ -78,4 +78,5 @@
 @container stage (max-width: 620px) { .stage-bar .modes { display: none; } .stage-bar .modes-list { display: block; margin-left: 0; } }
 @container stage (max-width: 500px) { .stage-bar .input.quiet { max-width: 128px; } .readout.idle { display: none; } }
 @container stage (max-width: 380px) { .legend .words { display: none; } }
+@media (pointer: coarse) and (max-width: 999px) { .stage-bar .input.quiet { min-width: 0; max-width: 156px; } }   /* its letters are larger there (app.css) */
 /* end of the stage */

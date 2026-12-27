@@ -261,18 +261,20 @@ export function Tooltips() {
   const [tip, setTip] = useState(null);
   const ref = useRef(null);
   useEffect(() => {
-    let timer = 0, current = null;
+    let timer = 0, current = null, tapped = 0;
     const show = (event) => {
       const target = event.target.closest?.('[data-tip]');
-      if (target === current) return;
+      if (target === current || performance.now() - tapped < 600) return;   // browsers let the pointer jump away after a tap
       clearTimeout(timer); current = target; setTip(null);
       if (target?.dataset.tip) timer = setTimeout(() => { if (target.isConnected) setTip({ text: target.dataset.tip, box: target.getBoundingClientRect() }); }, event.type === 'focusin' ? 0 : 350);
     };
     const hide = () => { clearTimeout(timer); current = null; setTip(null); };
+    // a finger has no way to hover: a tap on what only explains shows it
+    const tap = (event) => { const target = event.target.closest?.('.help, .tap-tip'); if (target?.dataset.tip) { clearTimeout(timer); current = target; tapped = performance.now(); setTip({ text: target.dataset.tip, box: target.getBoundingClientRect() }); } };
     const focus = (event) => { if (event.target.matches?.(':focus-visible')) show(event); };
     document.addEventListener('mouseover', show); document.addEventListener('focusin', focus);
-    document.addEventListener('focusout', hide); document.addEventListener('mousedown', hide, true); document.addEventListener('scroll', hide, true);
-    return () => { document.removeEventListener('mouseover', show); document.removeEventListener('focusin', focus); document.removeEventListener('focusout', hide); document.removeEventListener('mousedown', hide, true); document.removeEventListener('scroll', hide, true); };
+    document.addEventListener('click', tap); document.addEventListener('focusout', hide); document.addEventListener('mousedown', hide, true); document.addEventListener('scroll', hide, true);
+    return () => { document.removeEventListener('click', tap); document.removeEventListener('mouseover', show); document.removeEventListener('focusin', focus); document.removeEventListener('focusout', hide); document.removeEventListener('mousedown', hide, true); document.removeEventListener('scroll', hide, true); };
   }, []);
   useLayoutEffect(() => {
     if (!tip || !ref.current) return;

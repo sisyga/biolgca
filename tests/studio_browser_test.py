@@ -157,3 +157,29 @@ def test_a_drawing_is_the_start_of_the_model(page):
     page.wait_for_timeout(700)  # the browser keeps the model
     page.reload()
     until(page, f"!!s.frame.value && {CELLS} === {first}")
+
+
+OUTSIDE = """() => [...document.querySelectorAll('button, input, select, a, [role=dialog]')].filter((item) => {
+  const box = item.getBoundingClientRect();
+  return box.width && getComputedStyle(item).visibility !== 'hidden' && (box.left < -1 || box.right > innerWidth + 1)
+    && !item.closest('.blocklySvg, .py-code');
+}).map((item) => item.ariaLabel || item.textContent)"""
+
+
+def test_a_phone_reaches_every_button(page):
+    """The way to a rule of one's own and a comparison in an upright phone; panels over the lattice get out of the way."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate(OUTSIDE) == []
+    page.get_by_role("button", name="Rules and setup").click()
+    page.click('[data-tour="add-rule"]')
+    page.wait_for_selector("text=Contact inhibition")
+    assert page.evaluate(OUTSIDE) == []
+    page.click("text=Contact inhibition")
+    page.wait_for_selector(".blocklyBlockCanvas .blocklyDraggable")
+    assert not state(page, "s.ui.value.drawer")
+    assert page.evaluate(OUTSIDE) == []
+    page.click("text=Done")
+    page.get_by_role("button", name="Show measurements").or_(page.get_by_role("button", name="Hide measurements")).click()
+    page.click("text=Compare parameter values")
+    page.wait_for_selector("text=/Run \\d+ simulations/")
+    assert page.evaluate(OUTSIDE) == []

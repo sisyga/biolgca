@@ -226,7 +226,20 @@
   .drawer-shade { display: block; position: absolute; z-index: 35; inset: var(--bar) 0 0; background: rgba(8, 15, 20, .45); }
   .ways, .concepts, .concept-words, .shortcut-groups { grid-template-columns: minmax(0, 1fr); } .pick-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 }
-@media (max-width: 700px) { .topbar .undo, .wordmark { display: none; } .model-name .sizer { max-width: 140px; } }
+@media (max-width: 700px) {   /* phones: the bar keeps what a thumb needs; a server that answers needs no mark */
+  .wordmark, .topbar .redo, .server-state.ok { display: none; }
+  .topbar { gap: 4px; padding: 0 6px; } .topbar .group.end { gap: 0; }
+  .server-state { margin: 0; padding: 0 5px; }
+  .model-name { flex: 1 1 0; min-width: 0; } .model-name .sizer { min-width: 0; max-width: 100%; }
+  .window.building { grid-template-rows: var(--bar) minmax(0, 1.9fr) minmax(0, 1fr); }
+  .backdrop { padding: var(--s2); } .dialog > header { padding-left: var(--s4); } .dialog > .dialog-body { padding-inline: var(--s4); }
+}
+@media (max-width: 420px) { .topbar .notes-button { display: none; } }   /* the notes also stand above the measurements */
+@media (max-width: 999px) and (max-height: 500px) {   /* a phone on its side: the blocks beside the lattice */
+  .window.building { grid-template: var(--bar) minmax(0, 1fr) / minmax(0, 1.5fr) minmax(0, 1fr); grid-template-areas: "top top" "builder stage"; }
+}
+/* Safari on iPhones enlarges the page when a field with smaller letters is touched, and leaves it so */
+@media (pointer: coarse) and (max-width: 999px) { input:not([type=range], [type=checkbox], [type=radio]), select, textarea { font-size: 16px !important; } }
 
 /* a suggestion that can be pressed (js/app/attempts.js) */
 .attempt { min-height: 24px; padding: 1px 9px; margin-left: -4px; border: 1px solid var(--accent-line); border-radius: 999px; color: var(--accent); font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--panel); cursor: pointer; }

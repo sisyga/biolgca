@@ -89,11 +89,12 @@ function Troubles({ rule }) {
   return reported.map((problem) => html`<${Note} level=${problem.level || 'error'} key=${problem.message}>${problem.message}<//>`);
 }
 
-/** A rule that the compiled core cannot run slows the whole model: the card says so, and why. */
+/** A rule that the compiled core cannot run slows the whole model: the card says so, and why. Of a model that NumPy
+ *  runs as a whole, the transport says it once. */
 function Slow({ rule }) {
-  const engine = info.value?.backend?.fast && !rule._muted && info.value.operators.find((item) => item.id === rule._id);
-  if (!engine || engine.compiled) return null;
-  return html`<span class="engine" role="img" aria-label="Runs in NumPy" data-tip=${`Runs in NumPy, not in the compiled core: ${engine.reason}`}><${Icon} name="turtle" size=${14} /></span>`;
+  const { backend, operators = [] } = info.value ?? {}, engine = operators.find((item) => item.id === rule._id);
+  if (!backend?.fast || backend.reason || rule._muted || !engine || engine.compiled) return null;
+  return html`<button type="button" class="engine tap-tip" data-tip=${`Slower: NumPy runs this rule, not the compiled core. Reason: ${engine.reason}`}>NumPy</button>`;
 }
 
 async function toPython(rule) {

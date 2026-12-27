@@ -537,6 +537,17 @@ The app loads each panel with `lazy`, so that a panel that fails leaves the othe
 is a change of the document (`time.seed`), so that a saved model repeats the run on the screen. The tour finds
 its places by `data-tour="..."`. `autosave.js` keeps the model in the browser, with the arrays that it refers to.
 
+**Small windows.** Below 1000 pixels the side panels are drawers over the lattice; the block editor closes them. Below 700
+pixels (a phone) the top bar keeps only icons, the toolbox of the block editor becomes a narrow rail, and the lattice
+below it shows without its tools. A phone on its side (height below 500) has the blocks, or the step of a lesson, beside
+the lattice. A finger cannot hover: a tap on `.help` or `.tap-tip` shows what `data-tip` says. Fields have letters of 16
+pixels on touch screens, because Safari enlarges the page otherwise. `test_a_phone_reaches_every_button` looks for buttons
+outside the window.
+
+**What runs the rules** is small print beside the speed (`compiled`, `mixed` or `NumPy`; `js/app/transport.js`) with the
+switch of the compiled core behind it. Only a rule that NumPy runs inside a compiled model says so on its card, with the
+reason.
+
 The pictures of the gallery, `static/thumbs/<id with - for :>.webp`, are drawn from short runs:
 `uv run python docs/studio_thumbs.py --missing`, or with the ids of examples that have changed.
 

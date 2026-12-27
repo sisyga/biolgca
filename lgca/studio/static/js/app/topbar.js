@@ -30,7 +30,7 @@ function ModelName() {
 function UndoButtons() {
   return html`<div class="group" role="group" aria-label="Undo">
     <${Button} kind="ghost" icon="undo-2" disabled=${!canUndo.value} onClick=${undo} tip=${canUndo.value ? `Undo: ${undoLabel.value} (${MOD}Z)` : 'Nothing to undo'} />
-    <${Button} kind="ghost" icon="redo-2" disabled=${!canRedo.value} onClick=${redo} tip=${canRedo.value ? `Redo: ${redoLabel.value} (${MOD}Shift+Z)` : 'Nothing to redo'} /></div>`;
+    <${Button} kind="ghost" icon="redo-2" class="redo" disabled=${!canRedo.value} onClick=${redo} tip=${canRedo.value ? `Redo: ${redoLabel.value} (${MOD}Shift+Z)` : 'Nothing to redo'} /></div>`;
 }
 
 export function TopBar() {

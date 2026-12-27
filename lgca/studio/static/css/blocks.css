@@ -176,3 +176,19 @@
 .blk-live { position: absolute; z-index: 22; left: 184px; bottom: 14px; display: flex; align-items: center; gap: var(--s2); max-width: calc(100% - 330px); padding: 5px 6px 5px 10px; border: 1px solid var(--line-2); border-radius: var(--r2); background: var(--panel); color: var(--ink-2); font-size: var(--text-s); }
 .blk-live .icon { flex: none; }
 .blk-live b { color: var(--ink); }
+
+/* ---------------------------------------------------------------- phones */
+@media (max-width: 700px), (max-width: 999px) and (max-height: 500px) {
+  .blk-head { gap: 2px; padding-inline: 8px; }
+  .blk-head .btn:not(.primary) { font-size: 0; gap: 0; padding: 0 7px; } .blk-head .blk-title { flex: 1 1 60px; min-width: 60px; }
+  /* a narrow rail with the icon above the word; the search is a button until it is touched */
+  .blk .blocklyToolbox { width: 78px; } .blk .blocklyToolboxCategory { min-height: 46px; margin: 1px 4px; padding: 4px 2px !important; }
+  .blk .blocklyTreeRowContentContainer { flex-direction: column; gap: 3px; width: 100%; } .blk .studio-category-label { font-size: var(--text-xs); line-height: 1.15; text-align: center; }
+  .blk-search { width: 62px; } .blk-search:focus-within, .blk-search:has(input:not(:placeholder-shown)) { width: 210px; }
+  .blk-search:not(:focus-within) .icon { left: 23px; } .blk-search:not(:focus-within) input::placeholder { color: transparent; }
+  .blk-skeleton { grid-template-columns: 78px 1fr; } .blk-loose { left: 88px; right: 14px; bottom: 54px; } .blk-explain { max-width: calc(100% - 100px); }
+  .blk-zoom .pinched { display: none; }   /* two fingers do it */
+}
+@media (max-width: 700px), (max-width: 999px) and (max-height: 500px) {   /* the lattice only shows what the rule does; its tools are in the main view */
+  .window.building :is(.stage-bar, .stage-foot, .tool-bar, .history-bar) { display: none; }
+}

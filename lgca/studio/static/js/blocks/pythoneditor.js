@@ -72,8 +72,8 @@ function State({ wrong, changed, busy, id }) {
   if (busy) return html`<div class="py-state"><p>Trying it…</p></div>`;
   if (changed) return html`<div class="py-state changed"><${Icon} name="info" size=${15} /><p>Changed. Press Run (Ctrl+Enter) to use it in the model.</p></div>`;
   if (!engine) return html`<div class="py-state"></div>`;
-  return html`<div class=${`py-state ${engine.compiled ? 'ok' : ''}`}><${Icon} name=${engine.compiled ? 'zap' : 'circle-check'} size=${15} />
-    <p>${engine.compiled ? 'In the model, in fast compiled form.' : fast && engine.reason ? html`In the model. It runs in NumPy, slower than compiled code, because the compiled core cannot take this: <em>${engine.reason}</em>` : 'In the model.'}</p></div>`;
+  return html`<div class="py-state ok"><${Icon} name="circle-check" size=${15} />
+    <p>${engine.compiled ? 'In the model, compiled.' : fast && engine.reason ? html`In the model. NumPy runs it, which is slower; the compiled core cannot take <em>${engine.reason}</em>.` : 'In the model.'}</p></div>`;
 }
 
 /** A text field with colours: the text lies over the coloured one, both as large as the code. */

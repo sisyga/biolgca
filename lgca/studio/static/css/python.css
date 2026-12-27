@@ -23,9 +23,12 @@
   .py-space { position: relative; } .py-words { position: absolute; z-index: 3; inset: 0 0 0 auto; width: min(280px, 85%); box-shadow: var(--shadow-2); }
   .py-below { height: 168px; }
 }
+@media (max-height: 500px) { .py-below { height: 110px; } }
 
-/* How a rule runs: compiled, or in NumPy */
-.engine { display: inline-flex; flex: none; color: var(--ink-3); }
-.engine-panel ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; } .engine-panel li { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; }
-.engine-panel li .icon { margin-top: 2px; color: var(--ink-3); } .engine-panel small { display: block; color: var(--ink-2); font-size: var(--text-xs); }
-@media (max-width: 480px) { .engine-button { display: none; } }   /* the row of the transport is full there */
+/* What runs the rules: small print beside the speed, and on the card of a rule that is not compiled */
+.engine { flex: none; height: 24px; padding: 0 5px; border: 0; border-radius: var(--r1); background: none; color: var(--ink-3); font-size: var(--text-xs); cursor: help; }
+.engine:hover { background: var(--panel-3); color: var(--ink); }
+.engine-button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 7px; border: 0; border-radius: var(--r2); background: none; color: var(--ink-3); font-size: var(--text-s); white-space: nowrap; cursor: pointer; }
+.engine-button:hover, .engine-button[aria-expanded="true"] { background: var(--panel-3); color: var(--ink); }
+.engine-panel { display: grid; gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+@container transport (max-width: 620px) { .engine-button span { display: none; } }

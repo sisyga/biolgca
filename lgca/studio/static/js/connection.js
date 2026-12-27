@@ -207,8 +207,11 @@ effect(() => { void view.value; void info.value; void wanted.value; if (socket?.
 
 // ---------------------------------------------------------------- downloads
 
+/** Save a file. A page that cannot download by a link, such as the browser version in a frame, sets `studioSave`. */
 export function saveBlob(blob, name) {
+  if (window.studioSave) return window.studioSave(blob, name);
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
   link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  return undefined;
 }
 export async function loadCatalogue() { catalogue.value = await api('catalogue'); return catalogue.value; }
