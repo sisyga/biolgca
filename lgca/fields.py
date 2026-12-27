@@ -1272,6 +1272,8 @@ class PDEOperator(FieldOperator):
         if self.solver == "steady":  # (without pyamg it also factors every other matrix of up to _DIRECT_LIMIT
             # nodes in 1D and 2D)
             limit = max(limit, _DIRECT_LIMIT)
+        elif self._symmetric and self.conjugate_gradients is not spla.cg:
+            limit = 0  # compiled, a few iterations take less time than the factors
         return backend == "direct" or (backend == "auto" and size <= limit)
 
     def _constant_factors(self, matrix):

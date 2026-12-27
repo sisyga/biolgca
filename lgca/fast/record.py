@@ -819,7 +819,7 @@ class Traced:
     def argmin(self, axis=None, **_):
         return self._extreme(axis, "min")
 
-    def clip(self, min=None, max=None, **_):  # noqa: A002 - NumPy's names
+    def clip(self, min=None, max=None, **_):
         return _clip(self, min, max)
 
     def round(self, decimals=0, **_):
@@ -1074,7 +1074,7 @@ def _compose(function):
 
 
 _LESS, _LESS_EQUAL = _elementwise("lt", "b"), _elementwise("le", "b")
-_AND = lambda rec, a, b: _elementwise("and", "b")(rec, a, b)  # noqa: E731
+_AND = lambda rec, a, b: _elementwise("and", "b")(rec, a, b)
 _UFUNCS = {
     "add": _of_kinds(_elementwise("or", "b"), _elementwise("add")),
     "subtract": _elementwise("sub", needs="f"), "negative": _elementwise("neg", needs="f"),
@@ -1146,7 +1146,7 @@ def _where(condition, *values):
     return where_(_recorder_of(condition, *values), condition, *values)
 
 
-def _clip(a, a_min=None, a_max=None, out=None, *, min=None, max=None, **_):  # noqa: A002 - NumPy's names
+def _clip(a, a_min=None, a_max=None, out=None, *, min=None, max=None, **_):
     _plain(out, {})
     low, high = a_min if min is None else min, a_max if max is None else max
     if low is not None:
@@ -1254,7 +1254,7 @@ def _einsum(subscripts, *operands, **options):
     return Traced(rec, result, "i" if kind == "b" else kind, leads)
 
 
-def _norm(x, ord=None, axis=None, keepdims=False):  # noqa: A002 - NumPy's names
+def _norm(x, ord=None, axis=None, keepdims=False):
     if axis is None or isinstance(axis, tuple) and len(axis) > 1 or ord not in (None, 2, 1, np.inf):
         raise TraceError("np.linalg.norm over the lattice")
     if ord in (1, np.inf):

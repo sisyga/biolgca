@@ -14,7 +14,7 @@ from .. import builtin_rules, lattice_state, switching
 from ..blocks import operations
 from ..lattice_state import LatticeState, _species_indices
 from ..rules import CellWeights
-from .record import TraceError, Traced, _cast, _values, broadcast_to
+from .record import Traced, TraceError, _cast, _values, broadcast_to
 
 __all__ = ["RecordedState", "RecordingRNG", "recording"]
 

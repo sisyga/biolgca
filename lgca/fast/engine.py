@@ -19,7 +19,8 @@ from ..operator_base import read_only
 from ..pipeline import BoltzmannReorientationOperator, _apply_operators, _field_groups
 from ..rules import CellWeights, FunctionInteractionOperator, StackOperator
 from .program import assemble
-from .record import MOST, Recorder, TraceError, Traced
+from .record import MOST, Recorder, Traced, TraceError
+from .rules import recordable
 from .state import RecordedState, recording
 
 try:
@@ -363,7 +364,7 @@ class FastBackend:
                     raise _RefusedError(index, str(error)) from None
                 except (ValueError, ArithmeticError):
                     raise
-                except Exception as error:  # noqa: BLE001 - whatever code meets arrays that it does not expect
+                except Exception as error:
                     raise _RefusedError(index, f"{type(error).__name__}: {error}") from error
                 finally:
                     self.saw_step = self.saw_step or ("step", None) in recorder._known
@@ -378,7 +379,7 @@ class FastBackend:
     def _functions(self, operator):
         """The functions of a rule that the user may have written."""
         if isinstance(operator, FunctionInteractionOperator):
-            functions = [operator.rule.function]
+            functions = [recordable(operator.rule.function)]
         elif isinstance(operator, BlocksOperator):
             functions = [operator.compiled.function]
         else:
@@ -403,7 +404,7 @@ class FastBackend:
         if isinstance(operator, BlocksOperator):
             operator.compiled.function(state, **_plain_values(operator.parameters))
         else:
-            result = operator.rule.function(state, **read_only({**operator._array_defaults, **operator.parameters}))
+            result = recordable(operator.rule.function)(state, **read_only({**operator._array_defaults, **operator.parameters}))
             if isinstance(result, Traced) and state._counts is cells and not state.fields_written:
                 raise TraceError("the rule returns an array and changes nothing")
             if "momentum" in operator.rule.conserves:
@@ -602,7 +603,7 @@ class FastBackend:
         found = self._tables.get(("table", key))
         if found is not None:
             return found
-        weight = lambda values: self.lgca.channel_weight(pad(values))[self.interior]  # noqa: E731
+        weight = lambda values: self.lgca.channel_weight(pad(values))[self.interior]
         zeros, numbers = np.zeros(self.dims), np.arange(1.0, self.nodes + 1).reshape(self.dims, order="F")
         fixed = weight(zeros)
         origin, present = np.rint(weight(numbers) - fixed).astype(np.int64), weight(np.ones(self.dims)) - fixed
@@ -649,7 +650,7 @@ class FastBackend:
             pad, where = self._pad, "lattice"
             if name is not None:
                 where = repr(getattr(self.lgca, "_field_sides", {}).get(name))
-                pad = lambda values: _pad_field(self.lgca, name, values)  # noqa: E731
+                pad = lambda values: _pad_field(self.lgca, name, values)
             table, directions, fixed = self._neighbours(where, pad)
             trial = pad(np.random.default_rng(3).random(self.dims))
             gradient = self.lgca.gradient(trial)[self.interior].reshape(self.nodes, -1)
