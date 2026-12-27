@@ -41,7 +41,10 @@ impl Population {
     }
 
     /// The table in the order of nodes and channels; cells of one channel stay in the order in which they come.
-    pub fn set_table(&mut self, slots: &[u32], labels: &[u32]) {
+    /// `count`: how many labels were given so far.
+    pub fn set_table(&mut self, slots: &[u32], labels: &[u32], count: usize) {
+        self.labels = count;
+        self.traits.iter_mut().for_each(|values| values.resize(count, 0.0)); // the new values come next
         self.node.clear();
         self.label.clear();
         self.label.extend_from_slice(labels);
@@ -133,8 +136,8 @@ impl Population {
         }
     }
 
-    /// The selected cells divide: another version of the table.
-    pub fn divide(&mut self, version: usize, selected: &[f64]) {
+    /// The selected cells divide: another version of the table. False if there are not enough labels.
+    pub fn divide(&mut self, version: usize, selected: &[f64]) -> bool {
         let end = self.ends[version - 1];
         debug_assert_eq!(self.ends.len(), version);
         if version == 1 {
@@ -153,9 +156,13 @@ impl Population {
                 }
             }
         }
-        let first = (self.labels - self.ends[0]) as u32;
-        self.label.extend((self.label.len()..self.node.len()).map(|row| first + row as u32));
+        let first = self.labels - self.ends[0];
+        if first + self.node.len() >= OUT as usize {
+            return false;
+        }
+        self.label.extend((self.label.len()..self.node.len()).map(|row| (first + row) as u32));
         self.ends.push(self.node.len());
+        true
     }
 
     /// The selected cells found families of their own.
@@ -424,7 +431,7 @@ impl Arrangement {
             values.extend(terms);
             if logarithms {
                 let top = values.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-                values.iter_mut().for_each(|v| *v = (*v - top).exp());
+                values.iter_mut().for_each(|v| *v = math::exp(*v - top));
             }
             let total: f64 = values.iter().sum();
             pick(values.iter().cloned(), rng.uniform() * total)
@@ -461,7 +468,7 @@ impl Arrangement {
                         continue;
                     }
                     let loss = score(x, a) + score(y, b) - score(x, b) - score(y, a);
-                    if rng.uniform() * (1.0 + loss.min(700.0).exp()) < 1.0 {
+                    if rng.uniform() * (1.0 + math::exp(loss.min(700.0))) < 1.0 {
                         content.swap(a, b);
                     }
                 }
@@ -499,8 +506,7 @@ mod tests {
     fn table(nodes: usize, channels: usize, slots: &[u32]) -> Population {
         let mut p = Population::new(nodes, channels);
         let labels: Vec<u32> = (1..=slots.len() as u32).collect();
-        p.labels = slots.len() + 1;
-        p.set_table(slots, &labels);
+        p.set_table(slots, &labels, slots.len() + 1);
         p
     }
 

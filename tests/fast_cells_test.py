@@ -75,7 +75,7 @@ def test_rules_without_chance_give_the_same_cells(geometry, boundary, volume_exc
         gradient = state.gradient("food")[cells.node]
         around = state.neighbor_sum(density)[cells.node]
         flux = state.flux[cells.node][:, 0]
-        age = cells["age"] + 1
+        age = cells["age"] + 1 + np.zeros(state.K, dtype=int)[cells.channel]
         cells.set_trait(np.ones(len(cells), dtype=bool), "age", age)
         energy = cells["energy"] + 0.1 * state.field("food")[cells.node] - 0.01 * around + 0.05 * gradient[:, 0] + 0.02 * flux
         energy[cells.in_channels("rest")] += 0.5
@@ -116,6 +116,7 @@ def test_daughters_inherit_and_get_new_labels(volume_exclusion):
     @interaction(kind="birth_death", families=("ib", "nove_ib"))
     def split(state):
         cells = state.cells
+        cells.set_trait(np.ones(len(cells), dtype=bool), "steps", cells["steps"] + 1)  # not read after the division
         eager = (cells["generation"] < 2) & (state.density[cells.node] < 3)
         daughters = cells.divide(eager, new_family=True)
         cells.set_trait(daughters, "generation", cells["generation"][daughters] + 1)
@@ -123,7 +124,7 @@ def test_daughters_inherit_and_get_new_labels(volume_exclusion):
         cells.set_trait(np.ones(len(cells), dtype=bool), "own", cells.label)
 
     fast = model("square", [split(), WALK], volume_exclusion=volume_exclusion, density=0.8,
-                 traits={"generation": 0, "mother": 0, "own": 0})
+                 traits={"generation": 0, "mother": 0, "own": 0, "steps": 0})
     lgca = fast.lgca
     lgca.props["own"][:] = np.arange(lgca.maxlabel + 1)
     first = lgca.maxlabel
@@ -136,6 +137,7 @@ def test_daughters_inherit_and_get_new_labels(volume_exclusion):
     assert len(np.unique(table["label"])) == len(table["label"]) == labels and lgca.maxlabel > before > first  # nobody dies
     assert all(len(values) == lgca.maxlabel + 1 for values in lgca.props.values())
     np.testing.assert_array_equal(table["own"], table["label"])
+    np.testing.assert_array_equal(table["steps"], 4)
     new = table["label"] > first
     mothers = table["mother"][new]
     assert np.all(mothers < table["label"][new])
@@ -169,8 +171,9 @@ def test_a_seed_repeats_a_run_and_a_run_goes_on_from_its_state(volume_exclusion)
     compiled(at_once)
     same(at_once, in_parts)
     assert at_once.lgca.family_props == in_parts.lgca.family_props
-    stopped.advance(8)
+    stopped.advance(7)
     stopped.lgca.nodes  # noqa: B018 - reading the cells changes nothing
+    stopped.step(export=False)
     other = copy.deepcopy(stopped)
     other.advance(12)
     same(at_once, other)
@@ -186,9 +189,17 @@ def test_a_seed_repeats_a_run_and_a_run_goes_on_from_its_state(volume_exclusion)
 
 @pytest.mark.parametrize("volume_exclusion", [True, False])
 def test_changes_by_python_between_steps_count(volume_exclusion):
-    own = model("square", [WALK], volume_exclusion=volume_exclusion, traits={"r_b": 0.4})
+    grow = {"name": "birth_death", "parameters": {"birth_rate": 0.2}}
+    own = model("square", [grow, WALK], volume_exclusion=volume_exclusion, traits={"r_b": 0.4, "extra": 1.0})
     own.advance(2)
     lgca = own.lgca
+    extra = lgca.props.pop("extra")  # comes back after some divisions, with the values from before for the old cells
+    own.advance(3)
+    lgca.props["extra"] = np.append(extra, np.arange(len(extra), lgca.maxlabel + 1.0))
+    own.advance(2)
+    np.testing.assert_array_equal(lgca.props["extra"][:len(extra)], extra)
+    assert set(lgca.props["extra"].tolist()) == {1.0, *range(len(extra), max(map(int, lgca.props["extra"])) + 1)}
+    own.reconfigure({"birth_rate": 0.0})
     lgca.props["r_b"][5] = 0.9
     state = LatticeState(lgca, kind="birth_death")
     state.cells.kill(state.cells.label > 100)
@@ -219,6 +230,32 @@ def test_a_failed_step_leaves_no_trace():
     assert 500 < len(table["label"]) <= 900 and len(table["label"]) == lgca.maxlabel + 1
     assert all(len(values) == lgca.maxlabel + 1 for values in lgca.props.values())
     assert lgca.maxfamily == max(table["family"]) == len(lgca.family_props["descendants"]) - 1
+
+
+def test_a_step_that_fails_after_the_core_changed_a_field():
+    """NumPy runs a part of the step: the core has to forget its own part of it, too."""
+    @interaction(kind="field", families=("ib", "nove_ib"))
+    def rise(state):
+        state.set_field("u", state.field("u") + 1.0)
+
+    @interaction(kind="birth_death", families=("ib", "nove_ib"))
+    def sort(state):
+        np.argsort(state.cells.label)
+
+    own = model("square", [sort(), rise(), WALK], fields={"u": np.zeros(GEOMETRIES["square"])})
+    own.advance(2)
+    run, backend = own.backend._run, own.backend
+
+    def interrupted(*args):
+        run(*args)
+        raise RuntimeError("after the step of the core")
+
+    backend._run = interrupted
+    with pytest.raises(RuntimeError, match="after the step"):
+        own.advance(1)
+    backend._run = run
+    own.advance(2)
+    np.testing.assert_array_equal(own.lgca.u, 4.0)
 
 
 def test_a_rule_of_numpy_in_between():
@@ -262,6 +299,18 @@ def test_weights_per_cell(volume_exclusion):
     else:
         assert at_home.all()
 
+        @interaction(kind="phenotype_switch", families=("ib", "nove_ib"))
+        def gather(state):  # all channels are the same number then
+            state.cells.move(np.ones(len(state.cells), dtype=bool), [2])
+            state.cells.set_trait(np.ones(len(state.cells), dtype=bool), "home", state.counts[..., 0, 2][state.cells.node])
+
+        own = model("square", [gather()], volume_exclusion=False, density=1.0, traits={"home": 0})
+        own.lgca.enable_propagation = False
+        own.advance(1)
+        compiled(own)
+        table = cells(own.lgca)
+        np.testing.assert_array_equal(table["home"], np.bincount(table["node"])[table["node"]])
+
 
 def test_effects_written_in_python_and_floats_in_a_trait_of_integers():
     @mutation_effect(name="fast_cells_test.jump", replace=True)
@@ -276,6 +325,61 @@ def test_effects_written_in_python_and_floats_in_a_trait_of_integers():
     assert levels.dtype == float
     changed = levels.values[levels.values != 0]
     assert np.any(changed == 0.5) and np.any(changed < 0)
+
+
+@pytest.mark.parametrize("numbers", ["labels", "integers"])
+def test_numbers_that_the_core_cannot_hold_are_left_to_numpy(numbers):
+    """Labels of more than 32 bits, and integers that a float rounds, here codes that name all ancestors of a cell."""
+    @interaction(kind="birth_death", families=("ib", "nove_ib"))
+    def grow(state):
+        cells = state.cells
+        cells.set_trait(np.ones(len(cells), dtype=bool), "code", 2 * cells["code"] + 1)
+        cells.divide(state.rng.random(len(cells)) < 0.02, "rest")
+
+    if numbers == "integers":
+        own = model("square", [grow()], traits={"code": 0})
+    else:
+        own = model("square", [{"name": "birth_death", "parameters": {"birth_rate": 0.3, "death_rate": 0.1}}, WALK])
+        own.lgca.maxlabel = 2 ** 32 - 2000
+    own.advance(5)
+    compiled(own)
+    own.advance(55)
+    table = cells(own.lgca)
+    assert own.backend.unsupported and len(np.unique(table["label"])) == len(table["label"])
+    if numbers == "labels":
+        assert own.lgca.maxlabel > 2 ** 32
+    else:
+        assert set(table["code"].tolist()) == {2 ** 60 - 1}
+
+
+def test_the_core_refuses_programs_that_do_not_fit():
+    """A mistake in what it is given must not make it read or write outside its memory, or read old values."""
+    import lgca_core
+
+    core = lgca_core.Core(64, 4, True, True)
+    nodes, cell = core.add_global(64), core.add_global(0)
+
+    def add(*stages, registers=8, version=1):
+        stages = [(before, np.array(code, dtype=np.int32), over) for before, code, over in stages]
+        return core.add_program(stages, [1.0], registers, [], None, None if version is None else (version, None, None, []))
+
+    copy_one, fill, read = [61, 1, 1, 1, 0], [2, 0, 2, cell, 0], [1, 1, 1, 1, cell]
+    divide = [(9, 1, [cell], [], [])]
+    add(([], copy_one + fill, 1), ([], read, 1))
+    for stages, options in [
+            ([([], copy_one, 0)], {"registers": 2 ** 57}),  # whose size in memory overflows to 0
+            ([([], copy_one, 0)], {"version": None}),  # does not say what becomes of the cells
+            ([([], [61, 1, 1, 0, 1], 0)], {}),  # writes over the constant
+            ([([], [61, 1, 1, 8, 0], 0)], {}),  # behind the last register
+            ([([], [91, 2, 1, 1, 2, 0, 61, 1, 1, 3, 0, 92, 0, 6, 5, 1, 1, 3, 0, 0], 0)], {}),  # one register twice
+            ([([], read, 1)], {}),  # never written
+            ([([], fill, 1), (divide, read, 2)], {"version": 2}),  # written for the cells before the division
+            ([([], [1, 1, 1, 1, nodes], 1)], {}),  # nodes read as cells
+            ([([(0, 0, [nodes], [None], [1.0])], [], 0)], {})]:
+        with pytest.raises(ValueError):
+            add(*stages, **options)
+    with pytest.raises(ValueError):
+        lgca_core.Core(2 ** 40, 2 ** 40, True, False)
 
 
 @pytest.mark.parametrize("volume_exclusion", [True, False])

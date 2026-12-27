@@ -26,6 +26,9 @@ struct Core(Machine);
 /// The number of the interface between this package and `lgca/fast`: raised with every change of what they exchange.
 const INTERFACE: u32 = 2;
 
+/// More would not fit into the memory anyway; the number of lanes times their width has to stay within `usize`.
+const MOST_REGISTERS: usize = 1 << 20;
+
 type Works = Vec<(i32, usize, Vec<usize>, Vec<Option<usize>>, Vec<f64>)>;
 
 #[pymethods]
@@ -34,8 +37,9 @@ impl Core {
     #[new]
     #[pyo3(signature = (nodes, channels, exclusion, identity=false))]
     fn new(nodes: usize, channels: usize, exclusion: bool, identity: bool) -> PyResult<Self> {
-        if identity && (nodes * channels >= population::OUT as usize || channels > 256) {
-            return Err(wrong("the lattice is too large"));
+        let slots = nodes.checked_mul(channels).filter(|_| nodes > 0);
+        if slots.is_none_or(|slots| identity && (slots >= population::OUT as usize || channels > 256)) {
+            return Err(wrong("the lattice is empty or too large"));
         }
         Ok(Core(if identity { Machine::with_population(nodes, channels) } else { Machine::new(nodes, channels, exclusion) }))
     }
@@ -53,8 +57,8 @@ impl Core {
             return Err(wrong("wrong slots or labels"));
         }
         let small = |values: &[i64]| -> Vec<u32> { values.iter().map(|&v| v as u32).collect() };
-        population.set_table(&small(slots), &small(label));
-        (population.labels, population.families) = (labels, families);
+        population.set_table(&small(slots), &small(label), labels);
+        population.families = families;
         population.ancestors.clear();
         Ok(())
     }
@@ -131,8 +135,8 @@ impl Core {
         match &mut self.0.cells {
             Cells::One(own) => own.iter_mut().zip(cells).for_each(|(a, &b)| *a = b as u8),
             Cells::Many(own) => {
-                if cells.iter().any(|&c| c as f64 > MOST) {
-                    return Err(wrong("a channel holds too many cells"));
+                if cells.iter().any(|&c| c < 0 || c as f64 > MOST) {
+                    return Err(wrong("a channel holds too many cells, or fewer than none"));
                 }
                 own.iter_mut().zip(cells).for_each(|(a, &b)| *a = b as i32)
             }
@@ -167,6 +171,7 @@ impl Core {
             return Err(wrong("wrong number of nodes"));
         }
         self.0.globals.push(vec![0.0; size]);
+        self.0.sizes.push(size);
         Ok(self.0.globals.len() - 1)
     }
 
@@ -185,6 +190,9 @@ impl Core {
 
     /// Neighbours: rows (direction, to, from, length).
     fn add_table(&mut self, directions: usize, runs: PyReadonlyArray2<i64>) -> PyResult<usize> {
+        if runs.as_array().ncols() != 4 {
+            return Err(wrong("wrong runs"));
+        }
         let mut table = Table { directions: vec![vec![]; directions] };
         for row in runs.as_array().rows() {
             let run = self.run(row[1], row[2], row[3])?;
@@ -196,6 +204,9 @@ impl Core {
 
     /// Propagation: rows (channel, to, channel of origin, from, length).
     fn set_moves(&mut self, runs: PyReadonlyArray2<i64>) -> PyResult<()> {
+        if runs.as_array().ncols() != 5 {
+            return Err(wrong("wrong runs"));
+        }
         let mut moves = vec![vec![]; self.0.channels];
         for row in runs.as_array().rows() {
             let run = self.run(row[1], row[3], row[4])?;
@@ -215,19 +226,24 @@ impl Core {
     fn add_program(&mut self, stages: Vec<(Works, PyReadonlyArray1<i32>, usize)>, constants: Vec<f64>,
                    registers: usize, commits: Vec<(usize, usize)>, instead_of: Option<usize>,
                    finish: Option<(usize, Option<usize>, Option<usize>, Vec<(usize, usize)>)>) -> PyResult<usize> {
-        if constants.len() > registers {
-            return Err(wrong("too few registers"));
+        if constants.len() > registers || registers > MOST_REGISTERS {
+            return Err(wrong("wrong number of registers"));
         }
         let m = &self.0;
         let (mut checked, mut moves, mut versions) = (vec![], false, 1);
+        // for every global with a value per cell, the version of the table for which it was written last
+        let mut filled = vec![0; m.globals.len()];
         for (before, code, over) in stages {
             let mut works = vec![];
             for (kind, table, inputs, outputs, weights) in before {
                 let outputs: Vec<usize> = outputs.into_iter().map(|o| o.unwrap_or(NOWHERE)).collect();
                 versions += (kind == 9) as usize;
                 let work = Between { code: kind, table, inputs, outputs, weights };
-                if !fits(&work, m, versions - (kind == 9) as usize) {
+                if !fits(&work, m, versions - (kind == 9) as usize, &filled) {
                     return Err(wrong("a step between two stages does not fit the lattice"));
+                }
+                for &at in work.outputs.iter().filter(|&&at| kind >= 6 && at != NOWHERE) {
+                    filled[at] = table;
                 }
                 works.push(work);
             }
@@ -236,18 +252,24 @@ impl Core {
             if over >= 1 && (over > versions || m.population.is_none()) {
                 return Err(wrong("wrong version of the table of cells"));
             }
-            check(&code, m, registers, over, &mut stores).ok_or_else(|| wrong("malformed program"))?;
+            check(&code, m, constants.len()..registers, over, &filled, &mut stores).ok_or_else(|| wrong("malformed program"))?;
+            for &at in stores.iter().filter(|_| over > 0) {
+                filled[at] = over;
+            }
             moves |= over == 0 && writes_cells(&code);
             checked.push(Stage { before: works, code, over, stores });
         }
-        if commits.iter().any(|&(a, b)| a >= m.globals.len() || b >= m.globals.len() || m.globals[a].len() != m.globals[b].len()) {
+        if commits.iter().any(|&(a, b)| m.size(a) != Some(m.nodes) || m.size(b) != Some(m.nodes)) {
             return Err(wrong("wrong global"));
+        }
+        if finish.is_some() != m.population.is_some() {
+            return Err(wrong("wrong end of a step"));
         }
         let finish = finish.map(|(version, alive, channel, traits)| Finish { version, alive, channel, traits });
         if let Some(finish) = &finish {
             let traits = m.population.as_ref().map_or(0, |p| p.traits.len());
             if finish.version != versions || finish.traits.iter().any(|&(t, _)| t >= traits) || [finish.alive, finish.channel].into_iter()
-                .flatten().chain(finish.traits.iter().map(|&(_, g)| g)).any(|g| g >= m.globals.len()) {
+                .flatten().chain(finish.traits.iter().map(|&(_, g)| g)).any(|g| m.size(g) != Some(0) || filled[g] != versions) {
                 return Err(wrong("wrong end of a step of cells"));
             }
         }
@@ -294,7 +316,7 @@ impl Core {
 impl Core {
     fn run(&self, to: i64, from: i64, len: i64) -> PyResult<Run> {
         let nodes = self.0.nodes as i64;
-        if to < 0 || from < 0 || len < 0 || to + len > nodes || from + len > nodes {
+        if to < 0 || from < 0 || len < 0 || len > nodes || to > nodes - len || from > nodes - len {
             return Err(wrong("a run leaves the lattice"));
         }
         Ok(Run { to: to as usize, from: from as usize, len: len as usize })
@@ -305,30 +327,29 @@ impl Core {
     }
 }
 
-/// Whether the globals that a step between two stages reads and writes are there, and different ones.
-fn fits(work: &Between, m: &Machine, versions: usize) -> bool {
-    let size = |g: usize| m.globals.get(g).map(|g| g.len());
-    let known = |g: &usize| size(*g).is_some();
-    let (inputs, outputs, per_node) = (work.inputs.len(), work.outputs.len(), |g: usize| size(g) == Some(m.nodes));
-    if !work.inputs.iter().all(known) || !work.outputs.iter().all(|g| *g == NOWHERE || known(g))
-        || work.inputs.iter().any(|g| work.outputs.contains(g))
-        || work.code != 0 && work.table > if m.population.is_some() { versions } else { 0 } {
+/// Whether the globals that a step between two stages reads and writes are there, and different ones, of the right kind.
+fn fits(work: &Between, m: &Machine, versions: usize, filled: &[usize]) -> bool {
+    let (inputs, outputs) = (&work.inputs[..], &work.outputs[..]);
+    let per_node = |g: usize| m.size(g) == Some(m.nodes);
+    let per_cell = |g: usize| m.size(g) == Some(0) && filled[g] == work.table;
+    if inputs.iter().any(|g| outputs.contains(g)) || work.code != 0 && work.table > if m.population.is_some() { versions } else { 0 } {
         return false;
     }
     let channels = m.population.as_ref().map_or(0, |p| p.channels);
-    let nodes_out = || work.outputs.iter().all(|&g| g == NOWHERE || per_node(g));
-    match work.code {
-        0 => inputs == 1 && outputs == 1 && per_node(work.inputs[0]) && nodes_out()
+    let nodes_out = |number: usize| outputs.len() == number && outputs.iter().all(|&g| g == NOWHERE || per_node(g));
+    let cells_out = |number: usize| outputs.len() == number && outputs.iter().all(|&g| g == NOWHERE || m.size(g) == Some(0));
+    match (work.code, inputs) {
+        (0, &[a]) => per_node(a) && nodes_out(1) && outputs[0] != NOWHERE
             && m.tables.get(work.table).is_some_and(|t| t.directions.len() == work.weights.len()),
-        1..=3 => inputs == 1 && outputs == 1 && size(work.outputs[0]) == Some(1) && (work.table > 0 || per_node(work.inputs[0])),
+        (1..=3, &[a]) => outputs.len() == 1 && m.size(outputs[0]) == Some(1) && if work.table > 0 { per_cell(a) } else { per_node(a) },
         _ if work.table == 0 => false,
-        4 => inputs == 2 && outputs == channels && nodes_out(),
-        5 => inputs == 1 && outputs == 1 && nodes_out() && work.outputs[0] != NOWHERE,
-        6 => inputs == 2 && outputs == 1 && per_node(work.inputs[1]),
-        7 => inputs == 2 && outputs == 2 && per_node(work.inputs[1]),
-        8 => inputs >= 2 && inputs <= 65 && outputs == 1 && work.weights.len() == 1,
-        9 => inputs == 1 && outputs == 0 && work.table == versions,
-        10 => inputs == 2 && outputs == 1,
+        (4, &[a, b]) => per_cell(a) && per_cell(b) && nodes_out(channels),
+        (5, &[a]) => per_cell(a) && nodes_out(1) && outputs[0] != NOWHERE,
+        (6, &[a, b]) => per_cell(a) && per_node(b) && cells_out(1),
+        (7, &[a, b]) => per_cell(a) && per_node(b) && cells_out(2),
+        (8, _) => (2..=65).contains(&inputs.len()) && inputs.iter().all(|&g| per_cell(g)) && cells_out(1) && work.weights.len() == 1,
+        (9, &[a]) => per_cell(a) && outputs.is_empty() && work.table == versions,
+        (10, &[a, b]) => per_cell(a) && per_cell(b) && cells_out(1),
         _ => false,
     }
 }
@@ -344,9 +365,9 @@ fn writes_cells(code: &[i32]) -> bool {
     false
 }
 
-/// Every instruction is known, has the operands it needs and stays within the registers and arrays. The globals that
-/// the code writes are added to `stores`.
-fn check(code: &[i32], machine: &Machine, registers: usize, over: usize, stores: &mut Vec<usize>) -> Option<()> {
+/// Every instruction is known, has the operands it needs and stays within the registers and arrays; it writes only to
+/// the registers in `free`, those behind the constants. The globals that the code writes are added to `stores`.
+fn check(code: &[i32], machine: &Machine, free: std::ops::Range<usize>, over: usize, filled: &[usize], stores: &mut Vec<usize>) -> Option<()> {
     let mut at = 0;
     let mut loops = vec![]; // where the code that may be repeated begins
     while at < code.len() {
@@ -380,15 +401,18 @@ fn check(code: &[i32], machine: &Machine, registers: usize, over: usize, stores:
             85 | 87 | 89 => (1..=512).contains(&outs) && ins == outs + 1,
             _ => false,
         };
-        let size = usize::try_from(index).ok().and_then(|g| machine.globals.get(g)).map(|g| g.len());
+        let size = usize::try_from(index).ok().and_then(|g| machine.size(g));
+        let version = || filled[index as usize]; // of the cells for which the global has values
         let traits = machine.population.as_ref().map_or(0, |p| p.traits.len());
         let known = match operation {
             0 | 3 => over == 0 && (0..machine.channels as i32).contains(&index),
-            1 | 9 => size.is_some(),
-            2 => size.is_some_and(|size| over > 0 || size == machine.nodes),
+            1 => size == Some(1) || if over > 0 { size == Some(0) && version() == over } else { size == Some(machine.nodes) },
+            2 => size == Some(if over > 0 { 0 } else { machine.nodes }),
             6 => (0..4).contains(&index) && (index > 0 || over == 1),
             7 => over == 1 && usize::try_from(index).is_ok_and(|t| t < traits),
             8 => size == Some(machine.nodes),
+            9 => size == Some(0) && (version() == over || version() + 1 == over),
+            91 => loops.is_empty(), // one count of the repetitions
             92 => loops.pop().is_some_and(|start: usize| (at - 3 - outs - ins).checked_sub(start) == usize::try_from(index).ok()),
             _ => true,
         };
@@ -400,8 +424,11 @@ fn check(code: &[i32], machine: &Machine, registers: usize, over: usize, stores:
         if operation < 5 || (6..=9).contains(&operation) || operation == 92 {
             input = &input[1.min(ins)..];
         }
-        let inside = |r: &i32| usize::try_from(*r).is_ok_and(|r| r < registers);
-        if !(shape && known && out.iter().all(inside) && input.iter().all(inside) && out.iter().all(|o| !input.contains(o))) {
+        let written = if operation == 92 { &input[..input.len().min(2)] } else { out };
+        let read = if operation == 92 { &input[written.len()..] } else { input };
+        let inside = |r: &i32| usize::try_from(*r).is_ok_and(|r| r < free.end);
+        let one_each = |(k, r): (usize, &i32)| usize::try_from(*r).is_ok_and(|r| free.contains(&r)) && !read.contains(r) && !written[..k].contains(r);
+        if !(shape && known && read.iter().all(inside) && written.iter().enumerate().all(one_each)) {
             return None;
         }
     }

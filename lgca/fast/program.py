@@ -16,7 +16,10 @@ import numpy as np
 
 from .record import LATTICE, OPS
 
-__all__ = ["Program", "assemble"]
+__all__ = ["EXACT", "Program", "assemble"]
+
+EXACT = 2 ** 53  # the machine calculates with floats, which hold smaller integers without rounding
+_TOO_LARGE = 2 ** 31 - 1  # the guard TOO_MANY of rust/src/machine.rs
 
 _READS = ("cell", "global", "step", "table")  # cheap to read again in every stage
 _PASSES = {"neighbours": 0, "lattice_sum": 1, "lattice_max": 2, "lattice_min": 3, "count": 4, "tally": 5, "choose": 6,
@@ -66,6 +69,9 @@ def assemble(recorder, cells, fields) -> Program:
     ``cells`` is None for identity-based models, whose cells ``recorder.population`` holds.
     """
     made_by, constants, domain, population = recorder.made_by, recorder.constants, recorder.domain, recorder.population
+    # first, because they record operations: how daughters get traits that were set before the division, and checks
+    outputs = _outputs(population)
+    inexact = _inexact(recorder, [*fields.values(), *outputs.values()])
     kinds = 1 if population is None else 1 + population.version
 
     def align(stage, own):
@@ -95,7 +101,7 @@ def assemble(recorder, cells, fields) -> Program:
     sinks = []  # (stage, name, operand, extra)
     for violated, number in recorder.guards:
         sinks += [(align(stage_of.get(value, 0), domain[value]), "guard", value, number) for value in violated]
-    outputs = _outputs(population)
+    sinks += [(align(stage_of[value], domain[value]), "guard", value, _TOO_LARGE) for value in inexact]
     last = max([stage for stage, *_ in sinks] + [
         align(stage_of.get(value, 0), domain[value]) for value in [*(cells or ()), *fields.values(), *outputs.values()]] + [0])
     ends = [(align(last, 0), "put", value, channel) for channel, value in enumerate(cells or ())]
@@ -242,6 +248,16 @@ def _outputs(population) -> dict:
     for name in sorted(population.changed):
         outputs["table", "trait", name] = population.trait(name)
     return outputs
+
+
+def _inexact(recorder, outputs) -> list:
+    """Values that are not 0 where an integer has grown so large that floats round it, in products, e.g. of a hash, and in
+    what the step leaves behind, e.g. codes of lineages. NumPy then has to go on."""
+    constants, bounds, whole = recorder.constants, recorder.bounds, recorder.whole
+    large = [value for name, (value, *_), _, _ in recorder.instructions if name in ("mul", "pow") and value in whole]
+    large += [value for value in outputs if value in whole]
+    limits = {value: max(map(abs, bounds.get(value, (EXACT,)))) for value in dict.fromkeys(large) if value not in constants}
+    return [recorder.do("le", recorder.constant(EXACT), recorder.do("abs", value)) for value, limit in limits.items() if limit >= EXACT]
 
 
 def _operands(needed, made_by, goals):
