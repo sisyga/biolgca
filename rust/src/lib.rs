@@ -1,9 +1,13 @@
 //! The compiled core of biolgca: a small machine that runs recorded rules node by node (`lgca/fast`).
 
+mod field;
 mod machine;
 mod math;
+mod multigrid;
+mod runge_kutta;
 mod sampling;
 mod solver;
+mod stencil;
 
 use machine::{Between, Cells, Machine, Program, Run, Stage, Table, LANE, MOST, TOO_MANY};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
@@ -252,5 +256,8 @@ fn lgca_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(conjugate_gradients, m)?)?;
     #[cfg(feature = "profile")]
     m.add_function(wrap_pyfunction!(profile, m)?)?;
+    m.add_function(wrap_pyfunction!(field::exchange, m)?)?;
+    m.add_class::<field::FieldSolver>()?;
+    m.add_class::<field::Snapshot>()?;
     m.add_class::<Core>()
 }

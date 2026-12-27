@@ -10,6 +10,7 @@ import types
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy.sparse.linalg import cg
 
 from .. import switching
 from ..blocks.operators import BlocksOperator, _compile_for, _plain_values
@@ -18,6 +19,7 @@ from ..lattice_state import UnknownFieldError, _pad_field, channel_mask
 from ..operator_base import read_only
 from ..pipeline import BoltzmannReorientationOperator, _apply_operators, _field_groups
 from ..rules import CellWeights, FunctionInteractionOperator, StackOperator
+from .fields import FieldGroup, reason_against
 from .program import assemble
 from .record import MOST, Recorder, Traced, TraceError
 from .rules import recordable
@@ -41,6 +43,8 @@ def available() -> bool:
 
 def _conjugate_gradients(matrix, right, x0, rtol, atol, M, callback, maxiter):
     """``scipy.sparse.linalg.cg`` for a diagonal preconditioner, in the core; ``callback`` counts the iterations."""
+    if not hasattr(M, "diagonal"):  # a multigrid cycle
+        return cg(matrix, right, x0=x0, rtol=rtol, atol=atol, M=M, callback=callback, maxiter=maxiter)
     matrix = matrix.tocsr()
     values, count, converged = lgca_core.conjugate_gradients(
         matrix.indptr.astype(np.int32, copy=False), matrix.indices.astype(np.int32, copy=False), matrix.data,
@@ -64,6 +68,7 @@ class _Segment:
 
     operators: list
     compiled: bool
+    fields: FieldGroup | None = None  # pde operators whose equations the core solves
     propagate: bool = False
     seed: int = 0
     choices: tuple = ()  # the branches that the last step took
@@ -115,7 +120,8 @@ class FastBackend:
                     break
                 if not (len(self.plan) == 1 and self.plan[0].compiled):
                     continue  # a rule turned out to need NumPy
-            self._mixed_step(model)
+            if not (all(segment.compiled for segment in self.plan) and self._core_step(model)):
+                self._mixed_step(model)
             steps -= 1
         if sync:
             self.export()
@@ -127,10 +133,48 @@ class FastBackend:
         while not self.unsupported and plan is not self.plan:
             plan = self.plan
             for segment in plan:
-                if segment.compiled and not segment.programs:
+                if segment.fields is not None:
+                    self._prepare_fields(segment)
+                elif segment.compiled and not segment.programs:
                     self._record(segment, model._step + 1)
                 if self.plan is not plan:  # a rule turned out to need NumPy
                     break
+
+    def _core_step(self, model) -> bool:
+        """One step in which everything runs in the core; false, and nothing has changed, if NumPy has to take part."""
+        model.lgca._validate_evolution()
+        ahead, step, known = self.ahead, model._step + 1, set(self._places)
+        self.snapshot.take(self.core, [place for key, place in self._places.items() if key[0] == "field"])
+        done = False
+        try:
+            stopped = next((segment for segment in self.plan if not self._run(segment, step, 1)), None)
+            done = stopped is None
+            if not done and stopped.fields is not None:
+                stopped.fields.skip = True  # the step begins again: no second try
+        except BaseException as exc:
+            exc.add_note(f"step {step} was rolled back: the model is in the state before it")
+            raise
+        finally:
+            if not done:
+                self.snapshot.restore(self.core)
+                for key in self._places.keys() - known:  # the core has not changed these before
+                    if key[0] == "field":
+                        self._send_field(key[1], key[2])
+                self.ahead = ahead
+        if done:
+            model._step = step
+        return done
+
+    def _prepare_fields(self, segment) -> bool:
+        """Get the solver of fields ready; false if NumPy has to solve them."""
+        try:
+            segment.fields.prepare()
+        except Exception as error:  # noqa: BLE001 - whatever a reaction raises while it is recorded
+            reason = str(error) if isinstance(error, TraceError) else f"{type(error).__name__}: {error}"
+            self.refused.update({id(operator): reason for operator in segment.fields.operators})
+            self.plan = self._planned()
+            return False
+        return True
 
     def _mixed_step(self, model):
         """One step in which NumPy runs some of the rules; applied as a whole or not at all."""
@@ -171,16 +215,19 @@ class FastBackend:
                 _apply_operators(operator, context, step, "simultaneous")
             else:
                 _apply_operators([operator], context, step, "sequential")
-        if segment.propagate:
+        if segment.propagate or any(operator.operator_kind != "field" for operator in _members(segment.operators)):
+            if segment.propagate:
+                lgca.apply_boundaries()
+                lgca.propagation()
             lgca.apply_boundaries()
-            lgca.propagation()
-        lgca.apply_boundaries()
-        lgca.update_dynamic_fields()
-        self.changed = True
+            lgca.update_dynamic_fields()
+            self.changed = True
         self._import()
 
     def _run(self, segment, step, count) -> int:
         """Up to ``count`` steps of a segment; fewer if the next one needs NumPy."""
+        if segment.fields is not None:
+            return int(self._prepare_fields(segment) and segment.fields.run(step))
         total, attempts = 0, 0
         while total < count and attempts < _BRANCHES:
             entry = segment.programs.get(segment.choices)
@@ -251,6 +298,7 @@ class FastBackend:
         # without a seed, the generator of the model gives one, which it does not notice
         self.seed = int(copy.deepcopy(lgca.rng).integers(2 ** 63)) if seed is None else int(seed)
         self.changed, self.ahead, self.last, self.fields, self._places = True, False, None, {}, {}
+        self.snapshot = lgca_core.Snapshot()
         self.written = set()
         self._tables = {}
         moves = self._moves()
@@ -265,26 +313,37 @@ class FastBackend:
         plan = []
         for group in _groups(self.pipeline.operators, self.pipeline.field_updates):
             operator = group[0]
-            reason = self.refused.get(id(operator))
-            if reason is None and not isinstance(operator, (FunctionInteractionOperator, BlocksOperator,
-                                                            BoltzmannReorientationOperator)):
-                reason = ("fields with an equation (pde) are solved outside the core's programs" if operator.operator_kind == "field"
-                          else "an operator written as a class")
-                self.refused[id(operator)] = reason
-            for member in group:
-                if isinstance(member, PDEOperator):
+            reason, equations = self.refused.get(id(operator)), isinstance(operator, PDEOperator)
+            if reason is None and equations:
+                reason = reason_against(group, [other for other in _flat(self.pipeline.operators) if isinstance(other, PDEOperator)])
+                if reason is not None:
+                    self.refused.update({id(member): reason for member in group})
+            elif reason is None and not isinstance(operator, (FunctionInteractionOperator, BlocksOperator,
+                                                              BoltzmannReorientationOperator)):
+                reason = self.refused[id(operator)] = "an operator written as a class"
+            if equations:
+                for member in group:
                     member.conjugate_gradients = _conjugate_gradients
-            if reason is not None:
-                plan.append(_Segment([group if len(group) > 1 else operator], False))
-            elif plan and plan[-1].compiled:
+            if reason is not None or equations:
+                own = _Segment([group if len(group) > 1 else operator], reason is None)
+                if own.compiled:
+                    own.fields = self._field_group(group)
+                plan.append(own)
+            elif plan and plan[-1].compiled and plan[-1].fields is None:
                 plan[-1].operators.append(operator)
             else:
                 plan.append(_Segment([operator], True))
-        if not plan or not plan[-1].compiled:
+        if not plan or not plan[-1].compiled or plan[-1].fields is not None:
             plan.append(_Segment([], True))  # propagation alone
         plan[-1].propagate = self.marks[1]
         self._give_seeds(plan)
         return plan
+
+    def _field_group(self, operators):
+        """The solver of these ``pde`` operators, the same one after the rules are planned again."""
+        own = next((segment.fields for segment in self.plan or () if segment.fields is not None
+                    and segment.fields.operators == operators and segment.fields.core is self.core), None)
+        return FieldGroup(self, operators) if own is None else own
 
     def _give_seeds(self, plan):
         for index, segment in enumerate(plan):  # streams of random numbers of their own
@@ -483,7 +542,8 @@ class FastBackend:
         kind = "f" if values.dtype.kind == "f" else "b" if values.dtype == bool else "i"
         ids = [recorder.source("global", ("field", name, k), (0.0, 1.0) if kind == "b" else None, kind != "f", kind == "b")
                for k in range(int(np.prod(trailing, dtype=int)))]
-        self.fields.setdefault(name, None)
+        if name not in self.fields:  # the core gets these values, see _place
+            self.fields[name] = values.copy()
         return Traced(recorder, np.reshape(np.array(ids, dtype=np.int64), trailing), kind)
 
     def _field(self, name):
@@ -713,6 +773,12 @@ def _flat(operators):
             yield from _flat(operator.operators)
         else:
             yield operator
+
+
+def _members(operators):
+    """The operators of a segment, in which fields that are solved together form a list."""
+    for operator in operators:
+        yield from operator if isinstance(operator, list) else (operator,)
 
 
 def _mark(operator):
