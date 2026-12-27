@@ -52,7 +52,7 @@ def explore(spec, controls: Mapping[str, Any] | None = None, *, view: str = "den
             measure: str | Sequence[str] | Mapping[str, Any] | None = "population", steps_per_frame: int = 1,
             interval: float = 0.1, window: int = 100, figsize: tuple[float, float] | None = None,
             slice: str | tuple[str, int] | None = None, resource_base: str | Path | None = None,
-            trusted_paths: bool = False) -> Explorer:
+            trusted_paths: bool = False, backend: str = "numpy") -> Explorer:
     """Run a model live in a notebook, with sliders for some of its parameters.
 
     Parameters
@@ -102,6 +102,10 @@ def explore(spec, controls: Mapping[str, Any] | None = None, *, view: str = "den
         in :func:`~lgca.model.build_model`.
     trusted_paths : bool, default=False
         Allow files outside ``resource_base``.
+    backend : {"numpy", "fast", "auto"}, default="numpy"
+        What runs the time steps, as in :func:`~lgca.model.build_model`: with ``"fast"`` or ``"auto"``, the
+        compiled core, large lattices and many ``steps_per_frame`` stay fluent.
+        ``explorer.model.backend.report()`` names the rules that it cannot run.
 
     Returns
     -------
@@ -125,7 +129,7 @@ def explore(spec, controls: Mapping[str, Any] | None = None, *, view: str = "den
     """
     return Explorer(spec, controls, view=view, measure=measure, steps_per_frame=steps_per_frame,
                     interval=interval, window=window, figsize=figsize, slice=slice, resource_base=resource_base,
-                    trusted_paths=trusted_paths)
+                    trusted_paths=trusted_paths, backend=backend)
 
 
 @dataclass
@@ -165,10 +169,11 @@ class Explorer:
     """
 
     def __init__(self, spec, controls=None, *, view="density", measure="population", steps_per_frame=1,
-                 interval=0.1, window=100, figsize=None, slice=None, resource_base=None, trusted_paths=False):
+                 interval=0.1, window=100, figsize=None, slice=None, resource_base=None, trusted_paths=False,
+                 backend="numpy"):
         import ipywidgets as widgets
 
-        from .model import ModelSpec
+        from .model import ModelSpec, _resolve_backend
 
         if not isinstance(spec, ModelSpec):
             raise TypeError(f"explore takes a ModelSpec, got {type(spec).__name__}; models of get_lgca are "
@@ -185,6 +190,7 @@ class Explorer:
         # the files of the model, found as when the explorer was made: it builds the model again later
         self._resources = ({"resource_base": Path.cwd(), "trusted_paths": True} if resource_base is None
                            else {"resource_base": Path(resource_base).resolve(), "trusted_paths": bool(trusted_paths)})
+        self._backend = _resolve_backend(backend)
         self._measures = _measures(measure, spec)
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -368,6 +374,7 @@ class Explorer:
 
     def _build(self, model=None, measured=None):
         self.model = model if model is not None else _build_model(self.spec, self._resources)
+        self.model.use_backend(self._backend)
         self.step = 0
         self._series = {label: [] for label in self._measures}
         self._scales = {}

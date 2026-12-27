@@ -61,6 +61,57 @@ jobs:
           test -f "$RUNNER_TEMP/run/model.resolved.json"
           test -f "$RUNNER_TEMP/sweep/table.csv"
 
+  core:
+    # the other jobs run without the compiled core, as biolgca does where it is not installed
+    name: Compiled core (${{ matrix.os }}, Python 3.13)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            tests: ""  # all
+          - os: windows-latest
+            tests: tests/fast_test.py tests/fast_runs_test.py
+          - os: macos-latest
+            tests: tests/fast_test.py tests/fast_runs_test.py
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Tests and lints of the core itself
+        if: runner.os == 'Linux'
+        working-directory: rust
+        run: |
+          cargo test --release --locked
+          cargo clippy --all-targets --locked -- -D warnings
+      - name: Build the core and install it with the locked project
+        run: uv sync --locked --extra fast
+      - name: Check that Cargo.toml and pyproject.toml give the core the same version
+        run: >-
+          uv run --no-sync python -c "import importlib.metadata, lgca_core;
+          assert lgca_core.__version__ == importlib.metadata.version('biolgca-core')"
+      - name: Run tests
+        run: uv run --no-sync python -m pytest -q ${{ matrix.tests }}
+      - name: Command line with the core, including a sweep in worker processes
+        shell: bash
+        run: |
+          uv run --no-sync biolgca examples export random_walk "$RUNNER_TEMP/model.json"
+          uv run --no-sync biolgca run "$RUNNER_TEMP/model.json" --backend fast --output "$RUNNER_TEMP/run"
+          uv run --no-sync biolgca sweep "$RUNNER_TEMP/model.json" --vary steps=5,10 --seeds 0:2 \
+            --backend fast --n-jobs 2 --output "$RUNNER_TEMP/sweep"
+          test -f "$RUNNER_TEMP/sweep/table.csv"
+
   random-order:
     name: Tests in random order (Python 3.13)
     runs-on: ubuntu-latest
@@ -110,6 +161,10 @@ jobs:
             | grep -E '^(comm|ipywidgets|jupyterlab-widgets|widgetsnbextension)==' > "$RUNNER_TEMP/widgets.txt"
           python3 -m pip download --no-deps --only-binary :all: -d "$RUNNER_TEMP/wheels" -r "$RUNNER_TEMP/widgets.txt"
           npm install --no-save --prefix tests/pyodide "pyodide@$PYODIDE_VERSION"
+      - name: Build the compiled core for Pyodide
+        uses: ./.github/actions/pyodide-core
+        with:
+          out: ${{ runner.temp }}/wheels
       - name: Run tests
         run: node tests/pyodide/run_tests.mjs "$RUNNER_TEMP/pyodide" "$RUNNER_TEMP/wheels" -q
 

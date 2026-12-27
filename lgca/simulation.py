@@ -301,6 +301,9 @@ class SimulationRunner:
         self.start_step = int(getattr(self.context, "_step", 0))
         self.end_step = self.start_step + self.timesteps
         check_observers(self.observers)
+        backend = getattr(self.context, "backend", None)
+        if backend is not None:
+            backend.export()  # what step(export=False) left in the compiled core
         self.lgca.update_dynamic_fields()  # the estimate reads the number of cells
         self.estimated_recording_bytes = estimate_recording_bytes(self.lgca, self.timesteps, self.observers)
         if (self.max_recording_bytes is not None
@@ -311,6 +314,7 @@ class SimulationRunner:
                              "max_recording_bytes. timeevo has none of these options: run SimulationRunner(lgca, "
                              "timesteps, observers, max_recording_bytes=...) instead")
         start = time.perf_counter()
+        model = self._model_in_core()
         lgca = self.lgca
         lgca.recording_start_step = self.start_step
         lgca.recording_end_step = self.end_step
@@ -321,28 +325,83 @@ class SimulationRunner:
             if setup is not None:
                 setup(lgca, self)
 
-        step = 0
+        self._step = 0  # the step that is made or observed
         try:
             self._notify_observers(0)
             self.completed_step = 0
-            for step in tqdm(range(1, self.timesteps + 1), disable=not self.showprogress):
-                if self.step_function is None:
-                    lgca.timestep()
-                else:
-                    self.step_function(lgca, step, self)
-                self._notify_observers(step)
-                self.completed_step = step
+            if model is not None:
+                self._run_in_core(model)
+            else:
+                for step in tqdm(range(1, self.timesteps + 1), disable=not self.showprogress):
+                    self._step = step
+                    if self.step_function is None:
+                        lgca.timestep()
+                    else:
+                        self.step_function(lgca, step, self)
+                    self._notify_observers(step)
+                    self.completed_step = step
         except BaseException as exc:
-            self._stop(exc, step, start)
+            self._stop(exc, self._step, start)
             raise
         self._finalize()
         self.elapsed_seconds = time.perf_counter() - start
         return lgca
 
+    def _model_in_core(self):
+        """The model, if the compiled core runs its steps (``CompiledModel.use_backend``); else None."""
+        model = self.context
+        backend = getattr(model, "backend", None)
+        if (backend is None or self.step_function is not None or model.lgca is not self.lgca
+                or getattr(getattr(self.lgca, "interaction", None), "_compiled", None) is model):  # of get_lgca
+            return None
+        backend.prepare(model)
+        return None if backend.unsupported else model
+
+    def _run_in_core(self, model):
+        """The steps in the compiled core: several at once, and the cells are handed over only for steps that an
+        observer reads."""
+        backend = model.backend
+        with tqdm(total=self.timesteps, disable=not self.showprogress) as progress:
+            while self.completed_step < self.timesteps:
+                until = self._next_observed(self.completed_step)
+                made, interrupt = self.completed_step, None
+                self._step = made + 1
+                while made < until and interrupt is None:
+                    try:
+                        model._advance_a_while(until - made)
+                    except KeyboardInterrupt as exc:  # it waited for the steps under way, which count
+                        interrupt = exc
+                    finally:
+                        before, made = made, model._step - self.start_step
+                        # steps that nobody looks at are complete once they are made
+                        self.completed_step = max(self.completed_step, min(made, until - 1))
+                        self._step = self.completed_step + 1
+                        progress.update(made - before)
+                if made == until:
+                    self._notify_observers(until, backend)
+                    self.completed_step = until
+                if interrupt is not None:
+                    self._step = min(self.completed_step + 1, self.timesteps)
+                    raise interrupt
+        backend.export()
+
+    def _next_observed(self, done):
+        """The first step after ``done`` that an observer reads, or the last one."""
+        for step in range(done + 1, self.timesteps):
+            if any(self._observes(observer, step) for observer in self.observers):
+                return step
+        return self.timesteps
+
     def _stop(self, exc, step, start):
         """A step failed: keep the recordings of the completed steps and write the outputs of the observers."""
         self.failed_step = step
         done = -1 if self.completed_step is None else self.completed_step
+        backend = getattr(self.context, "backend", None)
+        if backend is not None:
+            try:
+                backend.export()  # the state that the run stopped in
+            except Exception as error:  # noqa: BLE001 - the step's error is the one raised
+                exc.add_note(f"the cells could not be read from the compiled core ({type(error).__name__}: {error})")
         for observer in self.observers:
             truncate = getattr(observer, "truncate", None)
             if truncate is not None:
@@ -364,11 +423,32 @@ class SimulationRunner:
             if finalize is not None:
                 finalize(self.lgca, self)
 
-    def _notify_observers(self, step: int) -> None:
+    @staticmethod
+    def _observes(observer, step) -> bool:
+        schedule = getattr(observer, "schedule", None)
+        return schedule is None or schedule.should_run(step)
+
+    def _notify_observers(self, step: int, backend=None) -> None:
+        """Let the observers scheduled for ``step`` read the model; ``backend`` is the compiled core that ran it."""
+        if backend is not None and backend.ahead:
+            observing = [observer for observer in self.observers if self._observes(observer, step)]
+            counted = not hasattr(self.lgca, "props")  # the core holds numbers of cells, not cells with labels
+            if counted and all(_reads_core(observer) for observer in observing):  # cheaper than all arrays
+                for observer in observing:
+                    observer._read_core(self.lgca, backend, step)
+                return
+            backend.export()
         for observer in self.observers:
-            schedule = getattr(observer, "schedule", None)
-            if schedule is None or schedule.should_run(step):
+            if self._observes(observer, step):
                 observer.on_step(self.lgca, step)
+
+
+def _reads_core(observer) -> bool:
+    """Whether an observer can record a step from the compiled core alone (``_read_core``); a subclass may read
+    anything of the model."""
+    if type(observer) is ScalarTimeSeriesRecorder:
+        return all(metric is _total_population for metric in observer.metrics.values())
+    return type(observer) in (DensityRecorder, NodeRecorder, PerTypeRecorder, PopulationRecorder)
 
 
 def _forget_recordings(lgca) -> None:
@@ -424,6 +504,9 @@ class NodeRecorder(Observer):
         else:
             lgca.nodes_t[index, ...] = lgca.nodes[lgca.nonborder]
 
+    def _read_core(self, lgca, backend, step: int) -> None:
+        lgca.nodes_t[self._sample_indices[step], ...] = backend.cells().reshape(lgca.nodes_t.shape[1:])
+
 
 def _records_cell_tables(lgca) -> bool:
     """Whether :class:`NodeRecorder` records ``lgca.cells_t``; asks for no table, which would build one."""
@@ -441,6 +524,9 @@ class PopulationRecorder(Observer):
 
     def on_step(self, lgca, step: int) -> None:
         lgca.n_t[self._sample_indices[step]] = _total_population(lgca)
+
+    def _read_core(self, lgca, backend, step: int) -> None:
+        lgca.n_t[self._sample_indices[step]] = _population_in_core(backend)
 
 
 class DensityRecorder(Observer):
@@ -474,7 +560,12 @@ class DensityRecorder(Observer):
         lgca.dens_t = np.zeros((length,) + value.shape, dtype=dtype)
 
     def on_step(self, lgca, step: int) -> None:
-        value = self._density(lgca)
+        self._record(lgca, step, self._density(lgca))
+
+    def _read_core(self, lgca, backend, step: int) -> None:
+        self._record(lgca, step, backend.cells().sum(axis=-1).reshape(lgca.dens_t.shape[1:]))
+
+    def _record(self, lgca, step, value):
         dtype = lgca.dens_t.dtype
         if dtype.kind in "iu" and value.size and value.max() > np.iinfo(dtype).max:
             largest = int(value.max())
@@ -539,6 +630,11 @@ class PerTypeRecorder(Observer):
         index = self._sample_indices[step]
         lgca.velcells_t[index, ...] = velocity
         lgca.restcells_t[index, ...] = resting
+
+    def _read_core(self, lgca, backend, step: int) -> None:
+        cells, index, shape = backend.cells(), self._sample_indices[step], lgca.velcells_t.shape[1:]
+        lgca.velcells_t[index] = cells[..., :lgca.velocitychannels].sum(axis=-1).reshape(shape)
+        lgca.restcells_t[index] = cells[..., lgca.velocitychannels:].sum(axis=-1).reshape(shape)
 
     @staticmethod
     def _counts(lgca):
@@ -873,6 +969,9 @@ class ScalarTimeSeriesRecorder(Observer):
             row[name] = _scalar_value(metric(lgca))
         self.records.append(row)
 
+    def _read_core(self, lgca, backend, step: int) -> None:
+        self.records.append({"step": step, **dict.fromkeys(self.metrics, _population_in_core(backend))})
+
     def truncate(self, lgca, step: int) -> None:
         self.records = [row for row in self.records if row["step"] <= step]
 
@@ -955,6 +1054,11 @@ def _leaves_its_directory(path) -> bool:
 def _total_population(lgca) -> int:
     """The number of cells on the lattice (``cell_density`` also counts every species)."""
     return int(lgca.cell_density[lgca.nonborder].sum())
+
+
+def _population_in_core(backend) -> int:
+    totals, _ = backend.measure()
+    return int(totals.sum())
 
 
 def _interior_nodes(lgca):

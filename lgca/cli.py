@@ -20,7 +20,14 @@ import numpy as np
 
 from ._warnings import raised_in_user_code, warn_user
 from .examples import describe_example, example_names, save_example_spec
-from .model import ARRAY_FILE_SUFFIX, build_model, load_model_spec, save_model_spec
+from .model import (
+    ARRAY_FILE_SUFFIX,
+    BACKENDS,
+    _resolve_backend,
+    build_model,
+    load_model_spec,
+    save_model_spec,
+)
 from .provenance import sha256, vcs_commit
 from .simulation import (
     DEFAULT_RECORDING_LIMIT_BYTES,
@@ -78,6 +85,9 @@ def _build_parser() -> argparse.ArgumentParser:
     validate = commands.add_parser("validate", help="build a model and try its first step, without writing files")
     validate.add_argument("model", type=Path, help="the model file (.json, .yaml or .yml)")
     validate.add_argument("--trusted-paths", action="store_true")
+    validate.add_argument("--backend", choices=BACKENDS, default="numpy",
+                          help="what runs the first step; with fast or auto, also list which rules the compiled core "
+                               "runs, and why it does not run the others")
     validate.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
     validate.set_defaults(handler=_validate)
 
@@ -90,6 +100,11 @@ def _build_parser() -> argparse.ArgumentParser:
                           "metadata.json lists them and they have not changed since; everything else stays")
     run.add_argument("--trusted-paths", action="store_true")
     run.add_argument("--show-progress", action="store_true")
+    run.add_argument("--backend", choices=BACKENDS, default=None,
+                     help="what runs the time steps: numpy (the default), fast (the compiled core, package "
+                          "biolgca-core; the same seed gives another run of the same model) or auto (fast if it is "
+                          "installed); the model.resolved.json of an earlier run runs with the one of that run, "
+                          "which metadata.json next to it names, so that the run is repeated")
     run.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
     run.set_defaults(handler=_run)
 
@@ -108,6 +123,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--keep-files", action="store_true",
                        help="keep the files of the model's observers, in a folder per run (e.g. kappa=2_seed=1)")
     sweep.add_argument("--n-jobs", type=int, default=1, help="number of runs at the same time")
+    sweep.add_argument("--backend", choices=BACKENDS, default="numpy",
+                       help="what runs the time steps: numpy (the default), fast (the compiled core, package "
+                            "biolgca-core) or auto (fast if it is installed)")
     sweep.add_argument("--errors", choices=("raise", "record"), default="raise",
                        help="a run that fails stops the sweep (raise), or gets a row with its error (record)")
     sweep.add_argument("--overwrite", action="store_true",
@@ -195,11 +213,16 @@ def _validate(args) -> int:
         spec,
         resource_base=model_path.parent,
         trusted_paths=args.trusted_paths,
+        backend=args.backend,
     )
     _check_recorders(compiled)
     if compiled.spec.time.steps > 0:  # some values are checked only when the model steps, e.g. rates
         compiled.step()
     print(f"Valid biolgca model: {model_path}")
+    if compiled.backend is not None:
+        compiled.backend.prepare(compiled)
+        for row in compiled.backend.report():
+            print(f"  {row['name']}: " + ("compiled core" if row["compiled"] else f"NumPy ({row['reason']})"))
     return 0
 
 
@@ -207,6 +230,7 @@ def _run(args) -> int:
     _import_plugins(args)
     model_path = _existing_model_path(args.model)
     output_dir = _output_directory(args)
+    backend = _run_backend(args.backend, model_path)
 
     spec, model_hash = _load(model_path)
     portable_spec = deepcopy(spec)
@@ -225,6 +249,7 @@ def _run(args) -> int:
             spec,
             resource_base=resource_base,
             trusted_paths=args.trusted_paths,
+            backend=backend,
         )
         _check_recorders(compiled)
         # Record the seed actually used, including one drawn for an unseeded model.
@@ -460,6 +485,38 @@ def _without_link(path: Path) -> Path:
     return path
 
 
+def _run_backend(given: str | None, model_path: Path) -> str:
+    """What runs the time steps: as given, else as in the run that archived this model, so that it is repeated
+    (random numbers depend on it; metadata.json names it), else NumPy."""
+    metadata = model_path.parent / "metadata.json"
+    recorded = {}
+    if metadata.is_file():
+        try:
+            provenance = json.loads(metadata.read_text(encoding="utf-8"))["provenance"]
+            if model_path.name in provenance["archive"]:
+                recorded = dict(provenance.get("backend") or {})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass  # not the archive of a run; _load warns of one that cannot be read
+    if recorded.get("name") not in BACKENDS:
+        return _resolve_backend(given or "numpy")
+    if given is None and recorded["name"] == "fast":
+        try:
+            _resolve_backend("fast")
+        except ImportError as exc:
+            raise ImportError(f"{model_path} is the model of a run with the compiled core (backend 'fast'), and "
+                              "only the core repeats its random numbers; install it with "
+                              "pip install \"biolgca[fast]\", or run the model with other ones: --backend numpy"
+                              ) from exc
+    backend = _resolve_backend(given or recorded["name"])
+    if backend == recorded["name"] == "fast":
+        import lgca_core
+
+        if recorded.get("lgca_core") != lgca_core.__version__:
+            warn_user(f"{model_path} ran with lgca_core {recorded.get('lgca_core')}, and version "
+                      f"{lgca_core.__version__} is installed here: the random numbers may differ")
+    return backend
+
+
 def _load(model_path: Path):
     """The model of a file, and the hash of the file as read; warns if it is the archived model of an
     earlier run and its archive changed since (the run's metadata.json records the hashes)."""
@@ -554,7 +611,7 @@ def _sweep(args) -> int:
             table = sweep(running, grid=(portable_grid if copied else grid) or None, seeds=seeds, measure=measure,
                           n_jobs=args.n_jobs, long=args.long, plugins=plugins, showprogress=args.show_progress,
                           resource_base=staging if copied else model_path.parent, trusted_paths=args.trusted_paths,
-                          keep_files=args.keep_files, errors=args.errors)
+                          keep_files=args.keep_files, errors=args.errors, backend=args.backend)
         _remove_earlier_files(output_dir, "sweep.json", other="metadata.json")
         archived = _move_files(staging, output_dir)
     if copied:

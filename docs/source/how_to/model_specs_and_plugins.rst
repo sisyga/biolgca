@@ -485,7 +485,9 @@ trait, e.g. ``r_b`` of ``evo_steric``, has no effect on them, and a warning
 says so; change them with ``compiled.lgca.props["r_b"][:] = value``.
 ``metadata["reconfigurations"]`` records the step and the old and new values,
 and ``compiled.initial_spec`` keeps the spec the model was built from, so the
-run can be repeated. A step that raises is rolled back: the model is then as
+run can be repeated. A change of what runs the steps
+(``compiled.use_backend("fast")``) is recorded there too, under ``"backend"``.
+A step that raises is rolled back: the model is then as
 before the step and can go on, e.g. after a reconfiguration.
 
 Crowding scale

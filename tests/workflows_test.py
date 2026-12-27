@@ -250,7 +250,7 @@ def test_higher_switching_threshold_pushes_the_invasion_front_further(glioma_rul
         return density[..., 0].sum() / density.sum()
 
     table = sweep(_glioma_spec(glioma_rules, size=41, steps=60), grid={"theta": [0.1, 0.6]}, seeds=range(4),
-                  measure={"front": front, "migratory": migratory}, backend="threads", n_jobs=1,
+                  measure={"front": front, "migratory": migratory}, workers="threads", n_jobs=1,
                   showprogress=False)
     stats = table.groupby("theta")[["front", "migratory"]].agg(["mean", "sem"])
     for column in ("front", "migratory"):
