@@ -15,7 +15,7 @@ fn wrong(message: &str) -> PyErr {
 }
 
 /// The cells and fields of one lattice, and the programs recorded for it.
-#[pyclass(unsendable)]
+#[pyclass] // the threads of the Studio server take turns with it
 struct Core(Machine);
 
 #[pymethods]

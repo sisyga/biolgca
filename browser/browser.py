@@ -8,12 +8,13 @@ import numpy as np
 
 import lgca.studio.session as session_module
 import lgca.studio.sweeps as sweeps_module
-from lgca.studio import catalogue, course, documents, export, gallery
+from lgca.studio import catalogue, course, documents, export, gallery, python_rules
 from lgca.studio.frames import finite
 from lgca.studio.messages import collect_warnings, explain, explain_warnings
 from lgca.studio.network import network
 from lgca.studio.session import Session, StudioError, _nobody, UNDER_WAY, FASTEST, LONGEST_BATCH
 
+python_rules.enable()  # Python runs in this worker, without access to files or to the machine
 SLICE = 0.012  # seconds of steps between two looks at the messages
 
 
@@ -120,11 +121,23 @@ class BrowserSession(Session):
         return due
 
 
-def _one_run(spec, names):
+async def _one_run(spec, names):
     """What `_run` of sweeps.py does through lgca.study.sweep, whose table needs pandas (4 MB more to download)."""
-    from lgca.model import run_model
+    from lgca.model import build_model
 
-    return sweeps_module.Measured(names)(run_model(spec, showprogress=False))
+    with collect_warnings():
+        model, left, number = build_model(spec, backend="fast"), spec.time.steps, 1
+    while left > 0:
+        before = time.monotonic()
+        with collect_warnings():
+            model.backend.advance(model, number := min(number, left), sync=False)
+        left -= number
+        took = time.monotonic() - before
+        if took < SLICE / 2:
+            number *= 2
+        await asyncio.sleep(0)
+    model.backend.export()
+    return sweeps_module.Measured(names)(types.SimpleNamespace(lgca=model.lgca, spec=spec))
 
 
 class BrowserSweep(sweeps_module.Sweep):
@@ -140,7 +153,7 @@ class BrowserSweep(sweeps_module.Sweep):
             if self.status != "running":
                 return
             try:
-                results, error = _one_run(self._spec(values, seed), self.measures), None
+                results, error = await _one_run(self._spec(values, seed), self.measures), None
             except Exception as exc:
                 results, error = None, explain(exc, self.ids)["message"]
             self._finish(index, results, error)
@@ -228,6 +241,7 @@ def _route(method, path, query, body):
             write = {"model": export.model_file, "python": export.python_script, "project": export.project_file}[kind]
             return _file(*write(document.get("document", document), assets))
         case ["blocks", "check"]: return _json(catalogue.check_blocks(data()))
+        case ["python", "check"]: return _json(python_rules.check(data()["source"]))
         case ["operators", "describe"]: return _json(catalogue.describe_operators(data().get("document", data())))
         case ["network"]: return _json(network(data().get("document", data())))
         case ["session", key, what]:

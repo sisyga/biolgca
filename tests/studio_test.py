@@ -20,7 +20,6 @@ from lgca.model import (
     StateSpec,
     TimeSpec,
     build_model,
-    run_model,
 )
 from lgca.pipeline import InteractionPipelineSpec
 from lgca.studio import catalogue, course, documents, export, frames, gallery
@@ -455,7 +454,10 @@ def test_watching_a_model_does_not_change_its_course(browser, family, geometry):
     page.ask("inspect", node=1)
     page.ask("anatomy")
     page.ask("step", n=2)
-    same_state(page.session.model, run_model(spec, showprogress=False))
+    expected = build_model(spec, backend="fast" if page.session.fast else "numpy")
+    for _ in range(10):
+        expected.step()
+    same_state(page.session.model, expected)
 
     info, frame, dims = page.synced["info"], page.frames[-1], tuple(np.atleast_1d(DIMS[geometry]))
     assert info["family"] == family and tuple(info["dims"]) == dims

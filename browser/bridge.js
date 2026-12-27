@@ -24,7 +24,7 @@
     else if (data.kind === 'open') { const socket = sockets.get(data.socket); socket.readyState = 1; socket.onopen?.({}); }
     else if (data.kind === 'message') sockets.get(data.socket).onmessage?.({ data: data.data });
   };
-  worker.postMessage({ kind: 'start', ...config, base, pyodide: new URL(config.pyodide, base).href, wheel: config.wheel && new URL(config.wheel, base).href });
+  worker.postMessage({ kind: 'start', ...config, base, pyodide: new URL(config.pyodide, base).href, wheels: config.wheels?.map((wheel) => new URL(wheel, base).href) });
 
   window.fetch = async (target, options = {}) => {
     const address = new URL(typeof target === 'string' ? target : target.url, 'https://studio.invalid/');

@@ -53,13 +53,13 @@ async function start(config) {
   postMessage({ kind: 'ready', ms: at() });
 }
 
-async function packed({ pyodide, packages, wheel }, at) {
+async function packed({ pyodide, packages, wheels }, at) {
   const { loadPyodide } = await import(new URL('pyodide.mjs', pyodide));
   const py = await loadPyodide({ indexURL: pyodide });
   said('Python', { ms: at() });
   await py.loadPackage(packages, { messageCallback() {} });
   said('NumPy and SciPy', { ms: at() });
-  py.unpackArchive(await (await fetch(wheel)).arrayBuffer(), 'wheel');
+  for (const wheel of wheels) py.unpackArchive(await (await fetch(wheel)).arrayBuffer(), 'wheel');
   py.FS.writeFile('/home/pyodide/browser.py', await (await fetch(new URL('browser.py', self.location))).text());
   return py;
 }

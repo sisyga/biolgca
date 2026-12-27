@@ -27,8 +27,8 @@ for archive in sorted((web / "py").iterdir()):
                 continue
             data = z.read(info)
             if data[:4] == b"\0asm":
-                if name in used or ".libs/" in name:
-                    file = f"py/{re.sub(r'[.]cpython-.*|[.]so$', '', name).replace('.libs/', '/').replace('/', '.')}.wasm"
+                if name in used or ".libs/" in name or name.startswith("lgca_core/"):
+                    file = f"py/{re.sub(r'[.]cpython-.*|([.]abi3)?[.]so$', '', name).replace('.libs/', '/').replace('/', '.')}.wasm"
                     (out / file).write_bytes(data)
                     compiled.append({"path": name, "file": file})
                 continue
@@ -52,7 +52,7 @@ lock = json.loads((web / "py/pyodide-lock.json").read_text()); lock["packages"] 
 config = {"pyodide": "py/", "sources": [*sources.values(), "py/browser.json"], "stdlib": "py/python_stdlib.json", "compiled": "py/compiled.json"}
 page = (out / "index.html").read_text()
 page = re.sub(r"window\.studioBrowser = .*?;</script>", lambda _: f"window.studioBrowser = {json.dumps(config)};</script>", page)
-page = page.replace("<title>biolgca Studio</title>", "<title>biolgca Studio in the browser (prototype)</title>\n<meta name=\"claude:search\" content=\"biolgca Studio, a graphical interface for lattice-gas cellular automata of moving, interacting cells. Build rules from blocks, run the model, change parameters while it runs and save data. The simulation runs in Python in the browser.\">")
+page = page.replace("<title>biolgca Studio</title>", "<title>biolgca Studio, fast core (prototype)</title>\n<meta name=\"claude:search\" content=\"biolgca Studio, a graphical interface for lattice-gas cellular automata of moving, interacting cells. Build rules from blocks or write them in Python, run the model, change parameters while it runs and save data. The simulation runs in the browser, in a compiled core.\">")
 (out / "index.html").write_text(page)
 files = [p for p in out.rglob("*") if p.is_file()]
 sizes = sorted(((round(p.stat().st_size / 1e6, 2), str(p.relative_to(out))) for p in files), reverse=True)

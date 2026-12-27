@@ -1,0 +1,31 @@
+/* The editor of a rule written in Python (js/blocks/pythoneditor.js); its frame is that of the block builder. */
+.py-space { display: flex; min-height: 0; background: var(--panel-2); }
+.py-code { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; min-width: 0; padding: var(--s3) 0; font: 400 13px/20px var(--mono); }
+.py-code pre, .py-code textarea { margin: 0; padding: 0; border: 0; font: inherit; tab-size: 4; white-space: pre; letter-spacing: 0; }
+.py-code .line-numbers { position: sticky; left: 0; z-index: 2; min-width: 44px; padding: 0 12px 0 8px; background: var(--panel-2); color: var(--ink-3); text-align: right; user-select: none; }
+.py-code .line-numbers span { display: block; } .py-code .line-numbers .wrong { color: var(--danger); font-weight: 700; }
+.py-text { position: relative; display: grid; min-width: max-content; min-height: 100%; }
+.py-text > pre, .py-text > textarea { position: relative; grid-area: 1 / 1; padding-right: var(--s5); }
+.py-text > textarea { width: 100%; min-height: 100%; overflow: hidden; resize: none; outline: none; background: none; color: transparent; caret-color: var(--ink); }
+.py-text > textarea:focus-visible { box-shadow: none; }
+.py-text > textarea::selection { background: color-mix(in oklab, var(--accent) 30%, transparent); }
+.py-line { position: absolute; top: calc(var(--line) * 20px); left: -4px; right: 0; height: 20px; border-radius: 3px; background: var(--danger-soft); scroll-margin: 40px; }
+.py-words { flex: 0 0 236px; padding: var(--s3); border-left: 1px solid var(--line); background: var(--panel); }
+.py-words h3 { margin: var(--s3) 0 4px 6px; color: var(--ink-2); font-size: var(--text-s); font-weight: 600; } .py-words section:first-child h3 { margin-top: 0; }
+.py-words button { display: grid; gap: 1px; width: 100%; padding: 5px 6px; border: 0; border-radius: var(--r2); background: none; text-align: left; cursor: pointer; }
+.py-words button:hover { background: var(--accent-soft); }
+.py-words code { overflow-wrap: anywhere; font: 400 12px/1.4 var(--mono); } .py-words span { color: var(--ink-2); font-size: var(--text-xs); }
+.py-below { height: 236px; } .py-below .blk-body { display: grid; align-content: start; gap: 10px; }
+.py-state { display: flex; flex: none; align-items: flex-start; gap: 8px; min-height: 36px; padding: 9px var(--s4) 4px; color: var(--ink-2); font-size: var(--text-s); }
+.py-state p { margin: 0; } .py-state .icon { flex: none; margin-top: 1px; } .py-state em { font-style: normal; color: var(--ink); }
+.py-state.ok .icon { color: var(--ok); } .py-state.changed .icon { color: var(--info); } .py-state.error { color: var(--ink); background: var(--danger-soft); padding-bottom: 9px; } .py-state.error .icon { color: var(--danger); }
+@media (max-width: 700px) {
+  .py-space { position: relative; } .py-words { position: absolute; z-index: 3; inset: 0 0 0 auto; width: min(280px, 85%); box-shadow: var(--shadow-2); }
+  .py-below { height: 168px; }
+}
+
+/* How a rule runs: compiled, or in NumPy */
+.engine { display: inline-flex; flex: none; color: var(--ink-3); }
+.engine-panel ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; } .engine-panel li { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; }
+.engine-panel li .icon { margin-top: 2px; color: var(--ink-3); } .engine-panel small { display: block; color: var(--ink-2); font-size: var(--text-xs); }
+@media (max-width: 480px) { .engine-button { display: none; } }   /* the row of the transport is full there */

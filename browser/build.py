@@ -1,7 +1,7 @@
-"""Build the browser version: python build.py REPO PYODIDE_DIR WHEEL OUT"""
+"""Build the browser version: python build.py REPO PYODIDE_DIR WHEEL CORE_WHEEL OUT (CORE_WHEEL: rust/ built for Pyodide)"""
 import json, re, shutil, sys
 from pathlib import Path
-repo, dist, wheel, out = map(Path, sys.argv[1:5])
+repo, dist, wheel, core, out = map(Path, sys.argv[1:6])
 here = Path(__file__).parent
 PACKAGES = ["numpy", "scipy", "tqdm", "threadpoolctl"]
 shutil.rmtree(out, ignore_errors=True)
@@ -24,12 +24,13 @@ page = (out / "static/index.html").read_text(encoding="utf-8")
 (out / "static/index.html").unlink()
 page = page.replace('"/static/', '"./static/').replace('<script type="importmap">', '<link rel="stylesheet" href="./phone.css">\n<script type="importmap">', 1)
 (out / "py").mkdir()
-config = {"pyodide": "py/", "packages": PACKAGES, "wheel": f"py/{wheel.name}"}
+config = {"pyodide": "py/", "packages": PACKAGES, "wheels": [f"py/{wheel.name}", f"py/{core.name}"]}
 page = page.replace('<script type="importmap">', f"<script>window.studioBrowser = {json.dumps(config)};</script>\n<script src=\"./bridge.js\"></script>\n<script type=\"importmap\">", 1)
 (out / "index.html").write_text(page, encoding="utf-8")
 for name in ("bridge.js", "worker.js", "browser.py", "phone.css"):
     shutil.copy(here / name, out / name)
 shutil.copy(wheel, out / "py")
+shutil.copy(core, out / "py")
 lock = json.loads((dist / "pyodide-lock.json").read_text())
 need, todo = {}, list(PACKAGES)
 while todo:

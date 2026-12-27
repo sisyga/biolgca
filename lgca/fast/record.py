@@ -79,7 +79,7 @@ class Recorder:
 
     def constant(self, number) -> int:
         number = float(number)
-        key = ("constant", number if number == number else "nan", math.copysign(1, number))
+        key = ("constant", "nan" if math.isnan(number) else number, math.copysign(1, number))
         value = self._known.get(key)
         if value is None:
             value = self._known[key] = self._new()
@@ -861,11 +861,17 @@ for _symbol, _name in {"add": "add", "sub": "subtract", "mul": "multiply", "true
     setattr(Traced, f"__{_symbol}__", _operator(_name))
     setattr(Traced, f"__r{_symbol}__", _operator(_name, swapped=True))
     setattr(Traced, f"__i{_symbol}__", _in_place(_name))
+
+
+def _unary(ufunc):
+    return lambda self: ufunc(self)
+
+
 for _symbol, _name in {"lt": "less", "le": "less_equal", "gt": "greater", "ge": "greater_equal", "eq": "equal",
                        "ne": "not_equal"}.items():
     setattr(Traced, f"__{_symbol}__", _operator(_name))
 for _symbol, _name in {"neg": "negative", "pos": "positive", "abs": "absolute", "invert": "invert"}.items():
-    setattr(Traced, f"__{_symbol}__", lambda self, ufunc=getattr(np, _name): ufunc(self))
+    setattr(Traced, f"__{_symbol}__", _unary(getattr(np, _name)))
 
 
 class _Flags:

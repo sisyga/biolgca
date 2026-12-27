@@ -1,7 +1,7 @@
 // The block builder: the screen in which a student puts an interaction together from blocks. Header, the
 // workspace with its toolbox, and below it what the rule says in words, its parameters and its Python.
 import { html, signal, useEffect, useRef, useState } from '../lib.js';
-import { catalogue, doc, ui, setUi } from '../store.js';
+import { catalogue, doc, ui, setUi, ruleById } from '../store.js';
 import { togglePlay } from '../connection.js';
 import { Button, Empty, Help, Menu, TextField } from '../ui.js';
 import { Icon } from '../icons.js';
@@ -14,6 +14,8 @@ import { Explain } from './explain.js';
 import { Live } from './live.js';
 import { Questions } from './questions.js';
 import { templatesFor } from './templates.js';
+import { isPython } from '../rules/python.js';
+import { PythonBuilder } from './pythoneditor.js';
 import { firstSentence } from './workspace.js';
 
 const OPEN = 'studio.builder.open';
@@ -21,6 +23,7 @@ const OPEN = 'studio.builder.open';
 const editor = signal(null);
 
 export function Builder() {
+  if (doc.value && isPython(ruleById(ui.value.builder))) return html`<${PythonBuilder} key=${ui.value.builder} id=${ui.value.builder} />`;
   const target = targetOf(ui.value.builder), blocks = catalogue.value?.blocks;
   if (!target || !doc.value) return null;
   if (!blocks?.blocks?.length) return html`<${Empty} icon="blocks" title="No blocks">This version of biolgca has no block language.<//>`;

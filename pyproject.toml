@@ -95,7 +95,7 @@ Changelog = "https://github.com/sisyga/biolgca/blob/master/CHANGELOG.md"
 biolgca = "lgca.cli:main"
 
 [tool.setuptools]
-packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.schemas", "lgca.studio", "lgca.zoo"]
+packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.fast", "lgca.schemas", "lgca.studio", "lgca.zoo"]
 
 [tool.setuptools.package-data]
 "lgca.schemas" = ["*.json"]

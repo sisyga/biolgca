@@ -574,6 +574,7 @@ def catalogue() -> dict:
     from ..plugins import list_plugins
     from ..switching import _CUES
     from .python_rules import MARK, enabled
+    from .python_templates import TEMPLATES, WORDS
 
     _import_shipped()
     rules = [COMBINATION]
@@ -598,7 +599,8 @@ def catalogue() -> dict:
                               if name not in SWITCH_CUES),
                             _switch_cue("trait")],
             "switch_forms": SWITCH_FORMS, "mutations": MUTATIONS,
-            "python_rules": enabled(), "reactions": [_reaction(name, function) for name, function in sorted(_REACTIONS.items())],
+            "python": {"templates": TEMPLATES, "words": WORDS} if enabled() else None,
+            "reactions": [_reaction(name, function) for name, function in sorted(_REACTIONS.items())],
             "region_shapes": REGION_SHAPES, "patterns": PATTERNS, "blocks": blocks.catalogue()}
 
 

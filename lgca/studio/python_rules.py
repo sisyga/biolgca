@@ -21,7 +21,12 @@ import numpy as np
 from ..operator_base import PluginInfo
 from ..pipeline import register_reorientation_term
 from ..plugins import _law_for_kind, default_registry, describe_plugin, register_plugin
-from ..rules import FunctionInteractionOperator, Interaction, ReorientationCue, register_single_cue
+from ..rules import (
+    FunctionInteractionOperator,
+    Interaction,
+    ReorientationCue,
+    register_single_cue,
+)
 from .patterns import DocumentError
 
 __all__ = ["NAME", "PythonRuleError", "check", "enable", "enabled", "load"]

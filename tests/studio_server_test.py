@@ -174,7 +174,8 @@ def test_a_run_over_the_websocket(studio):
             answer = await page.ask("sync", document=document)
             assert not answer["restarted"] and answer["info"]["step"] == step
             await page.until(lambda: page.frames)
-            assert page.frames[0]["series"]["steps"] == list(range(step + 1))
+            steps = page.frames[0]["series"]["steps"]  # thinned out if there were very many
+            assert (steps[0], steps[-1]) == (0, step) and steps == sorted(set(steps))
             await page.ask("record", on=True)
             await page.ask("step", n=3)
 

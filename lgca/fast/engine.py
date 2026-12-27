@@ -290,11 +290,6 @@ class FastBackend:
         for index, segment in enumerate(plan):  # streams of random numbers of their own
             segment.seed = int(np.random.SeedSequence([abs(self.seed), index]).generate_state(1, np.uint64)[0])
 
-    def reseed(self, seed) -> None:
-        """Other random numbers from the next step on (those of the rules that NumPy runs come from ``lgca.rng``)."""
-        self.seed = int(seed)
-        self._give_seeds(self.plan)
-
     def report(self, operators=None) -> list[dict]:
         """For every rule of the pipeline, or of ``operators``, whether the core runs it, and if not, why."""
         if self.lgca is None:
