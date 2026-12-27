@@ -145,6 +145,8 @@ class Recorder:
         if all(a in constants for a in operands):
             with np.errstate(all="ignore"):
                 return self.constant(_EVALUATE[name](*(np.float64(constants[a]) for a in operands)))
+        if name in ("and", "or", "not"):  # the machine takes 0 and 1 only
+            operands = tuple(self.do("bool", a) for a in operands)
         simple = self._simplify(name, operands)
         if simple is not None:
             return simple
@@ -303,6 +305,8 @@ class Recorder:
                 return self.constant(0)
             if self.constants.get(p) == 1:
                 return number
+            if number in self.flags:  # at most one cell: a number for all nodes is faster than a choice
+                return self.do("and", number, self.do("lt", self.draw("uniform"), p))
         if results == 1 and name in ("occupy", "pick", "spread", "multinomial", "boltzmann", "softmax"):
             if name in ("spread", "multinomial", "softmax"):
                 return (operands[0],)
@@ -312,7 +316,7 @@ class Recorder:
         made = self._append(name, operands, results=results)
         many = made if results > 1 else (made,)
         for value in many:
-            if name in ("occupy", "pick", "boltzmann") or name == "binomial" and operands[0] in self.flags:
+            if name in ("occupy", "pick", "boltzmann"):
                 self.flags.add(value)
                 self.bounds[value] = (0.0, 1.0)
                 self.whole.add(value)
@@ -580,12 +584,16 @@ class Traced:
             elif np.ndim(value) > self.ids.ndim - index.ids.ndim:
                 raise TraceError("assignment of an array to entries chosen by the state")
             mask = index.ids.reshape(index.ids.shape + (1,) * (self.ids.ndim - index.ids.ndim))
-            new, kind = _values(rec, value, self.leads)
+            new, kind = _values(rec, self._assigned(value, self.ids.ndim), self.leads)
             self.ids[...] = _each(rec, "where", mask, _cast(rec, new, kind, self.kind), self.ids)
             return
         index = self._trailing(index)
-        new, kind = _values(rec, value, self.leads)
+        new, kind = _values(rec, self._assigned(value, self.ids[index].ndim), self.leads)
         self.ids[index] = _cast(rec, new, kind, self.kind)
+
+    def _assigned(self, value, trailing):
+        """A plain array that is assigned to entries with ``trailing`` axes, with the lattice axes written out."""
+        return _on_lattice(self.recorder, value, trailing) if self.leads and not isinstance(value, Traced) else value
 
     # ------------------------------------------------------------ operators
 
@@ -951,23 +959,28 @@ def _refuse_objects():
     raise TraceError("a list that mixes arrays of the state")
 
 
+def _on_lattice(rec, value, trailing):
+    """A plain array that broadcasts to ``dims`` and ``trailing`` more axes, e.g. one value per row, with these axes."""
+    if isinstance(value, _Selected):
+        return value
+    array, dims = np.asarray(value), len(rec.dims)
+    if array.ndim <= trailing:
+        return array
+    missing = dims + trailing - array.ndim
+    if missing < 0:
+        raise TraceError("arrays whose axes do not match the lattice")
+    array = array.reshape((1,) * missing + array.shape)
+    return np.broadcast_to(array, rec.dims + array.shape[dims:])
+
+
 def _together(rec, values):
     """Value numbers of several operands with the trailing shapes that NumPy would broadcast."""
     leads = any(isinstance(value, Traced) and value.leads for value in values)
-    dims = len(rec.dims)
     trailing = max((value.ids.ndim for value in values if isinstance(value, Traced) and value.leads), default=None)
     ids, kinds = [], []
     for value in values:
         if leads and not isinstance(value, Traced):
-            array = np.asarray(value)
-            if array.ndim > trailing and array.shape[:dims] != rec.dims:  # e.g. one value per row of the lattice
-                missing = dims + trailing - array.ndim
-                if missing < 0:
-                    raise TraceError("arrays whose axes do not match the lattice")
-                array = array.reshape((1,) * missing + array.shape)
-                value = np.broadcast_to(array, rec.dims + array.shape[dims:])
-            elif trailing < array.ndim != dims + trailing:
-                raise TraceError("arrays whose axes do not match the lattice")
+            value = _on_lattice(rec, value, trailing)
         own, kind = _values(rec, value, leads)
         if leads and isinstance(value, Traced) and value.leads and own.ndim != trailing:
             raise TraceError("arrays whose axes do not match the lattice")

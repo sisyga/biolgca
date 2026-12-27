@@ -27,7 +27,8 @@ pub fn exp(x: f64) -> f64 {
 
 #[inline(always)]
 fn scale(p: f64, k: f64) -> f64 {
-    let one = (k * 0.5).floor();
+    const SHIFT: f64 = 6755399441055744.0;
+    let one = (k * 0.5 + SHIFT) - SHIFT; // floor() is a function call on old processors
     let two = k - one;
     p * power(one) * power(two)
 }

@@ -10,7 +10,7 @@ import types
 
 import numpy as np
 
-from .. import builtin_rules, lattice_state
+from .. import builtin_rules, lattice_state, switching
 from ..blocks import operations
 from ..lattice_state import LatticeState, _species_indices
 from ..rules import CellWeights
@@ -164,6 +164,15 @@ def _at_most(rng, births, room):
         kept[..., species] = rng.hypergeometric(births[..., species], wanted - births[..., species], left)
         left, wanted = left - kept[..., species], wanted - births[..., species]
     return kept
+
+
+def _choice_probabilities(log_weights):
+    """:func:`lgca.switching.choice_probabilities`, with the choices on the last axis."""
+    stacked = np.stack([_asarray(value).astype(float) for value in log_weights], axis=-1)
+    largest = np.maximum(stacked.max(axis=-1), 0.0)
+    scaled = np.exp(stacked - largest[..., None])
+    total = np.exp(-largest) + scaled.sum(axis=-1)
+    return [scaled[..., k] / total for k in range(len(log_weights))]
 
 
 def _by_species(rng, number, p, axis):
@@ -537,6 +546,8 @@ def _no_check(original):
 
 
 _STAND_INS = {}
+_STAND_INS[id(switching.choice_probabilities)] = lambda weights, own=switching.choice_probabilities: (
+    _choice_probabilities(weights) if any(isinstance(value, Traced) for value in weights) else own(weights))
 for _original, _replacement in (
         (lattice_state.random_occupancy, _occupancy), (lattice_state.occupied_binomial, _binomial),
         (lattice_state.occupied_multinomial, multinomial), (builtin_rules._pick, _pick),

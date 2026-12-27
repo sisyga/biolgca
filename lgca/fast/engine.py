@@ -13,6 +13,7 @@ import numpy as np
 
 from .. import switching
 from ..blocks.operators import BlocksOperator, _compile_for, _plain_values
+from ..fields import PDEOperator
 from ..lattice_state import UnknownFieldError, _pad_field, channel_mask
 from ..operator_base import read_only
 from ..pipeline import BoltzmannReorientationOperator, _apply_operators, _field_groups
@@ -35,6 +36,17 @@ _FEWEST_NODES = 32  # smaller lattices gain nothing, and their shapes look like 
 def available() -> bool:
     """Whether the compiled core is installed."""
     return lgca_core is not None
+
+
+def _conjugate_gradients(matrix, right, x0, rtol, atol, M, callback, maxiter):
+    """``scipy.sparse.linalg.cg`` for a diagonal preconditioner, in the core; ``callback`` counts the iterations."""
+    matrix = matrix.tocsr()
+    values, count, converged = lgca_core.conjugate_gradients(
+        matrix.indptr.astype(np.int32, copy=False), matrix.indices.astype(np.int32, copy=False), matrix.data,
+        M.diagonal(), right, np.ascontiguousarray(x0, dtype=float), rtol, maxiter)
+    for _ in range(count):
+        callback(values)
+    return values, 0 if converged else maxiter
 
 
 class _RefusedError(Exception):
@@ -240,9 +252,12 @@ class FastBackend:
             reason = self.refused.get(id(operator))
             if reason is None and not isinstance(operator, (FunctionInteractionOperator, BlocksOperator,
                                                             BoltzmannReorientationOperator)):
-                reason = ("fields with an equation (pde) are solved with SciPy" if operator.operator_kind == "field"
+                reason = ("fields with an equation (pde) are solved outside the core's programs" if operator.operator_kind == "field"
                           else "an operator written as a class")
                 self.refused[id(operator)] = reason
+            for member in group:
+                if isinstance(member, PDEOperator):
+                    member.conjugate_gradients = _conjugate_gradients
             if reason is not None:
                 plan.append(_Segment([group if len(group) > 1 else operator], False))
             elif plan and plan[-1].compiled:

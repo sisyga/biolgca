@@ -9,6 +9,9 @@ license = "BSD-3-Clause"
 name = "lgca_core"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+profile = [] # time per operation, lgca_core.profile()
+
 [dependencies]
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
 numpy = "0.30"

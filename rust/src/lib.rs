@@ -3,6 +3,7 @@
 mod machine;
 mod math;
 mod sampling;
+mod solver;
 
 use machine::{Between, Cells, Machine, Program, Run, Stage, Table, LANE, MOST, TOO_MANY};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
@@ -222,10 +223,34 @@ fn check(code: &[i32], machine: &Machine, registers: usize) -> Option<()> {
     Some(())
 }
 
+/// `(x, iterations, converged)` for the matrix (CSR) times x = right, from `start`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn conjugate_gradients<'py>(py: Python<'py>, starts: PyReadonlyArray1<i32>, columns: PyReadonlyArray1<i32>, values: PyReadonlyArray1<f64>,
+                            inverse_diagonal: PyReadonlyArray1<f64>, right: PyReadonlyArray1<f64>, start: PyReadonlyArray1<f64>,
+                            tolerance: f64, most: usize) -> PyResult<(Bound<'py, PyArray1<f64>>, usize, bool)> {
+    let matrix = solver::Matrix { starts: starts.as_slice()?, columns: columns.as_slice()?, values: values.as_slice()? };
+    let (inverse, right, mut x) = (inverse_diagonal.as_slice()?, right.as_slice()?, start.as_slice()?.to_vec());
+    if !matrix.fits(right.len()) || inverse.len() != right.len() || x.len() != right.len() {
+        return Err(wrong("the matrix does not fit the vectors"));
+    }
+    let (count, converged) = solver::conjugate_gradients(&matrix, inverse, right, &mut x, tolerance, most);
+    Ok((x.into_pyarray(py), count, converged))
+}
+
+#[cfg(feature = "profile")]
+#[pyfunction]
+fn profile() -> Vec<(u64, u64)> {
+    machine::PROFILE.with(|p| std::mem::replace(&mut *p.borrow_mut(), vec![(0, 0); 100]))
+}
+
 #[pymodule]
 fn lgca_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("LANE", LANE)?;
     m.add("TOO_MANY", TOO_MANY)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add_function(wrap_pyfunction!(conjugate_gradients, m)?)?;
+    #[cfg(feature = "profile")]
+    m.add_function(wrap_pyfunction!(profile, m)?)?;
     m.add_class::<Core>()
 }

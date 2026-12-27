@@ -7,26 +7,68 @@ pub fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// SplitMix64. Every step, stage and block of nodes has a stream of its own.
-pub struct Rng(u64);
+const STREAMS: usize = 8;
+const READY: usize = 32;
+
+/// Eight generators xoshiro256++ side by side, which the compiler turns into SIMD code. Every step, stage and block
+/// of nodes has generators of its own.
+pub struct Rng {
+    state: [[u64; STREAMS]; 4],
+    ready: [f64; READY],
+    used: usize,
+}
 
 impl Rng {
     pub fn new(seed: u64, step: u64, stage: u64, block: u64) -> Self {
         let a = mix(seed ^ 0x9E3779B97F4A7C15);
         let b = mix(a.wrapping_add(step.wrapping_mul(0xD1342543DE82EF95)));
-        Rng(mix(b.wrapping_add((stage << 40) ^ block).wrapping_mul(0x9E3779B97F4A7C15)))
+        let mut z = mix(b.wrapping_add((stage << 40) ^ block).wrapping_mul(0x9E3779B97F4A7C15));
+        let mut state = [[0; STREAMS]; 4];
+        for word in state.iter_mut().flatten() {
+            z = z.wrapping_add(0x9E3779B97F4A7C15);
+            *word = mix(z);
+        }
+        Rng { state, ready: [0.0; READY], used: READY }
     }
 
+    /// Numbers in [0, 1), as many as fit into whole groups of eight.
     #[inline(always)]
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
-        mix(self.0)
+    pub fn fill(&mut self, out: &mut [f64]) {
+        let [mut s0, mut s1, mut s2, mut s3] = self.state;
+        for group in out.chunks_exact_mut(STREAMS) {
+            for k in 0..STREAMS {
+                let sum = s0[k].wrapping_add(s3[k]);
+                let bits = ((sum << 23) | (sum >> 41)).wrapping_add(s0[k]);
+                let t = s1[k] << 17;
+                s2[k] ^= s0[k];
+                s3[k] ^= s1[k];
+                s1[k] ^= s2[k];
+                s0[k] ^= s3[k];
+                s2[k] ^= t;
+                s3[k] = (s3[k] << 45) | (s3[k] >> 19);
+                group[k] = f64::from_bits((bits >> 12) | 0x3FF0000000000000) - 1.0;
+            }
+        }
+        self.state = [s0, s1, s2, s3];
     }
 
     /// In [0, 1).
     #[inline(always)]
     pub fn uniform(&mut self) -> f64 {
-        (self.next() >> 11) as f64 * (1.0 / 9007199254740992.0)
+        if self.used == READY {
+            self.refill();
+        }
+        let value = self.ready[self.used];
+        self.used += 1;
+        value
+    }
+
+    #[inline(never)]
+    fn refill(&mut self) {
+        let mut ready = [0.0; READY];
+        self.fill(&mut ready);
+        self.ready = ready;
+        self.used = 0;
     }
 
     /// 0, ..., n - 1, all alike.

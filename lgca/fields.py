@@ -488,6 +488,7 @@ class PDEOperator(FieldOperator):
         self.options = _solver_options(self.solver, parameters.get("solver_options") or {})
         self.statistics: dict[str, Any] = {"solver": self.solver, "calls": 0}
         self._warned = False
+        self.conjugate_gradients = spla.cg  # the compiled backend puts its own here, with the same arguments
 
     # --------------------------------------------------------------- pipeline
 
@@ -1419,7 +1420,7 @@ class PDEOperator(FieldOperator):
                 elif residual > 1e3 * best[0]:
                     raise _Diverges
 
-        method, restarts = (spla.cg, 0) if self._symmetric else (spla.bicgstab, _BICGSTAB_RESTARTS)
+        method, restarts = (self.conjugate_gradients, 0) if self._symmetric else (spla.bicgstab, _BICGSTAB_RESTARTS)
         # SciPy's BiCGSTAB takes scalar products below eps² for a breakdown, whatever the unit of the field:
         # solve for a right side of norm near 1 (a power of 2 as the scale leaves the iterates as they are)
         size = _norm(right)
@@ -1449,7 +1450,7 @@ class PDEOperator(FieldOperator):
             if maxiter is not None:
                 return None, count[0]
             raise FieldSolverError(f"pde {self.field!r}: the iterative solver did not converge "
-                                   f"(scipy.sparse.linalg.{method.__name__} returned {info}); try solver_options "
+                                   f"({method.__name__} returned {info}); try solver_options "
                                    "{'backend': 'direct'}", "linear")
         return values, count[0]
 
