@@ -1,0 +1,47 @@
+name: Build the compiled core for Pyodide
+description: Installs Rust and Emscripten and builds the wheel of biolgca-core for WebAssembly (browser/README.md)
+
+inputs:
+  out:
+    description: the folder for the wheel
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Emscripten and the platform tag are those of the Pyodide release (its pyodide-lock.json: "platform" and
+    # "abi_version"); change them together with PYODIDE_VERSION in ci.yml
+    - name: Versions
+      id: versions
+      shell: bash
+      run: |
+        echo "emscripten=5.0.3" >> "$GITHUB_OUTPUT"
+        echo "platform=2026_0" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: "1.100.1"
+        targets: wasm32-unknown-emscripten
+    - name: Restore Emscripten
+      id: emsdk
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/emsdk
+        key: emsdk-${{ steps.versions.outputs.emscripten }}-${{ runner.os }}
+    - name: Install Emscripten
+      if: steps.emsdk.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        git clone --depth 1 https://github.com/emscripten-core/emsdk "$RUNNER_TEMP/emsdk"
+        "$RUNNER_TEMP/emsdk/emsdk" install "${{ steps.versions.outputs.emscripten }}"
+        "$RUNNER_TEMP/emsdk/emsdk" activate "${{ steps.versions.outputs.emscripten }}"
+    - name: Build the wheel
+      shell: bash
+      working-directory: rust
+      env:
+        OUT: ${{ inputs.out }}
+        MATURIN_PYEMSCRIPTEN_PLATFORM_VERSION: ${{ steps.versions.outputs.platform }}
+        CARGO_PROFILE_RELEASE_PANIC: abort
+        RUSTFLAGS: "-C link-arg=-sSIDE_MODULE=2 -C target-feature=+simd128"
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        uvx --from "maturin>=1.9,<2" maturin build --release --locked --target wasm32-unknown-emscripten --out "$OUT"

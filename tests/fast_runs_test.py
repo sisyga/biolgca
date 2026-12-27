@@ -22,6 +22,7 @@ from lgca.model import (
     save_model_spec,
 )
 from lgca.pipeline import InteractionPipelineSpec
+from lgca.provenance import sha256
 from lgca.simulation import (
     CallbackObserver,
     DensityRecorder,
@@ -133,6 +134,16 @@ def test_an_interrupted_run_keeps_the_state_and_the_number_of_steps_together():
     again.advance(3)
     compiled.advance(3)
     np.testing.assert_array_equal(again.lgca.nodes, lgca.nodes)
+
+
+@pytest.mark.parametrize("volume_exclusion, expected", [(True, "0801646d00194318"), (False, "223f0a8ea7c21295")])
+def test_a_seed_gives_the_same_cells_on_every_computer(volume_exclusion, expected):
+    """A published run can be repeated. If the cells change, a seed means another run: give the core a new version."""
+    compiled = build_model(model({"name": "polar_alignment", "parameters": {"beta": 1.5}}, steps=40, n_species=2,
+                                 volume_exclusion=volume_exclusion), backend="fast")
+    compiled.advance(40)
+    nodes = compiled.lgca.nodes[compiled.lgca.nonborder].astype("<i8")
+    assert sha256(nodes.tobytes())[:16] == expected
 
 
 def test_the_backend_can_change_while_the_model_runs():

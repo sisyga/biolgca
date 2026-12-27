@@ -200,6 +200,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+fast = [
+    { name = "biolgca-core" },
+]
 gui = [
     { name = "tornado" },
 ]
@@ -250,6 +253,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "biolgca-core", marker = "extra == 'fast'", directory = "rust" },
     { name = "ipywidgets", specifier = ">=8.0" },
     { name = "jupyterlab", marker = "extra == 'notebooks'", specifier = ">=4.0" },
     { name = "matplotlib", specifier = ">=3.9" },
@@ -264,7 +268,7 @@ requires-dist = [
     { name = "tornado", marker = "extra == 'gui'", specifier = ">=6.4" },
     { name = "tqdm", specifier = ">=4.64.1" },
 ]
-provides-extras = ["yaml", "notebooks", "gui", "plot3d"]
+provides-extras = ["yaml", "notebooks", "gui", "fast", "plot3d"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -295,6 +299,18 @@ test = [
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pyyaml", specifier = ">=6" },
 ]
+
+[[package]]
+name = "biolgca-core"
+version = "0.1.0"
+source = { directory = "rust" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "numpy", specifier = ">=1.24" }]
 
 [[package]]
 name = "bleach"

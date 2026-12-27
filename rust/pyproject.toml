@@ -1,11 +1,36 @@
 [build-system]
-requires = ["maturin>=1.9"]
+requires = ["maturin>=1.9,<2"]
 build-backend = "maturin"
 
 [project]
-name = "lgca_core"
-version = "0.1.0"
-description = "Compiled core of biolgca: runs recorded rules node by node"
+name = "biolgca-core"
+version = "0.1.0"  # also in Cargo.toml, which gives lgca_core.__version__
+description = "Compiled core of biolgca: runs the rules of lattice-gas cellular automata"
+readme = "README.md"
 requires-python = ">=3.11"
 license = "BSD-3-Clause"
-dependencies = ["numpy>=1.26"]
+license-files = ["LICENSE.txt"]
+authors = [
+    { name = "Simon Syga", email = "simon.syga@tu-dresden.de" },
+]
+keywords = ["cellular automata", "lattice gas", "biological modelling", "simulation"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = ["numpy>=1.24"]
+
+[project.urls]
+Homepage = "https://github.com/sisyga/biolgca"
+Issues = "https://github.com/sisyga/biolgca/issues"
+Documentation = "https://biolgca.readthedocs.io/"
+
+[tool.maturin]
+module-name = "lgca_core"  # import lgca_core
+
+[tool.uv]
+# `uv sync --extra fast` builds the core again when one of these changed
+cache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "Cargo.lock" }, { file = "src/**/*.rs" }]
