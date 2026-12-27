@@ -388,6 +388,18 @@ class PDESpec:
     gradients, and the multigrid hierarchy is pyamg's approximate ideal
     restriction (AIR) instead of smoothed aggregation.
 
+    The compiled backend (``model.use_backend("fast")``) solves the same
+    equations to the same tolerance, without a stored matrix: chains by
+    elimination, other lattices by Chebyshev iteration or, where that
+    converges slowly (large ``D``, few losses), by conjugate gradients with
+    a geometric multigrid cycle. ``backend="cg"`` asks for conjugate
+    gradients with the Jacobi preconditioner and ``"amg"`` for the
+    multigrid cycle. ``model.metadata["fields"][field]["backend"]`` names
+    the method of the last step. Advection, Picard iteration,
+    ``backend="direct"`` and ``solver="explicit"`` run in NumPy and SciPy, as
+    does every step that the compiled solver cannot finish, which then warns
+    or raises :class:`FieldSolverError` as described above.
+
     Examples
     --------
     >>> PDESpec(field="oxygen", diffusion=50.0, cells=[{"uptake": 0.2}], boundary={"value": 1.0}).parameters
