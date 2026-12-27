@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 
 use crate::machine::Machine;
 use crate::multigrid::Multigrid;
+use crate::runge_kutta::{self, Stages, RK23, RK45};
 use crate::solver::{self, Chain, Chebyshev, Space};
 use crate::stencil::{dot, largest, total, usable, widest, Stencil};
 use crate::{wrong, Core};
@@ -20,6 +21,7 @@ const SHORT_STEP: f64 = 1.0 / 1024.0;
 const ARMIJO: f64 = 1e-4;
 const ETA_MAX: f64 = 0.1;
 const ROUNDING: f64 = 32.0 * f64::EPSILON;
+const SETTLED: f64 = 1e-12; // a correction that is lost in the rounding of the field, relative to its largest value
 /// The first correction is solved to this fraction of the residual: the next one corrects it anyway.
 const ETA_FIRST: f64 = 1e-3;
 /// If an iteration of the Chebyshev method reduces the residual by less than this factor (its logarithm), multigrid
@@ -110,9 +112,9 @@ fn hill(c: f64, k: f64, power: impl Fn(f64) -> f64) -> (f64, f64) {
 }
 
 impl Hill<'_> {
-    /// Adds the loss rate at `c` and the derivative of the uptake.
+    /// Adds the loss rate at `c`, and to `slope` the derivative of the uptake if that is wanted.
     #[inline(always)]
-    fn add(&self, c: &[f64], lost: &mut [f64], slope: &mut [f64]) {
+    fn add<const SLOPE: bool>(&self, c: &[f64], lost: &mut [f64], slope: &mut [f64]) {
         let (k, n) = (self.k, self.n);
         let nodes = c.iter().zip(self.weights).zip(lost.iter_mut().zip(slope));
         macro_rules! add {
@@ -120,7 +122,9 @@ impl Hill<'_> {
                 for ((&c, &w), (l, s)) in nodes {
                     let (rate, rest) = hill(c, k, $power);
                     *l += w * rate;
-                    *s += w * n * rate * rest;
+                    if SLOPE {
+                        *s += w * n * rate * rest;
+                    }
                 }
             };
         }
@@ -128,7 +132,9 @@ impl Hill<'_> {
             for ((&c, &w), (l, s)) in nodes {
                 let rate = 1.0 / (k + c);
                 *l += w * rate;
-                *s += w * rate * (k * rate);
+                if SLOPE {
+                    *s += w * rate * (k * rate);
+                }
             }
         } else if n == 2.0 {
             add!(#[inline(always)] |y| y)
@@ -141,7 +147,9 @@ impl Hill<'_> {
                 if w > 0.0 { // powers take time
                     let (rate, rest) = hill(c, k, |y| y.powf(n - 1.0));
                     *l += w * rate;
-                    *s += w * n * rate * rest;
+                    if SLOPE {
+                        *s += w * n * rate * rest;
+                    }
                 }
             }
         }
@@ -155,7 +163,7 @@ impl Equation<'_, '_> {
         p.lost.copy_from_slice(self.loss);
         p.slope.copy_from_slice(self.loss);
         for term in self.hills {
-            widest(#[inline(always)] || term.add(&p.c, &mut p.lost, &mut p.slope));
+            widest(#[inline(always)] || term.add::<true>(&p.c, &mut p.lost, &mut p.slope));
         }
         if let Some(reaction) = &mut self.reaction {
             if !reaction.evaluate(&p.c) {
@@ -221,7 +229,7 @@ impl Equation<'_, '_> {
         lost.extend_from_slice(self.loss);
         slope.resize(c.len(), 0.0);
         for term in self.hills {
-            widest(#[inline(always)] || term.add(shifted, lost, slope));
+            widest(#[inline(always)] || term.add::<false>(shifted, lost, slope));
         }
         self.scale * dot(shifted, lost)
     }
@@ -285,6 +293,55 @@ impl Equation<'_, '_> {
     }
 }
 
+/// The change of a field in time, `production + p(c) - (L + sum r_k(c)) c - matrix c`, for the explicit methods.
+struct Change<'a, 'm> {
+    matrix: &'a Stencil<f64>,
+    base: &'a [f64],
+    production: &'a [f64],
+    loss: &'a [f64],
+    hills: Vec<Hill<'a>>,
+    reaction: Option<Reaction<'m>>,
+    here: &'a mut Point,
+}
+
+impl Change<'_, '_> {
+    /// What the reactions make at c, in `here.made`, and the total loss rate, in `here.lost`; false if a reaction
+    /// fails. The stages of a method go slightly below 0, where uptake and reactions take c for 0.
+    fn rates(&mut self, c: &[f64]) -> bool {
+        let Point { c: positive, lost, slope, made, .. } = &mut *self.here;
+        lost.copy_from_slice(self.loss);
+        if !self.hills.is_empty() || self.reaction.is_some() {
+            positive.iter_mut().zip(c).for_each(|(p, &c)| *p = c.max(0.0));
+        }
+        for term in &self.hills {
+            widest(#[inline(always)] || term.add::<false>(positive, lost, slope));
+        }
+        if let Some(reaction) = &mut self.reaction {
+            if !reaction.evaluate(positive) {
+                return false;
+            }
+            made.copy_from_slice(&reaction.machine.globals[reaction.made]);
+            for (l, &r) in lost.iter_mut().zip(&reaction.machine.globals[reaction.lost]) {
+                *l += r;
+            }
+        }
+        true
+    }
+
+    fn evaluate(&mut self, c: &[f64], out: &mut [f64]) -> bool {
+        if !self.rates(c) {
+            return false;
+        }
+        let (made, lost, base, production) = (&self.here.made[..], &self.here.lost[..], self.base, self.production);
+        assert!([made.len(), lost.len(), base.len(), production.len()] == [out.len(); 4]);
+        widest(#[inline(always)] || self.matrix.sweep(c, out, #[inline(always)] |i, own, around, _| unsafe {
+            around + (production.get_unchecked(i) + made.get_unchecked(i))
+                - (base.get_unchecked(i) + lost.get_unchecked(i)) * own
+        }));
+        true
+    }
+}
+
 /// What a solution took, for the statistics of the operator.
 #[derive(Default, Clone, Copy)]
 struct Report {
@@ -307,6 +364,7 @@ struct Work {
     d: Vec<f64>,
     anti: Vec<f64>,
     steps: Vec<f64>,
+    stages: Stages,
     spare: (Vec<f64>, Vec<f64>, Vec<f64>),
 }
 
@@ -324,6 +382,14 @@ pub struct FieldSolver {
     rtol: f64,
     most: usize,
     work: Option<Box<Work>>,
+}
+
+/// How to integrate a field by an explicit method.
+struct Explicit {
+    coarse: bool, // RK23 instead of RK45
+    absolute: Option<f64>, // the tolerance
+    largest: f64, // the largest value that the field has had
+    most: usize, // evaluations
 }
 
 /// The terms of an equation that the globals of a core hold.
@@ -398,28 +464,26 @@ impl Method {
 }
 
 impl FieldSolver {
-    /// The field after a step in `out`; None if this solver cannot find it.
-    fn advance(&mut self, given: Given, out: &mut [f64]) -> Option<Report> {
+    /// `run` with the memory for the vectors of a solution.
+    fn working<R>(&mut self, run: impl FnOnce(&mut Self, &mut Work) -> R) -> R {
         let size = self.matrix.size;
         let mut work = self.work.take().unwrap_or_else(|| {
             let zeros = || vec![0.0; size];
             Box::new(Work {
                 space: Space::new(size), diagonal: zeros(), right: zeros(), loss: zeros(), production: zeros(),
                 here: Point::new(size), there: Point::new(size), delta: zeros(), estimate: zeros(), d: zeros(),
-                anti: zeros(), steps: vec![], spare: Default::default(),
+                anti: zeros(), steps: vec![], stages: Default::default(), spare: Default::default(),
             })
         });
-        let report = self.solve_with(given, out, &mut work);
+        let result = run(self, &mut work);
         self.work = Some(work);
-        report
+        result
     }
 
-    fn solve_with(&mut self, given: Given, out: &mut [f64], work: &mut Work) -> Option<Report> {
-        let scale = if self.implicit { 1.0 / self.substeps as f64 } else { 1.0 };
-        for values in [given.production, given.loss].into_iter().flatten().chain(given.hills.iter().map(|h| h.weights)) {
-            if !usable(values) {
-                return None;
-            }
+    /// Put the sources into `work`, and the field at the start into `out`; false if they are of no use.
+    fn start(&self, given: &Given, out: &mut [f64], work: &mut Work) -> bool {
+        if !given.production.into_iter().chain(given.loss).chain(given.hills.iter().map(|h| h.weights)).all(usable) {
+            return false;
         }
         match given.production {
             Some(own) => work.production.iter_mut().zip(own).zip(&self.source).for_each(|((p, &a), &b)| *p = a + b),
@@ -430,11 +494,17 @@ impl FieldSolver {
             None => work.loss.fill(0.0),
         }
         out.copy_from_slice(given.start);
+        largest(out).is_finite()
+    }
+
+    /// The field after an implicit step, or in the steady state, in `out`; None if this solver cannot find it.
+    fn advance(&mut self, given: Given, out: &mut [f64], work: &mut Work) -> Option<Report> {
+        let scale = if self.implicit { 1.0 / self.substeps as f64 } else { 1.0 };
+        if !self.start(&given, out, work) {
+            return None;
+        }
         if !self.implicit {
             out.iter_mut().for_each(|c| *c = c.max(0.0));
-        }
-        if !largest(out).is_finite() {
-            return None;
         }
         // saturating uptake takes nothing where there are no cells
         let hills: Vec<Hill> = given.hills.into_iter().filter(|h| h.weights.iter().any(|&w| w > 0.0)).collect();
@@ -482,6 +552,43 @@ impl FieldSolver {
             out.iter_mut().for_each(|c| *c = c.max(0.0));
         }
         Some(report)
+    }
+
+    /// The field after a step in `out`, by an explicit method (`PDEOperator._explicit`); `matrix` is that of the steady
+    /// state. Returns the number of evaluations.
+    fn integrate(&mut self, given: Given, out: &mut Vec<f64>, work: &mut Work, how: &mut Explicit) -> Option<usize> {
+        if !self.start(&given, out, work) {
+            return None;
+        }
+        let Work { production, loss, here, stages, .. } = work;
+        let hills = given.hills.into_iter().filter(|h| h.weights.iter().any(|&w| w > 0.0)).collect();
+        here.made.fill(0.0); // in case there are no reactions
+        let mut change = Change {
+            matrix: &self.matrix, base: &self.base, production, loss, hills, reaction: given.reaction, here,
+        };
+        let absolute = match how.absolute {
+            Some(absolute) => absolute,
+            None => {
+                // follows the field to small values, but not one that dies out (`PDEOperator._default_atol`)
+                if !change.rates(out) {
+                    return None;
+                }
+                let (made, lost) = (&change.here.made, &change.here.lost);
+                for i in 0..out.len() {
+                    let first = (out[i] + production[i] + made[i]) / (1.0 + self.base[i] + lost[i]); // a Jacobi step
+                    how.largest = how.largest.max(out[i]).max(first);
+                }
+                if how.largest > 0.0 && how.largest.is_finite() { 1e-6f64.min((1e-5 * how.largest).max(1e-300)) } else { 1e-6 }
+            }
+        };
+        let pair = if how.coarse { &RK23 } else { &RK45 };
+        let count = runge_kutta::integrate(pair, |c, out| change.evaluate(c, out), out, self.rtol.max(100.0 * f64::EPSILON),
+                                           absolute, how.most, stages)?;
+        if count > how.most || out.iter().any(|&c| !(c >= -absolute)) {
+            return None;
+        }
+        out.iter_mut().for_each(|c| *c = c.max(0.0));
+        Some(count)
     }
 
     /// The linear problem with the diagonal and right side in `work`, starting from `c` (`PDEOperator._iterate`).
@@ -569,9 +676,12 @@ impl Newton<'_> {
             }
             let count = self.method.solve(equation.matrix, equation.around, diagonal, delta, space, eta * here.norm)?;
             report.linear = report.linear.max(count);
+            if equation.reaction.is_none() && largest(delta) <= SETTLED * here.c.iter().cloned().fold(0.0, f64::max) {
+                break; // the start solves the equation, as where nothing has changed since the last step
+            }
             let slack = apart.then(|| 0.1 * self.rtol * here.c.iter().cloned().fold(0.0, f64::max));
             let anti = floored.then_some(&anti[..]);
-            let (full, halvings) = self.search(equation, here, there, delta, diagonal, slack, anti, degenerate, steps, spare)?;
+            let (step, halvings) = self.search(equation, here, there, delta, diagonal, slack, anti, degenerate, steps, spare)?;
             report.halvings += halvings;
             if there.rounding {
                 std::mem::swap(here, there);
@@ -589,8 +699,10 @@ impl Newton<'_> {
             // the next correction: as accurate as the residual falls, and half the tolerance suffices
             let fall = if here.norm > 0.0 { 0.9 * (there.norm / here.norm).powi(2) } else { 0.0 };
             eta = fall.max(if error > 0.0 { 0.5 * self.rtol * most / error } else { ETA_MAX }).min(ETA_MAX);
+            // where a short step does not change the residual, it is at rounding, and the estimate holds as well
+            let still = !apart && step <= SHORT_STEP && there.norm >= (1.0 - 1e-6) * here.norm;
             std::mem::swap(here, there);
-            if full && error <= self.rtol * most {
+            if (step == 1.0 || still) && error <= self.rtol * most {
                 for (c, &e) in here.c.iter_mut().zip(estimate.iter()) {
                     *c -= e; // known, so why not use it
                 }
@@ -603,11 +715,11 @@ impl Newton<'_> {
     }
 
     /// The line search from `here` along `delta` (`PDEOperator._line_search`), which leaves its result in `there`:
-    /// whether the step is the full one, and the number of halvings.
+    /// the length of the step (the shortest of the nodes), 1 for the full one, and the number of halvings.
     #[allow(clippy::too_many_arguments)]
     fn search(&self, equation: &mut Equation, here: &Point, there: &mut Point, delta: &[f64], diagonal: &[f64], slack: Option<f64>,
               anti: Option<&[f64]>, degenerate: bool, steps: &mut Vec<f64>,
-              spare: &mut (Vec<f64>, Vec<f64>, Vec<f64>)) -> Option<(bool, usize)> {
+              spare: &mut (Vec<f64>, Vec<f64>, Vec<f64>)) -> Option<(f64, usize)> {
         let mut halvings = 0;
         if let Some(slack) = slack { // every node with a step of its own
             steps.clear();
@@ -632,7 +744,7 @@ impl Newton<'_> {
                     }
                 }
                 if !failed {
-                    return Some((steps.iter().all(|&s| s == 1.0), halvings));
+                    return Some((steps.iter().cloned().fold(1.0, f64::min), halvings));
                 }
                 halvings += 1;
             }
@@ -640,30 +752,41 @@ impl Newton<'_> {
         let trust = anti.is_some_and(|a| a.iter().any(|&a| a > 0.0));
         let (mut step, mut best) = (1.0, (f64::INFINITY, 0.0));
         loop {
-            for ((t, &c), &d) in there.c.iter_mut().zip(&here.c).zip(delta) {
-                *t = (c + step * d).max(0.0);
-            }
-            let mut usable = equation.evaluate(there);
-            if usable && degenerate && total(&there.f) < -0.5 * total(equation.right) {
-                equation.balance(&mut there.c, self.rtol, spare)?;
-                usable = equation.evaluate(there);
-            }
+            let usable = self.go(equation, here, there, delta, step, degenerate, spare)?;
             if usable && (trust && step == 1.0 || there.norm <= (1.0 - ARMIJO * step) * here.norm) {
-                return Some((step == 1.0, halvings));
+                return Some((step, halvings));
             }
             if usable && there.norm < best.0 {
                 best = (there.norm, step);
             }
             if step <= MIN_STEP || step <= SHORT_STEP && usable && there.norm <= (1.0 + 1e-6) * here.norm {
                 // no step decreases |F|: the best one
-                if best.1 != step {
+                if best.0.is_infinite() {
                     return None;
                 }
-                return Some((step == 1.0, halvings));
+                if best.1 != step {
+                    self.go(equation, here, there, delta, best.1, degenerate, spare)?;
+                }
+                return Some((best.1, halvings));
             }
             step *= 0.5;
             halvings += 1;
         }
+    }
+
+    /// The iterate `step` along `delta` in `there`, and whether its residual is finite.
+    #[allow(clippy::too_many_arguments)]
+    fn go(&self, equation: &mut Equation, here: &Point, there: &mut Point, delta: &[f64], step: f64, degenerate: bool,
+          spare: &mut (Vec<f64>, Vec<f64>, Vec<f64>)) -> Option<bool> {
+        for ((t, &c), &d) in there.c.iter_mut().zip(&here.c).zip(delta) {
+            *t = (c + step * d).max(0.0);
+        }
+        let mut usable = equation.evaluate(there);
+        if usable && degenerate && total(&there.f) < -0.5 * total(equation.right) {
+            equation.balance(&mut there.c, self.rtol, spare)?;
+            usable = equation.evaluate(there);
+        }
+        Some(usable)
     }
 }
 
@@ -718,16 +841,44 @@ impl FieldSolver {
         })
     }
 
-    /// One step of the global `field`, into the global `out`, which `production`, `loss` (rate), `hills` (weights, K, n)
-    /// and `reaction` drive: a core of its own, its program, there the globals of the field, of the production and of
-    /// the loss rate, and which globals of `core` to copy to which of its own. Returns the largest value of the new field and what the solution took, `(largest, method,
-    /// linear iterations, Newton iterations, halvings, floored iterations)`, or None if `PDEOperator` has to solve it.
-    /// `scale`: the largest value that the field had, against which negative ones are measured.
-    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    #[pyo3(signature = (core, field, out, production, loss, hills, reaction, step, scale))]
-    fn solve(&mut self, mut core: PyRefMut<Core>, field: usize, out: usize, production: Option<usize>, loss: Option<usize>,
-             hills: Vec<(usize, f64, f64)>, reaction: Option<(PyRefMut<Core>, usize, usize, usize, usize, Vec<(usize, usize)>)>, step: u64, scale: f64)
+    /// One implicit step of the field that `sources` names, or its steady state. Returns the largest value of the new field
+    /// and what the solution took, `(largest, method, linear iterations, Newton iterations, halvings, floored
+    /// iterations)`, or None if `PDEOperator` has to solve it. `step` is for the reactions; `scale`: the largest value
+    /// that the field had, against which negative ones are measured.
+    fn solve(&mut self, core: PyRefMut<Core>, sources: Sources, step: u64, scale: f64)
              -> PyResult<Option<(f64, &'static str, usize, usize, usize, usize)>> {
+        let least = if self.implicit { -1e-12 * scale } else { f64::NEG_INFINITY };
+        let result = self.with(core, sources, step, least, |own, given, out| own.working(|own, work| own.advance(given, out, work)))?;
+        Ok(result.map(|(top, r)| (top, self.method.name(), r.linear, r.newton, r.halvings, r.floored)))
+    }
+
+    /// One step of a field by an explicit method, RK23 (`coarse`) or RK45, with the absolute tolerance `absolute`, or one
+    /// that follows from `largest`, the largest value that the field has had. Returns the largest value of the new field, the number
+    /// of evaluations and the new `largest`, or None if `PDEOperator` has to do it, also after `most` evaluations.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (core, sources, step, scale, coarse, absolute, largest, most))]
+    fn integrate_explicitly(&mut self, core: PyRefMut<Core>, sources: Sources, step: u64, scale: f64, coarse: bool,
+                            absolute: Option<f64>, largest: f64, most: usize) -> PyResult<Option<(f64, usize, f64)>> {
+        let mut how = Explicit { coarse, absolute, largest, most };
+        let result = self.with(core, sources, step, -1e-12 * scale, |own, given, out| {
+            own.working(|own, work| own.integrate(given, out, work, &mut how))
+        })?;
+        Ok(result.map(|(top, count)| (top, count, how.largest)))
+    }
+}
+
+/// The globals of a core that hold a field, its new values, production, loss rate, and the weights of saturating uptake,
+/// with K and n; and the reactions: a core of their own, their program, there the globals of the field, of the
+/// production and of the loss rate, and which globals of the first core to copy to which of this one.
+type Sources<'py> = (usize, usize, Option<usize>, Option<usize>, Vec<(usize, f64, f64)>,
+                     Option<(PyRefMut<'py, Core>, usize, usize, usize, usize, Vec<(usize, usize)>)>);
+
+impl FieldSolver {
+    /// Let `run` compute the new values of the field, and store them in the global for them if it succeeds: their largest
+    /// one, and what `run` returns. It does not run for values below `least`.
+    fn with<R>(&mut self, mut core: PyRefMut<Core>, sources: Sources, step: u64, least: f64,
+               run: impl FnOnce(&mut Self, Given, &mut Vec<f64>) -> Option<R>) -> PyResult<Option<(f64, R)>> {
+        let (field, out, production, loss, hills, mut reaction) = sources;
         let size = self.matrix.size;
         let globals = &mut core.0.globals;
         let fits = |at: usize| globals.get(at).is_some_and(|g| g.len() == size);
@@ -735,7 +886,6 @@ impl FieldSolver {
             && ![production, loss].contains(&Some(out)) && hills.iter().all(|h| h.0 != out)) {
             return Err(wrong("wrong global"));
         }
-        let mut reaction = reaction;
         if let Some((own, program, c, made, lost, copies)) = &mut reaction {
             let own = &mut own.0;
             if own.nodes != size || own.channels != 0 || *program >= own.programs.len() || made == lost
@@ -751,7 +901,7 @@ impl FieldSolver {
         let mut result = std::mem::take(&mut globals[out]);
         let start = &globals[field];
         let (low, high) = start.iter().fold((0.0, 0.0), |(low, high): (f64, f64), &c| (low.min(c), high.max(c)));
-        let report = if self.implicit && low < -1e-12 * high.max(scale) {
+        let done = if low < least.min(-1e-12 * high) && least.is_finite() {
             None
         } else {
             let given = Given {
@@ -761,11 +911,11 @@ impl FieldSolver {
                     machine: &mut own.0, program: *program, step, field: *field, made: *made, lost: *lost,
                 }),
             };
-            self.advance(given, &mut result)
+            run(self, given, &mut result)
         };
         let top = largest(&result);
         globals[out] = result;
-        Ok(report.filter(|_| top.is_finite()).map(|r| (top, self.method.name(), r.linear, r.newton, r.halvings, r.floored)))
+        Ok(done.filter(|_| top.is_finite()).map(|done| (top, done)))
     }
 }
 

@@ -4,6 +4,7 @@ mod field;
 mod machine;
 mod math;
 mod multigrid;
+mod runge_kutta;
 mod sampling;
 mod solver;
 mod stencil;

@@ -170,7 +170,7 @@ impl Chebyshev {
                 matrix.sweep(z, r, #[inline(always)] |i, z, around, r| unsafe { r - (*diagonal.get_unchecked(i) * z - around) });
                 dot(r, r).sqrt()
             });
-            if !(size <= 0.5 * before) {
+            if !(size < limit || size <= 0.9 * before) {
                 return None;
             }
         }

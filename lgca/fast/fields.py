@@ -31,19 +31,20 @@ except ImportError:
 __all__ = ["FieldGroup", "reason_against"]
 
 _ITERATIONS = {"auto": "auto", "cg": "cg", "amg": "multigrid"}
+_EXPLICIT = ("RK45", "RK23")
 
 
 def reason_against(operators, pipeline) -> str | None:
     """Why the core cannot solve the equations of these operators, as far as their parameters tell."""
     for operator in operators:
         options = operator.options
-        if operator.solver == "explicit":
-            return "fields with solver='explicit' are integrated by SciPy"
+        if operator.solver == "explicit" and options["method"] not in _EXPLICIT:
+            return f"fields with solver='explicit' and method={options['method']!r} are integrated by SciPy"
         if operator.advection is not None:
             return "fields that are carried by a flow (advection) are solved by SciPy"
-        if options["backend"] == "direct":
+        if options.get("backend") == "direct":
             return "solver_options backend='direct' asks for SciPy's factorization"
-        if options["nonlinear"] != "newton":
+        if options.get("nonlinear", "newton") != "newton":
             return "Picard iteration (solver_options nonlinear='picard') runs in NumPy"
         if any(other.field == operator.field and other._sides != operator._sides for other in pipeline):
             return "two equations of one field with different boundaries"
@@ -59,6 +60,7 @@ class FieldGroup:
     def __init__(self, engine, operators):
         self.engine, self.operators, self.core = engine, list(operators), engine.core
         self.given_up = 0  # steps that the solver left to PDEOperator
+        self.skip = False  # leave the next one to PDEOperator
         self._ready = False
 
     # --------------------------------------------------------------- setup
@@ -89,16 +91,16 @@ class FieldGroup:
                 own, number, c, made, lost, parts = reactions[index]
                 reaction = own, number, c, made, lost, [(places[key], to) for key, to in parts]
             out = engine._place(("solution", operator.field), recorder)
-            self.solvers.append((operator, self._solver(operator), field, out, places.get((index, "production")),
-                                 places.get((index, "loss")), hills, reaction))
+            self.solvers.append((operator, self._solver(operator), (
+                field, out, places.get((index, "production")), places.get((index, "loss")), hills, reaction)))
         self._ready = True
 
     def _solver(self, operator):
         """The solver of an operator, with its matrix in the order of the nodes in the core."""
-        engine, options, steady = self.engine, operator.options, operator.solver == "steady"
+        engine, options, implicit = self.engine, operator.options, operator.solver == "implicit"
         matrix = -operator._A
-        substeps = 1 if steady else options["substeps"]
-        if not steady:
+        substeps = options["substeps"] if implicit else 1
+        if implicit:
             matrix = _identity(engine.nodes) + matrix / substeps
         matrix = matrix.tocsr()[self.order][:, self.order].tocsr()
         matrix.sort_indices()
@@ -107,8 +109,8 @@ class FieldGroup:
             source = source + operator.production
         return lgca_core.FieldSolver(
             list(engine.dims[::-1]), matrix.indptr.astype(np.int32), matrix.indices.astype(np.int32), matrix.data,
-            np.ascontiguousarray(source), not steady, substeps, operator._singular, options["rtol"],
-            options["max_iterations"], _ITERATIONS[options["backend"]])
+            np.ascontiguousarray(source), implicit, substeps, operator._singular, options["rtol"],
+            options.get("max_iterations", 0), _ITERATIONS[options.get("backend", "auto")])
 
     def _recorded(self):
         """The sources of all operators: the recorder, the values to store, and the programs of the reactions."""
@@ -209,19 +211,32 @@ class FieldGroup:
     def run(self, step) -> bool:
         """Solve for the fields after this step; false, and nothing has changed, if ``PDEOperator`` has to do it."""
         core = self.core
+        if self.skip:
+            self.skip = False
+            return False
         if self.program is not None and not core.run_program(self.program, 0, step, 1, False)[0]:
             return False
         results = []
-        for operator, solver, field, out, production, loss, hills, reaction in self.solvers:
-            result = solver.solve(core, field, out, production, loss, hills, reaction, step, operator._stored_largest)
+        for operator, solver, sources in self.solvers:
+            if operator.solver == "explicit":
+                options = operator.options
+                most = 2 ** 31 - 1 if operator._warned else options["warn_evaluations"]
+                result = solver.integrate_explicitly(core, sources, step, operator._stored_largest, options["method"] == "RK23",
+                                                     options["atol"], operator._largest, most)
+            else:
+                result = solver.solve(core, sources, step, operator._stored_largest)
             if result is None:
                 self.given_up += 1
                 return False
             results.append(result)
-        for (operator, _, field, out, *_), result in zip(self.solvers, results):
+        for (operator, _, (field, out, *_)), (largest, *result) in zip(self.solvers, results):
             lgca_core.exchange(core, field, out)
-            operator._stored_largest = result[0]
-            _count(operator.statistics, *result[1:])
+            operator._stored_largest = largest
+            if operator.solver == "explicit":
+                evaluations, operator._largest = result
+                _count_evaluations(operator.statistics, operator.options["method"], evaluations)
+            else:
+                _count(operator.statistics, *result)
         self.engine.ahead = True
         return True
 
@@ -236,6 +251,14 @@ def _count(statistics, method, linear, newton, halvings, floored):
     for name, count in (("backtracks", halvings), ("floored_iterations", floored)):
         if count:
             statistics[name] = statistics.get(name, 0) + count
+
+
+def _count_evaluations(statistics, method, evaluations):
+    """The statistics after a step of the explicit solver."""
+    statistics["calls"] += 1
+    statistics["method"] = method
+    statistics["rhs_evaluations"] = statistics.get("rhs_evaluations", 0) + evaluations
+    statistics["max_rhs_evaluations"] = max(statistics.get("max_rhs_evaluations", 0), evaluations)
 
 
 def _identity(size):

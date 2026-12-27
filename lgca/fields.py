@@ -395,10 +395,11 @@ class PDESpec:
     a geometric multigrid cycle. ``backend="cg"`` asks for conjugate
     gradients with the Jacobi preconditioner and ``"amg"`` for the
     multigrid cycle. ``model.metadata["fields"][field]["backend"]`` names
-    the method of the last step. Advection, Picard iteration,
-    ``backend="direct"`` and ``solver="explicit"`` run in NumPy and SciPy, as
-    does every step that the compiled solver cannot finish, which then warns
-    or raises :class:`FieldSolverError` as described above.
+    the method of the last step. The explicit methods ``"RK45"`` and
+    ``"RK23"`` take the same steps as SciPy's. Advection, Picard iteration,
+    ``backend="direct"`` and the other explicit methods run in NumPy and
+    SciPy, as does every step that the compiled solver cannot finish, which
+    then warns or raises :class:`FieldSolverError` as described above.
 
     Examples
     --------

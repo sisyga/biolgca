@@ -107,6 +107,24 @@ def test_the_core_solves_the_same_equations(geometry, boundary):
             np.testing.assert_allclose(_field(fast), _field(slow), rtol=0, atol=5e-6 * largest, err_msg=f"{name}, {solver}")
 
 
+@pytest.mark.parametrize("method", ["RK45", "RK23"])
+@pytest.mark.parametrize("geometry, boundary", [("lin", "periodic"), ("square", "mixed"), ("hex", "fixed"), ("moore", "no flux")])
+def test_the_explicit_methods_are_those_of_scipy(geometry, boundary, method):
+    """The same steps, so the same number of evaluations and the same field to rounding."""
+    cells, sides = BOUNDARIES[boundary]
+    for number, terms in enumerate(TERMS.values()):
+        operator = PDESpec("u", diffusion=(0.0, 0.4, 3.0)[number % 3], solver="explicit", boundary=sides,
+                           solver_options={"method": method}, **terms)
+        slow, fast = (_model([operator], backend, geometry, boundary=cells, volume_exclusion=number % 2 > 0)
+                      for backend in ("numpy", "fast"))
+        for _ in range(3):
+            slow.step()
+            fast.step()
+        _assert_in_the_core(fast)
+        assert _statistics(fast) == _statistics(slow)
+        np.testing.assert_allclose(_field(fast), _field(slow), rtol=1e-7)
+
+
 @pytest.mark.parametrize("field_updates", ["simultaneous", "sequential"])
 def test_coupled_fields_and_rules_in_one_step(field_updates):
     """Fields that depend on each other and on cells, which rules change in between; steps one by one and at once."""
@@ -223,6 +241,7 @@ def test_changes_from_outside_are_seen_and_the_backend_can_be_changed():
 @pytest.mark.parametrize("parameters, reason", [
     ({"solver_options": {"backend": "direct"}}, "factorization"),
     ({"advection": (0.1, 0.0)}, "advection"),
+    ({"solver": "explicit", "solver_options": {"method": "BDF"}}, "BDF"),
 ])
 def test_equations_that_numpy_solves(parameters, reason):
     """They give the same result, next to rules in the core, and the report says why."""
@@ -253,3 +272,21 @@ def test_an_iteration_that_does_not_converge_ends_as_with_numpy(allowed):
     slow, fast = run("numpy"), run("fast")
     assert slow[0] == fast[0] and slow[0]
     np.testing.assert_allclose(fast[1], slow[1], rtol=1e-5)
+
+
+def test_the_explicit_solver_warns_once_that_it_takes_long():
+    model = _model([PDESpec("u", diffusion=30.0, solver="explicit")], "fast")
+    with pytest.warns(UserWarning, match="evaluations"):
+        model.step()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model.step()
+    assert [segment.fields.given_up for segment in model.backend.plan if segment.fields] == [1]  # the first step
+
+
+def test_a_steady_field_at_which_nothing_changes_stays_in_the_core():
+    """Its residual is at rounding, where neither Newton's method nor a line search can reduce it."""
+    model = _model([PDESpec("u", diffusion=0.1, decay=0.1, boundary={"value": 1.0}, solver="steady",
+                            cells=[{"uptake": 0.1, "saturation": 0.2}])], "fast", "hex", (60, 60), propagation=False)
+    model.backend.advance(model, 12)
+    _assert_in_the_core(model)

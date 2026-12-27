@@ -147,7 +147,10 @@ class FastBackend:
         self.snapshot.take(self.core, [place for key, place in self._places.items() if key[0] == "field"])
         done = False
         try:
-            done = all(self._run(segment, step, 1) for segment in self.plan)
+            stopped = next((segment for segment in self.plan if not self._run(segment, step, 1)), None)
+            done = stopped is None
+            if not done and stopped.fields is not None:
+                stopped.fields.skip = True  # the step begins again: no second try
         except BaseException as exc:
             exc.add_note(f"step {step} was rolled back: the model is in the state before it")
             raise
