@@ -272,6 +272,7 @@ def test_two_versions_of_a_rule_in_python_stay_apart(monkeypatch):
     assert np.array_equal(channel_counts(repeated), channel_counts(expected.lgca))
 
 
+@pytest.mark.needs_threads
 def test_a_mistake_in_a_rule_in_python_shows_before_the_model_plays(browser, monkeypatch):
     from lgca.studio import python_rules
 
