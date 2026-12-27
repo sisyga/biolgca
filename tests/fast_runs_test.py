@@ -123,8 +123,12 @@ def test_an_interrupted_run_keeps_the_state_and_the_number_of_steps_together():
     compiled = build_model(model(steps=10 ** 6, observers=[PopulationRecorder(Schedule(every=1000)), CallbackObserver(
         lambda lgca, step: threading.Timer(0.2, os.kill, (os.getpid(), signal.SIGINT)).start(),
         Schedule(steps=[1000]))]), backend="fast")
-    with pytest.raises(KeyboardInterrupt):
-        compiled.run(showprogress=False)
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)  # shells let programs in the background ignore it
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            compiled.run(showprogress=False)
+    finally:
+        signal.signal(signal.SIGINT, before)
     done, end, lgca = compiled._step, compiled.metadata["runtime"]["end_step"], compiled.lgca
     assert 1000 <= done < 10 ** 6 and done - end in (0, 1)  # 1: interrupted while the observers read the last step
     assert lgca.n_steps[-1] == end - end % 1000 and len(lgca.n_t) == len(lgca.n_steps)

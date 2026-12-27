@@ -155,6 +155,13 @@ class FastBackend:
         if sync:
             self.export()
 
+    def release(self) -> None:
+        """Hand the model back to NumPy, with its arrays up to date."""
+        self.export()
+        for operator in _flat(self.pipeline.operators) if self.lgca is not None else ():
+            if isinstance(operator, PDEOperator):
+                operator.conjugate_gradients = cg
+
     def prepare(self, model) -> None:
         """Record the rules now rather than in the next step, so that :meth:`report` knows them all."""
         self._bind(model)

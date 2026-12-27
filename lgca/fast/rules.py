@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..lattice_state import random_occupancy
+from .. import lattice_state
 from ..research_models import _net_change, excitable_medium
 
 __all__ = ["recordable"]
@@ -22,7 +22,7 @@ def _excitable_medium(state, alpha=1.0, beta=0.05, N=50):
         rho = x / velocity
         x = np.clip(x + _net_change(rng, rho**2 * (1 + inhibition), rho * (rho**2 + inhibition)), 0, velocity)
     new = np.zeros_like(counts)
-    new[..., activator, :velocity] = random_occupancy(rng, x, velocity)
+    new[..., activator, :velocity] = lattice_state.random_occupancy(rng, x, velocity)  # (the module's own: `recording` replaces it)
     new[..., inhibitor, velocity:] = np.arange(rest) < n_y[..., None]
     state.counts = new
 

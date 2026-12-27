@@ -1445,7 +1445,7 @@ class CompiledModel:
         if name == old:
             return
         if name == "numpy":
-            self.backend.export()
+            self.backend.release()
             self.backend = None
         else:
             from .fast import FastBackend

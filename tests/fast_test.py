@@ -80,6 +80,25 @@ def test_rules_with_chance_have_the_same_statistics(volume_exclusion):
     assert np.all(first.std(0) > 0)
 
 
+def test_the_examples_run_in_the_core():
+    """All but those with a rule that needs NumPy; also under ``use_backend``, which hands them back to NumPy."""
+    from lgca.studio import gallery
+
+    needs_numpy = {"example:custom_rest_or_align": ["custom.rest_or_align"], "example:tumour_spheroid": ["tumour_spheroid.stir"],
+                   "example:evolutionary_go_or_grow": ["go_or_rest", "go_or_grow.growth", "random_walk"],  # 25 nodes
+                   "zoo:mutational_meltdown": ["birth_death", "reorientation.boltzmann"]}  # 16 nodes
+    left = {}
+    for entry in gallery.gallery():
+        compiled = build_model(gallery.load(entry["id"]), backend="fast")
+        compiled.advance(2)
+        names = [row["name"] for row in compiled.backend.report() if not row["compiled"]]
+        if names:
+            left[entry["id"]] = names
+        compiled.use_backend("numpy")
+        compiled.step()
+    assert left == needs_numpy
+
+
 def test_a_rule_written_in_python_inside_a_document(monkeypatch):
     from lgca.studio import documents, export, gallery, python_rules, python_templates
     from lgca.studio.patterns import DocumentError

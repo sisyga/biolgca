@@ -84,7 +84,7 @@ def _check_core(wanted) -> None:
     here = core_version()
     if here is None:
         raise ImportError(f"This run was made with {engine('fast', wanted)}, which is not installed on this computer, and "
-                          "only the core repeats it. Install the package lgca_core, or write backend=\"numpy\" in the "
+                          "only the core repeats it. pip install \"biolgca[fast]\" installs it; or write backend=\"numpy\" in the "
                           "call of replay: this gives another run of the same model, with other random numbers.")
     if wanted is not None and here != wanted:
         warn_user(f"This run was made with lgca_core {wanted}; version {here}, which is installed here, may give another "
