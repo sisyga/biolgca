@@ -28,6 +28,8 @@ export async function api(path, { method, body, raw, blob, signal: abort } = {})
   if (!response.ok) { let detail = null; try { detail = (await response.json()).error; } catch { /* not JSON */ } throw new StudioError(detail, response.status); }
   return blob ? { blob: await response.blob(), name: /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] } : response.json();
 }
+/** The name of this window's model on the server. */
+export const sessionKey = () => sessionId;
 /** The URL of a download of the running model, e.g. `sessionUrl('timeseries.csv')`. */
 export const sessionUrl = (name) => `/api/session/${sessionId}/${name}`;
 
@@ -183,8 +185,6 @@ export async function reset(seed = 'same') {
   if (answer?.info) info.value = answer.info;
   return answer;
 }
-/** Run the rules in the compiled core, or in NumPy; the model goes on from where it is. */
-export const setFast = (fast) => quiet(send('backend', { fast }));
 export function setSpeed(changes) { speed.value = { ...speed.value, ...changes }; quiet(send('speed', speed.value)); }
 
 /** Which fields and traits the frames carry: those that the view shows, and what panels ask for. */

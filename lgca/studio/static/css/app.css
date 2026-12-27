@@ -187,6 +187,7 @@
 .concept-words { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); } .concept-words strong { color: var(--ink); font-weight: 600; }
 
 /* ----------------------------------------------------------- Python, shortcuts */
+.python-what { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-bottom: var(--s4); } .python-what .lead { margin: 0; }
 .python-code { display: grid; grid-template-columns: auto minmax(0, 1fr); max-height: min(56vh, 520px); border: 1px solid var(--line); border-radius: var(--r2); background: var(--panel-2); font: 400 12px/1.6 var(--mono); }
 .python-code pre { margin: 0; padding: var(--s3); font-size: 12px; } .python-code .lines { padding-left: 0; tab-size: 4; } .python-code .line-numbers { position: sticky; left: 0; background: var(--panel-2); color: var(--ink-3); text-align: right; user-select: none; }
 .python-code .lines { position: relative; } .python-code .line-numbers { z-index: 1; } .changed-line { position: absolute; left: 0; right: 0; opacity: 0; background: color-mix(in oklab, var(--accent) 28%, transparent); scroll-margin: 24px 0; pointer-events: none; }

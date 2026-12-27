@@ -46,6 +46,7 @@ Decisions:
 | `lgca/studio/gallery.py`, `lgca/studio/examples/*.json` | examples of the gallery; a file is a document with `gallery: {question, level, order}` |
 | `lgca/studio/course.py`, `lgca/studio/lessons/*.json` | the guided lessons (below) |
 | `lgca/studio/export.py` | model file, Python script, project file, data |
+| `lgca/studio/replay.py` | repeats a run cell by cell: what the Python script calls |
 | `lgca/studio/static/index.html`, `css/`, `js/` | the interface |
 | `lgca/fast/`, `rust/` | the compiled core that runs the rules, if `lgca_core` is installed ("Compiled core") |
 | `browser/` | the interface as a web page without a server (`browser/README.md`) |
@@ -113,6 +114,12 @@ The browser owns the document and always sends all of it. It is JSON:
 A **project file** (`*.biolgca.json`) is the document with its arrays added under `"arrays"`. A **model
 file** is the plain `ModelSpec` JSON (patterns filled in, muted rules left out). Both can be opened.
 
+`studio.backend` (`"fast"` or `"numpy"`) is the user's choice of what runs the rules; without it, the compiled core
+does if it is installed. A project file also has `studio.ran`: `{backend, lgca_core or numpy (the version), biolgca,
+seed, steps, changes}` of the run in the window. If another core is installed where the project is opened, a notice
+says that the same seed may give another run. A model file has no place for this, so that it is the last line of the
+details, which goes away when Studio opens the file.
+
 ## HTTP
 
 The page is opened as `/?token=...`; the server then sets a cookie. Every other request needs the cookie
@@ -141,6 +148,14 @@ for more than the file holds, or with more than 1 GB of arrays are refused, and 
 an exported model file records the numbers of cells and the densities. The exported script imports the modules of the
 user's own rules, cues and reactions; for those of a notebook it says where to copy their code.
 
+**Repeating a run.** The session keeps the document that the run was built from and a log of all that was changed
+since: rules, strokes of the brush, the compiled core switched on or off, each with its step (`Session.what_ran`).
+The exported script writes them as `changes()`, and `lgca.studio.replay.replay` makes them again after the same
+steps, so that it ends with the same cells. For this, everything that changes the running model must be in the log,
+and nothing else may draw from its random numbers. A model that has not made a step starts anew with the new rules,
+without an entry. Going back to a kept state goes back to its log. If the core is missing where the script runs, it
+stops and says so; another version of the core gives a warning.
+
 | Request | Answer |
 | --- | --- |
 | `GET /api/catalogue` | see "Catalogue" |
@@ -148,7 +163,7 @@ user's own rules, cues and reactions; for those of a notebook it says where to c
 | `GET /api/gallery/<id>` | a document |
 | `GET /api/lessons`, `GET /api/lessons/<id>` | the guided lessons, one of them with its steps (see Lessons) |
 | `POST /api/open` (raw file body, `?name=`) | a document, from a project, model (JSON/YAML) or `.npz`-backed file |
-| `POST /api/export/model`, `/python`, `/project` (a document) | the file, as attachment |
+| `POST /api/export/model`, `/python`, `/project` `{"document", "session", "repeat"}` | the file, as attachment. The session, if it runs this document, adds what ran it; with `repeat` (default) the script repeats this run, else it runs the model from its start |
 | `POST /api/blocks/check` `{"kind": "rule" or "cue", "program", "values", "document"}` | see "Blocks" |
 | `POST /api/python/check` `{"source"}` | see "Rules written in Python"; only in the browser version |
 | `POST /api/operators/describe` `{"document"}` | `[{id, summary}]`, one line per rule |
@@ -165,11 +180,10 @@ connection for ten minutes; a client that reconnects with the same session id go
 
 | `type` | Fields | Effect |
 | --- | --- | --- |
-| `sync` | `document`, `restart` (bool) | make the running model match the document. If only the dynamics (and names, notes, view) changed, the cells stay and the run goes on (`CompiledModel.reconfigure`); otherwise, or with `restart`, the model is built again at step 0. Answer: `info`, `restarted`, `warnings`. A document that fails changes nothing. |
+| `sync` | `document`, `restart` (bool) | make the running model match the document. If only the dynamics (and names, notes, view) changed, the cells stay and the run goes on (`CompiledModel.reconfigure`); otherwise, or with `restart`, the model is built again at step 0. `studio.backend` takes effect from the present state on. Answer: `info`, `restarted`, `warnings`. A document that fails changes nothing. |
 | `play`, `pause` | | |
 | `step` | `n` | `n` steps, then a frame |
 | `reset` | `seed` (`"same"`, `"new"` or a number) | build again; `"new"` draws a seed, returned as `info.seed` |
-| `backend` | `fast` (bool) | run the rules in the compiled core or in NumPy, from the present state on; answer: `info` |
 | `speed` | `steps_per_frame`, `fps` (0: as fast as possible, with up to 30 frames a second and as many steps between them as the model manages) | |
 | `subscribe` | `fields: [names]`, `traits: [names]`, `trait_values: name or null` | what frames carry besides the cells |
 | `ack` | `frame` | flow control: at most two frames are under way |
@@ -253,8 +267,8 @@ With `lgca_core` installed (`rust/`, built with `maturin`), a session runs its m
 (`lgca/fast/`). Every rule is run once on arrays that write down what is done to them; the core repeats this program
 for the whole lattice, together with the propagation. What cannot be written down runs in NumPy as before: rules that
 loop over cells or nodes, `pde` (whose linear systems the core solves), the inflow boundary, and all identity-based models.
-A seed gives other random numbers in the core than in NumPy, so another run of the same model: an exported script
-repeats the statistics of what was seen, not the cells. The session measures in the core and copies the cells to
+A seed gives other random numbers in the core than in NumPy, so another run of the same model: files say which of them
+ran it. The session measures in the core and copies the cells to
 Python only for a frame (`model.step(export=False)`).
 
 ## Rules written in Python

@@ -1,7 +1,7 @@
 // The Save menu: the model, the view and the data of the run as files; preview of the Python script; recording.
 import { html, computed, useEffect, useState } from '../lib.js';
 import { status } from '../store.js';
-import { Button, Dialog, Field, Menu, Note, NumberField, Switch, toast } from '../ui.js';
+import { Button, Dialog, Field, Menu, Note, NumberField, Segmented, Switch, toast } from '../ui.js';
 import { reset, play, saveBlob } from '../connection.js';
 import { saveProject, saveModel, saveData, pythonScript, loadMedia, record, setDialog } from './actions.js';
 import { PythonCode } from './python.js';
@@ -30,10 +30,16 @@ export function SaveMenu() {
     tip="Save" onClick=${toggle}>Save<//>`} items=${items} />`;
 }
 
-/** The model as a Python script, with colours, to copy or save. */
+/** The run in the window, or the model from its start, as a Python script, with colours, to copy or save. */
 export function PythonDialog() {
   const [script, setScript] = useState(null), [error, setError] = useState(null), [copied, setCopied] = useState(false);
-  useEffect(() => { pythonScript().then(setScript, setError); }, []);
+  const [started] = useState(status.value.step > 0), [repeat, setRepeat] = useState(started);
+  useEffect(() => {
+    let asked = true;
+    setScript(null); setError(null);
+    pythonScript(repeat).then((text) => asked && setScript(text), (problem) => asked && setError(problem));
+    return () => { asked = false; };
+  }, [repeat]);
   const copy = async () => {
     try { await navigator.clipboard.writeText(script.text); } catch {   // no clipboard without https on another host name
       const area = Object.assign(document.createElement('textarea'), { value: script.text }); document.querySelector('.dialog').append(area); area.select(); document.execCommand('copy'); area.remove();
@@ -41,11 +47,12 @@ export function PythonDialog() {
     setCopied(true); setTimeout(() => setCopied(false), 2000);
   };
   const close = () => setDialog(null);
-  return html`<${Dialog} title="The model as a Python script" width=${860} class="python-dialog" onClose=${close} footer=${html`
+  return html`<${Dialog} title="Python script" width=${860} class="python-dialog" onClose=${close} footer=${html`
       <span class="hint grow">Run it with <code>python ${script?.name || 'model.py'}</code></span>
       <${Button} icon=${copied ? 'check' : 'copy'} disabled=${!script} onClick=${copy}>${copied ? 'Copied' : 'Copy'}<//>
       <${Button} kind="primary" icon="download" disabled=${!script} onClick=${() => { saveBlob(new Blob([script.text], { type: 'text/x-python' }), script.name); close(); toast('Python script saved to Downloads'); }}>Save script<//>`}>
-    <p class="lead">This code repeats the run in the window.</p>
+    <div class="python-what">${started && html`<${Segmented} label="What to write" value=${repeat} onChange=${setRepeat} options=${[{ value: true, label: 'This run' }, { value: false, label: 'The model' }]} />`}
+      <p class="lead">${repeat ? 'Repeats the run in the window, cell by cell, with what you changed on the way.' : 'Runs the model as it is now, from its start.'}</p></div>
     ${error ? html`<${Note} level="error">The script could not be written: ${error.message}<//>` : script ? html`<${PythonCode} text=${script.text} />` : html`<div class="python-code skeleton" style="height:320px"></div>`}
   <//>`;
 }

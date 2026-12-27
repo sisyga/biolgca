@@ -69,6 +69,22 @@ class AssetStore:
                                 "again.") from None
 
 
+# ------------------------------------------------------------------ what ran a model
+
+_ENGINE = re.compile(r"\s*Run in biolgca Studio by ([^\n]*), seed \d+\.$")
+
+
+def engine_line(engine: str, seed: int) -> str:
+    """What a model file tells about the run in Studio."""
+    return f"Run in biolgca Studio by {engine}, seed {seed}."
+
+
+def without_engine(details: str) -> tuple[str, bool]:
+    """The details of a model without that line, and whether it names NumPy."""
+    found = _ENGINE.search(details)
+    return (details, False) if found is None else (details[:found.start()], found[1].startswith("NumPy"))
+
+
 # ------------------------------------------------------------------ from a ModelSpec
 
 def document_from_spec(spec: ModelSpec, assets: AssetStore, studio: Mapping | None = None) -> dict:
@@ -78,9 +94,14 @@ def document_from_spec(spec: ModelSpec, assets: AssetStore, studio: Mapping | No
     model["time"].pop("timing_trace", None)
     _canonical(model)
     _use_patterns(model, assets)
+    description, studio = model.get("description") or {}, dict(studio or {})
+    if description.get("details"):
+        description["details"], numpy = without_engine(description["details"])
+        if numpy and not model["state"].get("identity_based"):  # these run with NumPy anyway
+            studio["backend"] = "numpy"
     for index, operator in enumerate(model["dynamics"]["operators"]):
         operator["_id"] = f"r{index}"
-    return {"format": FORMAT, "version": VERSION, "model": model, "studio": dict(studio or {})}
+    return {"format": FORMAT, "version": VERSION, "model": model, "studio": studio}
 
 
 def _references(value, assets):

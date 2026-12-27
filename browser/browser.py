@@ -237,9 +237,7 @@ def _route(method, path, query, body):
         case ["start"]: return _json(gallery.document("start:flocking", assets))
         case ["open"]: return _json(documents.open_file(query.get("name", "model.json"), body, assets))
         case ["export", kind]:
-            document = data()
-            write = {"model": export.model_file, "python": export.python_script, "project": export.project_file}[kind]
-            return _file(*write(document.get("document", document), assets))
+            return _file(*export.write(kind, data(), assets, sessions.get(data().get("session"))))
         case ["blocks", "check"]: return _json(catalogue.check_blocks(data()))
         case ["python", "check"]: return _json(python_rules.check(data()["source"]))
         case ["operators", "describe"]: return _json(catalogue.describe_operators(data().get("document", data())))

@@ -2,11 +2,11 @@
 // the page, because it changes with every frame.
 import { html, computed, effect, useEffect, useRef } from '../lib.js';
 import { status, info, speed, doc, rules } from '../store.js';
-import { togglePlay, step, reset, setSpeed, setFast } from '../connection.js';
+import { togglePlay, step, reset, setSpeed } from '../connection.js';
 import { Button, Popover, NumberField, Field, Switch } from '../ui.js';
 import { Icon } from '../icons.js';
 import { ruleTitle } from '../rules/facts.js';
-import { newSeed, setSeed, record, saveData } from './actions.js';
+import { newSeed, setSeed, setFast, record, saveData } from './actions.js';
 
 // -------------------------------------------------------------------- speed
 
