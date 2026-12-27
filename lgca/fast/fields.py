@@ -20,8 +20,8 @@ import numpy as np
 from .. import switching
 from ..operator_base import read_only
 from .program import assemble
-from .record import DRAWS, LATTICE, MOST, Recorder, Traced, TraceError, _cast, _values
-from .state import RecordedState, recording
+from .record import DRAWS, LATTICE, Recorder, Traced, TraceError, _cast, _values
+from .state import recording
 
 try:
     import lgca_core
@@ -83,7 +83,7 @@ class FieldGroup:
         self.order = np.arange(engine.nodes).reshape(engine.dims).ravel(order="F")  # node of the core -> of lgca
         recorder, outputs, reactions = self._recorded()
         places = {}
-        program = assemble(recorder, self._cells.ids.ravel().tolist(), outputs)
+        program = assemble(recorder, [], outputs)
         self.program = None
         if outputs:
             self.program = _load(self.core, program, lambda key: engine._place(key, recorder))
@@ -127,15 +127,13 @@ class FieldGroup:
         """The sources of all operators: the recorder, the values to store, and the programs of the reactions."""
         engine = self.engine
         recorder = Recorder(engine.dims)
-        ids = [recorder.source("cell", channel, (0.0, 1.0 if engine.exclusion else MOST), True, bool(engine.exclusion))
-               for channel in range(engine.n_species * engine.K)]
-        self._cells = cells = Traced(recorder, np.reshape(ids, (engine.n_species, engine.K)), "i")
+        cells = engine.cells_of(recorder)
         outputs, reactions = {}, {}
         functions = list(switching._CUES.values())
         functions += [entry.function for operator in self.operators for entry in operator.reactions]
         with recording(recorder, functions):
             for index, operator in enumerate(self.operators):
-                state = RecordedState(engine, recorder, cells, {}, kind=None)
+                state = engine.state_of(recorder, cells, {}, kind=None)
                 state._read_only = True
                 production, loss = [], []
                 if isinstance(operator.production, str):
@@ -184,7 +182,9 @@ class FieldGroup:
         """The program that computes ``made`` and ``lost`` from the field ``c``; values that do not depend on c, and
         that it needs, are computed with the sources."""
         core = lgca_core.Core(self.engine.nodes, 0, True)
-        places, parts, part = {}, {}, SimpleNamespace(instructions=[], made_by={}, constants=recorder.constants, guards=[])
+        places, parts = {}, {}
+        part = SimpleNamespace(instructions=[], made_by={}, constants=recorder.constants, guards=[], domain=recorder.domain,
+                               population=None)
 
         def place(key):
             if key not in places:
@@ -304,10 +304,5 @@ def _depend(recorder, source) -> set:
 
 def _load(core, program, place) -> int:
     """Give a program to a core; ``place`` finds the numbers of its globals."""
-    from .engine import _named
-
-    places = [place(key) for key in program.globals]
-    stages = [([(code, table, places[a], places[b], weights) for code, table, a, b, weights in before], _named(code, places))
-              for before, code in program.stages]
-    commits = [(places[a], places[b]) for a, b in program.commits]
-    return core.add_program(stages, program.constants, program.registers, commits, None)
+    arguments, finish = program.placed(place)
+    return core.add_program(*arguments, None, finish)

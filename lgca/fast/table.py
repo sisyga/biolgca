@@ -1,0 +1,175 @@
+"""The cells of identity-based models in the compiled core: labels, places, traits and families.
+
+The core keeps a table of the cells and one array per trait with a value for every label (``rust/src/population.rs``).
+:class:`CellTable` brings what Python changed into the core and what the core changed back into the model. Traits and
+families only ever grow with the labels, so only the values from the first changed label on are handed over.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ..cells import TraitArray, _found_families, slot_maps, trait_array
+from .record import TraceError
+
+__all__ = ["CellTable"]
+
+_MOST_CHANNELS = 52  # a number holds one bit per channel
+_LARGEST = 2 ** 53  # integers are kept as floats
+
+
+class CellTable:
+    """The table of the cells of ``engine.lgca`` in ``engine.core``."""
+
+    def __init__(self, engine):
+        self.engine, self.lgca, self.core, self.K = engine, engine.lgca, engine.core, engine.K
+        # nodes in the core have the first coordinate next to each other
+        self.order = np.arange(engine.nodes).reshape(engine.dims).ravel(order="F")  # node of the core -> of lgca
+        self.rank = np.empty_like(self.order)
+        self.rank[self.order] = np.arange(engine.nodes)
+        self.lists = hasattr(self.lgca, "_cell_table")  # without volume exclusion
+        maps = self.maps = self.lgca._slot_table() if self.lists else slot_maps(self.lgca)
+        to = maps["propagation"][maps["padded"]]
+        to = np.where(to >= 0, maps["boundary"][to], -1)
+        inner = np.where(to >= 0, maps["interior"][to], -1)
+        if np.any((to >= 0) & (inner < 0)):
+            raise TraceError("cells that stay behind the boundary for more than one step")
+        self.core.set_destinations(self._to_core(inner)[self._to_model(np.arange(len(inner)))])
+        self.traits = {}  # name -> number of the trait in the core
+        self.sent = {}  # name -> the values that the core had when model and core were the same
+        self.last = self.counters = None
+
+    @staticmethod
+    def reason_against(lgca) -> str | None:
+        """Why the core cannot hold the cells of a model."""
+        from ..nove_ib_base import _STORE_BOUNDARIES, NoVE_IBLGCA_base
+
+        if isinstance(lgca, NoVE_IBLGCA_base):
+            if lgca.bc not in _STORE_BOUNDARIES:
+                return f"the boundary {lgca.bc!r} of this model"
+            _, slots = lgca._cell_table()
+            if np.any(lgca._slot_table()["interior"][slots] < 0):
+                return "cells behind the boundary"
+        elif lgca.K > _MOST_CHANNELS:
+            return f"more than {_MOST_CHANNELS} channels with volume exclusion"
+        for name in lgca.props:
+            values = lgca.props[name]
+            values = values.values if isinstance(values, TraitArray) else np.asarray(values)
+            if values.dtype.kind not in "bif" or values.dtype.kind == "f" and values.dtype != float:
+                return f"the trait {name!r}, whose values are of type {values.dtype}"
+            if values.shape != (int(lgca.maxlabel) + 1,):
+                return f"the trait {name!r}, which does not have one value per label"
+            if values.dtype.kind == "i" and values.size and np.abs(values).max() >= _LARGEST:
+                return f"the trait {name!r}, whose values are too large"
+        return None
+
+    def kinds(self) -> dict:
+        """The kind of the values of every trait: ``"b"``, ``"i"`` or ``"f"``."""
+        return {name: trait_array(self.lgca, name).dtype.kind for name in self.lgca.props}
+
+    def widen(self, kinds) -> bool:
+        """Traits that rules give values of another kind become arrays of that kind, as in ``TraitArray``."""
+        changed = False
+        for name, kind in kinds.items():
+            trait = trait_array(self.lgca, name)
+            if trait.dtype.kind != kind:
+                trait._fit(np.zeros(0, dtype={"b": bool, "i": np.int64, "f": float}[kind]))
+                changed = True
+        return changed
+
+    # --------------------------------------------------------------- to the core
+
+    def _to_core(self, slots):
+        """Slots of the core, ``node * K + channel``, for slots of the model's interior; -1 stays."""
+        return np.where(slots >= 0, self.rank[slots // self.K] * self.K + slots % self.K, -1)
+
+    def _to_model(self, slots):
+        return self.order[slots // self.K] * self.K + slots % self.K
+
+    def _read(self):
+        """Labels and slots of the cells of the model; the same object as last time if nothing changed."""
+        if self.lists:
+            table = self.lgca._cell_table()
+            last = self.last
+            if table is last or last is not None and all(np.array_equal(a, b) for a, b in zip(table, last)):
+                return last
+            return table
+        nodes = self.lgca.nodes
+        return self.last if self.last is not None and np.array_equal(nodes, self.last) else nodes.copy()
+
+    def send(self, force: bool) -> None:
+        """Bring what Python changed since the last step into the core; everything if ``force``."""
+        lgca, core = self.lgca, self.core
+        now = self._read()
+        counters = int(lgca.maxlabel), int(getattr(lgca, "maxfamily", 0))
+        if force or now is not self.last or counters != self.counters:
+            if self.lists:
+                labels, slots = now
+                slots = self.maps["interior"][slots]
+            else:
+                labels = now[self.engine.interior].ravel()
+                slots = np.flatnonzero(labels)
+                labels = labels[slots]
+            if np.any(slots < 0) or len(labels) and labels.max() > counters[0]:
+                raise TraceError("cells behind the boundary, or labels above maxlabel")
+            core.set_table(self._to_core(slots).astype(np.int64), labels.astype(np.int64), counters[0] + 1, counters[1])
+            self.last, self.counters = now, counters
+        for name in lgca.props:
+            values = trait_array(lgca, name).values
+            if name not in self.traits:
+                self.traits[name] = core.add_trait()
+            last = self.sent.get(name)
+            if force or last is None or len(last) != len(values) or not np.array_equal(last.values, values, equal_nan=True):
+                core.set_trait(self.traits[name], values.astype(float))
+                self.sent[name] = TraitArray(values.astype(float))
+
+    # ------------------------------------------------------------- from the core
+
+    def table(self):
+        """Labels and slots of the cells in the core; the slots are those of the model's interior."""
+        slots, labels = self.core.table()
+        return labels, self._to_model(slots)
+
+    def cells(self):
+        """Cells per channel, shape ``dims + (1, K)``."""
+        _, slots = self.table()
+        return np.bincount(slots, minlength=self.engine.nodes * self.K).reshape(self.engine.dims + (1, self.K))
+
+    def labels(self):
+        """With volume exclusion: the label of the cell in every channel, 0 if it is empty."""
+        labels, slots = self.table()
+        nodes = np.zeros(self.engine.nodes * self.K, dtype=self.lgca.nodes.dtype)
+        nodes[slots] = labels
+        return nodes.reshape(self.engine.dims + (self.K,))
+
+    def export(self) -> None:
+        """Bring cells, traits and families of the model up to date."""
+        lgca, core = self.lgca, self.core
+        count, families = core.counters()
+        for name, index in self.traits.items():
+            if name not in lgca.props:
+                continue
+            first, values = core.new_values(index)
+            for trait in (trait_array(lgca, name), self.sent[name]):
+                old, own = len(trait), values.astype(trait.dtype, copy=False)
+                if first < old:
+                    trait[first:old] = own[:old - first]
+                trait.extend(own[old - first:])
+        lgca.maxlabel = count - 1
+        ancestors = core.new_ancestors()
+        if len(ancestors):
+            _found_families(lgca, ancestors)
+        if self.lists:
+            labels, slots = self.table()
+            lgca._set_cell_table(labels, self.maps["padded"][slots])
+            self.last = lgca._cell_table()
+        else:
+            nodes = np.zeros_like(lgca.nodes)
+            nodes[self.engine.interior] = self.labels()
+            lgca.nodes = nodes
+            lgca.apply_boundaries()
+            self.last = lgca.nodes.copy()
+        lgca.update_dynamic_fields()
+        self.counters = count - 1, int(getattr(lgca, "maxfamily", 0))
+        if self.counters[1] != families and hasattr(lgca, "family_props"):
+            raise RuntimeError(f"the core has {families} families, the model {self.counters[1]}")

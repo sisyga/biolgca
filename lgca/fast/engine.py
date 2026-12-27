@@ -13,17 +13,20 @@ import numpy as np
 from scipy.sparse.linalg import cg
 
 from .. import switching
+from .._warnings import warn_user
 from ..blocks.operators import BlocksOperator, _compile_for, _plain_values
 from ..fields import PDEOperator
 from ..lattice_state import UnknownFieldError, _pad_field, channel_mask
 from ..operator_base import read_only
 from ..pipeline import BoltzmannReorientationOperator, _apply_operators, _field_groups
 from ..rules import CellWeights, FunctionInteractionOperator, StackOperator
+from .cells import NeedsFamiliesError, Population
 from .fields import FieldGroup, reason_against
 from .program import assemble
 from .record import MOST, Recorder, Traced, TraceError
 from .rules import recordable
-from .state import RecordedState, recording
+from .state import RecordedCellState, RecordedState, _table, recording
+from .table import CellTable
 
 try:
     import lgca_core
@@ -34,11 +37,32 @@ __all__ = ["FastBackend", "available"]
 
 _BRANCHES = 16  # recorded in a row before a step is left to NumPy
 _FEWEST_NODES = 32  # smaller lattices gain nothing, and their shapes look like those of channels and species
+INTERFACE = 2  # of the core that this module works with, ``INTERFACE`` in rust/src/lib.rs
 
 
 def available() -> bool:
-    """Whether the compiled core is installed."""
-    return lgca_core is not None
+    """Whether the compiled core is installed, in a version that fits."""
+    return _problem() is None
+
+
+def _problem() -> str | None:
+    if lgca_core is None:
+        return "the compiled core (lgca_core) is not installed"
+    other = getattr(lgca_core, "INTERFACE", 1)
+    if other != INTERFACE:
+        from .. import __version__
+
+        problem = (f"the installed compiled core, biolgca-core {getattr(lgca_core, '__version__', '?')}, does not fit "
+                   f"biolgca {__version__} (interface {other} instead of {INTERFACE}); pip install --upgrade "
+                   '"biolgca[fast]" gets one that does')
+        if not _WARNED:
+            _WARNED.append(problem)
+            warn_user(problem, RuntimeWarning)
+        return problem
+    return None
+
+
+_WARNED = []
 
 
 def _conjugate_gradients(matrix, right, x0, rtol, atol, M, callback, maxiter):
@@ -94,6 +118,8 @@ class FastBackend:
     def __init__(self):
         self.lgca, self.unsupported = None, None
         self.ahead = False  # of the arrays of the model
+        self.stale = False  # the traits of the cells have changed: record the rules again
+        self.table = None  # the cells of an identity-based model
         self.written = set()  # fields that programs change
         self.refused = {}  # id of an operator -> why NumPy runs it
 
@@ -111,6 +137,8 @@ class FastBackend:
             return
         self._import()
         while steps > 0:
+            if self.stale:
+                self._plan_anew()
             if len(self.plan) == 1 and self.plan[0].compiled:
                 model.lgca._validate_evolution()
                 done = self._run(self.plan[0], model._step + 1, steps)
@@ -254,9 +282,10 @@ class FastBackend:
 
     def _bind(self, model):
         lgca, pipeline = model.lgca, model.pipeline
-        if lgca is not self.lgca:
+        identity = hasattr(lgca, "props")
+        if lgca is not self.lgca or identity and not self.ahead and self._reason_against(lgca) != self.reason:
             self.lgca, self.plan, self.pipeline = lgca, None, None
-            self.unsupported = self._reason_against(lgca)
+            self.unsupported = self.reason = self._reason_against(lgca)
             if not self.unsupported:
                 self._take(lgca, model.spec.time.seed)
         if self.unsupported:
@@ -269,19 +298,46 @@ class FastBackend:
             self.pipeline, self.marks, self.refused = pipeline, (marks, propagate), {}
             self._tables = {key: table for key, table in self._tables.items() if key[0] != "gradient"}
             self.plan = self._planned()
+            if self.table is not None:
+                self._start_families()
+
+    def _plan_anew(self):
+        """The traits have changed: what could not be recorded before may be recorded now."""
+        self.stale, self.refused, self.kinds = False, {}, self.table.kinds()
+        self.plan = self._planned()
+
+    def _start_families(self):
+        """Give the cells families if a rule founds new ones, as the rule would when it runs for the first time."""
+        if "family" in self.lgca.props:
+            return
+        for segment in self.plan:
+            if segment.compiled and segment.fields is None:
+                try:
+                    self._trace(segment.operators, (), None)
+                except _RefusedError as refusal:
+                    if isinstance(refusal.__cause__, NeedsFamiliesError):
+                        self.export()
+                        self.lgca.init_families(type="homogeneous", mutation=True)
+                        self._import()
+                        self._plan_anew()
+                        return
+                except (ValueError, ArithmeticError):
+                    pass  # shows when the step runs
 
     @staticmethod
     def _reason_against(lgca):
-        from ..ib_base import IBLGCA_base
-
-        if lgca_core is None:
-            return "the compiled core (lgca_core) is not installed"
-        if isinstance(lgca, IBLGCA_base):
-            return "cells with labels and traits (identity-based models) are not in the core yet"
-        nodes, dims = lgca.nodes, tuple(lgca.dims)
-        if nodes.dtype.kind not in "bi":
-            return f"nodes of type {nodes.dtype}"
-        channels = int(np.prod(nodes.shape[len(dims):]))
+        if _problem() is not None:
+            return _problem()
+        dims = tuple(lgca.dims)
+        if hasattr(lgca, "props"):
+            reason, channels = CellTable.reason_against(lgca), lgca.K
+            if reason is not None:
+                return reason
+        else:
+            nodes = lgca.nodes
+            if nodes.dtype.kind not in "bi":
+                return f"nodes of type {nodes.dtype}"
+            channels = int(np.prod(nodes.shape[len(dims):]))
         if np.prod(dims) < _FEWEST_NODES or len(dims) == 1 and dims[0] <= 2 * channels:
             return "the lattice is too small for the core to pay off"
         return None
@@ -290,17 +346,30 @@ class FastBackend:
         """Set up the core for the lattice of ``lgca``."""
         self.dims = tuple(int(size) for size in lgca.dims)
         self.interior = tuple(slice(lgca.r_int, lgca.r_int + size) for size in self.dims)
-        self.exclusion = lgca.nodes.dtype == bool
-        self.species_axis = lgca.nodes.ndim == len(self.dims) + 2
-        self.n_species = lgca.nodes.shape[-2] if self.species_axis else 1
         self.K, self.nodes = int(lgca.K), int(np.prod(self.dims))
-        self.core = lgca_core.Core(self.nodes, self.n_species * self.K, bool(self.exclusion))
+        identity = hasattr(lgca, "props")
+        if identity:
+            self.exclusion, self.species_axis, self.n_species = not hasattr(lgca, "_cell_table"), False, 1
+        else:
+            self.exclusion = lgca.nodes.dtype == bool
+            self.species_axis = lgca.nodes.ndim == len(self.dims) + 2
+            self.n_species = lgca.nodes.shape[-2] if self.species_axis else 1
+        self.core = lgca_core.Core(self.nodes, self.n_species * self.K, bool(self.exclusion), identity)
         # without a seed, the generator of the model gives one, which it does not notice
         self.seed = int(copy.deepcopy(lgca.rng).integers(2 ** 63)) if seed is None else int(seed)
         self.changed, self.ahead, self.last, self.fields, self._places = True, False, None, {}, {}
         self.snapshot = lgca_core.Snapshot()
         self.written = set()
         self._tables = {}
+        self.table, self.stale = None, False
+        if identity:
+            try:
+                self.table = CellTable(self)
+            except TraceError as error:
+                self.unsupported = str(error)
+                return
+            self.kinds = self.table.kinds()
+            return
         moves = self._moves()
         if moves is None:
             self.unsupported = ("new cells flow in at the edge (boundary 'inflow')" if lgca.bc == "inflow" else
@@ -384,23 +453,20 @@ class FastBackend:
         return entry
 
     def _recorded(self, segment, step):
-        try:
-            recorder, cells, fields = self._trace(segment.operators, segment.choices, None)
-            step = None
-        except _RefusedError:
-            if not self.saw_step:
-                raise
-            recorder, cells, fields = self._trace(segment.operators, segment.choices, step)
-            if not self.needs_step:
-                step = None
-        program = assemble(recorder, cells, fields)
-        places = [self._place(key, recorder) for key in program.globals]
-        stages = [([(code, table, places[a], places[b], weights) for code, table, a, b, weights in before],
-                   _named(code, places)) for before, code in program.stages]
+        while True:
+            traced, needed = self._traced(segment, step)
+            population = traced[0].population
+            if population is None or not self.table.widen(population.kinds):
+                break
+            self.kinds = self.table.kinds()  # a rule writes floats to a trait of integers: that comes first
+            for other in self.plan:
+                other.programs.clear()
+        recorder, cells, fields = traced
+        arguments, finish = assemble(recorder, cells, fields).placed(lambda key: self._place(key, recorder))
         self.written |= {key[1] for key in fields}
-        commits = [(places[a], places[b]) for a, b in program.commits]
-        content = (tuple(program.constants), tuple(commits),
-                   tuple((repr(before), code.tobytes()) for before, code in stages))
+        stages, constants, _, commits = arguments
+        content = (tuple(constants), tuple(commits), repr(finish),
+                   tuple((repr(before), code.tobytes(), over) for before, code, over in stages))
         index = segment.by_content.get(content)
         if index is None:
             reuse = None
@@ -408,17 +474,24 @@ class FastBackend:
                 reuse = segment.by_content.pop(next(iter(segment.by_content)))
                 segment.programs = {key: entry for key, entry in segment.programs.items()
                                     if isinstance(entry, str) or entry.index != reuse}
-            index = self.core.add_program(stages, program.constants, program.registers, commits, reuse)
+            index = self.core.add_program(*arguments, reuse, finish)
             segment.by_content[content] = index
-        return _Entry(index, tuple(recorder.choices), step)
+        return _Entry(index, tuple(recorder.choices), needed)
+
+    def _traced(self, segment, step):
+        """The recording of a segment, and the step for which alone it holds or None."""
+        try:
+            return self._trace(segment.operators, segment.choices, None), None
+        except _RefusedError:
+            if not self.saw_step:
+                raise
+        traced = self._trace(segment.operators, segment.choices, step)
+        return traced, step if self.needs_step else None
 
     def _trace(self, operators, choices, step):
         recorder = Recorder(self.dims, choices)
         self.saw_step, self.needs_step = False, False
-        ids = [recorder.source("cell", channel, (0.0, 1.0 if self.exclusion else MOST), True, bool(self.exclusion))
-               for channel in range(self.n_species * self.K)]
-        cells = Traced(recorder, np.reshape(ids, (self.n_species, self.K)), "i")
-        written, changed = {}, set()
+        cells, written, changed = self.cells_of(recorder), {}, set()
         functions = list(switching._CUES.values())
         for index, operator in enumerate(operators):
             try:
@@ -430,20 +503,35 @@ class FastBackend:
                 try:
                     state = self._apply(operator, recorder, cells, written, step)
                 except TraceError as error:
-                    raise _RefusedError(index, str(error)) from None
+                    raise _RefusedError(index, str(error)) from error
                 except (ValueError, ArithmeticError):
                     raise
                 except Exception as error:
                     raise _RefusedError(index, f"{type(error).__name__}: {error}") from error
                 finally:
                     self.saw_step = self.saw_step or ("step", None) in recorder._known
-                cells, written = state._counts, state._fields_written
+                cells, written = None if cells is None else state._counts, state._fields_written
                 changed |= state._own_fields
         fields = {}
         for name in sorted(changed):
             values = written[name].ids
             fields.update({("field", name, k): int(value) for k, value in enumerate(values.ravel().tolist())})
-        return recorder, cells.ids.ravel().tolist(), fields
+        return recorder, None if cells is None else cells.ids.ravel().tolist(), fields
+
+    def cells_of(self, recorder):
+        """The cells at the start of a program: numbers per species and channel, or None and a table of cells."""
+        if self.table is not None:
+            recorder.population = Population(recorder, self.kinds, self.K, int(self.lgca.velocitychannels), self.exclusion,
+                                             hasattr(self.lgca, "family_props"))
+            return None
+        ids = [recorder.source("cell", channel, (0.0, 1.0 if self.exclusion else MOST), True, bool(self.exclusion))
+               for channel in range(self.n_species * self.K)]
+        return Traced(recorder, np.reshape(ids, (self.n_species, self.K)), "i")
+
+    def state_of(self, recorder, cells, written, **options):
+        """The state that a rule gets while it is recorded."""
+        kind = RecordedState if self.table is None else RecordedCellState
+        return kind(self, recorder, cells, written, **options)
 
     def _functions(self, operator):
         """The functions of a rule that the user may have written."""
@@ -467,17 +555,19 @@ class FastBackend:
         """Record one rule; returns the state after it."""
         if isinstance(operator, BoltzmannReorientationOperator):
             return self._apply_reorientation(operator, recorder, cells, written, step)
-        state = RecordedState(self, recorder, cells, written, kind=operator.operator_kind, capacity=operator._capacity,
-                              step=step)
+        state = self.state_of(recorder, cells, written, kind=operator.operator_kind, capacity=operator._capacity, step=step)
         state._owner = operator
         if isinstance(operator, BlocksOperator):
-            operator.compiled.function(state, **_plain_values(operator.parameters))
+            operator.compiled.function(state, **_tables(_plain_values(operator.parameters)))
         else:
-            result = recordable(operator.rule.function)(state, **read_only({**operator._array_defaults, **operator.parameters}))
-            if isinstance(result, Traced) and state._counts is cells and not state.fields_written:
+            momentum = "momentum" in operator.rule.conserves
+            before, mark = state._counts if momentum else None, state.mark()
+            result = recordable(operator.rule.function)(
+                state, **_tables(read_only({**operator._array_defaults, **operator.parameters})))
+            if isinstance(result, Traced) and state.mark() == mark and not state.fields_written:
                 raise TraceError("the rule returns an array and changes nothing")
-            if "momentum" in operator.rule.conserves:
-                change = (state._counts - cells)[..., :state.velocitychannels].sum(axis=-2)
+            if momentum:
+                change = (state._counts - before)[..., :state.velocitychannels].sum(axis=-2)
                 if np.any(np.abs(change @ np.asarray(state.c).T) > 1e-6):
                     raise ValueError("the sum of the cell velocities changed")
         state.commit()
@@ -485,39 +575,46 @@ class FastBackend:
 
     def _apply_reorientation(self, operator, recorder, cells, written, step):
         """:class:`~lgca.pipeline.BoltzmannReorientationOperator`: the weights of all terms, then one draw."""
-        def new_state(kind=None):
-            return RecordedState(self, recorder, cells, written, kind=kind, step=step)
-
-        after = new_state("reorientation")
+        after = self.state_of(recorder, cells, written, kind="reorientation", step=step)
         allowed = channel_mask(operator.channels, self.K, after.velocitychannels)
         weights = Traced(recorder, np.full((self.n_species, self.K), recorder.constant(0)), "f")
+        scores = None  # of every cell in every channel, for terms that differ between the cells of a node
         for term in operator.terms:
             if term.beta == 0:
                 continue
-            if term.trait is not None:
-                raise TraceError("a cue with a weight per cell")
-            state = new_state()
+            state = self.state_of(recorder, cells, written, kind=None, step=step)
             state._read_only, state._taking_part = True, None if allowed.all() else allowed
             if term.sensed_species is not None:
                 state = state.sensing(term.sensed_species)
-            own = _channel_weights(self._field_of(term, state), term.coupling, state, term.name)
+            values = self._field_of(term, state)
             term.fields_read |= state.fields_read
             written.update({name: state._fields_written[name] for name in state.fields_read})
+            if isinstance(values, CellWeights) or term.trait is not None:
+                own = _cell_scores(values, term, state)
+                scores = own if scores is None else scores + own
+                continue
+            own = _channel_weights(values, term.coupling, state, term.name)
             rows = slice(None) if term.species is None else slice(term.species, term.species + 1)
             weights[..., rows, :] += term.beta * own[..., None, :]
         moving = np.ones(self.n_species, dtype=bool)
         still = operator._still_species(self.n_species)
         if still is not None:
             moving[still] = False
-        after._draw_channels(weights, allowed, moving)
+        if scores is None:
+            after._draw_channels(weights, allowed, moving)
+            return after
+        scores = scores + weights[..., 0, :][after.cells.node]
+        if not np.all(np.abs(scores) < 1e300):
+            raise ValueError("the scores of the cells in the channels are too large")
+        after._draw_channels(scores, allowed, moving, sweeps=operator.sweeps)
         return after
 
     def _field_of(self, term, state):
         if term.definition.name == "blocks.cue":
             compiled = self._cue(term)
             state.fields_read |= compiled.analysis.fields_read
-            return compiled.function(state, **_plain_values(term.parameters))
-        return term.definition.function(state, **read_only({**term._array_defaults, **term.parameters}))
+            return compiled.function(state, **_tables(_plain_values(term.parameters)))
+        return term.definition.function(state, **_tables(read_only({**term._array_defaults, **term.parameters})))
 
     # ----------------------------------------------------- globals and fields
 
@@ -529,8 +626,10 @@ class FastBackend:
             if key not in self._places:
                 self._places[key] = self.core.add_global(self.nodes)
                 self.core.set_global(self._places[key], np.ascontiguousarray(values))
+        elif key[0] == "trait":
+            return self.table.traits[key[1]]
         elif key not in self._places:
-            self._places[key] = self.core.add_global(1 if key[0] == "one" else self.nodes)
+            self._places[key] = self.core.add_global({"one": 1, "cells": 0}.get(key[0], self.nodes))
             if key[0] == "field":
                 self._send_field(key[1], key[2])
         return self._places[key]
@@ -568,8 +667,16 @@ class FastBackend:
     def _import(self):
         """Bring what Python changed since the last step into the core."""
         lgca = self.lgca
-        nodes = lgca.nodes
-        if not self.ahead and (self.changed or self.last is None or not np.array_equal(nodes, self.last)):
+        if self.table is not None:
+            if not self.ahead:
+                self.table.send(self.changed)
+                kinds = self.table.kinds()
+                if kinds != self.kinds:  # rules see other traits: they have to be recorded again
+                    self.kinds, self.stale = kinds, True
+                    for segment in self.plan or ():
+                        segment.programs.clear()
+        elif not self.ahead and (self.changed or self.last is None or not np.array_equal(lgca.nodes, self.last)):
+            nodes = lgca.nodes
             cells = nodes[self.interior].reshape(self.dims + (self.n_species, self.K))
             cells = np.moveaxis(cells, (-2, -1), (0, 1))
             cells = cells.transpose((0, 1, *range(cells.ndim - 1, 1, -1)))
@@ -586,7 +693,9 @@ class FastBackend:
         self.changed = False
 
     def cells(self):
-        """The cells in the core, shape ``dims + (n_species, K)``."""
+        """The numbers of cells in the core, shape ``dims + (n_species, K)``."""
+        if self.table is not None:
+            return self.table.cells()
         cells = self.core.cells().reshape((self.n_species, self.K, *self.dims[::-1]))
         return cells.transpose((*range(cells.ndim - 1, 1, -1), 0, 1))
 
@@ -595,12 +704,15 @@ class FastBackend:
         if not self.ahead:
             return
         lgca = self.lgca
-        nodes = np.zeros_like(lgca.nodes)
-        nodes[self.interior] = self.cells().reshape(nodes[self.interior].shape)
-        lgca.nodes = nodes
-        lgca.apply_boundaries()
-        lgca.update_dynamic_fields()
-        self.last = lgca.nodes.copy()
+        if self.table is not None:
+            self.table.export()
+        else:
+            nodes = np.zeros_like(lgca.nodes)
+            nodes[self.interior] = self.cells().reshape(nodes[self.interior].shape)
+            lgca.nodes = nodes
+            lgca.apply_boundaries()
+            lgca.update_dynamic_fields()
+            self.last = lgca.nodes.copy()
         self.ahead = False
         for name in self.written:
             old = np.asarray(getattr(lgca, name))
@@ -747,17 +859,6 @@ def _runs(to, source, nodes):
     return zip(to[starts].tolist(), source[starts].tolist(), lengths.tolist())
 
 
-def _named(code, places):
-    """The code with the numbers of the globals in the core."""
-    code, at = code.copy(), 0
-    while at < len(code):
-        operation, outs, ins = code[at:at + 3]
-        if operation in (1, 2):
-            code[at + 3 + outs] = places[code[at + 3 + outs]]
-        at += 3 + outs + ins
-    return code
-
-
 def _groups(operators, field_updates):
     """The groups that run together, those of stacks included."""
     for group in _field_groups(operators, field_updates):
@@ -792,8 +893,6 @@ def _mark(operator):
 
 def _channel_weights(values, coupling, state, name):
     """The weight of every channel from what a term returned, as in ``pipeline._FieldTerm.prepare``."""
-    if isinstance(values, CellWeights):
-        raise TraceError("a weight per cell")
     if values is None:
         raise ValueError(f"{name} returned nothing; is a return missing?")
     rec, dims = state.recorder, state.dims
@@ -823,6 +922,38 @@ def _channel_weights(values, coupling, state, name):
     else:
         weights[..., :shape[0]] = own
     return weights
+
+
+def _cell_scores(values, term, state):
+    """What a term adds to the score of every cell in every channel, as in ``_cell_scores`` of the operator."""
+    cells, velocity = state.cells, state.velocitychannels
+    if isinstance(values, CellWeights):
+        label, own = values.labels, values.values
+        if not isinstance(label, Traced) or label.role != ("label",) or label.leads != cells.label.leads or (
+                not isinstance(own, Traced)):
+            raise TraceError("CellWeights for anything but all cells")
+        weights = Traced(state.recorder, np.full(state.K, state.recorder.constant(0)), "f", own.leads)
+        if term.coupling == "rest" and own.ndim == 1:
+            weights[:, velocity:] = own[:, None]
+        elif term.coupling == "channels" and own.ndim == 2 and own.shape[1] in (velocity, state.K):
+            weights[:, :own.shape[1]] = own
+        else:
+            raise ValueError(f"{term.name} returned CellWeights that do not fit the coupling {term.coupling!r}")
+        if not np.all(np.isfinite(weights)):
+            raise ValueError(f"{term.name} returned values that are not finite")
+    else:
+        weights = _channel_weights(values, term.coupling, state, term.name)[cells.node]
+    if term.trait is None:
+        return term.beta * weights
+    strength = cells[term.trait].astype(float)
+    if not np.all(np.isfinite(strength)):
+        raise ValueError(f"the trait {term.trait!r} must be finite for every cell")
+    return (term.beta * strength)[:, None] * weights
+
+
+def _tables(parameters):
+    """Parameters of a rule, with arrays that can be read at an index that depends on the state."""
+    return {name: _table(value) if isinstance(value, np.ndarray) else value for name, value in parameters.items()}
 
 
 def _check_memory(function):

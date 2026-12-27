@@ -1,7 +1,9 @@
-"""Records what a rule computes, as a list of scalar operations at one node.
+"""Records what a rule computes, as a list of scalar operations at one node, or for one cell.
 
 A rule is run once on arrays that hold no numbers: a :class:`Traced` array of shape ``dims + (...)`` keeps, for
 every entry of its trailing axes, the index of the value that the rule computed there, the same for all nodes.
+In identity-based models, arrays with one entry per cell (:class:`Axis`) are recorded alike. A selection of nodes or
+cells, ``values[mask]``, is computed for all of them and remembers the mask, so that no lists have to be made.
 NumPy hands its functions on such arrays to this module, which notes the operation and returns the index of its
 result. The rule's code is not analysed, so everything that Python can express works as long as it treats all
 nodes alike; what does not (loops over nodes, lists of occupied nodes, ...) raises :class:`TraceError`, and the
@@ -18,7 +20,7 @@ import math
 
 import numpy as np
 
-__all__ = ["OPS", "Recorder", "TraceError", "Traced"]
+__all__ = ["OPS", "Axis", "Positions", "Recorder", "Size", "TraceError", "Traced"]
 
 
 class TraceError(Exception):
@@ -26,16 +28,22 @@ class TraceError(Exception):
 
 
 # the codes of rust/src/machine.rs
-OPS = {"cell": 0, "global": 1, "store": 2, "put": 3, "guard": 4, "step": 5,
+OPS = {"cell": 0, "global": 1, "store": 2, "put": 3, "guard": 4, "step": 5, "table": 6, "trait": 7, "gather": 8,
+       "carry": 9,
        "neg": 10, "exp": 11, "log": 12, "log1p": 13, "expm1": 14, "tanh": 15, "sqrt": 16, "abs": 17, "floor": 18,
        "ceil": 19, "rint": 20, "sin": 21, "cos": 22, "not": 23, "isfinite": 24, "isnan": 25, "sign": 26, "trunc": 27,
        "bool": 28, "add": 40, "sub": 41, "mul": 42, "div": 43, "min": 44, "max": 45, "pow": 46, "lt": 47, "le": 48,
        "eq": 49, "ne": 50, "and": 51, "or": 52, "floordiv": 53, "mod": 54, "logaddexp": 55, "atan2": 56,
-       "where": 60, "sum": 61, "uniform": 80, "normal": 81, "binomial": 82, "poisson": 83, "occupy": 84, "pick": 85,
-       "spread": 86, "multinomial": 87, "boltzmann": 88, "softmax": 89, "hypergeometric": 90}
-DRAWS = {name for name, code in OPS.items() if 80 <= code <= 90}
-LATTICE = {"neighbours", "lattice_sum", "lattice_max", "lattice_min"}  # need the values of other nodes
+       "where": 60, "sum": 61, "lookup": 62,
+       "uniform": 80, "normal": 81, "binomial": 82, "poisson": 83, "occupy": 84, "pick": 85,
+       "spread": 86, "multinomial": 87, "boltzmann": 88, "softmax": 89, "hypergeometric": 90, "repeat": 91, "until": 92,
+       "categorical": 93, "exponential": 94, "gamma": 95}
+DRAWS = {name for name, code in OPS.items() if 80 <= code} - {"repeat", "until"} | {"redraw"}
+# need the values of other nodes or cells, or change the table of cells: done between two passes over the lattice
+LATTICE = {"neighbours", "lattice_sum", "lattice_max", "lattice_min", "count", "tally", "choose", "place", "arrange",
+           "divide", "found"}
 MOST = float((2 ** 31 - 1) // 256)  # cells per channel that the machine accepts
+_ENTRIES = 64  # of a table that is read at an index that depends on the state
 _LIMIT = 200_000  # operations; more would be slower than NumPy to record
 
 _EVALUATE = {
@@ -71,6 +79,8 @@ class Recorder:
         self.whole = set()  # values that are integers
         self.guards = []  # value that must be 0, number of the choice
         self.data = []  # values per node that the rule brings along, one flat array each
+        self.domain = {}  # value -> 0: one per node; 1, 2, ...: one per cell (see Axis); None: the same everywhere
+        self.population = None  # the cells of an identity-based model (cells.py)
         self._known = {}
         self._data_index = {}
         self.count = 0
@@ -84,6 +94,7 @@ class Recorder:
         if value is None:
             value = self._known[key] = self._new()
             self.constants[value] = number
+            self.domain[value] = None
             if math.isfinite(number):
                 self.bounds[value] = (number, number)
                 if number == int(number):
@@ -98,12 +109,14 @@ class Recorder:
             raise TraceError("the rule is too long to be recorded")
         return self.count - 1
 
-    def source(self, name, extra=None, bounds=None, whole=False, flag=False):
-        """A value that is read: ``"cell"`` (extra: channel), ``"global"`` (extra: key) or ``"step"``."""
-        key = (name, extra)
+    def source(self, name, extra=None, bounds=None, whole=False, flag=False, domain=0, after=()):
+        """A value that is read: ``"cell"`` (extra: channel), ``"global"`` (extra: key) or ``"step"``; of cells
+        ``"table"`` (extra: 0 channel, 1 label, 2 node) and ``"trait"`` (extra: name). ``after``: what has to be
+        there before."""
+        key = (name, extra, domain)
         value = self._known.get(key)
         if value is None:
-            value = self._known[key] = self._append(name, (), extra)
+            value = self._known[key] = self._append(name, after, extra, domain=None if name == "step" else domain)
             if bounds is not None:
                 self.bounds[value] = bounds
             if whole:
@@ -112,13 +125,22 @@ class Recorder:
                 self.flags.add(value)
         return value
 
-    def _append(self, name, operands, extra=None, results=1):
+    def _append(self, name, operands, extra=None, results=1, domain="as the operands"):
         made = tuple(self._new() for _ in range(results))
         instruction = (name, made, tuple(operands), extra)
         self.instructions.append(instruction)
+        if domain == "as the operands":
+            domain = self._common(operands)
         for value in made:
             self.made_by[value] = instruction
+            self.domain[value] = domain
         return made[0] if results == 1 else made
+
+    def _common(self, values):
+        domains = {self.domain[value] for value in values} - {None}
+        if len(domains) > 1:
+            raise TraceError("arrays of nodes combined with arrays of cells")
+        return domains.pop() if domains else None
 
     def per_node(self, values) -> int:
         """One value per node from an array of shape ``dims``."""
@@ -163,6 +185,10 @@ class Recorder:
         constants, bounds, flags = self.constants, self.bounds, self.flags
         a = operands[0]
         if len(operands) == 1:
+            if name in ("rint", "floor", "ceil", "trunc", "bool") and self.made_by[a][0] == "where" and a not in flags:
+                _, x, y = self.made_by[a][2]
+                if x in constants and y in constants:
+                    return self.do("where", self.made_by[a][2][0], self.do(name, x), self.do(name, y))
             if name == "bool" and a in flags or name in ("rint", "floor", "ceil", "trunc") and a in self.whole:
                 return a
             if name == "isfinite" and a in bounds:
@@ -186,6 +212,10 @@ class Recorder:
                 return c
             if c in flags and constants.get(a) == 0 and constants.get(b) == 1:
                 return self.do("not", c)
+            if c in flags and (a == c or constants.get(a) == 1) and b in flags:
+                return self.do("or", c, b)
+            if c in flags and constants.get(b) == 0 and a in flags:
+                return self.do("and", c, a)
             return None
         if name == "add":
             return b if x == 0 else a if y == 0 else None
@@ -213,6 +243,10 @@ class Recorder:
                 number, other = (x, b) if x is not None else (y, a)
                 return self.constant(1) if number else self.do("bool", other)
             return self.do("bool", a) if a == b else None
+        if name in ("min", "max"):
+            most = math.inf if name == "min" else -math.inf
+            if x == most or y == most:
+                return b if x == most else a
         if a not in bounds or b not in bounds:
             return None
         (low, high), (low2, high2) = bounds[a], bounds[b]
@@ -287,6 +321,10 @@ class Recorder:
             return rest[0]
         if len(rest) == 2:
             return self.do("add", *rest)
+        if self.population is not None:
+            rest = self._cells_at_nodes(rest)
+            if len(rest) < 3:
+                return self.add_up(rest)
         key = ("sum", tuple(sorted(rest)))
         value = self._known.get(key)
         if value is None:
@@ -297,8 +335,27 @@ class Recorder:
                 self.bounds[value] = (sum(self.bounds[v][0] for v in rest), sum(self.bounds[v][1] for v in rest))
         return value
 
-    def draw(self, name, operands=(), results=1):
-        """Random numbers: never the same as those of another draw."""
+    def _cells_at_nodes(self, values):
+        """The values, with the numbers of cells in all channels of a node replaced by the number at the node."""
+        for value in values:
+            name, results, operands, _ = self.made_by[value] if value not in self.constants else ("", (), (), None)
+            if name == "count" and all(values.count(result) == 1 for result in results):
+                rest = [other for other in values if other not in results]
+                return self._cells_at_nodes([*rest, self.tally(operands[0], self.domain[operands[1]])])
+        return values
+
+    def draw(self, name, operands=(), results=1, domain=None, mask=None):
+        """Random numbers: never the same as those of another draw. ``domain``: as in :attr:`domain`; that of the
+        operands if it is not given, else one draw per node. ``mask``: the entries that are needed."""
+        if domain is None:
+            domain = self._common(operands) or 0
+        if name == "categorical":
+            operands = (self.constant(1) if mask is None else mask, *operands)
+        elif mask is not None and self.constants.get(mask) != 1:
+            if name in ("normal", "exponential", "gamma"):  # not drawn elsewhere
+                operands = (*operands, mask)
+            elif name in ("binomial", "poisson"):
+                operands = (self.do("where", mask, operands[0], self.constant(0)), *operands[1:])
         if name == "binomial":
             number, p = operands
             if self.constants.get(p) == 0 or self.constants.get(number) == 0:
@@ -306,14 +363,14 @@ class Recorder:
             if self.constants.get(p) == 1:
                 return number
             if number in self.flags:  # at most one cell: a number for all nodes is faster than a choice
-                return self.do("and", number, self.do("lt", self.draw("uniform"), p))
+                return self.do("and", number, self.do("lt", self.draw("uniform", domain=domain), p))
         if results == 1 and name in ("occupy", "pick", "spread", "multinomial", "boltzmann", "softmax"):
             if name in ("spread", "multinomial", "softmax"):
                 return (operands[0],)
             if name == "pick":
                 return (self.do("and", self.do("bool", operands[0]), operands[1]),)
             return (self.do("bool", operands[0]),)
-        made = self._append(name, operands, results=results)
+        made = self._append(name, operands, results=results, domain=domain)
         many = made if results > 1 else (made,)
         for value in many:
             if name in ("occupy", "pick", "boltzmann"):
@@ -328,6 +385,11 @@ class Recorder:
                 self.bounds[value] = (0.0, 1.0)
             elif name == "normal":
                 self.bounds[value] = (-40.0, 40.0)
+            elif name == "exponential":
+                self.bounds[value] = (0.0, 40.0)
+            elif name == "categorical":
+                self.whole.add(value)
+                self.bounds[value] = (0.0, len(operands) - 2.0)
             elif name == "poisson":
                 self.whole.add(value)
                 self.bounds[value] = (0.0, 1e18)
@@ -337,7 +399,7 @@ class Recorder:
         """``Σ weights[i] · value`` at the neighbours that the ``table`` of the engine gives."""
         if self.constants.get(value) == 0 or not any(weights):
             return self.constant(0)
-        value = self._node_value(value)
+        value = self.everywhere(value)
         key = ("neighbours", value, table, tuple(weights))
         made = self._known.get(key)
         if made is None:
@@ -350,15 +412,28 @@ class Recorder:
                 self.whole.add(made)
         return made
 
-    def over_lattice(self, name, value) -> int:
-        """``"lattice_sum"``, ``"lattice_max"`` or ``"lattice_min"`` of a value over all nodes."""
-        if value in self.constants:
+    def over(self, name, value, axis=None) -> int:
+        """``"lattice_sum"``, ``"lattice_max"`` or ``"lattice_min"`` of a value over all nodes, or over an ``axis``."""
+        domain, one = (0, None) if axis is None else (axis.domain, axis.mask)
+        everywhere = one is None or self.constants.get(one) == 1
+        if value in self.constants and domain == 0 and everywhere:
             nodes = math.prod(self.dims)
             return self.constant(self.constants[value] * nodes) if name == "lattice_sum" else value
+        if value in self.constants and name != "lattice_sum":
+            return value
+        if not everywhere:
+            if value in self.flags and name != "lattice_min":
+                value = self.do("and", one, value)
+            elif value in self.flags:
+                value = self.do("or", self.do("not", one), value)
+            else:
+                value = self.do("where", one, value, self.constant(
+                    {"lattice_sum": 0, "lattice_max": -math.inf, "lattice_min": math.inf}[name]))
+        value = self.everywhere(value, domain)
         key = (name, value)
         made = self._known.get(key)
         if made is None:
-            made = self._known[key] = self._append(name, (self._node_value(value),))
+            made = self._known[key] = self._append(name, (value,), domain=None)
             if value in self.whole:
                 self.whole.add(made)
             if name != "lattice_sum":
@@ -366,33 +441,152 @@ class Recorder:
                     self.flags.add(made)
                 if value in self.bounds:
                     self.bounds[made] = self.bounds[value]
-            elif value in self.bounds:
+            elif value in self.bounds and domain == 0:
                 nodes = math.prod(self.dims)
                 self.bounds[made] = (nodes * self.bounds[value][0], nodes * self.bounds[value][1])
         return made
 
-    def _node_value(self, value):
-        """A constant as a value that can be stored for every node."""
-        if value not in self.constants:
+    def everywhere(self, value, domain=0):
+        """A value that is the same everywhere as one that can be stored for every node, or every cell."""
+        if self.domain[value] is not None:
             return value
-        key = ("everywhere", value)
+        key = ("everywhere", value, domain)
         if key not in self._known:
-            made = self._known[key] = self._append("sum", (value,))
-            if value in self.bounds:
-                self.bounds[made] = self.bounds[value]
-            for known in (self.whole, self.flags):
-                if value in known:
-                    known.add(made)
+            self._known[key] = self._like(self._append("sum", (value,), domain=domain), value)
         return self._known[key]
+
+    def _like(self, made, value):
+        """``made`` has the values of ``value``, perhaps at other places."""
+        if value in self.bounds:
+            self.bounds[made] = self.bounds[value]
+        for known in (self.whole, self.flags):
+            if value in known:
+                known.add(made)
+        return made
+
+    # --------------------------------------------------------------- cells
+
+    def after(self, domain):
+        """What must have happened before cells of this version of the table exist."""
+        return (self.population.divided[domain],) if domain > 1 else ()
+
+    def gather(self, value, domain) -> int:
+        """The value of the node of every cell."""
+        return self._moved("gather", value, domain, self.after(domain))
+
+    def carry(self, value, domain) -> int:
+        """The value of every cell of a version of the table, for daughters that of their mother; ``value``: one per
+        cell of the version before, or of the same."""
+        return self._moved("carry", value, domain, self.after(domain))
+
+    def _moved(self, name, value, domain, after):
+        if self.domain[value] is None:
+            return value
+        key = (name, value, domain)
+        if key not in self._known:
+            self._known[key] = self._like(self._append(name, (value, *after), domain=domain), value)
+        return self._known[key]
+
+    def lookup(self, index, values) -> int:
+        """``values[index]`` for the value ``index``, a whole number from 0 to ``len(values) - 1``."""
+        low, high = self.bounds.get(index, (-1, math.inf))
+        if index not in self.whole or low < 0 or high > len(values) - 1 or len(values) > _ENTRIES:
+            raise TraceError("an index that depends on the state")
+        if index in self.constants:
+            return values[int(self.constants[index])]
+        if all(value == values[0] for value in values):
+            return values[0]
+        changes = [k for k in range(1, len(values)) if values[k] != values[k - 1]]
+        if len(changes) == 1:
+            return self.do("where", self.do("lt", index, self.constant(changes[0])), values[0], values[-1])
+        if len(changes) == 2 and values[0] == values[-1]:
+            inside = self.do("and", self.do("le", self.constant(changes[0]), index),
+                             self.do("lt", index, self.constant(changes[1])))
+            return self.do("where", inside, values[changes[0]], values[0])
+        key = ("lookup", index, tuple(values))
+        made = self._known.get(key)
+        if made is None:
+            made = self._known[key] = self._append("lookup", (index, *values))
+            for known in (self.whole, self.flags):
+                if all(value in known for value in values):
+                    known.add(made)
+            if all(value in self.bounds for value in values):
+                self.bounds[made] = (min(self.bounds[v][0] for v in values), max(self.bounds[v][1] for v in values))
+        return made
+
+    def tally(self, value, domain=None) -> int:
+        """The sum of a value over the cells of every node."""
+        domain = self.domain[value] if domain is None else domain
+        if self.constants.get(value) == 0:
+            return value
+        most = self.population.most
+        flag = value in self.flags
+        value = self.everywhere(value, domain)
+        key = ("tally", value)
+        made = self._known.get(key)
+        if made is None:
+            made = self._known[key] = self._append("tally", (value,), domain=0)
+            if value in self.whole:
+                self.whole.add(made)
+            if flag:
+                self.bounds[made] = (0.0, most)
+        return made
+
+    def cells_per_channel(self, alive, channel, channels, exclusion):
+        """The numbers of cells in every channel of every node."""
+        domain = self.domain[channel]
+        key = ("count", self.everywhere(alive, domain), channel)
+        made = self._known.get(key)
+        if made is None:
+            made = self._append("count", key[1:], results=channels, domain=0)
+            made = self._known[key] = made if channels > 1 else (made,)
+            for value in made:
+                self.whole.add(value)
+                self.bounds[value] = (0.0, 1.0 if exclusion else self.population.most)
+                if exclusion:
+                    self.flags.add(value)
+        return made
+
+    def of_cells(self, name, operands, extra=None, results=1, domain=None):
+        """An operation on the cells of every node together, whose results are values of cells of one version."""
+        return self._append(name, operands, extra, results, domain)
+
+    def drawn_until(self, draw, low, high, mask):
+        """``draw()`` gives a new value that has to lie between ``low`` and ``high``: it is drawn until it does, at
+        most a hundred times; then it is not a number. ``mask``: the entries that are needed."""
+        start, guards = len(self.instructions), len(self.guards)
+        value = draw()
+        body = self.instructions[start:]
+        own = {result for name, results, _, _ in body if name in DRAWS for result in results}
+        for _, results, operands, _ in body:
+            if not own.isdisjoint(operands):
+                own.update(results)
+        if value not in own:
+            return value
+        body = [instruction for instruction in body if not own.isdisjoint(instruction[1])]
+        if any(name in LATTICE or name in ("gather", "carry", "redraw") for name, *_ in body):
+            raise TraceError("a random effect between bounds that depends on more than the cell")
+        del self.guards[guards:]  # a value that is not finite is drawn again, and at last refused
+        self.instructions = [instruction for instruction in self.instructions[:start]
+                             ] + [i for i in self.instructions[start:] if own.isdisjoint(i[1])]
+        self._known = {key: known for key, known in self._known.items()
+                       if (known if isinstance(known, int) else known[0]) not in own}
+        inputs = tuple(dict.fromkeys(a for _, _, operands, _ in body for a in operands if a not in own))
+        made = self._append("redraw", (mask, self.constant(low), self.constant(high), *inputs), (tuple(body), value),
+                            domain=self.domain[value])
+        if value in self.whole:
+            self.whole.add(made)
+        return made
 
     # ------------------------------------------------------------ branches
 
-    def decide(self, value) -> bool:
+    def decide(self, value, likely=None) -> bool:
         """The answer to ``bool(value)`` for a value of the whole lattice, with a guard that it holds."""
         if value in self.constants:
             return bool(self.constants[value])
         number = len(self.guards)
-        answer = self.choices[number] if number < len(self.choices) else self._likely(value)
+        likely = self._likely(value) if likely is None else likely
+        answer = self.choices[number] if number < len(self.choices) else likely
         if number >= len(self.choices):
             self.choices.append(answer)
         self.guards.append((self._violated(value, answer), number))
@@ -457,23 +651,154 @@ def _bounds(name, given):
     return None
 
 
-class Traced:
-    """An array of a rule that is being recorded: ``ids`` numbers the values of its trailing axes.
+class Axis:
+    """The first axis of an array with one entry per cell, or of a selection of nodes or cells.
 
-    ``leads`` tells whether the lattice axes stand in front (one value per node), else the array has the same
-    values at all nodes, e.g. ``np.max(density)``. ``kind`` is ``"b"``, ``"i"`` or ``"f"``.
+    ``domain`` is 0 for nodes and 1, 2, ... for cells: with every division the table of cells gets another version, in
+    which the daughters stand behind the cells that were there. ``mask`` numbers the value that tells which nodes or
+    cells have an entry. Arrays keep a value for all of them. ``key`` is the same for axes that are known to have the
+    same number of entries, such as mothers and their daughters.
     """
+
+    __slots__ = ("domain", "key", "mask", "recorder")
+
+    def __init__(self, recorder, domain, mask=None, key=None):
+        self.recorder, self.domain = recorder, domain
+        self.mask = recorder.constant(1) if mask is None else mask
+        self.key = (domain, self.mask) if key is None else key
+
+    def __eq__(self, other):
+        return isinstance(other, Axis) and (self.domain, self.mask) == (other.domain, other.mask)
+
+    __hash__ = None
+
+    def __repr__(self):
+        return f"<axis of {'cells' if self.domain else 'nodes'}, version {self.domain}, mask {self.mask}>"
+
+    @property
+    def whole(self):
+        """Whether every node, or every cell of the table, has an entry."""
+        return self.recorder.constants.get(self.mask) == 1
+
+    @property
+    def size(self):
+        return math.prod(self.recorder.dims) if self.whole and not self.domain else Size(self)
+
+    def within(self, mask):
+        """The entries for which the value ``mask`` is true."""
+        return Axis(self.recorder, self.domain, self.recorder.do("and", self.mask, mask))
+
+
+class Size:
+    """The number of entries of an :class:`Axis`, which is not known while a rule is recorded."""
+
+    __hash__ = None
+
+    def __init__(self, axis):
+        self.axis = axis
+
+    def value(self):
+        rec, axis = self.axis.recorder, self.axis
+        return Traced(rec, rec.over("lattice_sum", rec.constant(1), axis), "i", False)
+
+    def _no_number(self, *args):
+        raise TraceError("the number of cells as a number, e.g. range(len(cells))")
+
+    __index__ = __int__ = __float__ = _no_number
+
+    def __bool__(self):
+        rec = self.axis.recorder
+        return rec.decide(rec.do("lt", rec.constant(0), int(self.value().ids)), likely=True)
+
+    def __eq__(self, other):
+        if isinstance(other, Size):
+            rec = self.axis.recorder
+            return self.axis.key == other.axis.key or rec.decide(
+                rec.do("eq", int(self.value().ids), int(other.value().ids)), likely=True)
+        return NotImplemented if isinstance(other, (tuple, list, str)) or other is None else self.value() == other
+
+    def __ne__(self, other):
+        return not self == other
+
+    def __repr__(self):
+        return "<number of cells>"
+
+
+for _symbol in ("lt", "le", "gt", "ge", "add", "radd", "sub", "rsub", "mul", "rmul", "truediv", "rtruediv", "floordiv",
+                "mod"):
+    def _method_of_size(self, other, name=f"__{_symbol}__"):
+        return getattr(self.value(), name)(other.value() if isinstance(other, Size) else other)
+
+    setattr(Size, f"__{_symbol}__", _method_of_size)
+
+
+class _Recorded:
+    """What stands for an array while a rule is recorded."""
 
     __array_priority__ = 1000
     __hash__ = None
 
-    def __init__(self, recorder, ids, kind, leads=True, writeable=True):
-        self.recorder, self.kind, self.leads, self.writeable = recorder, kind, leads, writeable
-        self.ids = np.asarray(ids, dtype=np.int64)
-
     @property
     def __class__(self):  # rules ask isinstance(values, np.ndarray)
         return np.ndarray
+
+
+class Positions(_Recorded):
+    """The positions of selected cells in an array of cells, e.g. ``np.flatnonzero(mask)``: they can only select."""
+
+    def __init__(self, recorder, parent, axis):
+        self.recorder, self.parent, self.axis = recorder, parent, axis
+
+    shape = property(lambda self: (self.axis.size,))
+    size = property(lambda self: self.axis.size)
+    ndim, dtype, kind = 1, np.dtype(np.int64), "i"
+
+    def __getitem__(self, index):
+        if type(index) is Positions and index.parent == self.axis:
+            return Positions(self.recorder, self.parent, index.axis)
+        if type(index) is Traced and index.kind == "b" and index.leads == self.axis and not index.ids.ndim:
+            return Positions(self.recorder, self.parent, self.axis.within(int(index.ids)))
+        raise TraceError("single cells of a list")
+
+    def astype(self, dtype, copy=True, **_):
+        if _kind(dtype) != "i":
+            raise TraceError("the positions of cells as numbers")
+        return self
+
+    def copy(self, order="C"):
+        return self
+
+    def _no_number(self, *args, **kwargs):
+        raise TraceError("the positions of cells as numbers, or a loop over cells")
+
+    __iter__ = __bool__ = __float__ = __int__ = __index__ = __array__ = tolist = item = sum = _no_number
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **options):
+        self._no_number()
+
+    def __array_function__(self, function, types, args, kwargs):
+        handler = {np.shape: lambda a: a.shape, np.ndim: lambda a: 1, np.size: lambda a: a.size,
+                   np.concatenate: _joined_positions}.get(function)
+        if handler is None:
+            raise TraceError(f"np.{function.__name__} of the positions of cells")
+        return handler(*args, **kwargs)
+
+    def __len__(self):
+        raise TraceError("the number of cells in a function that is not recorded")
+
+
+class Traced(_Recorded):
+    """An array of a rule that is being recorded: ``ids`` numbers the values of its trailing axes.
+
+    ``leads`` tells which axes stand in front: True for those of the lattice (one value per node), an :class:`Axis`
+    for one entry per cell or per selected node, and False for an array with the same values at all nodes, e.g.
+    ``np.max(density)``. ``kind`` is ``"b"``, ``"i"`` or ``"f"``. ``role`` marks arrays that say where cells are:
+    ``("node",)`` for the flat index of their nodes and ``("coordinate", axis)`` for one coordinate.
+    """
+
+    def __init__(self, recorder, ids, kind, leads=True, writeable=True, role=None):
+        self.recorder, self.kind, self.leads, self.writeable, self.role = recorder, kind, leads, writeable, role
+        self.ids = np.asarray(ids, dtype=np.int64)
 
     def __repr__(self):
         return f"<recorded array, shape {self.shape}, {self.dtype}>"
@@ -481,8 +806,13 @@ class Traced:
     # ---------------------------------------------------------- as an array
 
     @property
+    def _front(self):
+        """The sizes of the axes in front."""
+        return self.recorder.dims if self.leads is True else (self.leads.size,) if self.leads else ()
+
+    @property
     def shape(self):
-        return (self.recorder.dims if self.leads else ()) + self.ids.shape
+        return self._front + self.ids.shape
 
     @property
     def ndim(self):
@@ -490,6 +820,8 @@ class Traced:
 
     @property
     def size(self):
+        if isinstance(self.leads, Axis) and self.ids.size == 1:
+            return self.leads.size
         return math.prod(self.shape)
 
     @property
@@ -504,6 +836,8 @@ class Traced:
     def T(self):
         if self.ndim < 2:
             return self
+        if not self.leads:
+            return self._shaped(np.transpose)
         raise TraceError("arrays of the lattice cannot be transposed as a whole")
 
     @property
@@ -513,23 +847,46 @@ class Traced:
     def __len__(self):
         if not self.shape:
             raise TypeError("len() of unsized object")
+        if isinstance(self.shape[0], Size):
+            raise TraceError("the number of cells in a function that is not recorded")
         return self.shape[0]
 
     def __iter__(self):
         if self.leads or not self.ids.ndim:
-            raise TraceError("a loop over the nodes")
+            raise TraceError("a loop over the cells" if isinstance(self.leads, Axis) and self.leads.domain else
+                             "a loop over the nodes")
         return iter([self[index] for index in range(len(self.ids))])
 
     def __bool__(self):
         if self.leads or self.ids.size != 1:
-            raise TraceError("a question about single nodes (if ... of an array); use np.where")
+            raise TraceError("a question about single nodes or cells (if ... of an array); use np.where")
         return self.recorder.decide(int(self.ids.reshape(-1)[0]))
 
-    def _no_number(self, *args, **kwargs):
-        raise TraceError("a number that the rule reads from the state, e.g. float(...), int(...) or an index")
+    def numbers(self):
+        """The array as numbers, if they are known; None if they depend on the state."""
+        constants = self.recorder.constants
+        if self.leads or not all(value in constants for value in self.ids.ravel().tolist()):
+            return None
+        values = np.array([constants[value] for value in self.ids.ravel().tolist()], dtype=self.dtype)
+        return values.reshape(self.ids.shape)
 
-    __float__ = __int__ = __index__ = __complex__ = item = tolist = __array__ = tobytes = _no_number
-    __array_interface__ = property(_no_number)
+    def _as_number(name):
+        def method(self, *args, **kwargs):
+            values = self.numbers()
+            if values is None:
+                raise TraceError("a number that the rule reads from the state, e.g. float(...), int(...) or an index")
+            return getattr(values, name)(*args, **kwargs)
+
+        return method
+
+    __float__, __int__, __index__, item, tolist, __array__ = map(_as_number, (
+        "__float__", "__int__", "__index__", "item", "tolist", "__array__"))
+    del _as_number
+
+    def _no_number(self, *args, **kwargs):
+        raise TraceError("the bytes of an array of the state")
+
+    __complex__ = tobytes = _no_number
 
     def _like(self, ids, kind=None, leads=None):
         return Traced(self.recorder, ids, self.kind if kind is None else kind, self.leads if leads is None else leads)
@@ -537,14 +894,14 @@ class Traced:
     # ------------------------------------------------------------- indexing
 
     def _trailing(self, index):
-        """The part of an index that belongs to the trailing axes; the lattice axes must be taken whole."""
+        """The part of an index that belongs to the trailing axes; the axes in front must be taken whole."""
         index = index if isinstance(index, tuple) else (index,)
-        if any(isinstance(item, Traced) for item in index):
-            raise TraceError("a selection of nodes or cells by the state (values[mask]); use np.where")
+        if any(isinstance(item, _Recorded) for item in index):
+            raise TraceError("a selection of nodes or cells by the state in this form (values[..., mask] or the like)")
         if not self.leads:
             return index
         used = sum(np.ndim(item) if _is_mask(item) else 1 for item in index if item is not None and item is not Ellipsis)
-        dims = len(self.recorder.dims)
+        dims = len(self._front)
         whole = [isinstance(item, slice) and item == slice(None) for item in index]
         places = [place for place, item in enumerate(index) if item is Ellipsis]
         if places:
@@ -555,12 +912,50 @@ class Traced:
         if len(index) < dims:
             index, whole = index + (slice(None),) * (dims - len(index)), whole + [True] * (dims - len(index))
         if not all(whole[:dims]):
-            raise TraceError("single nodes or rows of the lattice")
+            raise TraceError("single cells" if isinstance(self.leads, Axis) and self.leads.domain else
+                             "single nodes or rows of the lattice")
         return index[dims:] + ((Ellipsis,) if len(index) == dims else ())
 
+    def _chosen(self, index):
+        """An index that names entries by the state: the :class:`Axis` of these entries and the rest of the index."""
+        rec, first = self.recorder, index[0]
+        if first is Ellipsis and len(index) == 2 and isinstance(index[1], Traced) and self.leads:
+            first, index = index[1], index[1:]  # values[..., mask]
+        whole = self.leads is True or isinstance(self.leads, Axis) and self.leads.whole and not self.leads.domain
+        if type(first) is Traced and first.kind == "b" and first.leads and not first.ids.ndim:
+            if first.leads is not self.leads and first.leads != self.leads:
+                raise TraceError("a mask of other nodes or cells")
+            own = Axis(rec, 0) if self.leads is True else self.leads
+            return own.within(int(first.ids)), index[1:]
+        if type(first) is Traced and whole and first.role is not None and first.leads is not True:
+            if first.role == ("node",) and (self.leads is not True or len(rec.dims) == 1):
+                return first.leads, index[1:]
+            dims = len(rec.dims)
+            places = index[:dims]
+            if self.leads is True and len(places) == dims and all(
+                    type(place) is Traced and place.role == ("coordinate", axis) and place.leads == first.leads
+                    for axis, place in enumerate(places)):
+                return first.leads, index[dims:]
+        if type(first) is Positions and isinstance(self.leads, Axis):
+            if first.parent == self.leads:
+                return first.axis, index[1:]
+            if rec.population is not None and self.leads.domain:
+                return rec.population.now(first, self.leads), index[1:]
+        raise TraceError("an index that depends on the state")
+
     def __getitem__(self, index):
-        if isinstance(index, Traced):
-            return _Selected(self, index)
+        index = _with_numbers(index)
+        parts = index if isinstance(index, tuple) else (index,)
+        if any(isinstance(item, _Recorded) for item in parts):
+            if not self.leads:
+                return _looked_up(self, parts)
+            if type(parts[0]) is Traced and parts[0].kind == "b" and parts[0].ids.ndim and len(parts) == 1:
+                return _Selected(self, parts[0])
+            axis, rest = self._chosen(parts)
+            values = self._at(axis)
+            if any(isinstance(item, _Recorded) for item in rest):
+                return _looked_up(values, rest)
+            return values[(slice(None), *rest)] if rest else values
         index = self._trailing(index)
         arrays = [place for place, item in enumerate(index) if isinstance(item, (list, np.ndarray))]
         if self.leads and arrays and arrays[-1] - arrays[0] >= len(arrays):
@@ -568,39 +963,68 @@ class Traced:
         ids = self.ids[index]
         return Traced(self.recorder, ids, self.kind, self.leads, self.writeable)
 
+    def _at(self, axis):
+        """The entries of an axis: some of the nodes or cells of this array, or for its nodes the cells there."""
+        own = 0 if self.leads is True else self.leads.domain
+        ids = self.ids.copy()
+        if axis.domain != own:
+            ids = np.array([self.recorder.gather(value, axis.domain) for value in ids.ravel().tolist()],
+                           dtype=np.int64).reshape(ids.shape)
+        return Traced(self.recorder, ids, self.kind, axis, role=self.role)
+
     def __setitem__(self, index, value):
         if not self.writeable:
             raise ValueError("assignment destination is read-only")
-        rec = self.recorder
-        if isinstance(index, tuple) and len(index) == 2 and index[0] is Ellipsis and isinstance(index[1], Traced):
-            index = index[1]
-        if isinstance(index, Traced):  # values[mask] = value
-            if index.kind != "b" or index.leads != self.leads or index.ids.ndim > self.ids.ndim:
-                raise TraceError("assignment to entries chosen by the state")
-            if isinstance(value, _Selected):
-                if value.mask.ids.shape != index.ids.shape or not np.array_equal(value.mask.ids, index.ids):
-                    raise TraceError("assignment between different selections")
-                value = value.values
-            elif np.ndim(value) > self.ids.ndim - index.ids.ndim:
-                raise TraceError("assignment of an array to entries chosen by the state")
-            mask = index.ids.reshape(index.ids.shape + (1,) * (self.ids.ndim - index.ids.ndim))
-            new, kind = _values(rec, self._assigned(value, self.ids.ndim), self.leads)
-            self.ids[...] = _each(rec, "where", mask, _cast(rec, new, kind, self.kind), self.ids)
-            return
+        rec, index = self.recorder, _with_numbers(index)
+        parts = index if isinstance(index, tuple) else (index,)
+        if any(isinstance(item, _Recorded) for item in parts):
+            return self._assign_chosen(parts, value)
         index = self._trailing(index)
         new, kind = _values(rec, self._assigned(value, self.ids[index].ndim), self.leads)
         self.ids[index] = _cast(rec, new, kind, self.kind)
 
+    def _assign_chosen(self, index, value):
+        """``values[mask] = value``"""
+        rec, last = self.recorder, index[-1]
+        if len(index) <= 2 and type(last) is Traced and last.ids.ndim and (len(index) == 1 or index[0] is Ellipsis):
+            if last.kind != "b" or not _same(last.leads, self.leads) or last.ids.ndim > self.ids.ndim:
+                raise TraceError("assignment to entries chosen by the state")
+            if isinstance(value, _Selected):
+                if value.mask.ids.shape != last.ids.shape or not np.array_equal(value.mask.ids, last.ids):
+                    raise TraceError("assignment between different selections")
+                value = value.values
+            elif np.ndim(value) > self.ids.ndim - last.ids.ndim:
+                raise TraceError("assignment of an array to entries chosen by the state")
+            mask = last.ids.reshape(last.ids.shape + (1,) * (self.ids.ndim - last.ids.ndim))
+            new, kind = _values(rec, self._assigned(value, self.ids.ndim), self.leads)
+            self.ids[...] = _each(rec, "where", mask, _cast(rec, new, kind, self.kind), self.ids)
+            return
+        if not self.leads:
+            raise TraceError("assignment to entries chosen by the state")
+        axis, rest = self._chosen(index)
+        if axis.domain != (0 if self.leads is True else self.leads.domain):
+            raise TraceError("assignment to the nodes of cells; use np.add.at or np.bincount for sums over cells")
+        old = self.ids[rest] if rest else self.ids
+        new, kind = _values(rec, value, axis)
+        ids = _each(rec, "where", axis.mask, _cast(rec, new, kind, self.kind), np.asarray(old))
+        self.ids[rest or ...] = ids
+
     def _assigned(self, value, trailing):
-        """A plain array that is assigned to entries with ``trailing`` axes, with the lattice axes written out."""
-        return _on_lattice(self.recorder, value, trailing) if self.leads and not isinstance(value, Traced) else value
+        """A plain array that is assigned to entries with ``trailing`` axes, with the axes in front written out."""
+        if not self.leads or isinstance(value, Traced):
+            return value
+        return _on_lattice(self.recorder, value, trailing, self.leads)
 
     # ------------------------------------------------------------ operators
 
     def __array_ufunc__(self, ufunc, method, *inputs, out=None, where=True, **options):
+        if method == "at" and ufunc is np.add and out is None:
+            return _add_at(*inputs)
         if method == "at" or options.pop("casting", None) not in (None, "unsafe", "same_kind"):
             raise TraceError(f"np.{ufunc.__name__}.{method}")
         dtype = options.pop("dtype", None)
+        if any(type(value) is Positions for value in inputs):
+            raise TraceError("the positions of cells as numbers")
         if method == "reduce":
             result = _reduce_ufunc(ufunc, inputs[0], options)
         elif method == "__call__" and not options:
@@ -628,6 +1052,9 @@ class Traced:
         return target
 
     def __array_function__(self, function, types, args, kwargs):
+        known = _known_numbers((args, kwargs))
+        if known is not None:  # arrays of numbers that do not depend on the state
+            return function(*known[0], **known[1])
         handler = _FUNCTIONS.get(function)
         if handler is None:
             raise TraceError(f"np.{getattr(function, '__name__', function)}")
@@ -636,7 +1063,7 @@ class Traced:
     # -------------------------------------------------------------- methods
 
     def copy(self, order="C"):
-        return self._like(self.ids.copy())
+        return Traced(self.recorder, self.ids.copy(), self.kind, self.leads, role=self.role)
 
     __copy__ = copy
 
@@ -645,31 +1072,47 @@ class Traced:
 
     def astype(self, dtype, copy=True, **_):
         kind = _kind(dtype)
-        return self._like(_cast(self.recorder, self.ids, self.kind, kind).copy(), kind)
+        made = self._like(_cast(self.recorder, self.ids, self.kind, kind).copy(), kind)
+        made.role = self.role if kind == self.kind else None
+        return made
 
     def view(self, dtype=None):
         if dtype is None:
-            return Traced(self.recorder, self.ids, self.kind, self.leads, self.writeable)
+            return Traced(self.recorder, self.ids, self.kind, self.leads, self.writeable, self.role)
         kind = _kind(dtype)
         if kind != self.kind and not (self.kind == "b" and kind == "i"):
             raise TraceError("a view as another type")
         return Traced(self.recorder, self.ids, kind, self.leads, self.writeable)
 
     def reshape(self, *shape, order="C"):
-        shape = shape[0] if len(shape) == 1 and not isinstance(shape[0], (int, np.integer)) else shape
-        dims = self.recorder.dims if self.leads else ()
-        if tuple(shape[:len(dims)]) != dims:
-            raise TraceError("another shape of the lattice")
-        return Traced(self.recorder, self.ids.reshape(tuple(shape[len(dims):])), self.kind, self.leads, self.writeable)
+        shape = shape[0] if len(shape) == 1 and isinstance(shape[0], (tuple, list)) else shape
+        if order not in ("C", "A") and self.ndim > 1:
+            raise TraceError("another order of the nodes")
+        leads, rest = (False, tuple(shape)) if not self.leads else self._new_front(tuple(shape))
+        if leads and -1 not in rest and self.ids.size != math.prod(rest):
+            raise TraceError("the nodes and channels in one row")
+        return Traced(self.recorder, self.ids.reshape(rest), self.kind, leads, self.writeable, self.role)
+
+    def _new_front(self, shape):
+        """What stands in front in an array of another shape, and the other axes."""
+        rec, dims, first = self.recorder, len(self.recorder.dims), shape[0] if shape else None
+        if self.leads is True or not self.leads.domain and self.leads.whole:
+            if _is_lattice(rec, shape):
+                return True, shape[dims:]
+            if not isinstance(first, Size) and first in (-1, math.prod(rec.dims)):
+                return _in_a_row(rec), shape[1:]
+        elif isinstance(first, Size) and first.axis == self.leads or not isinstance(first, Size) and first == -1:
+            return self.leads, shape[1:]
+        raise TraceError("another shape of the lattice")
 
     def _shaped(self, function):
         return self._like(function(self.ids))
 
     def _axis(self, axis):
-        """An axis as one of the trailing axes, or None for a lattice axis."""
+        """An axis as one of the trailing axes, or None for one of those in front."""
         axis = int(axis)
         axis += self.ndim if axis < 0 else 0
-        first = len(self.recorder.dims) if self.leads else 0
+        first = len(self._front)
         if not 0 <= axis < self.ndim:
             raise ValueError(f"axis {axis} is out of bounds for an array of dimension {self.ndim}")
         return axis - first if axis >= first else None
@@ -686,7 +1129,9 @@ class Traced:
 
     def transpose(self, *axes):
         axes = axes[0] if len(axes) == 1 and isinstance(axes[0], (tuple, list)) else axes
-        dims = len(self.recorder.dims) if self.leads else 0
+        dims = len(self._front)
+        if not axes and not dims:
+            return self.T
         if len(axes) != self.ndim or [a % self.ndim for a in axes[:dims]] != list(range(dims)):
             raise TraceError("arrays of the lattice cannot be transposed as a whole")
         return self._shaped(lambda ids: ids.transpose([self._trailing_axis(a) for a in axes[dims:]]))
@@ -698,20 +1143,23 @@ class Traced:
 
     def ravel(self, order="C"):
         if self.leads:
-            raise TraceError("the nodes in one row")
+            if self.ids.ndim:
+                raise TraceError("the nodes and channels in one row")
+            return self.reshape(-1)
         return self._shaped(np.ravel)
 
-    flatten = ravel
+    def flatten(self, order="C"):
+        return self.ravel(order).copy()
 
     def fill(self, value):
         self[...] = value
 
     def nonzero(self):
-        raise TraceError("a list of nodes")
+        return _nonzero(self)
 
     def _reduced(self, name, axis=None, keepdims=False, dtype=None):
         """Reduce the array with ``"sum"``, ``"max"``, ``"min"``, ``"or"``, ``"and"`` or ``"mul"``."""
-        rec, dims = self.recorder, len(self.recorder.dims) if self.leads else 0
+        rec, dims = self.recorder, len(self._front)
         axes = tuple(range(self.ndim)) if axis is None else tuple(axis) if isinstance(axis, (tuple, list)) else (axis,)
         trailing = [self._axis(a) for a in axes]
         lattice = trailing.count(None)
@@ -727,7 +1175,8 @@ class Traced:
             rows, kind = _cast(rec, rows, self.kind, "b"), "b"
         else:
             kind = "i" if self.kind == "b" and name in ("sum", "mul") else self.kind
-        if not rows.shape[1] and name in ("max", "min"):
+        nothing = not rows.shape[1] or lattice and isinstance(self.leads, Axis) and not self.leads.size
+        if name in ("max", "min") and nothing:
             raise ValueError("zero-size array to reduction operation which has no identity")
         over = {"sum": "lattice_sum", "max": "lattice_max", "or": "lattice_max", "min": "lattice_min",
                 "and": "lattice_min"}.get(name)
@@ -743,11 +1192,11 @@ class Traced:
                 value = row[0]
                 for other in row[1:]:
                     value = rec.do(name, value, other)
-            result[index] = rec.over_lattice(over, value) if lattice else value
+            result[index] = rec.over(over, value, None if self.leads is True else self.leads) if lattice else value
         result = result.reshape(kept)
         if keepdims:
             result = np.expand_dims(result, tuple(trailing))
-        made = self._like(result, kind, self.leads and not lattice)
+        made = self._like(result, kind, self.leads if not lattice else False)
         return made if dtype is None else made.astype(dtype)
 
     def sum(self, axis=None, dtype=None, out=None, keepdims=False, **more):
@@ -774,18 +1223,26 @@ class Traced:
         _plain(out, more)
         return self._reduced("min", axis, keepdims)
 
+    def _entries(self, axis):
+        """The number of entries along the axes over which a mean is taken."""
+        axes = range(self.ndim) if axis is None else axis if isinstance(axis, (tuple, list)) else (axis,)
+        number = 1
+        for size in (self.shape[a] for a in axes):
+            number = size.value() * number if isinstance(size, Size) else number * size
+        return number
+
     def mean(self, axis=None, dtype=None, out=None, keepdims=False, **more):
         _plain(out, more)
-        total = self._reduced("sum", axis, keepdims)
-        return total / (self.size / max(total.size, 1))
+        return self._reduced("sum", axis, keepdims) / self._entries(axis)
 
     def var(self, axis=None, dtype=None, out=None, ddof=0, keepdims=False, **more):
         _plain(out, more)
-        if axis is None or self._axis(axis) is None:
-            raise TraceError("a variance over the lattice")
-        length = self.shape[axis]
-        difference = self - self.mean(axis, keepdims=True)
-        return (difference * difference).sum(axis, keepdims=keepdims) / (length - ddof)
+        axes = range(self.ndim) if axis is None else axis if isinstance(axis, (tuple, list)) else (axis,)
+        whole = None in [self._axis(a) for a in axes]
+        if whole and self._reduced("sum", axis).ids.ndim:
+            raise TraceError("a variance over the lattice for every channel")
+        difference = self - self.mean(axis, keepdims=not whole)
+        return (difference * difference).sum(axis, keepdims=keepdims) / (self._entries(axis) - ddof)
 
     def std(self, axis=None, dtype=None, out=None, ddof=0, keepdims=False, **more):
         return np.sqrt(self.var(axis, dtype, out, ddof, keepdims, **more))
@@ -938,55 +1395,121 @@ def _each(rec, name, *arrays):
     return np.array(result, dtype=np.int64).reshape(shape)
 
 
+def _is_lattice(rec, shape):
+    """Whether a shape begins with that of the lattice. (Sizes are not compared: that would be a question.)"""
+    return len(shape) >= len(rec.dims) and all(
+        not isinstance(size, Size) and size == own for size, own in zip(shape, rec.dims))
+
+
+def _in_a_row(rec):
+    """What stands in front of an array with all nodes in one row."""
+    return True if len(rec.dims) == 1 else Axis(rec, 0)
+
+
+def _front_of(rec, shape):
+    """What stands in front of an array of this shape: True, an :class:`Axis` or False; and the other axes."""
+    if shape and isinstance(shape[0], Size):
+        return shape[0].axis, tuple(shape[1:])
+    return (True, tuple(shape[len(rec.dims):])) if _is_lattice(rec, shape) else (False, tuple(shape))
+
+
+def _same(a, b):
+    """Whether two arrays have the same nodes or cells in front."""
+    return a is b or isinstance(a, Axis) and isinstance(b, Axis) and a == b
+
+
+def _known_numbers(value):
+    """Nested arguments with arrays of numbers in place of recorded ones; None if some depend on the state."""
+    if isinstance(value, Traced):
+        return value.numbers()
+    if type(value) is Positions:
+        return None
+    if isinstance(value, (tuple, list)):
+        known = [_known_numbers(item) for item in value]
+        return None if any(a is None and b is not None for a, b in zip(known, value)) else type(value)(known)
+    if isinstance(value, dict):
+        known = _known_numbers(list(value.values()))
+        return None if known is None else dict(zip(value, known))
+    return value
+
+
 def _values(rec, value, leads=True):
     """Value numbers for the trailing axes of anything that a rule combines with an array of the state."""
     if isinstance(value, Traced):
-        if value.leads and not leads:
-            raise TraceError("one value per node where one for all is needed")
-        return value.ids, value.kind
+        if not value.leads or _same(value.leads, leads):
+            return value.ids, value.kind
+        if not (isinstance(value.leads, Axis) and isinstance(leads, Axis)):
+            raise TraceError("one value per node where one for all is needed" if not leads else
+                             "arrays of nodes combined with arrays of cells")
+        return rec.population.aligned(value.ids, value.leads, leads), value.kind
+    if isinstance(value, Size):
+        return _values(rec, value.value(), leads)
     if isinstance(value, _Selected):
         raise TraceError("a selection of nodes or cells by the state (values[mask]); use np.where")
+    if type(value) is Positions:
+        raise TraceError("the positions of cells as numbers")
     array = np.asarray(value)
     kind = _kind(array.dtype) if array.dtype != object else _refuse_objects()
     dims = rec.dims
-    if array.ndim >= len(dims) and array.shape[:len(dims)] == dims and leads:
-        rows = array.reshape((-1,) + array.shape[len(dims):])
-        ids = np.empty(array.shape[len(dims):], dtype=np.int64)
-        for index in np.ndindex(ids.shape):
-            ids[index] = rec.per_node(rows[(slice(None),) + index].reshape(dims))
-        return ids, kind
+    if leads is True and array.ndim >= len(dims) and array.shape[:len(dims)] == dims:
+        return _by_node(rec, array.reshape((-1,) + array.shape[len(dims):])), kind
     if array.size > 100_000:
         raise TraceError("a large array of numbers")
     ids = np.array([rec.constant(number) for number in array.ravel().tolist()], dtype=np.int64)
     return ids.reshape(array.shape), kind
 
 
+def _by_node(rec, rows):
+    """Value numbers for an array whose first axis goes over all nodes."""
+    ids = np.empty(rows.shape[1:], dtype=np.int64)
+    for index in np.ndindex(ids.shape):
+        ids[index] = rec.per_node(rows[(slice(None),) + index].reshape(rec.dims))
+    return ids
+
+
 def _refuse_objects():
     raise TraceError("a list that mixes arrays of the state")
 
 
-def _on_lattice(rec, value, trailing):
-    """A plain array that broadcasts to ``dims`` and ``trailing`` more axes, e.g. one value per row, with these axes."""
-    if isinstance(value, _Selected):
+def _on_lattice(rec, value, trailing, leads=True):
+    """A plain array that broadcasts to the axes in front and ``trailing`` more, e.g. one value per row, with these axes."""
+    if isinstance(value, (_Selected, Size)) or type(value) is Positions:
         return value
-    array, dims = np.asarray(value), len(rec.dims)
+    array, dims = np.asarray(value), rec.dims
     if array.ndim <= trailing:
         return array
-    missing = dims + trailing - array.ndim
+    if leads is not True:
+        rows = array.reshape(array.shape[1:]) if array.shape[0] == 1 and array.ndim == trailing + 1 else None
+        if rows is None and not leads.domain and leads.whole and array.shape[0] == math.prod(dims):
+            return Traced(rec, _by_node(rec, array), _kind(array.dtype), leads)
+        if rows is None:
+            raise TraceError("an array of numbers combined with one entry per cell")
+        return rows
+    missing = len(dims) + trailing - array.ndim
     if missing < 0:
         raise TraceError("arrays whose axes do not match the lattice")
     array = array.reshape((1,) * missing + array.shape)
-    return np.broadcast_to(array, rec.dims + array.shape[dims:])
+    return np.broadcast_to(array, dims + array.shape[len(dims):])
+
+
+def _common_front(values):
+    """What stands in front of the result of an operation on these values."""
+    leads = [value.leads for value in values if isinstance(value, Traced) and value.leads]
+    if not leads or any(own is True for own in leads):
+        if not all(own is True for own in leads):
+            raise TraceError("arrays of nodes combined with arrays of cells")
+        return bool(leads)
+    return max(leads, key=lambda axis: axis.domain)  # of equal ones the first
 
 
 def _together(rec, values):
     """Value numbers of several operands with the trailing shapes that NumPy would broadcast."""
-    leads = any(isinstance(value, Traced) and value.leads for value in values)
+    leads = _common_front(values)
     trailing = max((value.ids.ndim for value in values if isinstance(value, Traced) and value.leads), default=None)
     ids, kinds = [], []
     for value in values:
         if leads and not isinstance(value, Traced):
-            value = _on_lattice(rec, value, trailing)
+            value = _on_lattice(rec, value, trailing, leads)
         own, kind = _values(rec, value, leads)
         if leads and isinstance(value, Traced) and value.leads and own.ndim != trailing:
             raise TraceError("arrays whose axes do not match the lattice")
@@ -1064,7 +1587,7 @@ def _matmul(rec, a, b):
 
 
 def _together_matmul(rec, a, b):
-    leads = any(isinstance(value, Traced) and value.leads for value in (a, b))
+    leads = _common_front((a, b))
     pairs = []
     for value in (a, b):
         ids, kind = _values(rec, value, leads)
@@ -1131,7 +1654,7 @@ def _reduce_ufunc(ufunc, array, options):
 
 def _recorder_of(*values):
     for value in values:
-        if isinstance(value, Traced):
+        if isinstance(value, _Recorded):
             return value.recorder
         if isinstance(value, (list, tuple)):
             found = _recorder_of(*value)
@@ -1147,8 +1670,8 @@ def where_(rec, condition, a, b):
 
 
 def _where(condition, *values):
-    if len(values) != 2:
-        raise TraceError("a list of nodes")
+    if not values:
+        return _nonzero(condition)
     return where_(_recorder_of(condition, *values), condition, *values)
 
 
@@ -1180,21 +1703,147 @@ def _shaped_by(function):
 
 
 def _take(array, indices, axis=None, out=None, mode="raise"):
-    if isinstance(indices, Traced):
-        raise TraceError("an index that depends on the state")
+    _plain(out, {})
+    if isinstance(indices, _Recorded):
+        rec = indices.recorder
+        if not isinstance(array, Traced):
+            array = np.asarray(array)
+            if array.ndim == 1 and array.size == math.prod(rec.dims) and getattr(indices, "role", None) == ("node",):
+                array = Traced(rec, _by_node(rec, array), _kind(array.dtype), _in_a_row(rec))
+            else:
+                array = Traced(rec, *_values(rec, array, False), False)
+        if axis not in (0, None) or axis is None and array.ndim > 1:
+            raise TraceError("np.take along another axis than the first")
+        return array[indices]
     return _shaped_by(np.take)(array, np.asarray(indices), axis=axis)
 
 
+def _looked_up(array, index):
+    """``array[index, ...]`` for an index that depends on the state and an array of the same few entries for all."""
+    index = tuple(index)
+    index = index[1:] if index[0] is Ellipsis and len(index) == array.ids.ndim + 1 else index
+    places = [place for place, item in enumerate(index) if isinstance(item, _Recorded)]
+    if len(places) != 1 or type(index[places[0]]) is not Traced or any(
+            item is None or item is Ellipsis for item in index[:places[0]]):
+        raise TraceError("an index that depends on the state")
+    place, chosen = places[0], index[places[0]]
+    rec, leads = array.recorder, _common_front((array, chosen))
+    if chosen.kind != "i" or place and chosen.ids.ndim:
+        raise TraceError("an index that depends on the state")
+    numbers = _values(rec, chosen, leads)[0]
+    options = array.ids[(*index[:place], slice(None), *index[place + 1:])]
+    axis = sum(not isinstance(item, (int, np.integer)) for item in index[:place])
+    options = np.moveaxis(options, axis, 0)
+    if any(isinstance(item, (list, np.ndarray)) for item in index):
+        raise TraceError("index arrays next to an index that depends on the state")
+    ids = np.empty(numbers.shape + options.shape[1:], dtype=np.int64)
+    for at in np.ndindex(numbers.shape):
+        for rest in np.ndindex(options.shape[1:]):
+            ids[at + rest] = rec.lookup(int(numbers[at]), [int(v) for v in options[(slice(None), *rest)]])
+    return Traced(rec, ids, array.kind, leads)
+
+
+def _with_numbers(index):
+    """An index with numbers in place of recorded arrays that do not depend on the state."""
+    if isinstance(index, tuple):
+        return tuple(_with_numbers(item) for item in index)
+    if type(index) is Traced:
+        known = index.numbers()
+        return index if known is None else known if known.ndim else known[()]
+    return index
+
+
+def _nonzero(array):
+    """The places of the entries that are not 0, to select them."""
+    if array.ids.ndim or not array.leads:
+        raise TraceError("a list of places")
+    rec, mask = array.recorder, int(_cast(array.recorder, array.ids, array.kind, "b"))
+    if array.leads is not True:
+        return (Positions(rec, array.leads, array.leads.within(mask)),)
+    chosen = Axis(rec, 0).within(mask)
+    return tuple(Traced(rec, rec.per_node(places), "i", chosen, role=("coordinate", axis))
+                 for axis, places in enumerate(np.indices(rec.dims)))
+
+
+def _flatnonzero(array):
+    if array.leads is True:
+        array = array.ravel()
+        if array.leads is True:
+            return _nonzero(array)[0]
+    return _nonzero(array)[0]
+
+
+def _tallied(values, axis, weights):
+    """The sums of ``weights`` (value numbers) over the entries of an axis of cells, for every node."""
+    rec = axis.recorder
+    if not axis.domain:
+        raise TraceError("sums over selected nodes")
+    return np.array([rec.tally(rec.do("where", axis.mask, weight, rec.constant(0)) if weight not in rec.flags else
+                               rec.do("and", axis.mask, weight), axis.domain)
+                     for weight in np.ravel(weights).tolist()], dtype=np.int64).reshape(np.shape(weights))
+
+
+def _bincount(x, weights=None, minlength=0):
+    """``np.bincount(cells.index, ...)``: sums over the cells of every node, with the nodes in one row."""
+    if type(x) is not Traced or x.role != ("node",) or minlength != math.prod(x.recorder.dims):
+        raise TraceError("np.bincount of anything but cells.index, or without minlength")
+    rec = x.recorder
+    ids = np.asarray(rec.constant(1)) if weights is None else _values(rec, weights, x.leads)[0]
+    return Traced(rec, _tallied(x, x.leads, ids), "i" if weights is None else "f", _in_a_row(rec))
+
+
+def _add_at(target, index, values):
+    """``np.add.at(total, cells.node, values)``"""
+    if type(target) is not Traced or not target.writeable:
+        raise TraceError("np.add.at with an array of numbers")
+    rec, parts = target.recorder, index if isinstance(index, tuple) else (index,)
+    first = parts[0]
+    if type(first) is not Traced or first.role is None or not isinstance(first.leads, Axis):
+        raise TraceError("np.add.at with anything but the nodes of cells")
+    axis, rest = target._chosen(parts)
+    if rest:
+        raise TraceError("np.add.at with more than the nodes of cells")
+    ids, kind = _values(rec, values, axis)
+    if _ORDER[kind] > _ORDER[target.kind]:
+        raise TypeError("Cannot cast ufunc 'add' output")
+    ids = np.broadcast_to(ids, target.ids.shape)
+    target.ids[...] = _each(rec, "add", target.ids, _tallied(first, axis, ids))
+
+
+def _unravel_index(indices, shape, order="C"):
+    rec = indices.recorder
+    if indices.role != ("node",) or tuple(shape) != rec.dims or order != "C":
+        raise TraceError("np.unravel_index of anything but cells.index")
+    return tuple(Traced(rec, rec.gather(rec.per_node(places), indices.leads.domain), "i", indices.leads,
+                        role=("coordinate", axis)) for axis, places in enumerate(np.indices(rec.dims)))
+
+
+def _isin(element, others, assume_unique=False, invert=False, **_):
+    from .cells import isin
+
+    found = isin(element, others)
+    return ~found if invert else found
+
+
+def _joined_positions(arrays, axis=0, **_):
+    raise TraceError("lists of cells joined to one; use masks")
+
+
 def _joined(arrays, axis, new_axis):
-    rec = _recorder_of(arrays)
-    leads = any(isinstance(a, Traced) and a.leads for a in arrays)
-    first = len(rec.dims) if leads else 0
+    rec, arrays = _recorder_of(arrays), list(arrays)
+    leads = [a.leads for a in arrays if isinstance(a, Traced) and a.leads]
+    if axis == 0 and not new_axis and leads and all(isinstance(own, Axis) for own in leads):
+        return _cells_joined(rec, arrays)
+    leads = _common_front(arrays)
+    first = 0 if not leads else len(rec.dims) if leads is True else 1
     pairs = []
     for array in arrays:
-        if leads and not isinstance(array, Traced) and np.shape(array)[:first] != rec.dims:
-            raise TraceError("arrays whose axes do not match the lattice")
-        pairs.append(_values(rec, array, leads) if not (isinstance(array, Traced) and not array.leads and leads)
-                     else (_refuse_objects(), ""))
+        if leads and not isinstance(array, Traced):
+            if leads is not True or np.shape(array)[:first] != rec.dims:
+                raise TraceError("arrays whose axes do not match the lattice")
+        elif leads and not array.leads:
+            _refuse_objects()
+        pairs.append(_values(rec, array, leads))
     dimension = first + pairs[0][0].ndim + (1 if new_axis else 0)
     axis = axis + dimension if axis < 0 else axis
     if axis < first:
@@ -1208,16 +1857,34 @@ def _joined(arrays, axis, new_axis):
     return Traced(rec, ids, kind, leads)
 
 
+def _cells_joined(rec, arrays):
+    """Values of the cells that were there, followed by those of their daughters: one value per cell now."""
+    if len(arrays) != 2 or not all(isinstance(a, Traced) and a.leads and a.ids.shape == arrays[0].ids.shape for a in arrays):
+        raise TraceError("lists of cells joined to one")
+    old, new = arrays
+    axis = rec.population.extended(old.leads, new.leads)
+    flag, ids = rec.population.new[axis.domain], np.empty(old.ids.shape, dtype=np.int64)
+    for at in np.ndindex(ids.shape):
+        ids[at] = rec.do("where", flag, int(new.ids[at]), rec.carry(int(old.ids[at]), axis.domain))
+    return Traced(rec, ids, max((old.kind, new.kind), key=_ORDER.get), axis)
+
+
 def broadcast_to(array, shape, subok=False):
+    shape = tuple(shape) if isinstance(shape, (tuple, list)) else (shape,)
     if not isinstance(array, Traced):
-        return np.broadcast_to(array, shape, subok)
-    shape, rec = (shape,) if isinstance(shape, (int, np.integer)) else tuple(shape), array.recorder
-    dims = len(rec.dims)
-    onto_lattice = shape[:dims] == rec.dims and (array.leads or len(shape) >= dims + array.ids.ndim)
-    if array.leads and (not onto_lattice or len(shape) != dims + array.ids.ndim):
+        if not (shape and isinstance(shape[0], Size)):
+            return np.broadcast_to(array, shape, subok)
+        rec = shape[0].axis.recorder
+        array = Traced(rec, *_values(rec, array, False), False)
+    rec = array.recorder
+    leads, rest = _front_of(rec, shape)
+    if not array.leads:
+        if leads and array.ids.ndim > len(rest):
+            leads, rest = False, shape
+    elif not _same(array.leads, leads) and not (
+            isinstance(array.leads, Axis) and array.leads.whole and shape[0] == array.leads.size) or len(rest) != array.ids.ndim:
         raise ValueError(f"operands could not be broadcast together with remapped shapes: {array.shape} and {shape}")
-    return Traced(rec, np.broadcast_to(array.ids, shape[dims:] if onto_lattice else shape), array.kind, onto_lattice,
-                  writeable=False)
+    return Traced(rec, np.broadcast_to(array.ids, rest), array.kind, leads, writeable=False)
 
 
 def _broadcast_arrays(*arrays, subok=False):
@@ -1233,7 +1900,7 @@ def _einsum(subscripts, *operands, **options):
     rec = _recorder_of(*operands)
     inputs, output = subscripts.replace(" ", "").split("->")
     inputs = inputs.split(",")
-    leads = any(isinstance(value, Traced) and value.leads for value in operands)
+    leads = _common_front(operands)
     arrays, kinds, sizes = [], [], {}
     for labels, value in zip(inputs, operands):
         ids, kind = _values(rec, value, leads)
@@ -1286,6 +1953,9 @@ def _full_like(array, fill_value, dtype=None, **_):
 
 
 def _array_equal(a, b, equal_nan=False):
+    if isinstance(a, Traced) and isinstance(b, Traced) and a.kind == b.kind and _same(a.leads, b.leads) and (
+            np.array_equal(a.ids, b.ids)):
+        return True
     if np.shape(a) != np.shape(b):
         return False
     return np.all(np.equal(a, b))
@@ -1332,7 +2002,7 @@ def _moved(function):
 
 def _expand_dims(array, axis):
     axes = axis if isinstance(axis, tuple) else (axis,)
-    first, new = len(array.recorder.dims) if array.leads else 0, array.ndim + len(axes)
+    first, new = len(array._front), array.ndim + len(axes)
     axes = [a + new if a < 0 else a for a in axes]
     if min(axes) < first:
         raise TraceError("a new axis in front of the lattice")
@@ -1341,7 +2011,7 @@ def _expand_dims(array, axis):
 
 def _method(name):
     def function(a, *args, **kwargs):
-        if not isinstance(a, Traced):
+        if type(a) is not Traced:
             raise TraceError(f"np.{name} of a list of arrays")
         return getattr(a, name)(*args, **{key: value for key, value in kwargs.items() if value is not np._NoValue})
 
@@ -1367,6 +2037,9 @@ _FUNCTIONS = {
     np.ndim: lambda a: a.ndim, np.shape: lambda a: a.shape,
     np.size: lambda a, axis=None: a.size if axis is None else a.shape[axis],
     np.diff: lambda a, n=1, axis=-1, **_: _diff(a, n, axis), np.real: lambda a: a,
+    np.flatnonzero: _flatnonzero, np.isin: lambda element, test_elements, **more: _isin(element, test_elements, **more), np.bincount: _bincount, np.unravel_index: _unravel_index,
+    np.append: lambda a, values, axis=None: _joined((a, values), 0 if axis is None and np.ndim(a) == 1 else _some(axis), False),
+    np.hstack: lambda arrays, **more: _joined(arrays, 0 if np.ndim(arrays[0]) == 1 else 1, False),
 }
 for _name in ("sum", "prod", "any", "all", "max", "min", "mean", "var", "std", "cumsum", "argmax", "argmin", "squeeze",
               "transpose", "copy", "reshape", "ravel", "nonzero"):

@@ -82,6 +82,26 @@ impl Rng {
         r * (2.0 * std::f64::consts::PI * self.uniform()).cos()
     }
 
+    /// Of this shape and scale 1 (Marsaglia and Tsang 2000).
+    pub fn gamma(&mut self, shape: f64) -> f64 {
+        if !(shape > 0.0) {
+            return if shape == 0.0 { 0.0 } else { f64::NAN };
+        }
+        if shape < 1.0 {
+            let u = 1.0 - self.uniform();
+            return self.gamma(shape + 1.0) * u.powf(1.0 / shape);
+        }
+        let d = shape - 1.0 / 3.0;
+        let c = 1.0 / (9.0 * d).sqrt();
+        loop {
+            let x = self.normal();
+            let v = (1.0 + c * x).powi(3);
+            if v > 0.0 && (1.0 - self.uniform()).ln() < 0.5 * x * x + d - d * v + d * v.ln() {
+                return d * v;
+            }
+        }
+    }
+
     pub fn binomial(&mut self, n: u64, p: f64) -> u64 {
         if n == 0 || p <= 0.0 {
             return 0;
@@ -299,6 +319,10 @@ mod tests {
         for (n, p) in [(7u64, 0.3), (40, 0.05), (300, 0.4), (5000, 0.9)] {
             let draws: Vec<f64> = (0..100_000).map(|_| rng.binomial(n, p) as f64).collect();
             check(&draws, n as f64 * p, n as f64 * p * (1.0 - p));
+        }
+        for shape in [0.3, 1.0, 7.5] {
+            let draws: Vec<f64> = (0..100_000).map(|_| rng.gamma(shape)).collect();
+            check(&draws, shape, shape);
         }
         for mean in [0.2, 5.0, 70.0] {
             let draws: Vec<f64> = (0..100_000).map(|_| rng.poisson(mean)).collect();

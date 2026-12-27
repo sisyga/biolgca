@@ -115,16 +115,12 @@ class _Effect:
     redraw: bool
 
     def apply(self, rng, values):
-        new = self._changed(values, self.draw(rng, len(values)))
-        if not self.redraw:
-            return _finite(np.clip(new, self.low, self.high))
-        for _ in range(_REDRAWS):
-            outside = (new < self.low) | (new > self.high)
-            if not outside.any():
-                return _finite(new)
-            new[outside] = self._changed(values[outside], self.draw(rng, int(outside.sum())))
-        raise ValueError(f"mutation effects keep falling outside the bounds [{self.low}, {self.high}] "
-                         f"after {_REDRAWS} draws; use 'at_bounds': 'clip'")
+        def changed(values, size):
+            return self._changed(values, self.draw(rng, size))
+
+        if self.redraw:
+            return _finite(_redrawn(rng, values, changed, self.low, self.high))
+        return _finite(np.clip(changed(values, len(values)), self.low, self.high))
 
     def _changed(self, values, effects):
         effects = np.asarray(effects, dtype=float)
@@ -142,6 +138,18 @@ class _Effect:
             if self.operation == "set":
                 return effects.copy()
             return values * effects
+
+
+def _redrawn(rng, values, changed, low, high):
+    """``changed(values, size)``, drawn again for every value that falls outside the bounds."""
+    new = changed(values, len(values))
+    for _ in range(_REDRAWS):
+        outside = (new < low) | (new > high)
+        if not outside.any():
+            return new
+        new[outside] = changed(values[outside], int(outside.sum()))
+    raise ValueError(f"mutation effects keep falling outside the bounds [{low}, {high}] "
+                     f"after {_REDRAWS} draws; use 'at_bounds': 'clip'")
 
 
 def _finite(traits):

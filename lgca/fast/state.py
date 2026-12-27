@@ -10,11 +10,25 @@ import types
 
 import numpy as np
 
-from .. import builtin_rules, lattice_state, switching
+from .. import builtin_rules, lattice_state, mutations, switching
 from ..blocks import operations
 from ..lattice_state import LatticeState, _species_indices
 from ..rules import CellWeights
-from .record import Traced, TraceError, _cast, _values, broadcast_to
+from .cells import RecordedCells, cell_scores
+from .record import (
+    Axis,
+    Positions,
+    Size,
+    Traced,
+    TraceError,
+    _cast,
+    _common_front,
+    _front_of,
+    _in_a_row,
+    _Recorded,
+    _values,
+    broadcast_to,
+)
 
 __all__ = ["RecordedState", "RecordingRNG", "recording"]
 
@@ -24,6 +38,7 @@ class RecordingRNG:
 
     def __init__(self, recorder):
         self.recorder = recorder
+        self._domain, self._mask = 0, None  # of the array that is being drawn
 
     def __getattr__(self, name):
         raise TraceError(f"state.rng.{name}")
@@ -31,58 +46,157 @@ class RecordingRNG:
     def _made(self, size, parameters, draw, kind):
         """``draw(values of the parameters)`` for every entry of an array of shape ``size``."""
         rec = self.recorder
-        arrays = [_values(rec, value) for value in parameters]
         if size is None:
-            leads = any(isinstance(value, Traced) and value.leads or np.ndim(value) >= len(rec.dims)
-                        and np.shape(value)[:len(rec.dims)] == rec.dims for value in parameters)
-            trailing = np.broadcast_shapes(*(ids.shape for ids, _ in arrays)) if arrays else ()
+            leads = _common_front(parameters)
+            leads = leads or any(np.ndim(value) >= len(rec.dims) and _front_of(rec, np.shape(value))[0] is True
+                                 for value in parameters)
+            trailing = None
+        elif isinstance(size, Traced):  # e.g. mask.sum()
+            leads, trailing = self._selection(size), ()
         else:
-            size = (size,) if isinstance(size, (int, np.integer)) else tuple(size)
-            leads, trailing = size[:len(rec.dims)] == rec.dims, size[len(rec.dims):]
+            shape = tuple(size) if isinstance(size, (tuple, list)) else (size,)
+            leads, trailing = _front_of(rec, shape)
+            if not leads and shape[:1] == (int(np.prod(rec.dims)),):
+                leads, trailing = _in_a_row(rec), shape[1:]
         if not leads:
             raise TraceError("a random number for the whole lattice")
+        arrays = [_values(rec, value, leads) for value in parameters]
+        if trailing is None:
+            trailing = np.broadcast_shapes(*(ids.shape for ids, _ in arrays)) if arrays else ()
         rows = [np.broadcast_to(ids, trailing).ravel().tolist() for ids, _ in arrays]
         count = int(np.prod(trailing, dtype=int))
+        self._domain, self._mask = (0, None) if leads is True else (leads.domain, leads.mask)
         ids = [draw(*(row[index] for row in rows)) for index in range(count)]
-        return Traced(rec, np.array(ids, dtype=np.int64).reshape(trailing), kind)
+        return Traced(rec, np.array(ids, dtype=np.int64).reshape(trailing), kind, leads)
+
+    def _selection(self, size):
+        """The cells that were counted for a number of draws, ``rng.random(mask.sum())``."""
+        rec, value = self.recorder, int(size.ids.reshape(-1)[0]) if size.ids.size == 1 else None
+        name, _, operands, _ = rec.made_by.get(value, ("", (), (), None))
+        if name != "lattice_sum" or operands[0] not in rec.flags:
+            raise TraceError("as many random numbers as a number that depends on the state")
+        return Axis(rec, rec.domain[operands[0]], operands[0])
+
+    def _draw(self, name, *operands):
+        return self.recorder.draw(name, operands, domain=self._domain, mask=self._mask)
+
+    def _formula(self, size, parameters, formula):
+        """A distribution as a function of one uniform random number in (0, 1]."""
+        rec = self.recorder
+
+        def draw(*values):
+            u = Traced(rec, rec.do("sub", rec.constant(1), self._draw("uniform")), "f", self._leads())
+            return int(formula(u, *(Traced(rec, value, "f", self._leads()) for value in values)).ids)
+
+        return self._made(size, parameters, draw, "f")
+
+    def _leads(self):
+        return Axis(self.recorder, self._domain, self._mask) if self._domain or self._mask is not None else True
 
     def random(self, size=None, dtype=None, out=None):
-        return self._made(size, (), lambda: self.recorder.draw("uniform"), "f")
+        return self._made(size, (), lambda: self._draw("uniform"), "f")
 
     def uniform(self, low=0.0, high=1.0, size=None):
         rec = self.recorder
         return self._made(size, (low, high), lambda a, b: rec.do(
-            "add", a, rec.do("mul", rec.do("sub", b, a), rec.draw("uniform"))), "f")
+            "add", a, rec.do("mul", rec.do("sub", b, a), self._draw("uniform"))), "f")
 
     def standard_normal(self, size=None, dtype=None, out=None):
-        return self._made(size, (), lambda: self.recorder.draw("normal"), "f")
+        return self._made(size, (), lambda: self._draw("normal"), "f")
 
     def normal(self, loc=0.0, scale=1.0, size=None):
+        if np.any(~(_asarray(scale) >= 0)):
+            raise ValueError("scale < 0")
         rec = self.recorder
-        return self._made(size, (loc, scale), lambda a, b: rec.do("add", a, rec.do("mul", b, rec.draw("normal"))), "f")
+        return self._made(size, (loc, scale), lambda a, b: rec.do("add", a, rec.do("mul", b, self._draw("normal"))), "f")
+
+    def lognormal(self, mean=0.0, sigma=1.0, size=None):
+        return np.exp(self.normal(mean, sigma, size))
 
     def exponential(self, scale=1.0, size=None):
+        if np.any(~(_asarray(scale) >= 0)):
+            raise ValueError("scale < 0")
         rec = self.recorder
-        return self._made(size, (scale,), lambda a: rec.do(
-            "mul", a, rec.do("neg", rec.do("log1p", rec.do("neg", rec.draw("uniform"))))), "f")
+        return self._made(size, (scale,), lambda a: rec.do("mul", a, self._draw("exponential")), "f")
+
+    def standard_exponential(self, size=None, dtype=None, method=None, out=None):
+        return self.exponential(1.0, size)
+
+    def gamma(self, shape, scale=1.0, size=None):
+        if np.any(~(_asarray(shape) >= 0)) or np.any(~(_asarray(scale) >= 0)):
+            raise ValueError("shape < 0 or scale < 0")
+        rec = self.recorder
+        return self._made(size, (shape, scale), lambda a, b: rec.do("mul", b, self._draw("gamma", a)), "f")
+
+    def standard_gamma(self, shape, size=None, dtype=None, out=None):
+        return self.gamma(shape, 1.0, size)
+
+    def chisquare(self, df, size=None):
+        return self.gamma(_asarray(df) / 2, 2.0, size)
+
+    def beta(self, a, b, size=None):
+        if np.any(~(_asarray(a) > 0)) or np.any(~(_asarray(b) > 0)):
+            raise ValueError("a <= 0 or b <= 0")
+        rec = self.recorder
+
+        def draw(a, b):
+            x, y = self._draw("gamma", a), self._draw("gamma", b)
+            return rec.do("div", x, rec.do("add", x, y))
+
+        return self._made(size, (a, b), draw, "f")
+
+    def laplace(self, loc=0.0, scale=1.0, size=None):
+        return self._formula(size, (loc, scale), lambda u, loc, scale: loc + scale * np.where(
+            u <= 0.5, np.log(2 * u), -np.log(2 * (1 - u) + 2.0 ** -52)))
+
+    def logistic(self, loc=0.0, scale=1.0, size=None):
+        return self._formula(size, (loc, scale), lambda u, loc, scale: loc + scale * (np.log(u) - np.log(1 - u + 2.0 ** -53)))
+
+    def gumbel(self, loc=0.0, scale=1.0, size=None):
+        return self._formula(size, (loc, scale), lambda u, loc, scale: loc - scale * np.log(-np.log(u) + 2.0 ** -53))
+
+    def rayleigh(self, scale=1.0, size=None):
+        return self._formula(size, (scale,), lambda u, scale: scale * np.sqrt(-2 * np.log(u)))
+
+    def weibull(self, a, size=None):
+        return self._formula(size, (a,), lambda u, a: np.exp(np.log(-np.log(u) + 2.0 ** -53) / a))
+
+    def pareto(self, a, size=None):
+        return self._formula(size, (a,), lambda u, a: np.expm1(-np.log(u) / a))
+
+    def power(self, a, size=None):
+        return self._formula(size, (a,), lambda u, a: np.exp(np.log(u) / a))
+
+    def standard_cauchy(self, size=None):
+        return self._formula(size, (), lambda u: np.tan(np.pi * (u - 0.5)))
+
+    def triangular(self, left, mode, right, size=None):
+        return self._formula(size, (left, mode, right), lambda u, left, mode, right: np.where(
+            u * (right - left) <= mode - left, left + np.sqrt(np.maximum(u * (right - left) * (mode - left), 0)),
+            right - np.sqrt(np.maximum((1 - u) * (right - left) * (right - mode), 0))))
+
+    def geometric(self, p, size=None):
+        if np.any(~((_asarray(p) > 0) & (_asarray(p) <= 1))):
+            raise ValueError("p <= 0, p > 1 or p contains NaNs")
+        return self._formula(size, (p,), lambda u, p: np.where(
+            p < 1, np.maximum(np.ceil(np.log(u) / np.log1p(-np.minimum(p, 1 - 2.0 ** -53))), 1), 1)).astype(np.int64)
 
     def binomial(self, n, p, size=None):
         if np.any(~((_asarray(p) >= 0) & (_asarray(p) <= 1))):
             raise ValueError("p < 0, p > 1 or p contains NaNs")
         if np.any(_asarray(n) < 0):
             raise ValueError("n < 0")
-        return self._made(size, (n, p), lambda n, p: self.recorder.draw("binomial", (n, p)), "i")
+        return self._made(size, (n, p), lambda n, p: self._draw("binomial", n, p), "i")
 
     def poisson(self, lam=1.0, size=None):
         if np.any(~(_asarray(lam) >= 0)):
             raise ValueError("lam < 0 or lam contains NaNs")
-        return self._made(size, (lam,), lambda mean: self.recorder.draw("poisson", (mean,)), "i")
+        return self._made(size, (lam,), lambda mean: self._draw("poisson", mean), "i")
 
     def hypergeometric(self, ngood, nbad, nsample, size=None):
         if np.any(_asarray(ngood) + nbad < nsample):
             raise ValueError("ngood + nbad < nsample")
-        return self._made(size, (ngood, nbad, nsample),
-                          lambda *values: self.recorder.draw("hypergeometric", values), "i")
+        return self._made(size, (ngood, nbad, nsample), lambda *values: self._draw("hypergeometric", *values), "i")
 
     def integers(self, low, high=None, size=None, dtype=int, endpoint=False):
         low, high = (0, low) if high is None else (low, high)
@@ -90,7 +204,9 @@ class RecordingRNG:
 
         def draw(a, b):
             width = rec.do("sub", b, a) if not endpoint else rec.do("add", rec.do("sub", b, a), rec.constant(1))
-            value = rec.do("floor", rec.do("mul", width, rec.draw("uniform")))
+            value = rec.do("floor", rec.do("mul", width, self._draw("uniform")))
+            if width in rec.constants and value not in rec.constants:
+                rec.bounds[value] = (0.0, rec.constants[width] - 1.0)  # the draws are below 1
             return rec.do("add", a, value)
 
         return self._made(size, (low, high), draw, "i")
@@ -101,7 +217,7 @@ class RecordingRNG:
         return multinomial(self, n, pvals)
 
     def choice(self, a, size=None, replace=True, p=None, axis=0, shuffle=True):
-        if isinstance(a, Traced) or isinstance(p, Traced) or not replace or np.ndim(a) > 1:
+        if isinstance(a, _Recorded) or isinstance(p, _Recorded) or not replace or np.ndim(a) > 1:
             raise TraceError("state.rng.choice of values that depend on the state, or without replacement")
         options = np.arange(a) if np.ndim(a) == 0 else np.asarray(a)
         p = np.full(len(options), 1 / len(options)) if p is None else np.asarray(p, dtype=float)
@@ -189,9 +305,15 @@ def _channel_binomial(state, p):
 def _reorient(state, weights, channels="all", species=None, where=None):
     """:func:`lgca.blocks.operations.reorient`."""
     state._allow("move cells", "reorientation")
-    if isinstance(weights, CellWeights):
-        raise TraceError("a weight per cell")
     allowed = state._channel_mask(channels)
+    if isinstance(weights, CellWeights):
+        if not np.all(np.isfinite(weights.values)):
+            raise ValueError("the strength of a cue must be a finite number for every cell")
+        where = None if where is None else int(_values(state.recorder, broadcast_to(_asarray(where), state.dims))[0])
+        scores = broadcast_to(_of_cells(weights, state.cells), (Size(state.population.axis), state.K))
+        state.population.reorient(allowed, scores.ids.tolist(), True, where)
+        state._cells_changed()
+        return
     if where is not None and np.ndim(weights):
         weights = np.where(broadcast_to(where, state.dims)[..., None], weights, 0)
     moving = np.ones(state.n_species, dtype=bool)
@@ -206,7 +328,64 @@ def _reorient(state, weights, channels="all", species=None, where=None):
     state._draw_channels(weights, allowed, moving, where)
 
 
+def _of_cells(weights, cells):
+    """The values of :class:`~lgca.rules.CellWeights`, if they are in the order of the cells."""
+    labels, values = weights.labels, weights.values
+    if type(labels) is not Traced or labels.role != ("label",) or labels.leads != cells.label.leads:
+        raise TraceError("weights of cells in another order than that of state.cells")
+    return values
+
+
+def _into_empty(rng, attempts, occupied, channels):
+    attempts = np.minimum(attempts, channels)
+    return rng.hypergeometric(channels - occupied, occupied, attempts)
+
+
+def _redrawn(rng, values, changed, low, high):
+    """:func:`lgca.mutations._redrawn`: a new trait that is drawn until it lies between the bounds."""
+    rec, axis = rng.recorder, values.leads
+    if not isinstance(axis, Axis):
+        raise TraceError("effects between bounds for anything but cells")
+    drawn = rec.drawn_until(lambda: int(changed(values, len_(values)).ids), low, high, axis.mask)
+    new = Traced(rec, drawn, "f", axis)
+    if np.any(np.isnan(new)):
+        raise ValueError("mutation effects keep falling outside the bounds")
+    return new
+
+
 # ------------------------------------------------------------------------------------ the state
+
+class Table(np.ndarray):
+    """An array of numbers with a few entries that can be read at an index that depends on the state."""
+
+    def __getitem__(self, index):
+        if isinstance(index, _Recorded) or isinstance(index, tuple) and any(isinstance(item, _Recorded) for item in index):
+            return _entries(self.view(np.ndarray), index)
+        return super().__getitem__(index)
+
+
+def _entries(array, index):
+    """``array[index]`` for an array of numbers and an index that depends on the state."""
+    first = index[0] if isinstance(index, tuple) else index
+    rec, role = _ACTIVE.recorder, getattr(first, "role", None)
+    if role == ("node",) and array.shape[0] == np.prod(rec.dims):  # one value per node, in one row
+        array = array.reshape(rec.dims + array.shape[1:])
+        return Traced(rec, *_values(rec, array)).reshape(-1, *array.shape[len(rec.dims):])[index]
+    at_nodes = role is not None and role[0] == "coordinate" and array.shape[:len(rec.dims)] == rec.dims
+    return Traced(rec, *_values(rec, array, at_nodes), at_nodes)[index]
+
+
+def _table(values):
+    return values.view(Table) if type(values) is np.ndarray and values.dtype.kind in "biuf" else values
+
+
+class _Props(dict):
+    """The names of the traits; the values are those of ``state.cells``."""
+
+    def __getitem__(self, *name):
+        raise TraceError("the model's own lgca.props; use state.cells[name]")
+
+    get = values = items = __getitem__
 
 class _Lattice:
     """What a recorded rule may ask the model for: what stays the same during a run."""
@@ -215,7 +394,9 @@ class _Lattice:
                 "interaction")
 
     def __init__(self, lgca):
-        self.__dict__.update({name: getattr(lgca, name) for name in self._ALLOWED if hasattr(lgca, name)})
+        self.__dict__.update({name: _table(getattr(lgca, name)) for name in self._ALLOWED if hasattr(lgca, name)})
+        if hasattr(lgca, "props"):
+            self.props = _Props(dict.fromkeys(lgca.props))
 
     def __getattr__(self, name):
         raise TraceError(f"the model's own lgca.{name}")
@@ -260,6 +441,10 @@ class RecordedState(LatticeState):
     @property
     def rng(self):
         return self._rng
+
+    @property
+    def c(self):
+        return LatticeState.c.fget(self).view(Table)
 
     @property
     def step(self):
@@ -362,6 +547,10 @@ class RecordedState(LatticeState):
         self._counts = self._counts - removed
         return removed.sum(axis=-1)
 
+    def mark(self):
+        """Another one after the rule has changed the cells."""
+        return id(self._counts)
+
     def commit(self):
         """Nothing is written: the engine takes the cells and fields from the state."""
         if self._sensing_only:
@@ -449,6 +638,69 @@ class RecordedState(LatticeState):
         self._counts = after if where is None else np.where(broadcast_to(where, self.dims)[..., None, None], after, counts)
 
 
+class RecordedCellState(RecordedState):
+    """The recorded state of an identity-based model. The rules of a segment share its ``population``."""
+
+    def __init__(self, engine, recorder, cells, written, **options):
+        self.__dict__["population"] = recorder.population
+        super().__init__(engine, recorder, None, written, **options)
+        self._identity, self._positions, self._dtype = True, {}, np.int64
+
+    @property
+    def _counts(self):
+        shown = self.__dict__.get("_shown_counts")
+        if shown is None:
+            shown = Traced(self.recorder, np.reshape(self.population.counts(), (1, self.population.channels)), "i")
+        return shown
+
+    @_counts.setter
+    def _counts(self, value):
+        self.__dict__["_shown_counts"] = value  # of a state from sensing()
+
+    @property
+    def _cells(self):
+        return RecordedCells(self)
+
+    def _cells_changed(self):
+        self.__dict__["_shown_counts"] = None
+
+    counts = LatticeState.counts
+    remove_cells = LatticeState.remove_cells
+
+    def mark(self):
+        own = self.population
+        return own.version, own.alive, own.channel, tuple(own._traits.items())
+
+    def _per_cell(self, values):
+        rec, axis = self.recorder, self.population.axis
+        ids, kind = _values(rec, values)
+        ids = np.broadcast_to(ids, (1, self.K))[0].tolist()
+        value = rec.lookup(self.population.channel, [rec.gather(own, axis.domain) for own in ids])
+        return Traced(rec, value, kind, axis)
+
+    def _per_node(self, index):
+        return np.bincount(index, minlength=int(np.prod(self._dims))).reshape(self._dims + (1,))
+
+    def shuffle_cells(self, channels="all", species=None):
+        self._allow("move cells", "reorientation")
+        if species is None or 0 in _species_indices(species, 1):
+            self.population.reorient(np.asarray(self._channel_mask(channels)))
+            self._cells_changed()
+
+    def _draw_channels(self, weights, allowed, moving, where=None, sweeps=10):
+        if not np.all(moving):
+            return
+        rec = self.recorder
+        if isinstance(weights, Traced) and isinstance(weights.leads, Axis):
+            scores, per_cell = cell_scores(rec, weights, self.population.axis), True
+        else:
+            scores, per_cell = _values(rec, weights)[0], False
+        scores = np.broadcast_to(scores, (1, self.K) if not per_cell else (self.K,)).reshape(-1).tolist()
+        where = None if where is None else int(_values(rec, broadcast_to(_asarray(where), self.dims))[0])
+        self.population.reorient(np.asarray(allowed), scores, per_cell, where, sweeps)
+        self._cells_changed()
+
+
 # ----------------------------------------------------------------------------- NumPy for the rule
 
 _ACTIVE = threading.local()
@@ -460,28 +712,34 @@ def _dims():
     return None if recorder is None else recorder.dims
 
 
+def _plain_or_table(value):
+    """A new array of numbers of a rule: one that can be read at an index that depends on the state."""
+    return value if getattr(_ACTIVE, "recorder", None) is None else _table(value)
+
+
 def _creator(name, number):
-    """``np.zeros`` and its kin: arrays of the lattice are recorded, others are plain."""
+    """``np.zeros`` and its kin: arrays of the lattice and of cells are recorded, others are plain."""
     original = getattr(np, name)
 
     def function(shape, *args, **kwargs):
-        dims = _dims()
-        sizes = tuple(shape) if isinstance(shape, (tuple, list)) else (shape,)
-        if dims is None or sizes[:len(dims)] != dims:
+        rec = getattr(_ACTIVE, "recorder", None)
+        if rec is None:
             return original(shape, *args, **kwargs)
+        leads, trailing = _front_of(rec, tuple(shape) if isinstance(shape, (tuple, list)) else (shape,))
+        if not leads:
+            return _table(original(shape, *args, **kwargs))
         dtype = kwargs.get("dtype", args[0] if args else None)
         dtype = float if dtype is None else dtype
-        rec = _ACTIVE.recorder
-        return Traced(rec, np.full(sizes[len(dims):], rec.constant(number)), Traced(rec, 0, "f").astype(dtype).kind)
+        return Traced(rec, np.full(trailing, rec.constant(number)), Traced(rec, 0, "f").astype(dtype).kind, leads)
 
     return function
 
 
 def _full(shape, fill_value, dtype=None, **kwargs):
-    dims = _dims()
-    sizes = tuple(shape) if isinstance(shape, (tuple, list)) else (shape,)
-    if dims is None or not isinstance(fill_value, Traced) and sizes[:len(dims)] != dims:
-        return np.full(shape, fill_value, dtype, **kwargs)
+    rec = getattr(_ACTIVE, "recorder", None)
+    if rec is None or not isinstance(fill_value, Traced) and not _front_of(
+            rec, tuple(shape) if isinstance(shape, (tuple, list)) else (shape,))[0]:
+        return _plain_or_table(np.full(shape, fill_value, dtype, **kwargs))
     if dtype is None:
         dtype = fill_value.dtype if isinstance(fill_value, Traced) else np.asarray(fill_value).dtype
     made = _creator("zeros", 0)(shape, dtype=dtype)
@@ -489,16 +747,55 @@ def _full(shape, fill_value, dtype=None, **kwargs):
     return made
 
 
+def _arange(*args, **kwargs):
+    if len(args) == 1 and isinstance(args[0], Size) and not kwargs:  # np.arange(len(cells))
+        return Positions(args[0].axis.recorder, args[0].axis, args[0].axis)
+    return _plain_or_table(np.arange(*args, **kwargs))
+
+
+def _flatnonzero(value):
+    return _plain_or_table(np.flatnonzero(value))
+
+
+def _broadcast_to(array, shape, subok=False):
+    first = shape[0] if isinstance(shape, (tuple, list)) and shape else shape
+    return broadcast_to(array, shape, subok) if isinstance(first, Size) else np.broadcast_to(array, shape, subok)
+
+
+def _unique(value, *args, **kwargs):
+    return _plain_or_table(np.unique(value, *args, **kwargs)) if not args and not kwargs else np.unique(value, *args, **kwargs)
+
+
+def _take(array, indices, *args, **kwargs):
+    if isinstance(indices, _Recorded) and not isinstance(array, _Recorded):
+        array = np.asarray(array)
+        return _entries(array.ravel() if not args and not kwargs else array, indices)
+    return np.take(array, indices, *args, **kwargs)
+
+
+def len_(value):
+    """``len`` for rules: the number of cells is not known while they are recorded."""
+    if type(value) is RecordedCells:
+        return Size(value._population.axis)
+    if isinstance(value, Traced) and isinstance(value.leads, Axis) or type(value) is Positions:
+        return value.shape[0]
+    return len(value)
+
+
 def _as_array(name):
     original = getattr(np, name)
 
     def function(value, dtype=None, *args, **kwargs):
+        if type(value) is Positions:
+            return value if dtype is None else value.astype(dtype)
+        if isinstance(value, Size):
+            return value.value()
         if isinstance(value, Traced):
             made = value if dtype is None or np.dtype(dtype).kind == value.kind else value.astype(dtype)
             return made.copy() if name == "array" and kwargs.get("copy", True) and made is value else made
-        if _dims() is not None and isinstance(value, (list, tuple)) and any(isinstance(v, Traced) for v in value):
+        if _dims() is not None and isinstance(value, (list, tuple)) and any(isinstance(v, _Recorded) for v in value):
             raise TraceError("a list of arrays as an array; use np.stack(..., axis=-1)")
-        return original(value, *args, **kwargs) if dtype is None else original(value, dtype, *args, **kwargs)
+        return _plain_or_table(original(value, *args, **kwargs) if dtype is None else original(value, dtype, *args, **kwargs))
 
     return function
 
@@ -517,12 +814,13 @@ class _RecordingNumPy(types.ModuleType):
 
 
 _REPLACED = {"zeros": _creator("zeros", 0), "empty": _creator("empty", 0), "ones": _creator("ones", 1), "full": _full,
+             "arange": _arange, "flatnonzero": _flatnonzero, "broadcast_to": _broadcast_to, "unique": _unique, "take": _take,
              **{name: _as_array(name) for name in ("asarray", "array", "ascontiguousarray", "asanyarray", "asfortranarray")}}
 _NUMPY = _RecordingNumPy()
 
 
 def _asarray(value):
-    return value if isinstance(value, Traced) else np.asarray(value)
+    return value if isinstance(value, Traced) else value.value() if isinstance(value, Size) else np.asarray(value)
 
 
 def _for_recording(original, replacement):
@@ -553,8 +851,11 @@ for _original, _replacement in (
         (lattice_state.occupied_multinomial, multinomial), (builtin_rules._pick, _pick),
         (builtin_rules._at_most, _at_most), (builtin_rules._by_species, _by_species),
         (builtin_rules._spread, lambda rng, number, channels: _placed(rng, "spread", number, None, channels, "i")),
+        (builtin_rules._into_empty, _into_empty), (mutations._redrawn, _redrawn),
         (operations._binomial, _channel_binomial), (operations.reorient, _reorient)):
     _STAND_INS[id(_original)] = _for_recording(_original, _replacement)
+_STAND_INS[id(lattice_state.channel_mask)] = lambda *args, own=lattice_state.channel_mask: _plain_or_table(own(*(
+    np.asarray(value) if isinstance(value, np.ndarray) else value for value in args)))
 for _original in (lattice_state._check_room, lattice_state._check_representable):
     _STAND_INS[id(_original)] = _no_check(_original)
 for _name, _replacement in _REPLACED.items():
@@ -566,14 +867,15 @@ def _namespaces(functions):
     """The namespaces of functions and, transitively, of the functions that these call by name."""
     found, waiting = {}, [f for f in functions]
     library = [module.__dict__ for name, module in list(sys.modules.items())
-               if name.startswith("lgca.") and not name.startswith("lgca.fast") and "np" in module.__dict__]
+               if name.startswith("lgca.") and not name.startswith("lgca.fast") and "np" in getattr(module, "__dict__", {})]
     for space in library:
         found[id(space)] = space
     while waiting:
         function = waiting.pop()
         function = getattr(function, "__wrapped__", function)
         space = getattr(function, "__globals__", None)
-        if space is None or id(space) in found or space.get("__name__", "").split(".")[0] in ("numpy", "scipy"):
+        module = (space or {}).get("__name__", "")
+        if space is None or id(space) in found or module.split(".")[0] in ("numpy", "scipy") or module.startswith("lgca.fast"):
             continue
         found[id(space)] = space
         waiting += [value for value in space.values() if isinstance(value, (types.FunctionType, functools._lru_cache_wrapper))]
@@ -584,7 +886,7 @@ def _namespaces(functions):
 def recording(recorder, functions=()):
     """While this lasts, ``functions`` and the library compute with recorded arrays in this thread."""
     with _LOCK:
-        changed = []
+        changed, counting = [], []
         for space in _namespaces(functions):
             for key, value in list(space.items()):
                 stand_in = _STAND_INS.get(id(value))
@@ -592,14 +894,20 @@ def recording(recorder, functions=()):
                     stand_in = value.__wrapped__  # nothing recorded may stay in a cache
                 if stand_in is not None:
                     changed.append((space, key, value))
+            if "len" not in space:
+                counting.append(space)
         try:
             _ACTIVE.recorder = recorder
             for space, key, value in changed:
                 stand_in = _STAND_INS.get(id(value))
                 space[key] = value.__wrapped__ if stand_in is None else stand_in
+            for space in counting:
+                space["len"] = len_
             yield
         finally:
             _ACTIVE.recorder = None
+            for space in counting:
+                space.pop("len", None)
             for space, key, value in changed:
                 space[key] = value
 
