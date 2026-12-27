@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import copy
-import dis
 import pickle
-import random
 import types
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
 from scipy.sparse.linalg import cg
 
-from .. import switching
+from .. import mutations, switching
 from .._warnings import warn_user
 from ..blocks.operators import BlocksOperator, _compile_for, _plain_values
 from ..fields import PDEOperator
@@ -22,6 +21,7 @@ from ..pipeline import BoltzmannReorientationOperator, _apply_operators, _field_
 from ..rules import CellWeights, FunctionInteractionOperator, StackOperator
 from .cells import NeedsFamiliesError, Population
 from .fields import FieldGroup, reason_against
+from .outside import Outside
 from .program import assemble
 from .record import MOST, Recorder, Traced, TraceError
 from .rules import recordable
@@ -120,6 +120,7 @@ class FastBackend:
         self.ahead = False  # of the arrays of the model
         self.stale = False  # the traits of the cells have changed: record the rules again
         self.table = None  # the cells of an identity-based model
+        self.outside = {}  # id of an operator -> what it uses besides its arguments
         self.written = set()  # fields that programs change
         self.refused = {}  # id of an operator -> why NumPy runs it
 
@@ -211,22 +212,9 @@ class FastBackend:
         transaction = model._begin()
         step, context = model._step + 1, model.context
         try:
-            while True:
-                plan = self.plan
-                for segment in plan:
-                    if segment.compiled:
-                        if self._run(segment, step, 1):
-                            continue
-                        if self.plan is not plan:
-                            break
+            for segment in self.plan:
+                if not segment.compiled or self._outside_changed(segment.operators) or not self._run(segment, step, 1):
                     self._run_numpy(segment, context, step)
-                else:
-                    break
-                # another plan, found while the step ran: start the step again
-                transaction.rollback()
-                self.changed, self.ahead = True, False
-                self._import()
-                transaction = model._begin()
             model._step = step
         except BaseException as exc:
             model._step = step - 1
@@ -234,6 +222,17 @@ class FastBackend:
             model._undo(exc, transaction)
             raise
         transaction.commit()
+
+    def _outside_changed(self, operators) -> bool:
+        """Whether something that these recorded rules use besides their arguments has another value now."""
+        for operator in _members(operators):
+            own = self.outside.get(id(operator))
+            name = None if own is None else own.changed()
+            if name is not None:  # another rule does that, perhaps in every step
+                self.refused[id(operator)] = f"another rule changes {name}, which this one uses"
+                self.plan = self._planned()
+                return True
+        return False
 
     def _run_numpy(self, segment, context, step):
         self.export()
@@ -294,7 +293,10 @@ class FastBackend:
         marks = [_mark(operator) for operator in _flat(pipeline.operators)]
         propagate = pipeline.propagation not in (False, None, "none", "disabled") and getattr(
             lgca, "enable_propagation", True)
-        if pipeline is not self.pipeline or (marks, propagate) != self.marks:
+        if pipeline is not self.pipeline or (marks, propagate) != self.marks or any(
+                own.changed() for own in self.outside.values()):
+            self.outside = {}
+            self.plan = None  # also the solvers of fields
             self.pipeline, self.marks, self.refused = pipeline, (marks, propagate), {}
             self._tables = {key: table for key, table in self._tables.items() if key[0] != "gradient"}
             self.plan = self._planned()
@@ -491,17 +493,39 @@ class FastBackend:
     def _trace(self, operators, choices, step):
         recorder = Recorder(self.dims, choices)
         self.saw_step, self.needs_step = False, False
-        cells, written, changed = self.cells_of(recorder), {}, set()
-        functions = list(switching._CUES.values())
+        functions = [*switching._CUES.values(), *mutations._EFFECTS.values()]
         for index, operator in enumerate(operators):
             try:
                 functions += self._functions(operator)
             except TraceError as error:
                 raise _RefusedError(index, str(error)) from None
+        around = []
+        for index, operator in enumerate(operators):
+            around.append(Outside(self._written_by_users(operator)))
+            try:
+                around[-1].check()
+            except TraceError as error:
+                raise _RefusedError(index, str(error)) from None
+        try:
+            return self._record_all(recorder, operators, functions, around, step)
+        finally:  # a rule that changes something outside it, e.g. a list, would do so in every step
+            names = [own.changed() for own in around]
+            for own, name in zip(around, names):
+                if name is not None:
+                    own.restore()
+            index = next((index for index, name in enumerate(names) if name is not None), None)
+            if index is not None:
+                raise _RefusedError(index, f"the rule changes {names[index]}, which is outside it")
+
+    def _record_all(self, recorder, operators, functions, around, step):
+        cells, written, changed = self.cells_of(recorder), {}, set()
         with recording(recorder, functions):
             for index, operator in enumerate(operators):
+                TraceError.last(forget=True)
                 try:
                     state = self._apply(operator, recorder, cells, written, step)
+                    if TraceError.last() is not None:
+                        raise TraceError.last()
                 except TraceError as error:
                     raise _RefusedError(index, str(error)) from error
                 except (ValueError, ArithmeticError):
@@ -516,6 +540,7 @@ class FastBackend:
         for name in sorted(changed):
             values = written[name].ids
             fields.update({("field", name, k): int(value) for k, value in enumerate(values.ravel().tolist())})
+        self.outside.update({id(operator): own for operator, own in zip(operators, around)})
         return recorder, None if cells is None else cells.ids.ravel().tolist(), fields
 
     def cells_of(self, recorder):
@@ -544,9 +569,23 @@ class FastBackend:
             for term in operator.terms:
                 if term.definition.name == "blocks.cue":
                     functions.append(self._cue(term).function)
-        for function in functions:
-            _check_memory(function)
         return functions
+
+    def _written_by_users(self, operator):
+        """All functions of a rule: its own, and effects of mutations and cues that its parameters name."""
+        found, waiting = self._functions(operator), [operator.parameters]
+        waiting += [term.parameters for term in getattr(operator, "terms", ())]
+        while waiting:
+            value = waiting.pop()
+            if isinstance(value, Mapping):
+                waiting += value.values()
+            elif isinstance(value, (list, tuple)):
+                waiting += value
+            elif isinstance(value, str):
+                found += [own[value] for own in (switching._CUES, mutations._EFFECTS) if value in own]
+            elif callable(value):
+                found.append(value)
+        return found
 
     def _cue(self, term):
         return _compile_for(self.lgca, dict(term.parameters), "cue", str(term.parameters.get("title") or "blocks.cue"))
@@ -905,6 +944,7 @@ def _channel_weights(values, coupling, state, name):
         try:
             own = np.broadcast_to(zero[(..., *(None,) * len(shape))], dims + shape) + values
         except (ValueError, TraceError):
+            TraceError.last(forget=True)
             continue
         if own.shape == dims + shape:
             break
@@ -954,19 +994,3 @@ def _cell_scores(values, term, state):
 def _tables(parameters):
     """Parameters of a rule, with arrays that can be read at an index that depends on the state."""
     return {name: _table(value) if isinstance(value, np.ndarray) else value for name, value in parameters.items()}
-
-
-def _check_memory(function):
-    """Refuse rules that remember something between steps or draw numbers that no seed repeats."""
-    code = getattr(function, "__code__", None)
-    if code is None:
-        return
-    for instruction in dis.get_instructions(code):
-        if instruction.opname in ("STORE_GLOBAL", "DELETE_GLOBAL"):
-            raise TraceError(f"the rule changes the global variable {instruction.argval}")
-        if instruction.opname == "STORE_DEREF" and instruction.argval in code.co_freevars:
-            raise TraceError(f"the rule changes the variable {instruction.argval} outside it")
-        if instruction.opname == "LOAD_GLOBAL":
-            value = getattr(function, "__globals__", {}).get(instruction.argval)
-            if isinstance(value, types.ModuleType) and value is random:
-                raise TraceError("the module random; use state.rng")

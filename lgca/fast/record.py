@@ -17,6 +17,7 @@ and the rule is recorded again for the other branch (:mod:`lgca.fast.engine`).
 from __future__ import annotations
 
 import math
+import threading
 
 import numpy as np
 
@@ -24,7 +25,26 @@ __all__ = ["OPS", "Axis", "Positions", "Recorder", "Size", "TraceError", "Traced
 
 
 class TraceError(Exception):
-    """The rule does something that cannot be recorded; it runs with NumPy."""
+    """The rule does something that cannot be recorded; it runs with NumPy.
+
+    The last one is kept, because a rule may catch it, e.g. with ``except Exception``, and go on to do something else than
+    it would with numbers.
+    """
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        _LAST.error = self
+
+    @staticmethod
+    def last(forget=False) -> TraceError | None:
+        """The last one raised in this thread since it was forgotten."""
+        error = getattr(_LAST, "error", None)
+        if forget:
+            _LAST.error = None
+        return error
+
+
+_LAST = threading.local()
 
 
 # the codes of rust/src/machine.rs

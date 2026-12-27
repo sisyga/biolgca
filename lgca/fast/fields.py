@@ -19,6 +19,7 @@ import numpy as np
 
 from .. import switching
 from ..operator_base import read_only
+from .outside import Outside
 from .program import assemble
 from .record import DRAWS, LATTICE, Recorder, Traced, TraceError, _cast, _values
 from .state import recording
@@ -81,7 +82,19 @@ class FieldGroup:
                                 for operator, solver, sources in self.solvers]
             return
         self.order = np.arange(engine.nodes).reshape(engine.dims).ravel(order="F")  # node of the core -> of lgca
-        recorder, outputs, reactions = self._recorded()
+        reactions = [entry.function for operator in self.operators for entry in operator.reactions]
+        around = Outside(reactions)
+        around.check()
+        try:
+            recorder, outputs, reactions = self._recorded()
+        finally:
+            name = around.changed()
+            if name is not None:
+                around.restore()
+                raise TraceError(f"a reaction changes {name}, which is outside it")
+        if TraceError.last() is not None:
+            raise TraceError.last()
+        engine.outside[id(self)] = around
         places = {}
         program = assemble(recorder, [], outputs)
         self.program = None
@@ -129,6 +142,7 @@ class FieldGroup:
         recorder = Recorder(engine.dims)
         cells = engine.cells_of(recorder)
         outputs, reactions = {}, {}
+        TraceError.last(forget=True)
         functions = list(switching._CUES.values())
         functions += [entry.function for operator in self.operators for entry in operator.reactions]
         with recording(recorder, functions):
