@@ -968,7 +968,7 @@ class Traced(_Recorded):
         def method(self, *args, **kwargs):
             values = self.numbers()
             if values is None:
-                raise TraceError("a number that the rule reads from the state, e.g. float(...), int(...) or an index")
+                raise TraceError("a number that the rule reads from the state, e.g. float(...), math.exp(...) or an index")
             return getattr(values, name)(*args, **kwargs)
 
         return method

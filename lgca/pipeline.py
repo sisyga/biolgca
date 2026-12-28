@@ -488,7 +488,7 @@ def _unknown_operator_hint(name) -> str:
     if name == "reorientation.boltzmann":  # the name model metadata gives a ReorientationSpec
         return " (reorientation is written as ReorientationSpec(terms=[...]), not by its operator name)"
     registered = [info.name for info in list_plugins()]
-    matches = [other for other in registered if other.startswith(name + ".")]
+    matches = [other for other in registered if other.startswith(name + ".") or other.endswith("." + name)]
     matches = matches or difflib.get_close_matches(name, registered, n=1)
     if matches:
         return f" (did you mean {' or '.join(map(repr, matches))}?)"
@@ -897,7 +897,7 @@ class _FieldTerm(_ReorientationTerm):
             rng.bit_generator.state = state
 
     def prepare(self, lgca):
-        from .lattice_state import LatticeState, UnknownFieldError
+        from .lattice_state import LatticeState, UnknownFieldError, add_advice
         from .rules import CellWeights
 
         state = LatticeState(lgca, step=self.step)
@@ -909,6 +909,9 @@ class _FieldTerm(_ReorientationTerm):
             field = self.definition.function(state, **read_only({**self._array_defaults, **self.parameters}))
         except UnknownFieldError as exc:  # a KeyError of the term's own code stays one, with its traceback
             raise ValueError(f"{self.name}: {exc.args[0] if exc.args else exc}") from exc
+        except ValueError as exc:
+            add_advice(exc)
+            raise
         self.fields_read |= state.fields_read
         dims, velocity, d = state.dims, state.velocitychannels, state.c.shape[0]
         if isinstance(field, CellWeights):
