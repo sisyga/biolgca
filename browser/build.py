@@ -194,7 +194,9 @@ def build_artifact(site: Path, modules: list[str], out: Path) -> None:
     """
     used = {re.sub(r".*/site-packages/|/lib/python3\.\d+/lib-dynload/|/home/pyodide/", "", name) for name in modules if name.endswith(".so")}
     parts = {name.split("/site-packages/")[1].split("/")[1] for name in modules if "/site-packages/scipy/" in name}
-    shutil.copytree(site, out, ignore=shutil.ignore_patterns("py", "browser.py"))
+    shutil.copytree(site, out, ignore=shutil.ignore_patterns("py", "browser.py", "*.cur"))  # mouse pointers: not served
+    for file in [path for path in out.rglob("LICENSE*") if not path.suffix]:
+        file.rename(file.with_suffix(".txt"))
     (out / "py").mkdir()
     compiled, sources = [], []
     for archive in sorted(path for path in (site / "py").iterdir() if path.suffix in (".zip", ".whl")):
