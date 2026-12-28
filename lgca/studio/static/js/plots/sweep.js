@@ -7,7 +7,23 @@ import { Dialog, Button, Field, NumberField, Segmented, Select, Switch, Note, Em
 import { Icon } from '../icons.js';
 import { job, startSweep, stopSweep, groups, canUse, useValues, RANGES } from './sweepjob.js';
 import { detailsOf, isPython } from '../rules/python.js';
+import { DISTRIBUTIONS } from '../rules/editors/mutation.js';
 import { SweepChart } from './sweepchart.js';
+
+/** What the events of a mutation hold: how often they happen, and by how much a trait changes. */
+function mutated(value, parameter, path, add) {
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  list.forEach((event, i) => {
+    const at = Array.isArray(value) ? `${path}[${i}]` : path, full = 'traits' in event, which = list.length > 1 ? `event ${i + 1}, ` : '';
+    const name = (text) => `${parameter.label || parameter.name}: ${which}${text}`;
+    if (full) add(`${at}.probability`, name(parameter.name === 'switch' ? 'probability per cell and step' : 'probability per daughter'), event.probability ?? 1, { min: 0, max: 1 });
+    for (const [trait, effect] of Object.entries(full ? event.traits ?? {} : event)) {
+      const place = `${at}${full ? '.traits' : ''}.${trait}`;
+      if (typeof effect === 'number') add(place, name(`${trait}, typical size`), effect, { min: 0 });
+      else for (const [key, text, , min] of 'value' in effect ? [['value', 'value']] : DISTRIBUTIONS[effect.distribution]?.parameters ?? []) add(`${place}.${key}`, name(`${trait}, ${text}`), effect[key], { min });
+    }
+  });
+}
 
 /** The numbers of the model that can be varied: `{path, label, value, min, max, integer}`. */
 export function variables(model, rules, species = []) {
@@ -29,6 +45,7 @@ export function variables(model, rules, species = []) {
         const terms = operator.parameters?.[parameter.name] ?? [];
         terms.forEach((term, i) => { for (const [key, name] of [['production', 'Release per cell'], ['uptake', 'Uptake per cell']]) add(`parameters.${parameter.name}[${i}].${key}`, `${title}: ${name}${terms.length > 1 ? `, ${i + 1}` : ''}`, term[key], { min: 0 }); });
       }
+      if (parameter.type === 'mutation') mutated(operator.parameters?.[parameter.name], parameter, `parameters.${parameter.name}`, add);
       if (!['number', 'integer', 'probability'].includes(parameter.type)) continue;
       const inside = isPython(operator) ? 'parameters.values' : 'parameters', value = (isPython(operator) ? operator.parameters.values : operator.parameters)?.[parameter.name] ?? parameter.default, path = `${inside}.${parameter.name}`, name = `${title}: ${parameter.label || parameter.name}`;
       const limits = { min: parameter.min, max: parameter.type === 'probability' ? 1 : parameter.max, integer: parameter.type === 'integer', advanced: parameter.advanced };
