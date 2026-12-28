@@ -447,7 +447,7 @@
   },
   {
    "title": "What you have now",
-   "text": "Your cells read a field and change it: a **feedback**. Slime moulds and tumours short of oxygen work the same way.\n\n- Add **Let a field spread and react**, so that nutrient flows back.\n- Draw nutrient or cells.\n- Open the examples on slime moulds and oxygen.",
+   "text": "Your cells read a field and change it: a **feedback**. Slime moulds and tumours short of oxygen work the same way.\n\nFirst press **Done** at the top of the block builder to come back to the model.\n\n- **Add a rule** (on the left) > **Let a field spread and react**, under Fields: nutrient flows back.\n- Draw nutrient: choose **Field** above the lattice, then the brush. In the other views the brush draws cells.\n- Open the examples on slime moulds and oxygen.",
    "where": {
     "at": [
      "[data-tour=\"examples\"]"
