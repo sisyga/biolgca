@@ -1,6 +1,7 @@
 """The compiled core for identity-based models: cells with labels, traits and families (lgca/fast/cells.py, table.py)."""
 
 import copy
+import sys
 import warnings
 from dataclasses import replace
 from types import SimpleNamespace
@@ -108,7 +109,7 @@ def test_rules_without_chance_give_the_same_cells(geometry, boundary, volume_exc
     same(slow, fast)
     np.testing.assert_allclose(slow.lgca.food, fast.lgca.food, rtol=1e-12)
     np.testing.assert_array_equal(slow.lgca.cell_density, fast.lgca.cell_density)
-    assert [own.lgca.props["age"].dtype for own in (slow, fast)] == [np.int64] * 2
+    assert [own.lgca.props["age"].dtype for own in (slow, fast)] == [int] * 2
 
 
 @pytest.mark.parametrize("volume_exclusion", [True, False])
@@ -150,7 +151,7 @@ def test_daughters_inherit_and_get_new_labels(volume_exclusion):
     np.testing.assert_array_equal(np.asarray(lgca.family_props["ancestor"])[family[table["label"][new]]], family[mothers])
     for parent, children in enumerate(lgca.family_props["descendants"]):
         assert all(lgca.family_props["ancestor"][child] == parent for child in children)
-    assert lgca.nodes.dtype == (np.uint64 if volume_exclusion else object)
+    assert lgca.nodes.dtype == (np.uint if volume_exclusion else object)
 
 
 OPERATORS = [{"name": "birth_death", "parameters": {
@@ -327,7 +328,8 @@ def test_effects_written_in_python_and_floats_in_a_trait_of_integers():
     assert np.any(changed == 0.5) and np.any(changed < 0)
 
 
-@pytest.mark.parametrize("numbers", ["labels", "integers"])
+@pytest.mark.parametrize("numbers", [
+    pytest.param("labels", marks=pytest.mark.skipif(sys.maxsize < 2 ** 32, reason="NumPy has 32 bits for them, too")), "integers"])
 def test_numbers_that_the_core_cannot_hold_are_left_to_numpy(numbers):
     """Labels of more than 32 bits, and integers that a float rounds, here codes that name all ancestors of a cell."""
     @interaction(kind="birth_death", families=("ib", "nove_ib"))
@@ -367,7 +369,7 @@ def test_the_core_refuses_programs_that_do_not_fit():
     divide = [(9, 1, [cell], [], [])]
     add(([], copy_one + fill, 1), ([], read, 1))
     for stages, options in [
-            ([([], copy_one, 0)], {"registers": 2 ** 57}),  # whose size in memory overflows to 0
+            ([([], copy_one, 0)], {"registers": 2 ** 22}),  # whose size in memory overflows with 32 bits
             ([([], copy_one, 0)], {"version": None}),  # does not say what becomes of the cells
             ([([], [61, 1, 1, 0, 1], 0)], {}),  # writes over the constant
             ([([], [61, 1, 1, 8, 0], 0)], {}),  # behind the last register
@@ -378,7 +380,7 @@ def test_the_core_refuses_programs_that_do_not_fit():
             ([([(0, 0, [nodes], [None], [1.0])], [], 0)], {})]:
         with pytest.raises(ValueError):
             add(*stages, **options)
-    with pytest.raises(ValueError):
+    with pytest.raises((ValueError, OverflowError)):
         lgca_core.Core(2 ** 40, 2 ** 40, True, False)
 
 

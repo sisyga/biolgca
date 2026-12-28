@@ -157,7 +157,7 @@ impl Population {
             }
         }
         let first = self.labels - self.ends[0];
-        if first + self.node.len() >= OUT as usize {
+        if self.node.len() >= OUT as usize - first {
             return false;
         }
         self.label.extend((self.label.len()..self.node.len()).map(|row| (first + row) as u32));

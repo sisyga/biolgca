@@ -160,6 +160,8 @@ class CellTable:
                 continue
             first, values = core.new_values(index)
             for trait in (trait_array(lgca, name), self.sent[name]):
+                if trait.dtype == np.int32 and np.abs(values).max(initial=0) >= 2 ** 31:  # int, in the browser
+                    trait._fit(np.zeros(0, dtype=np.int64))
                 old, own = len(trait), values.astype(trait.dtype, copy=False)
                 if first < old:
                     trait[first:old] = own[:old - first]
