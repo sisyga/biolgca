@@ -58,7 +58,7 @@ class CellTable:
         for name in lgca.props:
             values = lgca.props[name]
             values = values.values if isinstance(values, TraitArray) else np.asarray(values)
-            if values.dtype.kind not in "bif" or values.dtype.kind == "f" and values.dtype != float:
+            if values.dtype not in (bool, int, float):
                 return f"the trait {name!r}, whose values are of type {values.dtype}"
             if values.shape != (int(lgca.maxlabel) + 1,):
                 return f"the trait {name!r}, which does not have one value per label"
@@ -69,16 +69,6 @@ class CellTable:
     def kinds(self) -> dict:
         """The kind of the values of every trait: ``"b"``, ``"i"`` or ``"f"``."""
         return {name: trait_array(self.lgca, name).dtype.kind for name in self.lgca.props}
-
-    def widen(self, kinds) -> bool:
-        """Traits that rules give values of another kind become arrays of that kind, as in ``TraitArray``."""
-        changed = False
-        for name, kind in kinds.items():
-            trait = trait_array(self.lgca, name)
-            if trait.dtype.kind != kind:
-                trait._fit(np.zeros(0, dtype={"b": bool, "i": np.int64, "f": float}[kind]))
-                changed = True
-        return changed
 
     def number(self, name) -> int:
         """The number of a trait in the core."""

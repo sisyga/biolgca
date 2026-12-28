@@ -21,10 +21,13 @@ from .record import (
     Size,
     Traced,
     TraceError,
+    _by_node,
     _cast,
     _common_front,
+    _dtype,
     _front_of,
     _in_a_row,
+    _kind,
     _Recorded,
     _values,
     broadcast_to,
@@ -331,7 +334,7 @@ def _reorient(state, weights, channels="all", species=None, where=None):
 def _of_cells(weights, cells):
     """The values of :class:`~lgca.rules.CellWeights`, if they are in the order of the cells."""
     labels, values = weights.labels, weights.values
-    if type(labels) is not Traced or labels.role != ("label",) or labels.leads != cells.label.leads:
+    if type(labels) is not Traced or not labels.tells("label") or labels.leads != cells.label.leads:
         raise TraceError("weights of cells in another order than that of state.cells")
     return values
 
@@ -366,12 +369,16 @@ class Table(np.ndarray):
 
 def _entries(array, index):
     """``array[index]`` for an array of numbers and an index that depends on the state."""
-    first = index[0] if isinstance(index, tuple) else index
-    rec, role = _ACTIVE.recorder, getattr(first, "role", None)
-    if role == ("node",) and array.shape[0] == np.prod(rec.dims):  # one value per node, in one row
-        array = array.reshape(rec.dims + array.shape[1:])
-        return Traced(rec, *_values(rec, array)).reshape(-1, *array.shape[len(rec.dims):])[index]
-    at_nodes = role is not None and role[0] == "coordinate" and array.shape[:len(rec.dims)] == rec.dims
+    rec, first = _ACTIVE.recorder, index[0] if isinstance(index, tuple) else index
+    tells, dims = first.tells if type(first) is Traced else lambda *role: False, rec.dims
+    if tells("node") and array.shape[0] == np.prod(dims):  # one value per node, in one row
+        array = array.reshape(dims + array.shape[1:])
+        return Traced(rec, *_values(rec, array)).reshape(-1, *array.shape[len(dims):])[index]
+    for axis, size in enumerate(dims):  # one value per row or column
+        if first is index and tells("coordinate", axis) and array.shape == (size,) and isinstance(first.leads, Axis):
+            values = np.broadcast_to(array.reshape([-1 if own == axis else 1 for own in range(len(dims))]), dims)
+            return Traced(rec, _by_node(rec, values.reshape(-1)), _kind(array.dtype))._at(first.leads)
+    at_nodes = tells("coordinate", 0) and array.shape[:len(dims)] == dims
     return Traced(rec, *_values(rec, array, at_nodes), at_nodes)[index]
 
 
@@ -425,7 +432,7 @@ class RecordedState(LatticeState):
         self._positions = self._ghost_cells = None
         self._has_species_axis = engine.species_axis
         self._ve = engine.exclusion
-        self._dtype = np.int8 if self._ve else np.int64
+        self._dtype = np.int64
         self._counts = cells
         capacity = getattr(lgca, "_state_capacity", None) if capacity is None else capacity
         self._capacity_set = capacity is not None or not self._ve
@@ -452,18 +459,19 @@ class RecordedState(LatticeState):
             self._engine.needs_step = True
             return self._step
         value = self.recorder.source("step", bounds=(0.0, 2.0 ** 53), whole=True)
-        return Traced(self.recorder, value, "i", leads=False)
+        return Traced(self.recorder, self.recorder.telling(value, "number"), "i", leads=False)
 
     @property
     def counts(self):
-        view = self._counts.view()
-        view.writeable = False
-        return view
+        return Traced(self.recorder, self._counts.ids, np.dtype(np.int8 if self._ve else np.int64), writeable=False)
 
     @counts.setter
     def counts(self, value):
         before = self._counts
         LatticeState.counts.fset(self, value)
+        if self._ve:  # a guard checks it
+            for own in set(self._counts.ids.ravel().tolist()) - self.recorder.constants.keys():
+                self.recorder.describe(own, (0.0, 1.0), whole=True, flag=True)
         if self._initial is None and self._kind in lattice_state._KEPT:  # only assignments can break the law
             self._initial = lattice_state._conserved(before, self._kind, len(self._dims))
 
@@ -484,15 +492,15 @@ class RecordedState(LatticeState):
             name, values = values, self.field(values)
             if values.ndim != len(self._dims):
                 raise ValueError("gradient needs a scalar field with one value per node")
-            table, coefficients, offsets = engine.gradient(name)
+            table, weights, offsets, divisor = engine.gradient(name)
         else:
             values = self._lattice_values(values, scalar=True)
-            table, coefficients, offsets = engine.gradient(None)
-        parts = self._gathered(values.astype(float), table, coefficients)
+            table, weights, offsets, divisor = engine.gradient(None)
+        parts = self._gathered(values.astype(float), table, weights)
         for part, offset in zip(parts, offsets):
             if offset is not None:  # a wall with a fixed value
                 part[...] = part + Traced(rec, rec.per_node(offset), "f")
-        return np.stack(parts, axis=-1)
+        return np.stack(parts, axis=-1) / divisor
 
     def _lattice_values(self, values, scalar=False):
         if not isinstance(values, Traced):
@@ -510,11 +518,9 @@ class RecordedState(LatticeState):
         """For every row of ``weights``, the weighted sum over the neighbours of each entry of ``values``."""
         rec = self.recorder
         made = []
-        for row in weights:
+        for row in np.asarray(weights)[:, self._engine.order]:
             ids = [rec.neighbours(value, table, [float(w) for w in row]) for value in values.ids.ravel().tolist()]
-            whole = all(w == int(w) for w in row)
-            made.append(Traced(rec, np.array(ids, dtype=np.int64).reshape(values.ids.shape),
-                               "i" if whole and values.kind != "f" else "f"))
+            made.append(Traced(rec, np.array(ids, dtype=np.int64).reshape(values.ids.shape), "f"))
         return made
 
     def field(self, name):
@@ -644,13 +650,13 @@ class RecordedCellState(RecordedState):
     def __init__(self, engine, recorder, cells, written, **options):
         self.__dict__["population"] = recorder.population
         super().__init__(engine, recorder, None, written, **options)
-        self._identity, self._positions, self._dtype = True, {}, np.int64
+        self._identity, self._positions, self._first_type = True, {}, np.dtype(np.int8 if self._ve else np.int64)
 
     @property
     def _counts(self):
         shown = self.__dict__.get("_shown_counts")
         if shown is None:
-            shown = Traced(self.recorder, np.reshape(self.population.counts(), (1, self.population.channels)), "i")
+            shown = Traced(self.recorder, np.reshape(self.population.counts(), (1, self.population.channels)), self._first_type)
         return shown
 
     @_counts.setter
@@ -662,7 +668,7 @@ class RecordedCellState(RecordedState):
         return RecordedCells(self)
 
     def _cells_changed(self):
-        self.__dict__["_shown_counts"] = None
+        self.__dict__.update(_shown_counts=None, _first_type=np.dtype(np.int64))
 
     counts = LatticeState.counts
     remove_cells = LatticeState.remove_cells
@@ -729,8 +735,7 @@ def _creator(name, number):
         if not leads:
             return _table(original(shape, *args, **kwargs))
         dtype = kwargs.get("dtype", args[0] if args else None)
-        dtype = float if dtype is None else dtype
-        return Traced(rec, np.full(trailing, rec.constant(number)), Traced(rec, 0, "f").astype(dtype).kind, leads)
+        return Traced(rec, np.full(trailing, rec.constant(number)), _dtype(float if dtype is None else dtype), leads)
 
     return function
 
@@ -753,8 +758,10 @@ def _arange(*args, **kwargs):
     return _plain_or_table(np.arange(*args, **kwargs))
 
 
-def _flatnonzero(value):
-    return _plain_or_table(np.flatnonzero(value))
+def _numbers(name):
+    """A function of NumPy that makes an array of numbers."""
+    original = getattr(np, name)
+    return lambda *args, **kwargs: _plain_or_table(original(*args, **kwargs))
 
 
 def _broadcast_to(array, shape, subok=False):
@@ -771,6 +778,10 @@ def _take(array, indices, *args, **kwargs):
         array = np.asarray(array)
         return _entries(array.ravel() if not args and not kwargs else array, indices)
     return np.take(array, indices, *args, **kwargs)
+
+
+def _isscalar(value):
+    return np.ndim(value) == 0 if type(value) is Traced else np.isscalar(value)
 
 
 def len_(value):
@@ -791,9 +802,13 @@ def _as_array(name):
         if isinstance(value, Size):
             return value.value()
         if isinstance(value, Traced):
-            made = value if dtype is None or np.dtype(dtype).kind == value.kind else value.astype(dtype)
-            return made.copy() if name == "array" and kwargs.get("copy", True) and made is value else made
+            if args or kwargs.keys() - {"copy", "order"}:
+                raise TraceError(f"an option of np.{name}")
+            made = value if dtype is None else value.astype(dtype, copy=False)
+            return made.copy() if made is value and kwargs.get("copy", name == "array") else made
         if _dims() is not None and isinstance(value, (list, tuple)) and any(isinstance(v, _Recorded) for v in value):
+            if all(np.ndim(own) == 0 for own in value) and dtype is None and not args and not kwargs:
+                return np.stack(value)
             raise TraceError("a list of arrays as an array; use np.stack(..., axis=-1)")
         return _plain_or_table(original(value, *args, **kwargs) if dtype is None else original(value, dtype, *args, **kwargs))
 
@@ -814,7 +829,9 @@ class _RecordingNumPy(types.ModuleType):
 
 
 _REPLACED = {"zeros": _creator("zeros", 0), "empty": _creator("empty", 0), "ones": _creator("ones", 1), "full": _full,
-             "arange": _arange, "flatnonzero": _flatnonzero, "broadcast_to": _broadcast_to, "unique": _unique, "take": _take,
+             "arange": _arange, "broadcast_to": _broadcast_to, "unique": _unique, "take": _take,
+             "isscalar": _isscalar,
+             **{name: _numbers(name) for name in ("flatnonzero", "linspace", "logspace", "geomspace", "eye", "identity")},
              **{name: _as_array(name) for name in ("asarray", "array", "ascontiguousarray", "asanyarray", "asfortranarray")}}
 _NUMPY = _RecordingNumPy()
 
@@ -852,6 +869,7 @@ for _original, _replacement in (
         (builtin_rules._at_most, _at_most), (builtin_rules._by_species, _by_species),
         (builtin_rules._spread, lambda rng, number, channels: _placed(rng, "spread", number, None, channels, "i")),
         (builtin_rules._into_empty, _into_empty), (mutations._redrawn, _redrawn),
+        (builtin_rules._draw_type, lambda rng, *probabilities: np.float64),
         (operations._binomial, _channel_binomial), (operations.reorient, _reorient)):
     _STAND_INS[id(_original)] = _for_recording(_original, _replacement)
 _STAND_INS[id(lattice_state.channel_mask)] = lambda *args, own=lattice_state.channel_mask: _plain_or_table(own(*(
@@ -892,15 +910,16 @@ def recording(recorder, functions=()):
                 stand_in = _STAND_INS.get(id(value))
                 if stand_in is None and isinstance(value, functools._lru_cache_wrapper):
                     stand_in = value.__wrapped__  # nothing recorded may stay in a cache
+                elif type(value) is np.ndarray:
+                    stand_in = _table(value)
                 if stand_in is not None:
-                    changed.append((space, key, value))
+                    changed.append((space, key, value, stand_in))
             if "len" not in space:
                 counting.append(space)
         try:
             _ACTIVE.recorder = recorder
-            for space, key, value in changed:
-                stand_in = _STAND_INS.get(id(value))
-                space[key] = value.__wrapped__ if stand_in is None else stand_in
+            for space, key, _, stand_in in changed:
+                space[key] = stand_in
             for space in counting:
                 space["len"] = len_
             yield
@@ -908,6 +927,6 @@ def recording(recorder, functions=()):
             _ACTIVE.recorder = None
             for space in counting:
                 space.pop("len", None)
-            for space, key, value in changed:
+            for space, key, value, _ in changed:
                 space[key] = value
 

@@ -301,16 +301,6 @@ fn whole(v: f64) -> u64 {
     (v + 4503599627370496.0).to_bits() & 0xFFFFFFFFFFFFF
 }
 
-/// As in NumPy: from the exact remainder, so that 1 // 0.1 is 9, although 1 / 0.1 rounds to 10.
-#[inline(always)]
-fn floor_divide(a: f64, b: f64) -> f64 {
-    let rest = a % b;
-    if b == 0.0 || rest.is_nan() {
-        return if b == 0.0 { a / b } else { f64::NAN };
-    }
-    ((a - rest) / b).round_ties_even() - if rest != 0.0 && (rest < 0.0) != (b < 0.0) { 1.0 } else { 0.0 }
-}
-
 fn pair(globals: &mut [Vec<f64>], from: usize, to: usize) -> (&[f64], &mut [f64]) {
     if from < to {
         let (a, b) = globals.split_at_mut(to);
@@ -318,6 +308,48 @@ fn pair(globals: &mut [Vec<f64>], from: usize, to: usize) -> (&[f64], &mut [f64]
     } else {
         let (a, b) = globals.split_at_mut(from);
         (&b[0], &mut a[to])
+    }
+}
+
+/// As NumPy's: what is not a number stays.
+#[inline(always)]
+fn smallest(a: f64, b: f64) -> f64 {
+    if a.is_nan() || a < b { a } else { b }
+}
+
+#[inline(always)]
+fn largest(a: f64, b: f64) -> f64 {
+    if a.is_nan() || a > b { a } else { b }
+}
+
+/// `a % b` of Python, with the sign of `b`.
+#[inline(always)]
+fn remainder(a: f64, b: f64) -> f64 {
+    let rest = a % b;
+    if rest == 0.0 {
+        0.0f64.copysign(b)
+    } else if (rest < 0.0) != (b < 0.0) {
+        rest + b
+    } else {
+        rest
+    }
+}
+
+/// `a // b` of Python, which fits the remainder: 1 // 0.1 is 9.
+#[inline(always)]
+fn floor_divide(a: f64, b: f64) -> f64 {
+    if b == 0.0 {
+        return a / b;
+    }
+    let rest = a % b;
+    let quotient = (a - rest) / b - if rest != 0.0 && (rest < 0.0) != (b < 0.0) { 1.0 } else { 0.0 };
+    let below = quotient.floor();
+    if quotient == 0.0 {
+        0.0f64.copysign(a / b)
+    } else if quotient - below > 0.5 {
+        below + 1.0
+    } else {
+        below
     }
 }
 
@@ -346,8 +378,8 @@ fn between(work: &Between, globals: &mut [Vec<f64>], tables: &[Table], populatio
             }
         }
         1 => output[0] = input.iter().sum(),
-        2 => output[0] = input.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
-        _ => output[0] = input.iter().cloned().fold(f64::INFINITY, f64::min),
+        2 => output[0] = input.iter().cloned().fold(f64::NEG_INFINITY, largest),
+        _ => output[0] = input.iter().cloned().fold(f64::INFINITY, smallest),
     }
     true
 }
@@ -523,8 +555,8 @@ impl Block<'_> {
                 41 => self.two(out[0], input[0], input[1], |a, b| a - b),
                 42 => self.two(out[0], input[0], input[1], |a, b| a * b),
                 43 => self.two(out[0], input[0], input[1], |a, b| a / b),
-                44 => self.two(out[0], input[0], input[1], |a, b| if a.is_nan() || a < b { a } else { b }),
-                45 => self.two(out[0], input[0], input[1], |a, b| if a.is_nan() || a > b { a } else { b }),
+                44 => self.two(out[0], input[0], input[1], smallest),
+                45 => self.two(out[0], input[0], input[1], largest),
                 46 => self.two(out[0], input[0], input[1], f64::powf),
                 47 => self.two(out[0], input[0], input[1], |a, b| number(a < b)),
                 48 => self.two(out[0], input[0], input[1], |a, b| number(a <= b)),
@@ -533,7 +565,7 @@ impl Block<'_> {
                 51 => self.two(out[0], input[0], input[1], |a, b| flags(a.to_bits() & b.to_bits())),
                 52 => self.two(out[0], input[0], input[1], |a, b| flags(a.to_bits() | b.to_bits())),
                 53 => self.two(out[0], input[0], input[1], floor_divide),
-                54 => self.two(out[0], input[0], input[1], |a, b| { let r = a % b; if r != 0.0 && (r < 0.0) != (b < 0.0) { r + b } else { r } }),
+                54 => self.two(out[0], input[0], input[1], remainder),
                 55 => self.two(out[0], input[0], input[1], log_add),
                 56 => self.two(out[0], input[0], input[1], f64::atan2),
                 // ---- more
