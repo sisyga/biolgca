@@ -278,6 +278,19 @@ def test_a_rule_of_numpy_in_between():
     assert all(len(values) == own.lgca.maxlabel + 1 for values in own.lgca.props.values())
 
 
+def test_a_rule_of_numpy_finds_the_cells_in_their_order():
+    """Without volume exclusion the oldest cells come first, also after the core has moved them."""
+    @interaction(kind="birth_death", families="nove_ib")
+    def the_oldest_die(state):
+        state.cells.divide(np.argsort(state.cells["age"])[-3:])
+        state.cells.kill(np.argsort(state.cells.label * 0, kind="stable")[:3])
+
+    own = model("square", [the_oldest_die(), WALK], volume_exclusion=False, traits={"age": 0})
+    own.advance(5)
+    assert [row["compiled"] for row in own.backend.report()] == [False, True]
+    assert cells(own.lgca)["label"].tolist() == list(range(15, own.lgca.maxlabel + 1))
+
+
 @pytest.mark.parametrize("volume_exclusion", [True, False])
 def test_weights_per_cell(volume_exclusion):
     """Cells with strong preferences go where these say; the others share what is left."""

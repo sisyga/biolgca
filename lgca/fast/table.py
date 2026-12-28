@@ -122,6 +122,17 @@ class CellTable:
                 core.set_trait(index, values.astype(float))
                 self.sent[name] = TraitArray(values.astype(float))
 
+    def sort(self) -> None:
+        """Give the cells of the model the order in which NumPy keeps them, by label: its rules may depend on it.
+
+        Without volume exclusion a rule finds the oldest cells first, e.g. where it takes the first ones, or
+        sorts by a trait that several cells share. The core has them node by node, and :meth:`export` keeps that.
+        """
+        if self.lists:
+            labels, slots = self.lgca._cell_table()
+            order = np.argsort(labels)
+            self.lgca._set_cell_table(labels[order], slots[order])
+
     # ------------------------------------------------------------- from the core
 
     def table(self):
