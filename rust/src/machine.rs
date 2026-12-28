@@ -353,7 +353,7 @@ fn between(work: &Between, globals: &mut [Vec<f64>], tables: &[Table], populatio
 }
 
 /// What a step does with the cells of every node together; false if there are no labels left for daughters.
-#[inline(never)]
+#[inline(always)]
 fn with_cells(work: &Between, globals: &mut [Vec<f64>], population: &mut Population, rng: &mut Rng) -> bool {
     let (version, cells) = (work.table, population.len(work.table));
     let mut out: Vec<Vec<f64>> = work.outputs.iter().map(|&at| if at == NOWHERE { vec![] } else { std::mem::take(&mut globals[at]) }).collect();
@@ -639,12 +639,7 @@ impl Block<'_> {
             (6, 1) => for (o, &l) in lane.iter_mut().zip(&population.label[rows]) { *o = l as f64 },
             (6, 2) => for (o, &n) in lane.iter_mut().zip(&population.node[rows]) { *o = n as f64 },
             (6, _) => for (o, row) in lane.iter_mut().zip(rows) { *o = population.is_new(row, self.version) as u8 as f64 },
-            (7, _) => {
-                let values = &population.traits[index as usize];
-                for (o, &l) in lane.iter_mut().zip(&population.label[rows]) {
-                    *o = values[l as usize];
-                }
-            }
+            (7, _) => lane.copy_from_slice(&population.traits[index as usize].rows[rows]),
             (8, _) => {
                 let values = &self.globals[index as usize];
                 for (o, &n) in lane.iter_mut().zip(&population.node[rows]) {

@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from lgca import explore, interaction
+from lgca.lattice_state import LatticeState
 from lgca.model import (
     AnalysisSpec,
     ModelSpec,
@@ -21,7 +22,11 @@ from lgca.model import (
     run_model,
     save_model_spec,
 )
-from lgca.pipeline import InteractionPipelineSpec
+from lgca.pipeline import (
+    InteractionPipelineSpec,
+    ReorientationSpec,
+    ReorientationTermSpec,
+)
 from lgca.provenance import sha256
 from lgca.simulation import (
     CallbackObserver,
@@ -140,14 +145,30 @@ def test_an_interrupted_run_keeps_the_state_and_the_number_of_steps_together():
     np.testing.assert_array_equal(again.lgca.nodes, lgca.nodes)
 
 
-@pytest.mark.parametrize("volume_exclusion, expected", [(True, "0801646d00194318"), (False, "223f0a8ea7c21295")])
-def test_a_seed_gives_the_same_cells_on_every_computer(volume_exclusion, expected):
+@pytest.mark.parametrize("volume_exclusion, cells, expected", [
+    (True, "species", "0801646d00194318"), (False, "species", "223f0a8ea7c21295"),
+    (True, "traits", "3fb2c6fec20d9b9a"), (False, "traits", "56e166cf72246de1")])
+def test_a_seed_gives_the_same_cells_on_every_computer(volume_exclusion, cells, expected):
     """A published run can be repeated. If the cells change, a seed means another run: give the core a new version."""
-    compiled = build_model(model({"name": "polar_alignment", "parameters": {"beta": 1.5}}, steps=40, n_species=2,
-                                 volume_exclusion=volume_exclusion), backend="fast")
+    if cells == "species":
+        rules, state = [{"name": "polar_alignment", "parameters": {"beta": 1.5}}], {"n_species": 2}
+    else:
+        rules = [{"name": "birth_death", "parameters": {"birth_rate": "r_b", "death_rate": 0.1, "mutation": {
+                     "r_b": {"distribution": "normal", "scale": 0.05, "bounds": [0, 1]},
+                     "s": {"distribution": "gamma", "shape": 2.5, "scale": 0.4, "operation": "multiply", "bounds": [0, 9]}}}},
+                 ReorientationSpec(terms=[ReorientationTermSpec("polar_alignment", beta=1.5, trait="s")])]
+        state = {"identity_based": True, "traits": {"r_b": 0.3, "s": 1.0}}
+    compiled = build_model(model(*rules, steps=40, volume_exclusion=volume_exclusion, **state), backend="fast")
     compiled.advance(40)
-    nodes = compiled.lgca.nodes[compiled.lgca.nonborder].astype("<i8")
-    assert sha256(nodes.tobytes())[:16] == expected
+    lgca = compiled.lgca
+    if cells == "species":
+        found = lgca.nodes[lgca.nonborder].astype("<i8").tobytes()
+    else:
+        table = LatticeState(lgca).cells
+        found = b"".join(np.asarray(own).astype("<f8").tobytes() for own in (
+            table.index, table.channel, table.label, lgca.props["r_b"], lgca.props["s"]))
+    assert all(rule["compiled"] for rule in compiled.backend.report())
+    assert sha256(found)[:16] == expected
 
 
 def test_the_backend_can_change_while_the_model_runs():

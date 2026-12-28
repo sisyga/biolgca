@@ -88,8 +88,7 @@ impl Core {
     /// A trait, with a value for every label.
     fn add_trait(&mut self) -> PyResult<usize> {
         let p = self.population()?;
-        p.traits.push(vec![0.0; p.labels]);
-        p.changed.push(p.labels);
+        p.add_trait();
         Ok(p.traits.len() - 1)
     }
 
@@ -98,19 +97,18 @@ impl Core {
         if index >= p.traits.len() || values.len() != p.labels {
             return Err(wrong("a trait needs one value per label"));
         }
-        p.traits[index].clear();
-        p.traits[index].extend_from_slice(values);
-        p.changed[index] = values.len();
+        p.set_trait(index, values);
         Ok(())
     }
 
     /// The first label whose trait has changed since the last call, and the values from it on.
     fn new_values<'py>(&mut self, py: Python<'py>, index: usize) -> PyResult<(usize, Bound<'py, PyArray1<f64>>)> {
         let p = self.population()?;
-        let values = p.traits.get(index).ok_or_else(|| wrong("wrong trait"))?;
-        let first = p.changed[index].min(values.len());
-        p.changed[index] = values.len();
-        Ok((first, PyArray1::from_slice(py, &values[first..])))
+        if index >= p.traits.len() {
+            return Err(wrong("wrong trait"));
+        }
+        let (first, values) = p.new_values(index);
+        Ok((first, PyArray1::from_slice(py, values)))
     }
 
     /// Propagation: the slot to which the cells of every slot move, -1 if they leave the lattice.
@@ -268,7 +266,7 @@ impl Core {
         let finish = finish.map(|(version, alive, channel, traits)| Finish { version, alive, channel, traits });
         if let Some(finish) = &finish {
             let traits = m.population.as_ref().map_or(0, |p| p.traits.len());
-            if finish.version != versions || finish.traits.iter().any(|&(t, _)| t >= traits) || [finish.alive, finish.channel].into_iter()
+            if finish.version != versions || versions > 1 && finish.channel.is_none() || finish.traits.iter().any(|&(t, _)| t >= traits) || [finish.alive, finish.channel].into_iter()
                 .flatten().chain(finish.traits.iter().map(|&(_, g)| g)).any(|g| m.size(g) != Some(0) || filled[g] != versions) {
                 return Err(wrong("wrong end of a step of cells"));
             }

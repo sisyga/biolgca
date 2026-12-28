@@ -76,7 +76,8 @@ impl Rng {
     /// 0, ..., n - 1, all alike.
     #[inline(always)]
     pub fn below(&mut self, n: usize) -> usize {
-        ((self.uniform() * n as f64) as usize).min(n - 1)
+        // the 52 bits behind the point of the uniform number, times n
+        (((self.uniform() + 1.0).to_bits() & 0xFFFFFFFFFFFFF) as u128 * n as u128 >> 52) as usize
     }
 
     pub fn normal(&mut self) -> f64 {
