@@ -67,6 +67,7 @@ def assemble(recorder, cells, fields) -> Program:
     """
     made_by, constants, domain, population = recorder.made_by, recorder.constants, recorder.domain, recorder.population
     kinds = 1 if population is None else 1 + population.version
+    outputs = _outputs(population)
 
     def align(stage, own):
         """The first stage from ``stage`` on that goes through the nodes, or the cells, of a domain."""
@@ -95,7 +96,6 @@ def assemble(recorder, cells, fields) -> Program:
     sinks = []  # (stage, name, operand, extra)
     for violated, number in recorder.guards:
         sinks += [(align(stage_of.get(value, 0), domain[value]), "guard", value, number) for value in violated]
-    outputs = _outputs(population)
     last = max([stage for stage, *_ in sinks] + [
         align(stage_of.get(value, 0), domain[value]) for value in [*(cells or ()), *fields.values(), *outputs.values()]] + [0])
     ends = [(align(last, 0), "put", value, channel) for channel, value in enumerate(cells or ())]
