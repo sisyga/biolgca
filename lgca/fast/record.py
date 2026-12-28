@@ -554,8 +554,8 @@ class Recorder:
 
     def cells_per_channel(self, alive, channel, channels, exclusion):
         """The numbers of cells in every channel of every node."""
-        domain = self.domain[channel]
-        key = ("count", self.everywhere(alive, domain), channel)
+        domain = self.population.version
+        key = ("count", self.everywhere(alive, domain), self.everywhere(channel, domain))
         made = self._known.get(key)
         if made is None:
             made = self._append("count", key[1:], results=channels, domain=0)
@@ -1754,7 +1754,7 @@ def _looked_up(array, index):
     options = array.ids[(*index[:place], slice(None), *index[place + 1:])]
     axis = sum(not isinstance(item, (int, np.integer)) for item in index[:place])
     options = np.moveaxis(options, axis, 0)
-    if any(isinstance(item, (list, np.ndarray)) for item in index):
+    if any(isinstance(item, (list, np.ndarray)) for item in index if item is not chosen):
         raise TraceError("index arrays next to an index that depends on the state")
     ids = np.empty(numbers.shape + options.shape[1:], dtype=np.int64)
     for at in np.ndindex(numbers.shape):

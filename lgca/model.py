@@ -1462,6 +1462,11 @@ class CompiledModel:
 
         self.metadata.setdefault("provenance", {})["backend"] = backend_record(self.backend)
 
+    def __getstate__(self):  # of a copy: with the cells that the compiled core still has for itself
+        if self.backend is not None:
+            self.backend.export()
+        return self.__dict__
+
     @property
     def initial_spec(self) -> ModelSpec:
         """The spec the model was built from; :attr:`spec` until :meth:`reconfigure` changes it."""

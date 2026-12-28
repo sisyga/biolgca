@@ -10,12 +10,13 @@ from __future__ import annotations
 import numpy as np
 
 from ..cells import TraitArray, _require_family_tree, slot_maps, trait_array
+from .program import EXACT
 from .record import TraceError
 
 __all__ = ["CellTable"]
 
 _MOST_CHANNELS = 52  # a number holds one bit per channel
-_LARGEST = 2 ** 53  # integers are kept as floats
+_LABELS = 2 ** 32 - 1  # fewer than these; labels and slots are numbers of 32 bits
 
 
 class CellTable:
@@ -44,6 +45,8 @@ class CellTable:
         """Why the core cannot hold the cells of a model."""
         from ..nove_ib_base import _STORE_BOUNDARIES, NoVE_IBLGCA_base
 
+        if lgca.maxlabel + 1 >= _LABELS or np.prod(lgca.dims, dtype=float) * lgca.K >= _LABELS:
+            return "more labels, or channels of the lattice, than the core can number"
         if isinstance(lgca, NoVE_IBLGCA_base):
             if lgca.bc not in _STORE_BOUNDARIES:
                 return f"the boundary {lgca.bc!r} of this model"
@@ -59,7 +62,7 @@ class CellTable:
                 return f"the trait {name!r}, whose values are of type {values.dtype}"
             if values.shape != (int(lgca.maxlabel) + 1,):
                 return f"the trait {name!r}, which does not have one value per label"
-            if values.dtype.kind == "i" and values.size and np.abs(values).max() >= _LARGEST:
+            if values.dtype.kind == "i" and values.size and np.abs(values).max() >= EXACT:
                 return f"the trait {name!r}, whose values are too large"
         return None
 
@@ -120,6 +123,8 @@ class CellTable:
                 raise TraceError("cells behind the boundary, or labels above maxlabel")
             core.set_table(self._to_core(slots).astype(np.int64), labels.astype(np.int64), counters[0] + 1, counters[1])
             self.last, self.counters = now, counters
+        for name in self.sent.keys() - lgca.props.keys():  # removed, but one of this name may come again
+            del self.sent[name]
         for name in lgca.props:
             values = trait_array(lgca, name).values
             index, last = self.number(name), self.sent.get(name)
@@ -155,6 +160,8 @@ class CellTable:
                 continue
             first, values = core.new_values(index)
             for trait in (trait_array(lgca, name), self.sent[name]):
+                if trait.dtype == np.int32 and np.abs(values).max(initial=0) >= 2 ** 31:  # int, in the browser
+                    trait._fit(np.zeros(0, dtype=np.int64))
                 old, own = len(trait), values.astype(trait.dtype, copy=False)
                 if first < old:
                     trait[first:old] = own[:old - first]

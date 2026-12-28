@@ -124,8 +124,8 @@ class FastBackend:
         self.written = set()  # fields that programs change
         self.refused = {}  # id of an operator -> why NumPy runs it
 
-    def __deepcopy__(self, memo):
-        return FastBackend()  # finds its lattice when it runs
+    def __reduce__(self):  # copies, too; they find their lattice when they run
+        return FastBackend, ()
 
     # --------------------------------------------------------------- running
 
@@ -138,6 +138,11 @@ class FastBackend:
             return
         self._import()
         while steps > 0:
+            if self.unsupported:  # since the last step, see _give_up
+                self.export()
+                model._numpy_step()
+                steps -= 1
+                continue
             if self.stale:
                 self._plan_anew()
             if len(self.plan) == 1 and self.plan[0].compiled:
@@ -147,8 +152,8 @@ class FastBackend:
                 steps -= done
                 if not steps:
                     break
-                if not (len(self.plan) == 1 and self.plan[0].compiled):
-                    continue  # a rule turned out to need NumPy
+                if self.unsupported or not (len(self.plan) == 1 and self.plan[0].compiled):
+                    continue  # the model or a rule turned out to need NumPy
             if not (all(segment.compiled for segment in self.plan) and self._core_step(model)):
                 self._mixed_step(model)
             steps -= 1
@@ -226,6 +231,7 @@ class FastBackend:
         except BaseException as exc:
             model._step = step - 1
             self.changed, self.ahead = True, False
+            self.fields = dict.fromkeys(self.fields)  # the core may have those of the failed step
             model._undo(exc, transaction)
             raise
         transaction.commit()
@@ -263,7 +269,7 @@ class FastBackend:
         if segment.fields is not None:
             return int(self._prepare_fields(segment) and segment.fields.run(step))
         total, attempts = 0, 0
-        while total < count and attempts < _BRANCHES:
+        while total < count and attempts < _BRANCHES and not self.unsupported:
             entry = segment.programs.get(segment.choices)
             if isinstance(entry, str):
                 break
@@ -277,12 +283,15 @@ class FastBackend:
             total += done
             self.ahead = self.ahead or done > 0
             if guard == lgca_core.TOO_MANY:
-                segment.programs[segment.choices] = "a channel holds too many cells for the core"
-                break
-            if guard >= 0:  # the other branch
+                self._give_up()
+            elif guard >= 0:  # the other branch
                 attempts = 0 if done else attempts + 1
                 segment.choices = entry.choices[:guard] + (not entry.choices[guard],)
         return total
+
+    def _give_up(self):
+        """From here on, NumPy runs the model: it has numbers that the core cannot hold."""
+        self.unsupported = "more cells in a channel, more labels or larger integers than the core can count"
 
     # ------------------------------------------------------------- the model
 
@@ -713,6 +722,8 @@ class FastBackend:
     def _import(self):
         """Bring what Python changed since the last step into the core."""
         lgca = self.lgca
+        if self.unsupported:
+            return
         if self.table is not None:
             if not self.ahead:
                 self.table.send(self.changed)
@@ -726,6 +737,8 @@ class FastBackend:
             cells = nodes[self.interior].reshape(self.dims + (self.n_species, self.K))
             cells = np.moveaxis(cells, (-2, -1), (0, 1))
             cells = cells.transpose((0, 1, *range(cells.ndim - 1, 1, -1)))
+            if not self.exclusion and cells.max(initial=0) > MOST:
+                return self._give_up()
             if self.exclusion:
                 self.core.set_flags(np.ascontiguousarray(cells).view(np.uint8).ravel())
             else:

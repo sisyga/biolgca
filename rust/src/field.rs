@@ -936,7 +936,7 @@ pub struct Snapshot {
     flags: Vec<u8>,
     counts: Vec<i32>,
     globals: Vec<(usize, Vec<f64>)>,
-    population: Option<crate::population::Population>,
+    population: crate::population::Saved,
 }
 
 #[pymethods]
@@ -948,7 +948,9 @@ impl Snapshot {
 
     fn take(&mut self, core: PyRef<Core>, globals: Vec<usize>) -> PyResult<()> {
         use crate::machine::Cells;
-        self.population.clone_from(&core.0.population);
+        if let Some(population) = &core.0.population {
+            population.save(&mut self.population);
+        }
         match &core.0.cells {
             Cells::One(cells) => self.flags.clone_from(cells),
             Cells::Many(cells) => self.counts.clone_from(cells),
@@ -963,7 +965,9 @@ impl Snapshot {
 
     fn restore(&self, mut core: PyRefMut<Core>) {
         use crate::machine::Cells;
-        core.0.population.clone_from(&self.population);
+        if let Some(population) = &mut core.0.population {
+            population.restore(&self.population);
+        }
         match &mut core.0.cells {
             Cells::One(cells) => cells.clone_from(&self.flags),
             Cells::Many(cells) => cells.clone_from(&self.counts),

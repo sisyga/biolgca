@@ -13,7 +13,8 @@ use crate::sampling::{log_add, Rng};
 pub const LANE: usize = 128;
 /// Cells that a channel may hold, so that sums over a node and its neighbours stay exact and fit.
 pub const MOST: f64 = (i32::MAX / 256) as f64;
-/// The guard that fails when a channel would hold more.
+/// The guard that fails when a channel would hold more, or when labels or whole numbers (`lgca/fast/program.py`) no
+/// longer fit into the numbers used here.
 pub const TOO_MANY: i32 = i32::MAX;
 
 #[cfg(feature = "profile")]
@@ -84,6 +85,7 @@ pub struct Machine {
     next: Cells,
     pub population: Option<Population>, // instead of `cells`
     pub globals: Vec<Vec<f64>>,
+    pub sizes: Vec<usize>, // of the globals: 1, `nodes`, or 0 for a value per cell of any version of the table
     pub tables: Vec<Table>,
     pub moves: Vec<Vec<(usize, Run)>>, // for every channel: (channel of origin, run)
     pub programs: Vec<Program>,
@@ -96,7 +98,7 @@ impl Machine {
     pub fn new(nodes: usize, channels: usize, exclusion: bool) -> Self {
         let empty = || if exclusion { Cells::One(vec![0; nodes * channels]) } else { Cells::Many(vec![0; nodes * channels]) };
         Machine {
-            nodes, channels, cells: empty(), next: empty(), population: None, globals: vec![], tables: vec![], moves: vec![],
+            nodes, channels, cells: empty(), next: empty(), population: None, globals: vec![], sizes: vec![], tables: vec![], moves: vec![],
             programs: vec![], registers: vec![], scratch: Scratch::default(), prepared: usize::MAX,
         }
     }
@@ -106,6 +108,11 @@ impl Machine {
         let mut machine = Machine::new(nodes, 0, true);
         machine.population = Some(Population::new(nodes, channels));
         machine
+    }
+
+    /// What a global has values for, see `sizes`.
+    pub fn size(&self, global: usize) -> Option<usize> {
+        self.sizes.get(global).copied()
     }
 
     /// The next program writes its constants into the registers again.
@@ -144,11 +151,14 @@ impl Machine {
         if let Some(population) = &mut self.population {
             population.begin();
         }
+        let mut works = 1 << 20; // the works have streams of random numbers behind those of the stages
         for (index, stage) in p.stages.iter().enumerate() {
-            for (number, work) in stage.before.iter().enumerate() {
-                between(work, &mut self.globals, &self.tables, &mut self.population, || {
-                    Rng::new(seed, step, 1 << 20 | (index << 8 | number) as u64, 0)
-                });
+            for work in &stage.before {
+                works += 1;
+                if !between(work, &mut self.globals, &self.tables, &mut self.population, || Rng::new(seed, step, works, 0)) {
+                    self.scratch = scratch;
+                    return Some(TOO_MANY);
+                }
             }
             let mut entries = self.nodes;
             if stage.over > 0 {
@@ -239,8 +249,8 @@ fn measure<T: Copy + Into<f64> + PartialOrd + Default>(cells: &[T], nodes: usize
 #[inline(always)]
 fn propagation<T: Copy + Default + std::ops::AddAssign>(from: &[T], to: &mut [T], moves: &[Vec<(usize, Run)>], nodes: usize) {
     for (channel, runs) in to.chunks_exact_mut(nodes).zip(moves) {
-        let covered: usize = runs.iter().map(|(_, r)| r.len).sum();
-        if covered != nodes {
+        let covered = runs.iter().try_fold(0, |end, (_, r)| (r.to == end).then_some(end + r.len));
+        if covered != Some(nodes) {
             channel.fill(T::default()); // some nodes get no cell, or cells from two sides
             for &(origin, run) in runs {
                 let source = &from[origin * nodes + run.from..][..run.len];
@@ -291,6 +301,16 @@ fn whole(v: f64) -> u64 {
     (v + 4503599627370496.0).to_bits() & 0xFFFFFFFFFFFFF
 }
 
+/// As in NumPy: from the exact remainder, so that 1 // 0.1 is 9, although 1 / 0.1 rounds to 10.
+#[inline(always)]
+fn floor_divide(a: f64, b: f64) -> f64 {
+    let rest = a % b;
+    if b == 0.0 || rest.is_nan() {
+        return if b == 0.0 { a / b } else { f64::NAN };
+    }
+    ((a - rest) / b).round_ties_even() - if rest != 0.0 && (rest < 0.0) != (b < 0.0) { 1.0 } else { 0.0 }
+}
+
 fn pair(globals: &mut [Vec<f64>], from: usize, to: usize) -> (&[f64], &mut [f64]) {
     if from < to {
         let (a, b) = globals.split_at_mut(to);
@@ -301,8 +321,9 @@ fn pair(globals: &mut [Vec<f64>], from: usize, to: usize) -> (&[f64], &mut [f64]
     }
 }
 
+/// Does the work; false if the labels are used up.
 #[inline(always)]
-fn between(work: &Between, globals: &mut [Vec<f64>], tables: &[Table], population: &mut Option<Population>, rng: impl Fn() -> Rng) {
+fn between(work: &Between, globals: &mut [Vec<f64>], tables: &[Table], population: &mut Option<Population>, rng: impl Fn() -> Rng) -> bool {
     if work.code >= 4 {
         return with_cells(work, globals, population.as_mut().expect("a table of cells"), &mut rng());
     }
@@ -328,11 +349,12 @@ fn between(work: &Between, globals: &mut [Vec<f64>], tables: &[Table], populatio
         2 => output[0] = input.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
         _ => output[0] = input.iter().cloned().fold(f64::INFINITY, f64::min),
     }
+    true
 }
 
-/// What a step does with the cells of every node together.
-#[inline(never)]
-fn with_cells(work: &Between, globals: &mut [Vec<f64>], population: &mut Population, rng: &mut Rng) {
+/// What a step does with the cells of every node together; false if there are no labels left for daughters.
+#[inline(always)]
+fn with_cells(work: &Between, globals: &mut [Vec<f64>], population: &mut Population, rng: &mut Rng) -> bool {
     let (version, cells) = (work.table, population.len(work.table));
     let mut out: Vec<Vec<f64>> = work.outputs.iter().map(|&at| if at == NOWHERE { vec![] } else { std::mem::take(&mut globals[at]) }).collect();
     let input = |k: usize| &globals[work.inputs[k]][..];
@@ -351,7 +373,7 @@ fn with_cells(work: &Between, globals: &mut [Vec<f64>], population: &mut Populat
             let scores: Vec<&[f64]> = (1..work.inputs.len()).map(|k| &input(k)[..cells]).collect();
             population.arrange(version, &input(0)[..cells], &scores, work.weights[0] as usize, &mut out[0], rng)
         }
-        9 => population.divide(version, &input(0)[..cells]),
+        9 => return population.divide(version, &input(0)[..cells]),
         _ => population.found(&input(0)[..cells], &input(1)[..cells], &mut out[0]),
     }
     for (&at, own) in work.outputs.iter().zip(out) {
@@ -359,6 +381,7 @@ fn with_cells(work: &Between, globals: &mut [Vec<f64>], population: &mut Populat
             globals[at] = own;
         }
     }
+    true
 }
 
 #[derive(Default)]
@@ -478,9 +501,9 @@ impl Block<'_> {
                 // ---- one operand
                 10 => self.one(out[0], input[0], |a| -a),
                 11 => self.one(out[0], input[0], math::exp),
-                12 => self.one(out[0], input[0], f64::ln),
-                13 => self.one(out[0], input[0], f64::ln_1p),
-                14 => self.one(out[0], input[0], f64::exp_m1),
+                12 => self.one(out[0], input[0], math::ln),
+                13 => self.one(out[0], input[0], math::ln_1p),
+                14 => self.one(out[0], input[0], math::exp_m1),
                 15 => self.one(out[0], input[0], math::tanh),
                 16 => self.one(out[0], input[0], f64::sqrt),
                 17 => self.one(out[0], input[0], f64::abs),
@@ -509,7 +532,7 @@ impl Block<'_> {
                 50 => self.two(out[0], input[0], input[1], |a, b| number(a != b)),
                 51 => self.two(out[0], input[0], input[1], |a, b| flags(a.to_bits() & b.to_bits())),
                 52 => self.two(out[0], input[0], input[1], |a, b| flags(a.to_bits() | b.to_bits())),
-                53 => self.two(out[0], input[0], input[1], |a, b| (a / b).floor()),
+                53 => self.two(out[0], input[0], input[1], floor_divide),
                 54 => self.two(out[0], input[0], input[1], |a, b| { let r = a % b; if r != 0.0 && (r < 0.0) != (b < 0.0) { r + b } else { r } }),
                 55 => self.two(out[0], input[0], input[1], log_add),
                 56 => self.two(out[0], input[0], input[1], f64::atan2),
@@ -539,8 +562,15 @@ impl Block<'_> {
                 }
                 // ---- draws
                 80 => rng.fill(self.set(out[0])),
-                81 => self.where_needed(out[0], input.first(), |_| rng.normal()),
-                94 => self.where_needed(out[0], input.first(), |_| -(-rng.uniform()).ln_1p()),
+                81 => {
+                    // for all entries, if one needs it: the lane together takes less time than a few alone
+                    if input.first().is_none_or(|&mask| self.get(mask)[..self.width].iter().any(|&m| m != 0.0)) {
+                        rng.fill_normal(self.set(out[0]));
+                    } else {
+                        self.set(out[0]).fill(0.0);
+                    }
+                }
+                94 => self.where_needed(out[0], input.first(), |_| -math::ln(1.0 - rng.uniform())),
                 95 => {
                     let shape = self.get(input[0]);
                     self.where_needed(out[0], input.get(1), |i| rng.gamma(shape[i]));
@@ -609,12 +639,7 @@ impl Block<'_> {
             (6, 1) => for (o, &l) in lane.iter_mut().zip(&population.label[rows]) { *o = l as f64 },
             (6, 2) => for (o, &n) in lane.iter_mut().zip(&population.node[rows]) { *o = n as f64 },
             (6, _) => for (o, row) in lane.iter_mut().zip(rows) { *o = population.is_new(row, self.version) as u8 as f64 },
-            (7, _) => {
-                let values = &population.traits[index as usize];
-                for (o, &l) in lane.iter_mut().zip(&population.label[rows]) {
-                    *o = values[l as usize];
-                }
-            }
+            (7, _) => lane.copy_from_slice(&population.traits[index as usize].rows[rows]),
             (8, _) => {
                 let values = &self.globals[index as usize];
                 for (o, &n) in lane.iter_mut().zip(&population.node[rows]) {
@@ -890,5 +915,30 @@ impl Block<'_> {
                 _ => unreachable!(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn division_rounds_down_as_in_numpy() {
+        let inf = f64::INFINITY;
+        for (a, b, wanted) in [(1.0, 0.1, 9.0), (-1.0, 0.1, -10.0), (7.0, -2.0, -4.0), (6.0, 2.0, 3.0), (1.0, -inf, -1.0), (-1.0, 0.0, -inf)] {
+            assert_eq!(floor_divide(a, b), wanted, "{a} // {b}");
+        }
+        assert!(floor_divide(inf, 1.0).is_nan() && floor_divide(0.0, 0.0).is_nan());
+    }
+
+    /// Two cells come to node 1, none to node 0: as many values as nodes, but not one for each.
+    #[test]
+    fn cells_that_meet_in_a_channel_add_up() {
+        let mut m = Machine::new(2, 1, false);
+        m.cells = Cells::Many(vec![3, 4]);
+        m.moves = vec![vec![(0, Run { to: 1, from: 0, len: 1 }), (0, Run { to: 1, from: 1, len: 1 })]];
+        m.programs.push(Program { stages: vec![], constants: vec![], registers: 0, commits: vec![], finish: None, moves: false });
+        assert!(m.step(0, 1, 1, true).is_none());
+        assert!(matches!(&m.cells, Cells::Many(cells) if cells == &[0, 7]));
     }
 }

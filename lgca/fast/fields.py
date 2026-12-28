@@ -198,7 +198,7 @@ class FieldGroup:
         core = lgca_core.Core(self.engine.nodes, 0, True)
         places, parts = {}, {}
         part = SimpleNamespace(instructions=[], made_by={}, constants=recorder.constants, guards=[], domain=recorder.domain,
-                               population=None)
+                               population=None, whole=(), bounds={})
 
         def place(key):
             if key not in places:

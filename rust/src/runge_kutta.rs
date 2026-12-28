@@ -119,7 +119,7 @@ pub fn integrate(pair: &Pair, mut slope: impl FnMut(&[f64], &mut [f64]) -> bool,
 
     let mut t = 0.0f64;
     while t < 1.0 {
-        let least = 10.0 * (t.next_up() - t);
+        let least = 10.0 * (f64::from_bits(t.to_bits() + 1) - t); // of the next larger number
         wanted = wanted.max(least);
         let mut rejected = false;
         loop {
