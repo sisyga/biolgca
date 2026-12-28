@@ -42,6 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        if: matrix.test != 'none'  # unused, it would fail at the end, for there is no cache to save
         with:
           python-version: "3.13"
       - name: Build
