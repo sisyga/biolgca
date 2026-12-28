@@ -131,11 +131,11 @@ observers and operator objects.
   named with ``plugins=["my_project.rules"]``. Operator objects in the model go
   to the workers too: their rules are sent by name, like functions.
 - ``workers="threads"`` accepts any function and the rules defined in a
-  notebook, but threads run only partly in parallel (about 1.5 to 2 times
+  notebook, but with NumPy, threads run only partly in parallel (about 1.5 to 2 times
   faster).
 
 The compiled core makes the runs themselves faster: ``backend="fast"`` works
-with any ``n_jobs``, best with worker processes (see :doc:`running_faster`).
+with any ``n_jobs`` (see :doc:`running_faster`).
 
 Because the workers import the script that started the sweep, a script must
 run the sweep under a main guard, or every worker would start the sweep again:

@@ -6,7 +6,48 @@ a compiled core that runs the same rules, including those you write yourself
 in Python. The model, its observers and the analysis of the run stay as they
 are.
 
-@SPEED@
+.. list-table:: Time of a step on one processor core (Intel Xeon, 2.1 GHz), measured with ``benchmarks/backends.py``
+   :header-rows: 1
+   :widths: 44 18 14 12 12
+
+   * - Model, on a hexagonal lattice of 200 x 200 nodes
+     - Cells
+     - NumPy
+     - Core
+     - Faster
+   * - Growth and random walk
+     - 198,000
+     - 8.6 ms
+     - 1.6 ms
+     - 5 times
+   * - Alignment
+     - 112,000
+     - 35 ms
+     - 3.9 ms
+     - 9 times
+   * - Go or grow, no volume exclusion
+     - 141,000
+     - 40 ms
+     - 4.3 ms
+     - 9 times
+   * - Chemotaxis to a signal that the cells secrete
+     - 112,000
+     - 48 ms
+     - 4.6 ms
+     - 11 times
+   * - Individual cells: evolution of the birth rate
+     - 220,000
+     - 44 ms
+     - 13 ms
+     - 3 times
+   * - Individual cells: alignment by a trait
+     - 112,000
+     - 107 ms
+     - 12 ms
+     - 9 times
+
+The gain is similar on 60 x 60 nodes (3 to 10 times) and larger on 20 x 20 nodes
+(8 to 23 times), where NumPy spends most of its time between the calculations.
 
 Install the core
 ----------------
@@ -217,13 +258,16 @@ How we know that the results are right
 Rules without chance give the same numbers on both backends, up to rounding.
 For all others, ``benchmarks/backend_agreement.py`` runs every example of
 biolgca Studio and the built-in rules on every lattice, with and without
-identities and volume exclusion, @RUNS@ times with each backend and compares
-the numbers of cells, their crowding, polarization and correlations, the
-fields, traits and families. @RESULT@
+identities and volume exclusion, 100 times with each backend. It compares
+numbers of cells, their crowding, polarization and correlations, fields,
+traits and families: 13,888 comparisons in 381 models. No model differed, and
+the differences of all means together are as large as chance makes them. The
+standard error of such a difference is typically 2 % of the mean. An error of
+less than 5 to 10 % that only one number of one model has could therefore
+escape this check.
 
-The check takes your own model as well: compare a new rule on both backends, as
-in the next section, before you base a study on it. A difference is an error of
-biolgca; please `report it <https://github.com/sisyga/biolgca/issues>`_.
+Compare a new rule of your own on both backends, as in the next section, before
+you base a study on it. A difference is an error of biolgca; please `report it <https://github.com/sisyga/biolgca/issues>`_.
 
 Random numbers and repeatability
 --------------------------------
@@ -272,7 +316,8 @@ Runs and sweeps
 - ``model.step()`` brings ``model.lgca`` up to date after each step.
   ``model.advance(100)`` makes 100 steps and does so once.
 - In a sweep, ``n_jobs=4`` runs the core in four worker processes, or in four
-  threads with ``workers="threads"``. @THREADS@
+  threads with ``workers="threads"``. Both take about the same time, if the core
+  runs all rules; threads also take rules that are defined in a notebook.
 - Every run records its rules anew, which takes some milliseconds. On small
   lattices with few steps this can outweigh the gain; ``backend="numpy"`` may
   then be as fast.

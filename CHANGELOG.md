@@ -13,7 +13,8 @@ NumPy stays the default; models that do not ask for the core give the same numbe
 - The compiled core, an optional package written in Rust: `pip install "biolgca[fast]"` and `backend="fast"` in
   `build_model`, `run_model`, `sweep` and `lgca.explore`, or `--backend fast` for `biolgca run`, `sweep` and `validate`.
   - It runs the built-in rules, rules made of blocks and rules written with `@interaction` and `@reorientation_term`
-    without a change, on every lattice, with and without volume exclusion: @SPEEDUP@
+    without a change, on every lattice, with and without volume exclusion: 3 to 11 times faster with 100,000 to
+    250,000 cells, 8 to 23 times with 1,000 to 3,500.
   - Identity-based models run in it too: traits, mutations, inheritance, families, and movement that depends on a trait.
   - It solves the field equations (`pde`): implicit, steady, and the explicit solvers RK45 and RK23, with reactions,
     uptake and flow.
@@ -29,7 +30,9 @@ NumPy stays the default; models that do not ask for the core give the same numbe
   - uses the compiled core where it is installed, shows what runs the rules, and lets you choose;
   - comparisons show the mean with its 95 % interval, or every run, for several measures at once;
   - an exported script repeats the run cell by cell, with everything that was changed on the way;
-  - fits on phones.
+  - fits on phones;
+  - comparisons take the probability and the size of mutations.
+- Errors in your own rules, in initializers, fields and the paths of a sweep say what to write instead.
 - biolgca Studio as a web page without a server (`browser/`), with the compiled core and a place to write rules in Python.
   One command builds it; it is checked in Chromium, Firefox and WebKit. It is not published yet.
 

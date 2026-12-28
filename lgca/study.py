@@ -207,8 +207,8 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
     workers : {"processes", "threads"}, default="processes"
         Where the runs go with ``n_jobs`` > 1. Worker processes run in parallel; they need functions
         that can be sent to them (defined with ``def`` in a module, not lambdas) and rules they can
-        import (``plugins``). Threads take any function and the rules defined in a notebook, but run
-        only partly in parallel.
+        import (``plugins``). Threads take any function and the rules defined in a notebook; with
+        NumPy they run only partly in parallel, in the compiled core almost as fast as processes.
 
     Returns
     -------
