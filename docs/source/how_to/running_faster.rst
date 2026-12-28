@@ -170,9 +170,12 @@ The usual reasons, as the report words them, and what to write instead:
    * - a question about single nodes (``if`` ... of an array)
      - ``np.where`` or ``np.select``.
    * - a number that the rule reads from the state
-     - Leave out ``float(...)``, ``int(...)`` and ``.item()``.
+     - Leave out ``float(...)``, ``int(...)`` and ``.item()``. The functions of
+       ``math`` and ``np.vectorize`` read numbers, too: write ``np.exp(x)`` for
+       ``math.exp(x)``.
    * - an index that depends on the state
-     - ``table[state.density]`` becomes a formula or ``np.select``.
+     - ``rates[state.density]`` is fine for a NumPy array ``rates`` of up to 64
+       fixed numbers. A longer one becomes a formula or ``np.select``.
    * - a loop over the cells; the positions or the number of cells as a number
      - Masks and traits of all cells: ``cells.divide(mask)``,
        ``rng.random(len(cells)) < p``. The value of its node for every cell is
@@ -190,9 +193,10 @@ The usual reasons, as the report words them, and what to write instead:
      - The core draws the usual distributions, such as ``random``, ``normal``,
        ``lognormal``, ``gamma``, ``exponential``, ``binomial`` and ``poisson``,
        and ``choice`` of fixed values with replacement.
-   * - the name of a function, such as ``np.interp`` or ``np.expit``
+   * - the name of a function, such as ``np.interp`` or ``np.polyval``
      - The same in arithmetic, ``np.exp``, ``np.tanh``, ``np.clip`` and the
-       like: ``1 / (1 + np.exp(-x))`` for SciPy's ``expit(x)``.
+       like: ``a + b * x`` for ``np.polyval([b, a], x)``. Of the functions of
+       SciPy the core knows ``expit``.
    * - a list of arrays as an array
      - ``np.stack([a, b], axis=-1)``.
    * - the rule changes something outside it; a function that prints or reads
