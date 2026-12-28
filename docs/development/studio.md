@@ -195,7 +195,8 @@ connection for ten minutes; a client that reconnects with the same session id go
 | `values` | `program`, `values`, `node` | the present value of every value block of a rule |
 | `anatomy` | | one step taken apart, on a copy of the model: `stages: [{operator: id or null, name, title, changed: [flat indices], counts: base64, dtype, shape}]` - the state before, after every rule, and after propagation. The running model does not change. |
 
-The server sends, unasked: `{"type": "status", "playing", "step", "steps_per_second", "recording"}`;
+The server sends, unasked: `{"type": "status", "playing", "step", "steps_per_second", "recording"}`, with `operators` and
+`backend` as in the model info when what runs the rules has changed;
 `{"type": "failed", "message", "operator", "step"}` (a step failed, was rolled back, and the run paused);
 `{"type": "notice", "level", "message"}`; and binary frames.
 
@@ -265,8 +266,8 @@ glide there without further data.
 
 With `lgca_core` installed (`rust/`, built with `maturin`), a session runs its model with `backend="fast"`
 (`lgca/fast/`). Every rule is run once on arrays that write down what is done to them; the core repeats this program
-for the whole lattice, together with the propagation. What cannot be written down runs in NumPy as before: rules that
-loop over cells or nodes, `pde` (whose linear systems the core solves), the inflow boundary, and all identity-based models.
+for the whole lattice, together with the propagation, also in identity-based models and for `pde`. What cannot be written
+down runs in NumPy as before: rules that loop over cells or nodes, and the inflow boundary (`architecture.md`, "Compiled core").
 A seed gives other random numbers in the core than in NumPy, so another run of the same model: files say which of them
 ran it. The session measures in the core and copies the cells to
 Python only for a frame (`model.step(export=False)`).

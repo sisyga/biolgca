@@ -11,9 +11,16 @@ from lgca.model import build_model
 from lgca.studio import documents, gallery
 from lgca.studio.frames import channel_counts
 
+
+def number(text):
+    """As JavaScript writes it: 2.0 is 2."""
+    return int(float(text)) if float(text).is_integer() else float(text)
+
+
 found, assets = {}, documents.AssetStore()
 for entry in gallery.gallery():
-    spec, _ = documents.spec_from_document(gallery.document(entry["id"], assets), assets)
+    document = json.loads(json.dumps(gallery.document(entry["id"], assets)), parse_float=number)
+    spec, _ = documents.spec_from_document(document, assets)
     model = build_model(spec, backend="fast")
     for _ in range(20):
         model.step()

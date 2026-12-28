@@ -72,9 +72,9 @@ jobs:
           - os: ubuntu-latest
             tests: ""  # all
           - os: windows-latest
-            tests: tests/fast_test.py tests/fast_runs_test.py
+            tests: tests/fast*_test.py
           - os: macos-latest
-            tests: tests/fast_test.py tests/fast_runs_test.py
+            tests: tests/fast*_test.py
     env:
       MPLBACKEND: Agg
     steps:
@@ -102,6 +102,7 @@ jobs:
           uv run --no-sync python -c "import importlib.metadata, lgca_core;
           assert lgca_core.__version__ == importlib.metadata.version('biolgca-core')"
       - name: Run tests
+        shell: bash  # which lists the files for the pattern
         run: uv run --no-sync python -m pytest -q ${{ matrix.tests }}
       - name: Command line with the core, including a sweep in worker processes
         shell: bash

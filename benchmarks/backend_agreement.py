@@ -270,10 +270,10 @@ def result(job) -> dict:
                     "worst": f"{type(error).__name__}: {error}", "difference": math.nan, "exact": False, "precision": math.nan,
                     "numpy_ms": math.nan, "fast_ms": math.nan, "left_to_numpy": {}, "rows": {}, "error": True}
         left.update(other)
-        for backend in values:
+        for backend, found in values.items():
             seconds[backend] += spent[backend]
             for observable, more in own[backend].items():
-                values[backend].setdefault(observable, []).extend(more)
+                found.setdefault(observable, []).extend(more)
     rows = compare(values)
     worst = min(rows, key=lambda key: rows[key]["p"])
     precision = [row["error"] for row in rows.values() if math.isfinite(row["error"])]
@@ -286,15 +286,29 @@ def result(job) -> dict:
 
 # --------------------------------------------------------------------------------------------- the report
 
+def together(results) -> str:
+    """All differences of means at once: a small error that many models share would make them larger than chance does."""
+    from scipy import stats
+
+    drawn = [(row["z"], model["runs"] - 1) for model in results for row in model["rows"].values() if 0 < abs(row["z"]) < math.inf]
+    if not drawn:
+        return ""
+    z, free = np.array(drawn).T
+    expected = 2 * stats.t.sf(3, free).mean()
+    return (f"All {len(z)} differences of means that are not exactly 0, in standard errors: mean {z.mean():+.3f}, spread "
+            f"{z.std():.3f} (0 and {np.sqrt(np.mean(free / (free - 2))):.3f} by chance alone); {np.mean(abs(z) > 3):.2%} are "
+            f"above 3 (by chance {expected:.2%}).")
+
+
 def report(results, alpha) -> str:
     failed = [row for row in results if row["failed"]]
-    lines = ["# Agreement of the compiled core with NumPy", "",
-             f"{len(results)} models, {sum(row['runs'] for row in results)} runs with each backend, "
-             f"{sum(row['tests'] for row in results)} comparisons. {len(failed)} models differ." if len(failed) != 1 else
-             f"{len(results)} models. 1 model differs.", "",
-             "p: the smallest p-value of the model, multiplied by its number of comparisons. Precision: the median standard error "
-             f"of a difference, relative to the mean or spread. A model differs if p < {alpha} / {len(results)} in the first runs "
-             "and again in four times as many with other seeds.", "",
+    explanation = (
+        "p: the smallest p-value of the model, multiplied by its number of comparisons. Precision: the median standard error "
+        f"of a difference, relative to the mean or spread. A model differs if p < {alpha} / {len(results)} in the first runs "
+        "and again in four times as many with other seeds.")
+    totals = (f"{len(results)} models, {sum(row['runs'] for row in results)} runs with each backend, "
+              f"{sum(row['tests'] for row in results)} comparisons. Models that differ: {len(failed)}.")
+    lines = ["# Agreement of the compiled core with NumPy", "", totals, "", together(results), "", explanation, "",
              "| Model | Runs × steps | p | Largest difference | Precision | ms per step, NumPy → core | Rules left to NumPy |",
              "|---|---|---|---|---|---|---|"]
     for row in sorted(results, key=lambda row: (not row["failed"], row["name"])):
@@ -334,6 +348,7 @@ def main(arguments=None) -> int:
             print(f"{'DIFFERS' if row['failed'] else 'agrees ':8} {row['name']:70} p = {row['p']:.2g}  {row['worst']} "
                   f"{row['z']:+.1f} se  {row['numpy_ms']:.2f} -> {row['fast_ms']:.2f} ms  "
                   f"{'NumPy: ' + str(row['left_to_numpy']) if row['left_to_numpy'] else ''}", flush=True)
+    print(together(results))
     if options.output:
         with open(options.output, "w", encoding="utf-8") as file:
             json.dump(results, file, indent=1)

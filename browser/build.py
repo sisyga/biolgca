@@ -126,7 +126,7 @@ def build_core(tools: Tools, out: Path) -> Path:
         "MATURIN_PYEMSCRIPTEN_PLATFORM_VERSION": abi, "CARGO_TARGET_DIR": str(tools.folder / "target"),
         # Python catches what the core raises, and a side module of Pyodide has no unwinding
         "CARGO_PROFILE_RELEASE_PANIC": "abort", "RUSTFLAGS": "-C link-arg=-sSIDE_MODULE=2 -C target-feature=+simd128"})
-    return next(out.glob("lgca_core-*.whl"))
+    return next(out.glob("biolgca_core-*.whl"))
 
 
 def build_wheel(out: Path) -> Path:

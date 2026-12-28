@@ -58,7 +58,7 @@ const ENGINES = { compiled: 'Speed. The compiled core runs the rules', mixed: 'S
 function Engine() {
   const { backend, operators = [] } = info.value || {};
   if (!backend) return null;
-  if (!backend.available) return html`<p class="hint engine-panel">NumPy runs the rules. With the compiled core (the package <code>lgca_core</code>) they run faster.</p>`;
+  if (!backend.available) return html`<p class="hint engine-panel">NumPy runs the rules. With the compiled core they run faster; <code>pip install "biolgca[fast]"</code> installs it.</p>`;
   const titles = new Map(rules.value.map((rule) => [rule._id, ruleTitle(rule)])), slow = backend.fast && !backend.reason ? operators.filter((item) => !item.compiled) : [];
   return html`<div class="engine-panel"><${Switch} checked=${backend.fast} label="Compiled core" onChange=${setFast} help="Much faster than NumPy, by the same rules. A seed gives other random numbers in each of them, so another run." />
     ${backend.fast && backend.reason && html`<p class="hint">NumPy runs this model: ${backend.reason}.</p>`}

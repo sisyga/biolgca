@@ -29,8 +29,9 @@ cargo clippy --all-targets -- -D warnings
 uvx maturin build --release --out dist      # a wheel
 ```
 
-The tests of biolgca that use the core are `tests/fast_test.py` and `tests/fast_runs_test.py`; they are skipped where it
-is not installed.
+The tests of biolgca that use the core are `tests/fast*_test.py`; they are skipped where it is not installed.
+`benchmarks/backend_agreement.py` compares many runs of the core with runs in NumPy, and `benchmarks/backends.py` measures
+the time of a step. How rules become programs is described in `docs/development/architecture.md` ("Compiled core").
 
 `browser/README.md` shows how to build the core for Pyodide, the Python of the browser.
 

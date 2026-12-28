@@ -6,7 +6,7 @@ a compiled core that runs the same rules, including those you write yourself
 in Python. The model, its observers and the analysis of the run stay as they
 are.
 
-.. TODO(lead): the measured speed of whole runs, with the lattice, the rules and the computer.
+@SPEED@
 
 Install the core
 ----------------
@@ -92,22 +92,28 @@ The core runs
 
 - the built-in rules and cues, on every lattice, with and without volume
   exclusion, for any number of species;
+- identity-based models: cells with traits, mutations, families and
+  inheritance, and switches of traits;
 - rules made of blocks in biolgca Studio;
 - rules and cues written in Python with :func:`lgca.interaction
   <lgca.rules.interaction>` and :func:`lgca.reorientation_term
   <lgca.rules.reorientation_term>` that follow the advice below;
+- fields with an equation (``pde``), with their reactions, sources and
+  uptake;
 - the movement of the cells, with the boundaries ``"periodic"``, ``"reflect"``
   and ``"absorb"``.
 
 NumPy runs
 
 - rules written as a class (:class:`~lgca.operator_base.InteractionOperator`);
-- fields with an equation (``pde``), while the core runs the other rules of the
-  step;
+- steady fields (``solver="steady"``) with a flow, or that only a reaction
+  keeps in balance, and the explicit solver with the methods for stiff
+  equations;
 - every rule of models with the boundary ``"inflow"``, and of very small
-  lattices (fewer than 32 nodes).
-
-.. TODO(lead): identity-based models (volume exclusion or not, traits, mutations): what the core runs of them.
+  lattices (fewer than 32 nodes);
+- the rest of a run in which numbers grow beyond what the core counts exactly:
+  integers above 2\ :sup:`53` in a trait, or more than four thousand million
+  cells ever born.
 
 Write rules that the core can run
 ---------------------------------
@@ -164,13 +170,14 @@ The usual reasons, as the report words them, and what to write instead:
    * - a question about single nodes (``if`` ... of an array)
      - ``np.where`` or ``np.select``.
    * - a number that the rule reads from the state
-     - Leave out ``float(...)``, ``int(...)`` and ``.item()``. A table that is
-       read with the state as the index, ``table[state.density]``, becomes a
-       formula or ``np.select``.
-   * - a selection of nodes or cells by the state (``values[mask]``)
-     - ``np.where(mask, values, 0)``; the mean of a selection is
-       ``(values * mask).sum() / np.maximum(mask.sum(), 1)``. Setting one number
-       with ``values[mask] = 0.1`` is fine.
+     - Leave out ``float(...)``, ``int(...)`` and ``.item()``.
+   * - an index that depends on the state
+     - ``table[state.density]`` becomes a formula or ``np.select``.
+   * - a loop over the cells; the positions or the number of cells as a number
+     - Masks and traits of all cells: ``cells.divide(mask)``,
+       ``rng.random(len(cells)) < p``. The value of its node for every cell is
+       ``values[cells.node]``; sums over the cells of a node are
+       ``np.bincount(cells.index, weights, minlength=state.density.size)``.
    * - an operation along a lattice axis; ``np.gradient``
      - ``state.neighbor_sum(a)``, ``state.neighbor_values(a)`` and
        ``state.gradient(a)``, which also know the boundaries.
@@ -179,26 +186,40 @@ The usual reasons, as the report words them, and what to write instead:
    * - a random number for the whole lattice
      - One per node, ``state.rng.random(state.density.shape)``, if the model
        allows it. The core draws no number that all nodes share.
-   * - ``state.rng.gamma``, ``state.rng.permutation`` and others
-     - The core draws ``random``, ``uniform``, ``normal``, ``exponential``,
-       ``binomial``, ``poisson``, ``hypergeometric``, ``integers``,
-       ``multinomial`` and ``choice`` (of fixed values, with replacement).
+   * - ``state.rng.permutation``, ``state.rng.shuffle`` and others
+     - The core draws the usual distributions, such as ``random``, ``normal``,
+       ``lognormal``, ``gamma``, ``exponential``, ``binomial`` and ``poisson``,
+       and ``choice`` of fixed values with replacement.
    * - the name of a function, such as ``np.interp`` or ``np.expit``
      - The same in arithmetic, ``np.exp``, ``np.tanh``, ``np.clip`` and the
        like: ``1 / (1 + np.exp(-x))`` for SciPy's ``expit(x)``.
    * - a list of arrays as an array
      - ``np.stack([a, b], axis=-1)``.
-   * - the rule changes the global variable ...
+   * - the rule changes something outside it; a function that prints or reads
+       files, or the clock
      - A field (``StateSpec.fields``) keeps what a rule has to remember; a rule
-       of the kind ``"field"`` changes it with ``state.set_field``.
+       of the kind ``"field"`` changes it with ``state.set_field``. Cells
+       remember in their traits.
 
-.. warning::
+The core calls the function of a rule once and not in every step. It therefore
+looks at what the function uses besides the state: global variables, variables
+of enclosing functions, parameters and the attributes of objects. If the rule
+changes one of them, e.g. appends to a list, NumPy runs it. If you give a global
+variable another value between two steps, the rule is recorded again.
 
-   The core calls the function of a rule once and not in every step. A rule
-   that appends to a list, changes a dictionary or an attribute, or prints does
-   so only in this call. If the rule depends on such a memory, or catches errors
-   with ``try``, its results can be wrong, and the report does not show it.
-   Compare a new rule on both backends, as below, before you rely on it.
+How we know that the results are right
+--------------------------------------
+
+Rules without chance give the same numbers on both backends, up to rounding.
+For all others, ``benchmarks/backend_agreement.py`` runs every example of
+biolgca Studio and the built-in rules on every lattice, with and without
+identities and volume exclusion, @RUNS@ times with each backend and compares
+the numbers of cells, their crowding, polarization and correlations, the
+fields, traits and families. @RESULT@
+
+The check takes your own model as well: compare a new rule on both backends, as
+in the next section, before you base a study on it. A difference is an error of
+biolgca; please `report it <https://github.com/sisyga/biolgca/issues>`_.
 
 Random numbers and repeatability
 --------------------------------
@@ -246,9 +267,8 @@ Runs and sweeps
   ``model.lgca`` as before, which costs a copy of the cells per recorded step.
 - ``model.step()`` brings ``model.lgca`` up to date after each step.
   ``model.advance(100)`` makes 100 steps and does so once.
-- In a sweep, ``n_jobs=4`` runs the core in four worker processes. Prefer
-  ``workers="processes"``: threads take turns in the core and are not faster
-  than one run after the other.
+- In a sweep, ``n_jobs=4`` runs the core in four worker processes, or in four
+  threads with ``workers="threads"``. @THREADS@
 - Every run records its rules anew, which takes some milliseconds. On small
   lattices with few steps this can outweigh the gain; ``backend="numpy"`` may
   then be as fast.

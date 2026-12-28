@@ -47,6 +47,37 @@ table when it is the state. The lookup tables (`lgca.cells.slot_maps`) come
 from passing slot IDs through the classical NoVE model's own boundary and
 propagation code, so a new geometry needs no table code of its own.
 
+## Compiled core
+
+`model.use_backend("fast")` gives the steps to `lgca.fast.engine.FastBackend`, which runs them in `lgca_core` (`rust/`),
+without a second version of any rule:
+
+1. **Record.** `lgca.fast.record` has arrays without values (`Traced`): one operand per species, channel or component,
+   the nodes (or cells) being implied. NumPy's functions, called with them, note down an operation. `lgca.fast.state` and
+   `lgca.fast.cells` are the `LatticeState` and the cell table over such arrays; while a rule is recorded, they stand in
+   for the real ones. An answer that Python needs at once (`if np.any(...)`) is taken from the present choice and becomes a
+   guard: where it turns out otherwise, the step stops, is taken back, and the other branch is recorded. What cannot be
+   recorded raises `TraceError`, and NumPy runs the rule; its text is the reason in `report()`. `lgca.fast.outside` looks
+   for what a function uses besides the state, so that rules with a memory are not recorded.
+2. **Plan.** `lgca.fast.program` sorts the operations of all rules in a row into stages: within a stage every node can be
+   computed on its own; sums over neighbours, over the lattice or over the cells of a node come between stages. It drops
+   what nobody reads and numbers the registers. `lgca.fast.fields` does the same for reactions and calls the solvers of
+   the core.
+3. **Run.** `rust/src/machine.rs` runs a stage in blocks of nodes or cells, operation by operation. The cells of
+   identity-based models are a table (`population.rs`); a division appends rows and makes a new version of the table, for
+   which the sums over the cells are computed again. The random numbers of a block depend on the seed, the step, the stage
+   and the block. `lgca.fast.table` moves the cells and traits between the table and the model.
+
+The arrays of the model are brought up to date after `step()` and `advance()`, or when somebody asks
+(`backend.export()`); changes that Python makes in between are noticed by comparison. A step that fails is taken back with a
+snapshot of the core and the transaction of `lgca.transaction`.
+
+What to keep in mind when changing rules or the state: a new method of `LatticeState` or `Cells` needs its counterpart in
+`lgca/fast/state.py` or `cells.py` (without one, rules that call it run in NumPy); a built-in rule should give
+`report()` no reason (`tests/fast_test.py` checks the examples); the interface between Python and Rust has a number
+(`INTERFACE`), which rises with every change that an older core would misunderstand. After a change of how anything is
+drawn, run `benchmarks/backend_agreement.py`.
+
 ## The get_lgca front door
 
 `lgca.legacy_names` holds one stack per interaction name of earlier versions

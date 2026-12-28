@@ -35,6 +35,7 @@ except ImportError:  # the core is a package of its own, which not every platfor
 
 __all__ = ["FastBackend", "available"]
 
+_FIRST_STEP = "NumPy makes the first step, in which the type of a field or trait changes"
 _BRANCHES = 16  # recorded in a row before a step is left to NumPy
 _FEWEST_NODES = 32  # smaller lattices gain nothing, and their shapes look like those of channels and species
 INTERFACE = 2  # of the core that this module works with, ``INTERFACE`` in rust/src/lib.rs
@@ -450,7 +451,7 @@ class FastBackend:
             if reason is None:
                 for segment in self.plan:
                     if operator in segment.operators:
-                        reason = next((r for r in segment.programs.values() if isinstance(r, str)), None)
+                        reason = next((r for r in list(segment.programs.values()) if isinstance(r, str) and r != _FIRST_STEP), None)
             rows.append({"name": getattr(operator, "title", None) or operator.name, "compiled": reason is None,
                          "reason": reason or ""})
         return rows
@@ -471,12 +472,18 @@ class FastBackend:
         except (ValueError, ArithmeticError) as error:  # NumPy runs the step, and raises it if it is right
             segment.programs[asked] = f"{type(error).__name__}: {error}"
             return None
+        if entry is None:
+            segment.programs[asked] = _FIRST_STEP
+            return None
         segment.programs[asked] = segment.programs[entry.choices] = entry
         return entry
 
     def _recorded(self, segment, step):
         traced, needed = self._traced(segment, step)
         recorder, cells, fields = traced
+        kinds = {} if self.table is None else recorder.population.kinds
+        if any(self._field(key[1]).dtype != float for key in fields) or any(kind != self.kinds[name] for name, kind in kinds.items()):
+            return None  # e.g. whole numbers to which the rules add others: they are floats from the next step on
         arguments, finish = assemble(recorder, cells, fields).placed(lambda key: self._place(key, recorder))
         self.written |= {key[1] for key in fields}
         stages, constants, _, commits = arguments
@@ -547,13 +554,8 @@ class FastBackend:
                 changed |= state._own_fields
         fields = {}
         for name in sorted(changed):
-            if self._field(name).dtype != float:
-                raise ValueError(f"the field {name!r} holds {self._field(name).dtype}, and floats after the first step")
             values = written[name].ids
             fields.update({("field", name, k): int(value) for k, value in enumerate(values.ravel().tolist())})
-        for name, kind in ({} if self.table is None else recorder.population.kinds).items():
-            if kind != self.kinds[name]:
-                raise ValueError(f"the trait {name!r} gets values of another type in the first step")
         self.outside.update({id(operator): own for operator, own in zip(operators, around)})
         return recorder, None if cells is None else cells.ids.ravel().tolist(), fields
 

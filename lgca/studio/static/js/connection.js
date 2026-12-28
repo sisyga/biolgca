@@ -78,8 +78,11 @@ function onMessage(message) {
   if (message.re !== undefined) {
     const call = waiting.get(message.re); waiting.delete(message.re);
     if (message.ok) call?.resolve(message); else call?.reject(new StudioError(message.error, 400));
-  } else if (message.type === 'status') status.value = { ...status.value, ...message };
-  else if (message.type === 'failed') {
+  } else if (message.type === 'status') {
+    const { operators, backend, ...rest } = message;
+    status.value = { ...status.value, ...rest };
+    if (operators && info.value) info.value = { ...info.value, operators, backend };
+  } else if (message.type === 'failed') {
     problems.value = [{ level: 'error', message: message.message, operator: message.operator ?? null, step: message.step }];
     const rule = doc.value?.model.dynamics.operators.find((one) => one._id === message.operator);
     const title = rule && (rule._label || catalogue.value?.rules.find((entry) => entry.name === rule.name)?.title);

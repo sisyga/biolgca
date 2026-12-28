@@ -204,6 +204,20 @@ def test_a_script_repeats_the_run_with_what_was_changed_on_the_way(identifier, b
 
 
 @pytest.mark.needs_threads
+@pytest.mark.skipif(core_version() is None, reason="needs the compiled core")
+def test_the_page_learns_on_the_way_which_rules_numpy_runs(browser):
+    """The first step of the tumour spheroid stirs its medium, which needs NumPy; the other rules stay in the core."""
+    page = browser()
+    made = gallery.document("example:tumour_spheroid", page.assets)
+    before = page.ask("sync", document=made)["info"]["operators"]
+    page.ask("step", n=1)
+    told = [message["operators"] for message in page.messages if "operators" in message]
+    assert before[0]["compiled"] and [rule["compiled"] for rule in told[-1]] == [False] + [True] * (len(before) - 1)
+    page.ask("step", n=1)
+    assert len(told) == len([message for message in page.messages if "operators" in message])
+
+
+@pytest.mark.needs_threads
 def test_files_say_what_ran_the_model(browser, monkeypatch):
     page = browser()
     made = gallery.document("start:flocking", page.assets)

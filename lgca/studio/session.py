@@ -180,6 +180,7 @@ class Session:
         # what repeats the run: the document it was built from, and (step, kind, value) of all that was changed since
         self.start: dict | None = None
         self.log: list[tuple] = []
+        self.engines: dict = {}             # what runs the rules, as the page was last told
         self.told: dict | None = None       # the engine of a project that the user was told of
         self.snapshots: dict[str, dict] = {}
         self.snapshot_number = 0
@@ -737,11 +738,20 @@ class Session:
                 "c": np.asarray(lgca.c, dtype=float).reshape(-1, lgca.velocitychannels).T.tolist(),
                 "fields": [{"name": name, "vector": look.is_vector(name)} for name in state.fields], "traits": look.traits(),
                 "measures": describe_measures(self.history.values, self._species_names()),
-                "operators": [{"id": identifier, "name": operator.name, "kind": operator.operator_kind, **_engine(model, operator)}
-                              for identifier, operator in zip(self.ids, model.pipeline.operators)],
-                "backend": {"available": available(), "fast": self.fast,
-                            "reason": model.backend.unsupported if model.backend is not None else None},
-                "snapshots": self._snapshot_list()}
+                **self._engines(always=True), "snapshots": self._snapshot_list()}
+
+    def _engines(self, always=False) -> dict:
+        """What runs the rules; empty if that is as last told. It can change on the way: a rule that does something new at
+        some step may need NumPy then, and so may a model whose numbers grow too large."""
+        if self.model is None:
+            return {}
+        backend, operators = self.model.backend, self.model.pipeline.operators
+        engines = {"operators": [{"id": identifier, "name": operator.name, "kind": operator.operator_kind, **_engine(self.model, operator)}
+                                 for identifier, operator in zip(self.ids, operators)],
+                   "backend": {"available": available(), "fast": self.fast,
+                               "reason": backend.unsupported if backend is not None else None}}
+        changed, self.engines = engines != self.engines, engines
+        return engines if always or changed else {}
 
     # ------------------------------------------------------------- the log
 
@@ -812,7 +822,7 @@ class Session:
         self.last_status = now
         rate = self._rate() if self.playing or not force else 0.0
         self._send({"type": "status", "playing": self.playing, "step": self.step_number,
-                    "steps_per_second": round(rate, 1 if rate >= 1 else 3), **self._recorded()})
+                    "steps_per_second": round(rate, 1 if rate >= 1 else 3), **self._recorded(), **self._engines()})
 
     # ------------------------------------------------------------ the thread
 
