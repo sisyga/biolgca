@@ -500,19 +500,15 @@ class FastBackend:
     def _trace(self, operators, choices, step):
         recorder = Recorder(self.dims, choices)
         self.saw_step, self.needs_step = False, False
-        functions = [*switching._CUES.values(), *mutations._EFFECTS.values()]
+        functions, around = [*switching._CUES.values(), *mutations._EFFECTS.values()], []
         for index, operator in enumerate(operators):
             try:
                 functions += self._functions(operator)
-            except TraceError as error:
-                raise _RefusedError(index, str(error)) from None
-        around = []
-        for index, operator in enumerate(operators):
-            around.append(Outside(self._written_by_users(operator)))
-            try:
+                around.append(Outside(self._written_by_users(operator), _parameters(operator)))
                 around[-1].check()
             except TraceError as error:
                 raise _RefusedError(index, str(error)) from None
+            functions += around[-1].functions
         try:
             return self._record_all(recorder, operators, functions, around, step)
         finally:  # a rule that changes something outside it, e.g. a list, would do so in every step
@@ -580,8 +576,7 @@ class FastBackend:
 
     def _written_by_users(self, operator):
         """All functions of a rule: its own, and effects of mutations and cues that its parameters name."""
-        found, waiting = self._functions(operator), [operator.parameters]
-        waiting += [term.parameters for term in getattr(operator, "terms", ())]
+        found, waiting = self._functions(operator), _parameters(operator)
         while waiting:
             value = waiting.pop()
             if isinstance(value, Mapping):
@@ -926,6 +921,11 @@ def _members(operators):
     """The operators of a segment, in which fields that are solved together form a list."""
     for operator in operators:
         yield from operator if isinstance(operator, list) else (operator,)
+
+
+def _parameters(operator) -> list:
+    """The parameters of an operator, and those of its terms."""
+    return [operator.parameters, *(term.parameters for term in getattr(operator, "terms", ()))]
 
 
 def _mark(operator):

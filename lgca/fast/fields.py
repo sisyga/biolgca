@@ -82,11 +82,11 @@ class FieldGroup:
                                 for operator, solver, sources in self.solvers]
             return
         self.order = np.arange(engine.nodes).reshape(engine.dims).ravel(order="F")  # node of the core -> of lgca
-        reactions = [entry.function for operator in self.operators for entry in operator.reactions]
-        around = Outside(reactions)
+        reactions = [entry for operator in self.operators for entry in operator.reactions]
+        around = Outside([entry.function for entry in reactions], [entry.parameters for entry in reactions])
         around.check()
         try:
-            recorder, outputs, reactions = self._recorded()
+            recorder, outputs, reactions = self._recorded(around.functions)
         finally:
             name = around.changed()
             if name is not None:
@@ -136,16 +136,14 @@ class FieldGroup:
             options.get("max_iterations", 0),
             _ITERATIONS[options.get("backend", "auto")] if operator._symmetric else "bicgstab")
 
-    def _recorded(self):
+    def _recorded(self, functions):
         """The sources of all operators: the recorder, the values to store, and the programs of the reactions."""
         engine = self.engine
         recorder = Recorder(engine.dims)
         cells = engine.cells_of(recorder)
         outputs, reactions = {}, {}
         TraceError.last(forget=True)
-        functions = list(switching._CUES.values())
-        functions += [entry.function for operator in self.operators for entry in operator.reactions]
-        with recording(recorder, functions):
+        with recording(recorder, [*switching._CUES.values(), *functions]):
             for index, operator in enumerate(self.operators):
                 state = engine.state_of(recorder, cells, {}, kind=None)
                 state._read_only = True

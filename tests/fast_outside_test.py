@@ -1,11 +1,14 @@
 """Rules that a record of one call would get wrong are left to NumPy (lgca/fast/outside.py)."""
 
+import functools
+import itertools
 import random
 import time
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
+from numpy.random import rand
 
 from lgca import interaction
 from lgca.model import ModelSpec, SpaceSpec, StateSpec, TimeSpec, build_model
@@ -27,8 +30,12 @@ class Counter:
         return self.count
 
 
-COUNTER = Counter()
+class Slot:
+    __slots__ = ("count",)
 
+
+COUNTER, SLOT, STEPS, OWN_MODULE = Counter(), Slot(), itertools.count(), ModuleType("own_module")
+SLOT.count = OWN_MODULE.count = 0
 
 def model(*rules, seed=1, **state):
     return build_model(ModelSpec(space=SpaceSpec(geometry="hex", dims=(16, 16)), state=StateSpec(density=2.0, restchannels=2, **state),
@@ -85,6 +92,42 @@ def draws_with_random(state):
     state.remove_cells(random.random())
 
 
+def draws_with_numpy(state):
+    state.remove_cells(rand(*state.dims)[..., None])
+
+
+def imports_random(state):
+    from random import random as draw
+    state.remove_cells(draw())
+
+
+def advances_an_iterator(state):
+    state.remove_cells(1.0 if next(STEPS) > 100 else 0.0)
+
+
+def counts_in_its_attribute(state):
+    counts_in_its_attribute.count += 1
+    state.remove_cells(0.1)
+
+
+counts_in_its_attribute.count = 0
+
+
+def counts_in_a_slot(state):
+    SLOT.count += 1
+    state.remove_cells(0.1)
+
+
+def counts_in_a_module(state):
+    OWN_MODULE.count += 1
+    state.remove_cells(0.1)
+
+
+def extends_a_parameter(state, history=()):
+    history.append(1)
+    state.remove_cells(1.0 if len(history) > 2 else 0.0)
+
+
 def asks_the_clock(state):
     state.remove_cells(time.time() % 1)
 
@@ -98,7 +141,10 @@ def prints(state):
     (catches, "reads from the state"), (appends, "changes CALLS"), (appends_to_a_default, "changes a default value"),
     (counts_in_an_object, "changes COUNTER"), (counts_in_a_namespace, "changes SHARED"),
     (changes_a_global_in_a_helper, "global variable TICKS"), (draws_on_its_own, "changes OWN_RANDOM"),
-    (draws_with_random, "module random"), (asks_the_clock, "module time"), (prints, "prints")])
+    (draws_with_random, "module random"), (draws_with_numpy, "module random"), (imports_random, "module random"),
+    (advances_an_iterator, "an iterator"), (counts_in_its_attribute, "changes counts_in_its_attribute"),
+    (counts_in_a_slot, "changes SLOT"), (counts_in_a_module, "changes OWN_MODULE.count"),
+    (asks_the_clock, "module time"), (prints, "prints")])
 def test_rules_that_do_not_repeat_themselves_run_in_numpy(function, reason):
     before = len(CALLS), COUNTER.count, SHARED.count, TICKS, OWN_RANDOM.bit_generator.state["state"]["state"]
     compiled = model(interaction(**KINDS)(function)())
@@ -112,6 +158,18 @@ def test_rules_that_do_not_repeat_themselves_run_in_numpy(function, reason):
     after = len(CALLS), COUNTER.count, SHARED.count, TICKS
     assert sum(after) - sum(before[:4]) - sum(calls) == int(function in (
         appends, counts_in_an_object, counts_in_a_namespace, changes_a_global_in_a_helper))
+
+
+def test_parameters_and_what_partial_functions_hold():
+    held = []
+    held_by = functools.partial(lambda held, state: held.append(1), held)
+    compiled = model(interaction(**KINDS)(extends_a_parameter)(history=[]), interaction(**KINDS)(lambda state: held_by(state))())
+    before = len(held)
+    compiled.advance(2)
+    assert number(compiled) > 0
+    compiled.advance(1)
+    assert number(compiled) == 0 and len(held) == before + 3
+    assert [row["compiled"] for row in compiled.backend.report()] == [False, False]
 
 
 def test_new_values_of_globals_count_from_the_next_step_on(monkeypatch):
