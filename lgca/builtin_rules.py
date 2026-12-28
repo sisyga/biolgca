@@ -361,9 +361,7 @@ def birth_death(state, birth_rate=0.0, death_rate=0.0, crowding=True, mutation_m
         still = np.setdiff1d(np.arange(n_species), _species_indices(species, n_species))
         death, birth = death.copy(), birth.copy()  # not the caller's arrays
         death[..., still] = birth[..., still] = 0.0
-    # float32 random numbers are multiples of 2**-24 = 6e-8, too coarse for rare events
-    rare = any(rates.ndim == 1 and np.any((rates > 0) & (rates < 1e-4)) for rates in (birth, death))
-    dtype = np.float64 if rare else np.float32
+    dtype = _draw_type(rng, birth, death)
     matrix = _mutation_matrix(mutation_matrix, n_species)
     in_set = channel_mask(channels, state.K, state.velocitychannels)
     every = in_set.all()
@@ -461,6 +459,13 @@ def _hypergeometric_table(channels):
     cumulative = np.cumsum(table, axis=-1)
     cumulative[..., -1] = 1.0  # rounding
     return cumulative[..., :-1]  # the last bound is never exceeded
+
+
+def _draw_type(rng, *probabilities):
+    """The type of the random numbers of ``rng`` that are compared with probabilities, per species or per node."""
+    # float32 random numbers are multiples of 2**-24 = 6e-8, too coarse for rare events
+    rare = any(rates.ndim == 1 and np.any((rates > 0) & (rates < 1e-4)) for rates in probabilities)
+    return np.float64 if rare else np.float32
 
 
 def _by_species(rng, number, p, axis):

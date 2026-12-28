@@ -278,16 +278,16 @@ class RecordedCells(Cells):
     def __repr__(self):
         return f"<cells; traits: {', '.join(self.traits) or 'none'}>"
 
-    def _array(self, value, kind, role=None):
-        return Traced(self._population.recorder, value, kind, self._population.axis, writeable=False, role=role)
+    def _array(self, value, kind):
+        return Traced(self._population.recorder, value, kind, self._population.axis, writeable=False)
 
     # ------------------------------------------------------------------ views
 
     @property
     def label(self):
         rec, version = self._population.recorder, self._population.version
-        return self._array(rec.source("table", 1, (0.0, 2.0 ** 32), whole=True, domain=version, after=rec.after(version)),
-                           "i", ("label",))
+        label = rec.source("table", 1, (0.0, 2.0 ** 32), whole=True, domain=version, after=rec.after(version))
+        return self._array(rec.telling(label, "label"), "i")
 
     @property
     def channel(self):
@@ -296,8 +296,8 @@ class RecordedCells(Cells):
     @property
     def index(self):
         rec, dims = self._population.recorder, self._state.dims
-        return self._array(rec.gather(rec.per_node(np.arange(np.prod(dims)).reshape(dims)), self._population.version),
-                           "i", ("node",))
+        index = rec.gather(rec.per_node(np.arange(np.prod(dims)).reshape(dims)), self._population.version)
+        return self._array(rec.telling(index, "node"), "i")
 
     @property
     def node(self):
@@ -399,7 +399,7 @@ def cell_scores(rec, scores, axis):
 def isin(cells, others):
     """``np.isin(cells.label, labels)`` for labels of cells of this step."""
     population, rec = cells.recorder.population, cells.recorder
-    if type(others) is not Traced or cells.role != ("label",) or others.role != ("label",):
+    if type(others) is not Traced or not cells.tells("label") or not others.tells("label"):
         raise TraceError("np.isin of anything but the labels of cells")
     own, wanted = others.leads, cells.leads
     if own.domain > wanted.domain:

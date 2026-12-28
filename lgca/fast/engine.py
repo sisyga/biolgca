@@ -203,6 +203,8 @@ class FastBackend:
 
     def _prepare_fields(self, segment) -> bool:
         """Get the solver of fields ready; false if NumPy has to solve them."""
+        if any(self._field(operator.field).dtype != float for operator in segment.fields.operators):
+            return False  # they hold floats after the first step
         try:
             segment.fields.prepare()
         except Exception as error:  # noqa: BLE001 - whatever a reaction raises while it is recorded
@@ -370,6 +372,8 @@ class FastBackend:
         self.snapshot = lgca_core.Snapshot()
         self.written = set()
         self._tables = {}
+        # the order in which neighbours are added: that of lgca.gradient of the hexagonal lattice, where equal ones cancel
+        self.order = np.argsort(np.abs(np.asarray(lgca.c)[1:]).sum(axis=0) > 1e-9, kind="stable")
         self.table, self.stale = None, False
         if identity:
             try:
@@ -462,14 +466,7 @@ class FastBackend:
         return entry
 
     def _recorded(self, segment, step):
-        while True:
-            traced, needed = self._traced(segment, step)
-            population = traced[0].population
-            if population is None or not self.table.widen(population.kinds):
-                break
-            self.kinds = self.table.kinds()  # a rule writes floats to a trait of integers: that comes first
-            for other in self.plan:
-                other.programs.clear()
+        traced, needed = self._traced(segment, step)
         recorder, cells, fields = traced
         arguments, finish = assemble(recorder, cells, fields).placed(lambda key: self._place(key, recorder))
         self.written |= {key[1] for key in fields}
@@ -541,8 +538,13 @@ class FastBackend:
                 changed |= state._own_fields
         fields = {}
         for name in sorted(changed):
+            if self._field(name).dtype != float:
+                raise ValueError(f"the field {name!r} holds {self._field(name).dtype}, and floats after the first step")
             values = written[name].ids
             fields.update({("field", name, k): int(value) for k, value in enumerate(values.ravel().tolist())})
+        for name, kind in ({} if self.table is None else recorder.population.kinds).items():
+            if kind != self.kinds[name]:
+                raise ValueError(f"the trait {name!r} gets values of another type in the first step")
         self.outside.update({id(operator): own for operator, own in zip(operators, around)})
         return recorder, None if cells is None else cells.ids.ravel().tolist(), fields
 
@@ -679,12 +681,14 @@ class FastBackend:
         """The field ``name`` as a rule that is being recorded reads it."""
         values = self._field(name)
         trailing = values.shape[len(self.dims):]
-        kind = "f" if values.dtype.kind == "f" else "b" if values.dtype == bool else "i"
-        ids = [recorder.source("global", ("field", name, k), (0.0, 1.0) if kind == "b" else None, kind != "f", kind == "b")
+        kind, bounds = values.dtype.kind, None
+        if kind in "iu" and values.dtype.itemsize < 8:
+            bounds = float(np.iinfo(values.dtype).min), float(np.iinfo(values.dtype).max)
+        ids = [recorder.source("global", ("field", name, k), (0.0, 1.0) if kind == "b" else bounds, kind != "f", kind == "b")
                for k in range(int(np.prod(trailing, dtype=int)))]
         if name not in self.fields:  # the core gets these values, see _place
             self.fields[name] = values.copy()
-        return Traced(recorder, np.reshape(np.array(ids, dtype=np.int64), trailing), kind)
+        return Traced(recorder, np.reshape(np.array(ids, dtype=np.int64), trailing), values.dtype)
 
     def _field(self, name):
         """The field of the model, without ghost nodes."""
@@ -728,6 +732,9 @@ class FastBackend:
             self.last = nodes.copy()
         for name, last in self.fields.items():
             values = self._field(name)
+            if last is not None and last.dtype != values.dtype:  # NumPy computes with another type
+                for segment in self.plan or ():
+                    segment.programs.clear()
             if last is None or last.shape != values.shape or not np.array_equal(values, last, equal_nan=True):
                 self._send_field(name)
                 self.fields[name] = values.copy()
@@ -832,10 +839,10 @@ class FastBackend:
         origin, present = np.rint(weight(numbers) - fixed).astype(np.int64), weight(np.ones(self.dims)) - fixed
         directions = origin.shape[-1]
         rows = []
-        for direction in range(directions):
+        for place, direction in enumerate(self.order):
             source = origin[..., direction].ravel(order="F")
             to = np.flatnonzero(source)
-            rows += [(direction, start, begin, length) for start, begin, length in _runs(to, source[to] - 1, self.nodes)]
+            rows += [(place, start, begin, length) for start, begin, length in _runs(to, source[to] - 1, self.nodes)]
         trial = np.random.default_rng(1).random(self.dims)
         expected = np.where(origin > 0, np.append(0.0, trial.ravel(order="F"))[origin], 0.0) + fixed
         if not np.allclose(weight(trial), expected, rtol=0, atol=1e-12) or not np.all(np.isin(present, (0, 1))):
@@ -867,7 +874,7 @@ class FastBackend:
         return table, directions
 
     def gradient(self, name):
-        """Table, coefficients per axis and direction, and the part of fixed walls, for the gradient of a field."""
+        """Table, weights per axis and direction, the part of fixed walls, and the divisor, for the gradient of a field."""
         key = ("gradient", name)
         if key not in self._tables:
             pad, where = self._pad, "lattice"
@@ -878,12 +885,15 @@ class FastBackend:
             trial = pad(np.random.default_rng(3).random(self.dims))
             gradient = self.lgca.gradient(trial)[self.interior].reshape(self.nodes, -1)
             around = self.lgca.channel_weight(trial)[self.interior].reshape(self.nodes, directions)
-            coefficients = np.linalg.lstsq(around, gradient, rcond=None)[0].T
-            coefficients[np.abs(coefficients) < 1e-12] = 0
-            if not np.allclose(around @ coefficients.T, gradient, rtol=0, atol=1e-10):
+            velocities = np.asarray(self.lgca.c, dtype=float)
+            straight = velocities * (np.abs(velocities).sum(axis=0) == 1)
+            for weights, divisor in ((straight, 2.0), (velocities, directions / 2)):  # central differences; hexagonal lattice
+                if np.allclose(around @ weights.T / divisor, gradient, rtol=0, atol=1e-10):
+                    break
+            else:
                 raise TraceError("the gradient of this lattice")
-            offsets = [None if fixed is None else fixed @ row for row in coefficients]
-            self._tables[key] = (table, coefficients, offsets)
+            offsets = [None if fixed is None else fixed @ row for row in weights]
+            self._tables[key] = (table, weights, offsets, divisor)
         return self._tables[key]
 
 
@@ -949,9 +959,9 @@ def _channel_weights(values, coupling, state, name):
     zero = Traced(rec, rec.constant(0), "f")
     for shape in shapes:
         try:
-            own = np.broadcast_to(zero[(..., *(None,) * len(shape))], dims + shape) + values
+            with TraceError.expected():
+                own = np.broadcast_to(zero[(..., *(None,) * len(shape))], dims + shape) + values
         except (ValueError, TraceError):
-            TraceError.last(forget=True)
             continue
         if own.shape == dims + shape:
             break
@@ -976,7 +986,7 @@ def _cell_scores(values, term, state):
     cells, velocity = state.cells, state.velocitychannels
     if isinstance(values, CellWeights):
         label, own = values.labels, values.values
-        if not isinstance(label, Traced) or label.role != ("label",) or label.leads != cells.label.leads or (
+        if not isinstance(label, Traced) or not label.tells("label") or label.leads != cells.label.leads or (
                 not isinstance(own, Traced)):
             raise TraceError("CellWeights for anything but all cells")
         weights = Traced(state.recorder, np.full(state.K, state.recorder.constant(0)), "f", own.leads)
