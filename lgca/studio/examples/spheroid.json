@@ -84,6 +84,6 @@
  "studio": {
   "species": [{"name": "living cells", "color": "#3ddc84"}, {"name": "dead cells", "color": "#ff5d73"}],
   "view": {"mode": "species", "field": "oxygen"},
-  "notes": "Green cells live, red cells are dead. The view “Field” shows the oxygen.\n\nTry:\n- Oxygen > uptake = 0.05: oxygen reaches deeper, and the dead core is smaller.\n- Oxygen > diffusion D = 5: the tumour grows more slowly, and more of it dies.\n- Erase a hole in the tumour: what happens inside?"
+  "notes": "Green cells live, red cells are dead. The view “Field” shows the oxygen.\n\nTry:\n- Oxygen > uptake per cell = 0.05: oxygen reaches deeper, and the dead core is smaller.\n- Oxygen > diffusion D = 5: the tumour grows more slowly, and more of it dies.\n- Erase a hole in the tumour: what happens inside?"
  }
 }

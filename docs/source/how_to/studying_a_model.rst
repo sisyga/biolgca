@@ -82,6 +82,21 @@ name of a recording in ``result.data`` (see :doc:`observers_and_plotting`),
 e.g. ``"population"``, which measures its whole time series. A named
 recording is added to the model if it has no such recorder.
 
+In identity-based models, ``lgca.props`` holds the traits of all cells that ever
+lived, so its mean is not that of the cells at the end. The state holds the
+living cells:
+
+.. code-block:: python
+
+   from lgca.lattice_state import LatticeState
+
+   def mean_kappa(result):
+       cells = LatticeState(result.lgca).cells
+       return cells["kappa"].mean() if len(cells) else float("nan")
+
+The value of a trait that the first cells start with is varied by its path,
+``"state.traits.kappa"``.
+
 Time series in long tables
 --------------------------
 

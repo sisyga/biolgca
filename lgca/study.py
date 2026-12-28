@@ -121,8 +121,13 @@ def resolve_path(spec, path: str) -> str:
         known = sorted({short for short, _ in _short_names(spec)})
         matches = difflib.get_close_matches(path, known, n=1)
         hint = f" (did you mean {matches[0]!r}?)" if matches else ""
-        raise KeyError(f"no field or parameter of the model is named {path!r}{hint}; give a path such as "
-                       f"'dynamics.operators[0].parameters.{path}'")
+        # traits and fields have names of their own, which are no short names
+        place = next((f"state.{kind}.{path}" for kind in ("traits", "fields")
+                      if path in (getattr(spec.state, kind) or {})), f"dynamics.operators[0].parameters.{path}")
+        if place.startswith("state."):
+            raise KeyError(f"no parameter of the model is named {path!r}; for its {place.split('.')[1][:-1]} give "
+                           f"the path {place!r}")
+        raise KeyError(f"no field or parameter of the model is named {path!r}{hint}; give a path such as {place!r}")
     raise KeyError(f"{path!r} occurs in several places: {', '.join(places)}; give one of these paths")
 
 

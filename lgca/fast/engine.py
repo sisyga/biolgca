@@ -253,6 +253,8 @@ class FastBackend:
     def _run_numpy(self, segment, context, step):
         self.export()
         lgca = context.lgca
+        if self.table is not None and any(operator.operator_kind != "field" for operator in _members(segment.operators)):
+            self.table.sort()
         for operator in segment.operators:
             if isinstance(operator, list):  # fields that are solved together
                 _apply_operators(operator, context, step, "simultaneous")

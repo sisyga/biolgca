@@ -65,6 +65,7 @@ input.rule-title { flex: 1; height: 26px; padding: 0 5px; font-weight: 600; }
 .rule .slider-field .label, .editor-popover .slider-field .label { user-select: none; }
 select.input.mini { width: auto; max-width: 100%; field-sizing: content; text-align-last: right; height: 20px; padding: 0 16px 0 0; border-color: transparent; background-color: transparent; background-position: right 1px center; color: var(--ink-3); font-size: var(--text-s); cursor: pointer; }
 select.input.mini:hover { color: var(--ink); }
+@media (pointer: coarse) and (max-width: 999px) { select.input.mini { height: 24px; line-height: 24px; } }   /* its letters are larger there (app.css) */
 .mini option { color: var(--ink); background: var(--panel); }
 .with-aside { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s3); align-items: center; }
 .species-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; vertical-align: bottom; }
