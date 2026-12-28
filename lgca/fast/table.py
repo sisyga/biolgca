@@ -58,7 +58,7 @@ class CellTable:
         for name in lgca.props:
             values = lgca.props[name]
             values = values.values if isinstance(values, TraitArray) else np.asarray(values)
-            if values.dtype not in (bool, int, float):
+            if values.dtype not in (bool, int, np.int64, float):  # int: of 32 bits in the browser
                 return f"the trait {name!r}, whose values are of type {values.dtype}"
             if values.shape != (int(lgca.maxlabel) + 1,):
                 return f"the trait {name!r}, which does not have one value per label"
