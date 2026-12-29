@@ -126,7 +126,8 @@ D) changes in each of them what it shows, and *Erase* (key E) takes it away:
      - the number of cells at each node
      - sets this number
    * - Flux
-     - the direction in which the cells of a node move, as colour
+     - the direction in which the cells of a node move, as colour; in 3D the ball in the legend turns with the lattice
+       and has on each side the colour of the cells that move that way
      - places cells that move in the direction you pick
    * - Flow
      - the same as arrows, coloured by density (2D)

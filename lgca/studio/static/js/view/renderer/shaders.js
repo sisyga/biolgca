@@ -1,7 +1,11 @@
 // The GLSL programs. Values per node live in textures that are read by node index (`texel`); what is not a
 // number arrives as NOTHING. Colours leave the shaders with premultiplied alpha.
 
+import { SPACE } from '../colormaps.js';
+
 export const NOTHING = -3e38;
+const vec3 = (rgb) => `vec3(${rgb.map((v) => (v / 255).toFixed(4)).join(', ')})`;
+const ground = (key) => `(u_paper ? ${vec3(SPACE.paper[key])} : ${vec3(SPACE.dark[key])})`;
 
 const COMMON = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D; precision highp usampler2D;
@@ -33,9 +37,13 @@ vec4 colourOf(vec4 v) {        // straight colour and opacity
   }
   if (u_kind == 2) {
     float size = length(v.xyz), t = clamp(size / max(u_range.y, 1e-30), 0.0, 1.0);
+    if (u_geometry == 3) {       // in space: spaceColour in colormaps.js
+      if (size < 1e-6) return size > 0.0 ? vec4(${ground('even')}, 1.0) : vec4(0.0);
+      vec3 around = length(v.xy) > 1e-6 ? texture(u_cyclic, vec2(atan(v.y, v.x) / TAU, 0.5)).rgb * (u_paper ? ${SPACE.paper.hue.toFixed(2)} : ${SPACE.dark.hue.toFixed(2)}) : vec3(0.0);
+      return vec4(mix(${ground('even')}, mix(around, v.z > 0.0 ? ${ground('up')} : ${ground('down')}, v.z * v.z / (size * size)), 0.3 + 0.7 * pow(t, 0.7)), 1.0);
+    }
     if (size < 1e-6) return size > 0.0 ? vec4(u_paper ? vec3(0.8, 0.83, 0.85) : vec3(0.17, 0.215, 0.245), 1.0) : vec4(0.0);   // cells, but no net movement
     vec3 hue = texture(u_cyclic, vec2(atan(v.y, v.x) / TAU, 0.5)).rgb;
-    if (u_dims.z > 1) hue = mix(hue, v.z > 0.0 ? vec3(0.97) : vec3(0.24, 0.29, 0.37), 0.75 * pow(abs(v.z) / size, 2.0));
     return u_paper ? vec4(hue * 0.86, 0.25 + 0.75 * t) : vec4(hue * (0.3 + 0.7 * pow(t, 0.7)), 1.0);
   }
   return v;

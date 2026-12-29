@@ -99,7 +99,7 @@ export function begin(scene, { width = 960, height = null, factor = 1, legend = 
       const strong = bright ? '#15202a' : '#e6edf1', weak = bright ? '#46545f' : '#a5b6c1';
       if (title) { ctx.fillStyle = strong; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = `600 15px ${FONT}`; ctx.fillText(shorten(ctx, text, inner - 4), PAD + 2, PAD + 10); }
       const now = parts(); let y = top + place.height + 12;
-      rows.forEach((row, i) => { if (now[row.part ?? i]) drawLegend(ctx, now[row.part], row, { x: PAD + 4, y, width: Math.min(inner - 8, 280), paper: bright, strong, weak, font: FONT }); y += row.height; });
+      rows.forEach((row, i) => { if (now[row.part ?? i]) drawLegend(ctx, now[row.part], row, { x: PAD + 4, y, width: Math.min(inner - 8, 280), paper: bright, strong, weak, font: FONT, axes: camera.axes }); y += row.height; });
       return canvas;
     },
     end() { if (ended) return; ended = true; renderer.end(); lattice.width = lattice.height = 1; },

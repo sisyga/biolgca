@@ -46,6 +46,9 @@ except for one example (see Changed).
   lattice, and dense starts filled a 1D lattice completely. Now a seed stays a seed and a front a front, the channels are
   as full as before, drawn cells and fields become simple shapes in the same places, and the first lattice brings back the
   first start. Strips and fronts get a long lattice.
+- biolgca Studio: the legend of directions in 3D is a ball that turns with the lattice; exported pictures show both its
+  halves. It was the flat wheel of the 2D lattices, without up and down. Weak movement now fades to grey: it became dark,
+  which also meant down, and cells that move up looked like resting cells.
 - `sweep(workers="processes")` or `"threads"` says what the runs share the work with; `backend`, which said this before, now
   names what computes the model. The old values still work and warn.
 - The example `custom_rest_or_align` shows how rules are written now: a cue of its own (`@reorientation_term`) next to the

@@ -5,7 +5,7 @@ import * as SHADERS from './shaders.js';
 import { density, flux, speciesColours, occupied, extent, lightFromAbove, AutoRange } from './derive.js';
 import { frameFits, visibleNodes, nodePosition } from './geometry.js';
 import { History1D } from './history1d.js';
-import { stops, dimmed, lookupTable, onPaper, mix, sample, directionColour, COLORMAPS } from '../colormaps.js';
+import { stops, dimmed, lookupTable, onPaper, mix, sample, directionColour, spaceColour, SPACE, COLORMAPS } from '../colormaps.js';
 
 const { NOTHING } = SHADERS;
 const GEOMETRIES = { lin: 0, square: 1, hex: 2, cubic: 3, moore: 3 };
@@ -116,10 +116,10 @@ export class Renderer {
     if (!old || ['mode', 'species', 'field', 'trait', 'overlay', 'colouring', 'paper'].some((key) => old[key] !== look[key]) || String(old.palette) !== String(look.palette) || JSON.stringify(old.ranges) !== JSON.stringify(look.ranges)) this.stale();
   }
   uploadSlots() {
-    const { S, K, V, c, slots } = this.layout, n = S * K, data = new Float32Array(4 * n * 4), rest = this.look.paper ? [110, 120, 128] : [222, 231, 236];
+    const { S, K, V, c, slots } = this.layout, n = S * K, data = new Float32Array(4 * n * 4), { paper } = this.look, space = this.layout.d === 3, rest = space ? SPACE[paper ? 'paper' : 'dark'].even : paper ? [110, 120, 128] : [222, 231, 236];
     for (let i = 0; i < n; i += 1) {
       const k = i % K, s = Math.floor(i / K);
-      const colour = this.look.colouring === 'direction' ? (k < V ? channelColour(c[k], this.look.paper) : rest) : this.palette[s] ?? [150, 160, 170];
+      const colour = this.look.colouring === 'direction' ? (k < V ? (space ? spaceColour(c[k], 1, paper) : channelColour(c[k], paper)) : rest) : this.palette[s] ?? [150, 160, 170];
       data.set([...unit(colour), 1], 4 * (n + i));
       if (i < K && k < V) data.set([...c[k], 0], 4 * (2 * n + i));
     }
@@ -425,18 +425,15 @@ export class Renderer {
     const { look, layout } = this, mode = look.mode;
     if (mode === 'cells' || mode === 'species') {
       if (mode === 'cells' && look.colouring === 'trait' && look.trait) return { type: 'bar', key: `trait:${look.trait}`, colours: this.colours, range: this.values('trait').range };
-      if (mode === 'cells' && look.colouring === 'direction') return { type: 'wheel' };
+      if (mode === 'cells' && look.colouring === 'direction') return { type: layout.d === 3 ? 'ball' : 'wheel' };
       return { type: 'species', only: look.species };
     }
     const shown = layout.d === 1 ? this.historyValues() : this.values();
     if (mode === 'field' && shown.even && layout.d === 2) return { type: 'arrows', key: `field:${look.field}`, axis: !!look.axes?.includes(look.field) };
-    if (mode === 'flux' && layout.d > 1) return { type: 'wheel', key: 'flux', range: shown.range };
+    if (mode === 'flux' && layout.d > 1) return { type: layout.d === 3 ? 'ball' : 'wheel', key: 'flux', range: shown.range };
     return { type: 'bar', key: mode === 'density' || mode === 'flow' ? (look.species === null ? 'density' : `density:${look.species}`) : mode === 'flux' ? 'flux' : `${mode}:${look[mode]}`, colours: this.colours, range: shown.range, whole: mode === 'density' || mode === 'flow' };
   }
 }
 
-/** Colour of a velocity channel: its direction in the plane; up and down (3D) towards white and dark. */
-export function channelColour([x, y, z = 0], paper = false) {
-  const size = Math.hypot(x, y, z) || 1, hue = Math.hypot(x, y) > 1e-6 ? directionColour(Math.atan2(y, x), paper) : [140, 150, 160];
-  return z ? mix(hue, z > 0 ? [247, 247, 247] : [70, 84, 100], 0.75 * (z / size) ** 2) : hue;
-}
+/** Colour of a velocity channel in the plane; those in space have `spaceColour`. */
+export const channelColour = ([x, y = 0], paper = false) => directionColour(Math.atan2(y, x), paper);

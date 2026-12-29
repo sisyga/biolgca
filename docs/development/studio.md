@@ -712,5 +712,7 @@ use no DOM, so they also load in Node (from a folder whose `package.json` says `
 frame is computed once when it arrives; while cells glide only a uniform changes. For browsers without a
 graphics card, sprites are quads read from textures by `gl_VertexID` rather than instances, and every
 combination of options has its own small shader; keep both when changing the renderer.
+Directions in the plane are hues, and strength is brightness. In 3D light and dark are up and down, so weak movement
+fades to a grey that no direction has (`spaceColour` in `colormaps.js`, the same in `shaders.js`: change both).
 Vector fields are drawn as arrows, or as lines without a head where only the axis counts, in steps of whole nodes, so
 that they stay apart when the view zooms out.
