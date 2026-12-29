@@ -73,16 +73,3 @@ export const directionColour = (angle, paper = false) => {
   const turn = angle / (2 * Math.PI); const c = sample(COLORMAPS.compass.table, turn - Math.floor(turn));
   return paper ? onPaper(c) : c;
 };
-
-/** Directions in space: around the horizon the compass, `up` light and `down` dark. Weak movement fades to the grey
- *  `even` of balanced and resting cells, which no direction has: neither dark nor pale means weak, as it does in the plane. */
-export const SPACE = {
-  dark: { up: [250, 250, 250], down: [86, 64, 128], even: [122, 130, 137], hue: 1 },
-  paper: { up: [240, 242, 244], down: [62, 44, 96], even: [150, 157, 163], hue: 0.86 },
-};
-/** Colour of a vector in space, `strength` from 0 to 1. `colourOf` in renderer/shaders.js is the same for the graphics card. */
-export function spaceColour([x, y, z], strength = 1, paper = false) {
-  const { up, down, even, hue } = SPACE[paper ? 'paper' : 'dark'], size = Math.hypot(x, y, z); if (size < 1e-6) return even;
-  const around = directionColour(Math.atan2(y, x)).map((v) => v * hue), colour = mix(around, z > 0 ? up : down, (z / size) ** 2);
-  return mix(even, colour, 0.3 + 0.7 * Math.max(0, Math.min(1, strength)) ** 0.7);
-}

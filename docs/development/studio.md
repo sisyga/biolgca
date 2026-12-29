@@ -675,7 +675,7 @@ one to erase; `medium` says what they change, and it follows from the view:
 |---|---|---|
 | `density` | cells per node | sets the number of cells |
 | `species` | cell types, mixed by colour | sets the number of cells of the type in hand, in place of the others |
-| `flux` | direction of the net flux as colour | gives every node cells that head one way |
+| `flux` | direction of the net flux as colour; in 3D as arrows, coloured by strength | gives every node cells that head one way |
 | `flow` (2D) | the same as arrows, coloured by density | gives every node cells that head the way of the stroke |
 | `cells` | every channel ("Configuration") | with size 0 and channels in sight, fills or empties single ones; else fills all |
 | `field` | one field | sets its value, or its direction for a vector field |
@@ -712,7 +712,12 @@ use no DOM, so they also load in Node (from a folder whose `package.json` says `
 frame is computed once when it arrives; while cells glide only a uniform changes. For browsers without a
 graphics card, sprites are quads read from textures by `gl_VertexID` rather than instances, and every
 combination of options has its own small shader; keep both when changing the renderer.
-Directions in the plane are hues, and strength is brightness. In 3D light and dark are up and down, so weak movement
-fades to a grey that no direction has (`spaceColour` in `colormaps.js`, the same in `shaders.js`: change both).
 Vector fields are drawn as arrows, or as lines without a head where only the axis counts, in steps of whole nodes, so
 that they stay apart when the view zooms out.
+
+In 3D a colour wheel has no place for up and down, so directions are arrows there, with shaded solid shapes: the net flux of
+a node (program `moves`), or single cells in the colour of their type (`movers`, colouring `direction`, "Arrows" in the
+menu). Nodes with cells but no net flux are grey balls (`balls`). `movesInSpace` in `derive.js` makes the list of arrows and
+balls. Where arrows would be smaller than `ROOM`, or hide each other in a full lattice, `b` x `b` x `b` nodes share one that
+shows their mean (`Renderer.blockFor`); the layer that is cut keeps its own arrows. A picture or a film takes `b` from the
+view, and the legend says it.

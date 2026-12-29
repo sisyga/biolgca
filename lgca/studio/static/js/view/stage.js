@@ -12,12 +12,10 @@ import { begin, printSize, withResolution } from './press.js';
 
 /** Why there is no picture: null, 'webgl' (no WebGL2) or 'lost' (the graphics card took it away). */
 export const trouble = signal(null);
-/** What the colours on view mean: `{type: 'bar' | 'wheel' | 'ball' | 'species', key, colours, range, whole}`. */
+/** What the colours on view mean: `{type: 'bar' | 'wheel' | 'species', key, colours, range, whole}`. */
 export const scale = signal(null);
 /** The same for what lies below: `{type: 'bar' | 'lines' | 'arrows', key, colours, range, every}`, or null. */
 export const scaleBelow = signal(null);
-/** How a 3D lattice is turned: right, up and towards the eye, in its own axes; null in the plane. */
-export const turned = signal(null);
 /** The colour behind the lattice on the dark field; css/view.css has the same (--field). */
 /** The node under the pointer (flat index), or null. */
 export const hovered = signal(null);
@@ -207,7 +205,6 @@ function draw(left) {
   renderer.render(camera(), renderOptions(left));
   const shown = renderer.scale(), below = renderer.scaleBelow(), text = JSON.stringify([shown, below, look.value?.mode]);
   if (text !== scaleText) { scaleText = text; scale.value = shown; scaleBelow.value = below; }
-  const axes = layout.d === 3 ? orbit.axes : null; if (String(axes) !== String(turned.value)) turned.value = axes;
   const close = layout.d === 1 || (layout.d === 2 ? plane.scale >= 22 : orbit.pixelsPerUnit / orbit.distance >= 40); if (near.value !== close) near.value = close;
   if (fitted.value !== (camera().fitted && time.following)) fitted.value = camera().fitted && time.following;
   if (overlayStale || layout.d === 3) {

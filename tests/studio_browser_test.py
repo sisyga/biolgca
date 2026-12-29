@@ -210,6 +210,38 @@ def test_a_comparison_shows_what_its_table_says(page, tmp_path):
     assert len(values) == 5 and found == [pytest.approx(mean, rel=1e-3), pytest.approx(half, rel=0.05)]
 
 
+def test_arrows_in_three_dimensions_say_where_cells_move(page):
+    until(page, "s.status.value.step === 0 && !s.status.value.busy")
+    page.evaluate(f"async () => {{ {STORE} const c = await import('/static/js/connection.js'); s.openDocument(await c.api('gallery/start:tumour_3d')); }}")
+    until(page, "s.frame.value && s.info.value.dims?.length === 3 && !s.status.value.busy")
+    page.evaluate("async () => { const c = await import('/static/js/connection.js'); await c.send('step', { n: 5 }); }")
+    until(page, "s.frame.value.step >= 5")
+    # the same cells and the same net movement, whether nodes share an arrow or the lattice is cut
+    for look in ("{ cut: null }", "{ cut: { axis: 'y', at: 13 } }"):
+        page.evaluate(f"async () => {{ {STORE} s.setView({{ mode: 'flux', rotate: false, ...{look} }}); }}")
+        page.wait_for_timeout(300)  # drawn, or the fixture has an error of the page
+        found = page.evaluate("""async () => {
+            const { inside } = await import('/static/js/view/stage.js'), { density, flux, movesInSpace } = await import('/static/js/view/renderer/derive.js');
+            const { layout, frame, look } = inside().renderer, { lx, ly, N } = layout, cut = look.cut && { axis: 1, at: look.cut.at, side: 1 };
+            const vector = new Float32Array(4 * N), cells = new Float32Array(N), light = new Uint8Array(N).fill(255);
+            flux(frame.counts, layout, null, vector, 4); density(frame.counts, layout, null, cells);
+            const wanted = [0, 0, 0, 0]; let nodes = 0;
+            for (let i = 0; i < N; i += 1) if (cells[i] && !(cut && Math.floor(i / layout.lz) % ly > cut.at)) { nodes += 1; wanted[3] += cells[i]; for (let k = 0; k < 3; k += 1) wanted[k] += vector[4 * i + k]; }
+            const { data, moving, still } = movesInSpace(vector, cells, light, layout, 1, cut), sum = [0, 0, 0, 0];
+            for (let i = 0; i < moving + still; i += 1) for (let k = 0; k < 4; k += 1) sum[k] += data[8 * i + 4 + k];
+            const straight = Array.from({ length: still }, (_, i) => Math.hypot(...data.subarray(8 * (moving + i) + 4, 8 * (moving + i) + 7)));
+            const shared = movesInSpace(vector, cells, light, layout, 2, null), pairs = [0, 0, 0, 0];     // 26 nodes along each axis: no block is cut short
+            for (let i = 0; i < shared.moving + shared.still; i += 1) for (let k = 0; k < 4; k += 1) pairs[k] += 8 * shared.data[8 * i + 4 + k];
+            return { nodes, listed: moving + still, moving, wanted, sum, still: Math.max(0, ...straight), pairs };
+        }""")
+        assert found["listed"] == found["nodes"] > found["moving"] > 0
+        assert found["sum"] == pytest.approx(found["wanted"], abs=1e-3) and found["still"] < 1e-6
+        if "null" in look:
+            assert found["pairs"] == pytest.approx(found["wanted"], abs=1e-2)
+    page.evaluate(f"async () => {{ {STORE} s.setView({{ mode: 'cells', colouring: 'direction' }}); }}")
+    page.wait_for_timeout(300)
+
+
 def stroke(page, *points):
     """Draw with the mouse through points given as parts of the width and height of the lattice view."""
     box = page.locator("canvas.lattice").bounding_box()
