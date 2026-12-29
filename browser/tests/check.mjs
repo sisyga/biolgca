@@ -118,6 +118,17 @@ const CHECKS = {
     check(rate > 20, 'only ' + rate + ' steps per second');
     return Math.round(rate) + ' steps per second (80 x 80 nodes)';`,
 
+  'a large model stays in step with the page': `
+    await open('start:flocking'); const large = structuredClone(s.doc.value); large.model.space.dims = [1000, 1000];
+    s.doc.value = large; c.pushDocument({ restart: true }); await settled(); await until(() => s.frame.value?.run === s.info.value.run);
+    let pictures = 0; const end = c.onEveryFrame(() => { pictures += 1; });   // each step takes longer than a picture may: the model never rests
+    c.setSpeed({ steps_per_frame: 1, fps: 60 }); await c.play(); await pause(12000);
+    const [from, had] = [s.status.value.step, pictures]; await pause(5000); const made = s.status.value.step - from, shown = pictures - had;
+    const last = s.status.value.step, asked = performance.now(); await c.pause(); const late = performance.now() - asked, more = s.status.value.step - last;
+    end(); c.setSpeed({ steps_per_frame: 1, fps: 12 }); await open('start:flocking');
+    check(made > 2, 'only ' + made + ' steps in 5 s'); check(shown >= made / 2, 'only ' + shown + ' pictures of ' + made + ' steps'); check(more <= 4, 'a pause took ' + more + ' steps');
+    return shown + ' pictures of ' + made + ' steps, a pause takes ' + Math.round(late) + ' ms (1000 x 1000 nodes)';`,
+
   'a rule in Python is written and runs': `
     await open('start:diffusion'); s.showRules?.();
     rules.addPythonRule(own.pythonRules().templates[0]); await settled();

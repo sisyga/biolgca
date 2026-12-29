@@ -8,8 +8,11 @@ import io
 import json
 import re
 import time
+from collections import deque
 
 import numpy as np
+from js import MessageChannel
+from pyodide.ffi import create_proxy
 
 from lgca.studio import catalogue, course, documents, export, gallery, python_rules
 from lgca.studio.frames import finite
@@ -27,6 +30,28 @@ from lgca.studio.sweeps import Sweep, run
 python_rules.enable()  # Python runs in this worker, without access to files or to the machine
 SLICE = 0.012  # seconds of steps between two looks at the messages
 
+_channel, _waiting = MessageChannel.new(), deque()
+
+
+def _woken(event):
+    if not (waiter := _waiting.popleft()).done():
+        waiter.set_result(None)
+
+
+_channel.port1.onmessage = create_proxy(_woken)
+
+
+async def turn():
+    """Give way to what the page sent until now.
+
+    Not ``asyncio.sleep(0)``: Pyodide wakes Python through a queue of messages that gets shorter only while Python has
+    nothing to do. Under a model that never rests, as a large one, it grows, and what the page sends waits behind it for
+    longer and longer. While Python waits here, that queue runs empty.
+    """
+    _waiting.append(waiter := asyncio.get_running_loop().create_future())
+    _channel.port2.postMessage(None)
+    await waiter
+
 
 class BrowserSession(Session):
     """A running model as a task that gives way to messages every few steps."""
@@ -38,7 +63,7 @@ class BrowserSession(Session):
 
     async def _breathe(self):
         if time.monotonic() - self.breath > SLICE:
-            await asyncio.sleep(0)
+            await turn()
             self.breath = time.monotonic()
 
     async def _rest(self, seconds):
@@ -138,7 +163,7 @@ class BrowserSweep(Sweep):
                 while True:
                     with collect_warnings():
                         next(going)
-                    await asyncio.sleep(0)
+                    await turn()
             except StopIteration as end:
                 self._finish(index, *end.value, None)
             except Exception as exc:  # noqa: BLE001 - told in the row of the run
