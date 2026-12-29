@@ -43,9 +43,10 @@ node browser/tests/check.mjs OUT/site firefox REFERENCE.json
 xvfb-run -a node browser/tests/check.mjs OUT/site webkit REFERENCE.json
 ```
 
-Instead of the folder, `check.mjs` also takes the address of a published page. The checks start the page, run all examples and compare the cells with those of the reference, write a rule in Python, run a
-comparison, and save and open files. Chromium runs through the npm package `playwright`, Firefox needs `geckodriver`, and
-WebKit is WebKitGTK (package `webkit2gtk-driver` of Debian and Ubuntu). Safari itself has to be tried on a Mac or iPhone.
+Instead of the folder, `check.mjs` also takes the address of a published page. The checks start the page, run all
+examples and compare the cells with those of the reference, write a rule in Python, run a comparison, and save and
+open files. Chromium runs through the npm package `playwright`, Firefox needs `geckodriver`, and WebKit is WebKitGTK
+(package `webkit2gtk-driver` of Debian and Ubuntu). Safari itself has to be tried on a Mac or iPhone.
 
 The core of the browser is built from the same Rust code as the one of the desktop, and gives the same run for the same
 seed; the comparison with the reference checks this for 20 steps of every example.
