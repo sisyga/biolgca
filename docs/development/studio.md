@@ -90,6 +90,7 @@ The browser owns the document and always sends all of it. It is JSON:
 {"$pattern": "gradient", "axis": 0, "from": 0.0, "to": 1.0}
 {"$pattern": "spot", "center": [0.5, 0.5], "width": 0.1, "height": 1.0, "base": 0.0}
 {"$pattern": "noise", "mean": 1.0, "sd": 0.1}
+{"$pattern": "area", "center": [0.1, 0.5], "size": [0.2, 1], "value": 1.0, "base": 0.0}     (one value in a box, another outside)
 {"$pattern": "stripes", "axis": 0, "period": 0.25, "low": 0.0, "high": 1.0}
 {"$pattern": "direction", "angle": 0.0, "strength": 1.0}          (vector field, 2D/3D: constant direction)
 {"$pattern": "radial", "center": [0.5, 0.5], "strength": 1.0}     (vector field: away from the centre)
@@ -108,8 +109,20 @@ The browser owns the document and always sends all of it. It is JSON:
   Node `i` of an axis with `n` nodes is at `(i + 0.5) / n`. A `radius` or `width` is a fraction of the shorter
   side, measured in real distances (rows of a hexagonal lattice are √3/2 apart); a disc covers at least the node
   at its centre. `density` is a mean number: a region holds an exact number of cells only where it fills its
-  channels (with volume exclusion). The start "One cell" is therefore a region of one node and one channel with
-  volume exclusion, and an array without.
+  channels (with volume exclusion), or with `"exact": true`, which puts `density` cells, a whole number, on every node
+  of the region. The start "One cell" is a region of one node and one channel, exact without volume exclusion.
+
+  A reference to an array of cells or of a field may carry `"like"`: the pattern that comes close to it
+  (`similar_cells`, `similar_field` in `patterns.py`). It takes the place of the array on a lattice that the array
+  does not fit.
+
+**Another lattice** (`js/setup/carry.js`, called by `change` in `js/setup/model.js`). When only `space` changes, the start
+goes along. Densities follow the number of channels (or the crowding scale), so that nodes stay as full; a sparse start
+keeps some 20 cells. Boxes and discs keep their share of an axis, but small ones at least their size in nodes, up to a
+part of the axis. Along a new axis, a box away from all edges is as long as before, and any other goes from edge to edge;
+a box that only a lost axis bounds is turned to the first one. A line with cells at one end, and a strip, become a long
+lattice. `model.js` remembers the model before the first of such changes until its start is edited: every lattice is made
+from that one, and going back restores it.
 
 A **project file** (`*.biolgca.json`) is the document with its arrays added under `"arrays"`. A **model
 file** is the plain `ModelSpec` JSON (patterns filled in, muted rules left out). Both can be opened.

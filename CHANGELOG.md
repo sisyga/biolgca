@@ -33,6 +33,7 @@ except for one example (see Changed).
   - an exported script repeats the run cell by cell, with everything that was changed on the way;
   - fits on phones;
   - comparisons take the probability and the size of mutations.
+  - fields can start with one value in an area and another outside it.
 - Errors in your own rules, in initializers, fields and the paths of a sweep say what to write instead.
 - biolgca Studio as a web page without a server (`browser/`), with the compiled core and a place to write rules in Python.
   One command builds it; it is checked in Chromium, Firefox and WebKit. The branch `develop` is published at
@@ -40,6 +41,11 @@ except for one example (see Changed).
 
 ### Changed
 
+- biolgca Studio: a model keeps its start when you change the lattice, for example from 1D to 3D. One cell in the middle
+  became a rod or a wall of cells in 3D, a small colony shrank to a few nodes, drawn cells were scattered over the whole
+  lattice, and dense starts filled a 1D lattice completely. Now a seed stays a seed and a front a front, the channels are
+  as full as before, drawn cells and fields become simple shapes in the same places, and the first lattice brings back the
+  first start. Strips and fronts get a long lattice.
 - `sweep(workers="processes")` or `"threads"` says what the runs share the work with; `backend`, which said this before, now
   names what computes the model. The old values still work and warn.
 - The example `custom_rest_or_align` shows how rules are written now: a cue of its own (`@reorientation_term`) next to the

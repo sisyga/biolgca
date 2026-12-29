@@ -3,7 +3,7 @@
 import { html, useRef, useLayoutEffect } from '../lib.js';
 import { catalogue } from '../store.js';
 import { COLORMAPS, stops, sample } from '../view/colormaps.js';
-import { dimsOf, extents, positionOf, radiusUnit } from './model.js';
+import { dimsOf, extents, nodeRange, positionOf, radiusUnit } from './model.js';
 
 export const VECTOR_PATTERNS = ['direction', 'radial', 'vortex'];
 /** What the catalogue says about a pattern: label, parameters, icon. */
@@ -23,7 +23,7 @@ export function newPattern(name, d, before = {}) {
 // What the server takes for values that a pattern leaves out (field_lines in lgca/studio/patterns.py).
 const LEFT_OUT = {
   constant: { value: 1 }, gradient: { axis: 0, from: 0, to: 1 }, stripes: { axis: 0, period: 0.25, low: 0, high: 1 }, noise: { mean: 1, sd: 0.1 },
-  spot: { width: 0.1, height: 1, base: 0 }, direction: { angle: 0, strength: 1 }, radial: { strength: 1 }, vortex: { strength: 1 },
+  area: { value: 1, base: 0 }, spot: { width: 0.1, height: 1, base: 0 }, direction: { angle: 0, strength: 1 }, radial: { strength: 1 }, vortex: { strength: 1 },
 };
 /** The pattern of a field with every value it needs: files written by hand may leave some out. */
 export function fullPattern(value, d) {
@@ -31,7 +31,8 @@ export function fullPattern(value, d) {
   if (!left) return value;
   const full = { $pattern: value.$pattern, ...left, ...value };
   if ('axis' in left && !(full.axis >= 0 && full.axis < d)) full.axis = 0;
-  return ['spot', 'radial', 'vortex'].includes(value.$pattern) ? { ...full, center: positionOf(value.center, d, 0.5) } : full;
+  if (value.$pattern === 'area') full.size = positionOf(value.size, d, 1);
+  return ['spot', 'area', 'radial', 'vortex'].includes(value.$pattern) ? { ...full, center: positionOf(value.center, d, 0.5) } : full;
 }
 
 /** A number in [0, 1) that depends only on its arguments: previews do not flicker. */
@@ -55,6 +56,7 @@ export function scalarAt(pattern, point, space, index = 0) {
       const size = extents(space), distance = Math.hypot(...point.map((v, axis) => way(v - (pattern.center?.[axis] ?? 0.5), space) * size[axis])) / radiusUnit(space);
       return pattern.base + pattern.height * Math.exp(-0.5 * (distance / Math.max(pattern.width, 1e-6)) ** 2);
     }
+    case 'area': return point.every((v, axis) => { const n = dimsOf(space)[axis], [first, end] = nodeRange(pattern.center[axis] - pattern.size[axis] / 2, pattern.center[axis] + pattern.size[axis] / 2, n); return v * n >= first && v * n < end; }) ? pattern.value : pattern.base;
     case 'stripes': { const phase = (point[pattern.axis] ?? 0) / Math.max(pattern.period, 1e-6); return phase % 1 < 0.5 ? pattern.high : pattern.low; }
     case 'noise': { const v = pattern.mean + pattern.sd * gauss(index, 5); return pattern.mean >= 0 ? Math.max(0, v) : v; }
     default: return NaN;

@@ -104,6 +104,64 @@ def test_every_example_of_the_first_group_opens(page):
         assert state(page, "s.problems.value.filter(({level}) => level === 'error').length") == 0, title
 
 
+MOVE = """async ([id, geometries]) => {
+    const s = await import('/static/js/store.js'), c = await import('/static/js/connection.js'), l = await import('/static/js/setup/lattice.js');
+    const copy = () => structuredClone(s.doc.value), base = await c.api('gallery/' + id), direct = {}, chain = {};
+    s.openDocument(structuredClone(base));
+    const first = copy();
+    for (const geometry of geometries) { s.openDocument(structuredClone(base)); if (geometry !== first.model.space.geometry) l.setGeometry(geometry); direct[geometry] = copy(); }
+    s.openDocument(structuredClone(base));
+    for (const geometry of geometries) { l.setGeometry(geometry); chain[geometry] = copy(); }
+    l.setGeometry(first.model.space.geometry);
+    return { first, direct, chain, last: copy() };
+}"""
+
+
+def test_every_example_starts_as_it_should_on_every_lattice(studio, page):
+    names = page.evaluate("async () => (await (await fetch('/api/gallery')).json()).map(({id}) => id)")
+    for name in names:
+        moved = page.evaluate(MOVE, [name, ["lin", "cubic", "square", "moore", "hex"]])
+        assert moved["last"]["model"] == moved["first"]["model"], name  # there and back
+        first = start_of(moved["first"], studio)
+        for geometry, document in moved["direct"].items():
+            where, now = f"{name} on {geometry}", start_of(document, studio)
+            assert moved["chain"][geometry]["model"] == document["model"], where  # the lattices in between leave no trace
+            assert now["cells"] > 0, where
+            if first["nodes"] == 1:
+                assert now["nodes"] == 1 or first["edge"], where  # a seed stays a seed; at the edge it is a front
+            elif first["width"] < 0.5:
+                assert now["width"] < 0.7 and now["nodes"] >= 5, where  # a colony neither fills the lattice nor vanishes
+            if now["cells"] > 200 and first["share"] > 0.6 and document["model"]["state"]["volume_exclusion"]:
+                assert now["fill"] == pytest.approx(first["fill"], rel=0.25), where
+
+
+def start_of(document, studio):
+    """Cells and occupied nodes at the start, their share and width of the lattice, and how full
+    its channels are."""
+    from lgca.model import build_model
+    from lgca.studio.documents import spec_from_document
+
+    model = document["model"]
+    lgca = build_model(spec_from_document(document, studio.studio.assets)[0]).lgca
+    cells = np.asarray(lgca.cell_density[lgca.nonborder]).reshape(*model["space"]["dims"], -1).sum(-1)
+    occupied = np.argwhere(cells > 0)
+    return {"cells": int(cells.sum()), "nodes": len(occupied), "share": len(occupied) / cells.size, "edge": occupied[:, 0].min() == 0,
+            "width": (np.ptp(occupied, axis=0) / model["space"]["dims"]).max(),
+            "fill": cells.mean() / lgca.K}
+
+
+def test_a_drawing_goes_with_the_model_to_other_lattices(page):
+    page.click("text=Setup")
+    page.evaluate(f"""async () => {{ {STORE} const c = await import('/static/js/connection.js'), k = await import('/static/js/setup/stage-start.js');
+        s.edit('Layer', (d) => {{ d.model.state.density = null; d.model.state.nodes = {{ $pattern: 'cells', regions: [{{ shape: 'rectangle', species: 0, density: 1, channels: 'all', from: [0, 0], to: [0.1, 1] }}, {{ shape: 'disc', species: 0, density: 5, channels: 'all', center: [0.6, 0.5], radius: 0.1 }}] }}; }});
+        await k.keepAsStart('Drawn'); }}""")
+    assert "$array" in state(page, "s.doc.value.model.state.nodes")
+    page.evaluate("async () => (await import('/static/js/setup/lattice.js')).setGeometry('cubic')")
+    regions = state(page, "s.doc.value.model.state.nodes.regions")
+    disc = next(region for region in regions if region["shape"] == "disc")
+    assert len(disc["center"]) == 3 and disc["center"] == pytest.approx([0.6, 0.5, 0.5], abs=0.03)
+
+
 def test_a_rule_from_a_template_runs_and_is_saved(page, tmp_path):
     page.click('[data-tour="add-rule"]')
     page.click("text=Contact inhibition")

@@ -32,6 +32,8 @@ from .patterns import (
     lattice_of,
     pattern_of_cells,
     pattern_of_field,
+    similar_cells,
+    similar_field,
 )
 
 __all__ = ["AssetStore", "DocumentError", "document_from_spec", "open_file", "pack_arrays", "spec_from_document"]
@@ -139,10 +141,20 @@ def _use_patterns(model, assets) -> None:
     state, lattice = model["state"], lattice_of({**model, "time": {"seed": 0}})
     nodes = state.get("nodes")
     if isinstance(nodes, Mapping) and "$array" in nodes:
-        state["nodes"] = pattern_of_cells(assets.get(nodes), lattice) or nodes
+        state["nodes"] = pattern_of_cells(assets.get(nodes), lattice) or with_like(nodes, assets, lattice)
     for name, value in state.get("fields", {}).items():
         if isinstance(value, Mapping) and "$array" in value:
-            state["fields"][name] = pattern_of_field(assets.get(value), lattice) or value
+            state["fields"][name] = (pattern_of_field(assets.get(value), lattice)
+                                     or with_like(value, assets, lattice, cells=False))
+
+
+def with_like(reference, assets, lattice, cells=True) -> dict:
+    """The reference with ``like``, the pattern that takes the place of the array on another lattice (js/setup/carry.js)."""
+    values = assets.get(reference)
+    if np.shape(values)[:len(lattice.dims)] != lattice.dims or cells and np.shape(values)[-1] != lattice.K:
+        return reference
+    like = similar_cells(values, lattice) if cells else similar_field(values, lattice)
+    return {**reference, "like": like} if like else reference
 
 
 def _region_pattern(parameters, lattice) -> dict:
