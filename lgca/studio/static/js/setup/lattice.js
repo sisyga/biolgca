@@ -6,25 +6,22 @@ import { Icon } from '../icons.js';
 import { Choices } from './controls.js';
 import { Problems } from './problems.js';
 import { NodePicture, BoundaryPicture } from './pictures.js';
-import { GEOMETRIES, BOUNDARIES, dimsOf, nodesOf, channelCount, change, count } from './model.js';
+import { GEOMETRIES, BOUNDARIES, dimsOf, nodesOf, channelCount, change, count, toGeometry } from './model.js';
 
 const described = (list, value) => catalogue.value?.[list]?.find((item) => item.value === value) ?? {};
 export const geometryLabel = (value) => described('geometries', value).label ?? GEOMETRIES[value]?.label ?? value;
 export const boundaryLabel = (value) => described('boundaries', value).label ?? BOUNDARIES[value]?.label ?? value;
 
-/** Sizes that suit another geometry: the same number of axes keeps the size. */
-function dimsFor(geometry, space) {
-  const target = GEOMETRIES[geometry], now = dimsOf(space);
-  if (target.d === now.length) return now;
-  return described('geometries', geometry).default_dims ?? target.default;
-}
+/** Puts the model on another lattice, its starting cells and fields with it. */
+export const setGeometry = (value) => change(`Lattice: ${geometryLabel(value)}`, ({ model }) => {
+  model.space = toGeometry(model, value, described('geometries', value).default_dims ?? GEOMETRIES[value].default);
+});
 
 export function LatticeSection({ model }) {
   const { space } = model, dims = dimsOf(space), geometry = GEOMETRIES[space.geometry];
   const [linked, setLinked] = useState(() => dims.every((n) => n === dims[0]));
   const nodes = nodesOf(space), channels = nodes * channelCount(model) * model.state.n_species;
   const slow = channels > (model.state.identity_based ? 250000 : 500000);
-  const setGeometry = (value) => change(`Lattice: ${geometryLabel(value)}`, ({ model: next }) => { next.space.dims = dimsFor(value, space); next.space.geometry = value; });
   const resize = (axis, size) => change('Lattice size', ({ model: next }) => {
     next.space.dims = dims.map((n, i) => (i === axis ? size : linked ? Math.max(1, Math.min(geometry.max, Math.round((n * size) / dims[axis]))) : n));
   });
