@@ -6,7 +6,8 @@ This file records notable user-facing changes. Changes remain under
 ## Unreleased
 
 New: a compiled core runs the rules of a model, also those you write yourself in Python, several times faster.
-NumPy stays the default; models that do not ask for the core give the same numbers as before.
+NumPy stays the default; models that do not ask for the core give the same numbers as before,
+except for one example (see Changed).
 
 ### Added
 
@@ -40,6 +41,11 @@ NumPy stays the default; models that do not ask for the core give the same numbe
 
 - `sweep(workers="processes")` or `"threads"` says what the runs share the work with; `backend`, which said this before, now
   names what computes the model. The old values still work and warn.
+- The example `custom_rest_or_align` shows how rules are written now: a cue of its own (`@reorientation_term`) next to the
+  built-in `polar_alignment`, under one name (`@stack`). The rule has the same probabilities, but the same seed gives
+  another random run. `custom.rest_or_align` keeps its name in model files and also works without volume exclusion, with
+  several species and with identity-based cells. `RestOrAlignOperator` is gone, and `rest_or_align` now gives an operator
+  entry for a model instead of changing an LGCA object.
 
 ## 2.2.0 (2026-12-23)
 

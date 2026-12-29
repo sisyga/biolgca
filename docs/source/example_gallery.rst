@@ -251,12 +251,13 @@ custom_rest_or_align
 ~~~~~~~~~~~~~~~~~~~~
 
 :Category: custom dynamics
-:Question: How can a notebook interaction rule become a reusable model spec?
+:Question: How do I write a cue of my own and combine it with a built-in one?
 :Concepts: custom interaction, alignment, rest channels
 :Source: ``lgca/examples/custom_rest_or_align.py``
 
-Use this when students are ready to read a custom interaction function and see
-that it still runs inside a ``ModelSpec``.
+Start here to write a rule of your own. One cue is a short function of the
+lattice state, the other is built in, and both compete in one decision of the
+cells; :doc:`/how_to/custom_interactions` lists what such a function can use.
 
 .. literalinclude:: ../../lgca/examples/custom_rest_or_align.py
    :language: python

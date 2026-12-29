@@ -84,7 +84,7 @@ def test_the_examples_run_in_the_core():
     """All but those with a rule that needs NumPy; also under ``use_backend``, which hands them back to NumPy."""
     from lgca.studio import gallery
 
-    needs_numpy = {"example:custom_rest_or_align": ["custom.rest_or_align"], "example:tumour_spheroid": ["tumour_spheroid.stir"],
+    needs_numpy = {"example:tumour_spheroid": ["tumour_spheroid.stir"],
                    "example:evolutionary_go_or_grow": ["go_or_rest", "go_or_grow.growth", "random_walk"],  # 25 nodes
                    "zoo:mutational_meltdown": ["birth_death", "reorientation.boltzmann"]}  # 16 nodes
     left = {}
