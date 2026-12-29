@@ -56,7 +56,8 @@ Open ``docs/source/tutorials/01_fundamentals.ipynb`` for the first lesson.
 Or start without programming
 ----------------------------
 
-``uv run biolgca studio`` opens biolgca Studio in the browser: examples to
+`biolgca Studio <https://sisyga.github.io/biolgca/>`_ runs in your browser, without installing
+anything; ``uv run biolgca studio`` opens the installed one. It has examples to
 watch and change while they run, guided lessons, and a builder that puts your
 own interaction together from blocks. See :doc:`how_to/studio`.
 

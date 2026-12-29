@@ -146,7 +146,7 @@ def packages(lock) -> dict:
     return need
 
 
-def build_site(tools: Tools, wheel: Path, core: Path, out: Path) -> None:
+def build_site(tools: Tools, wheel: Path, core: Path, out: Path, label: str | None = None) -> None:
     """The files of the interface with relative addresses, Python, and what stands in for the server."""
     shutil.copytree(REPOSITORY / "lgca/studio/static", out / "static")
     for path in (out / "static").rglob("*"):
@@ -155,6 +155,9 @@ def build_site(tools: Tools, wheel: Path, core: Path, out: Path) -> None:
             path.write_text(text.replace("/static/", "../" if path.suffix == ".css" else "static/"), encoding="utf-8")
     page = (out / "static/index.html").read_text(encoding="utf-8").replace('"/static/', '"./static/')
     (out / "static/index.html").unlink()
+    if label:
+        text, _, tip = label.partition(": ")
+        page = page.replace("</title>", f"</title>\n<script>window.studioLabel = {json.dumps({'text': text, 'tip': tip})};</script>", 1)
     write_page(out, page.replace('<script type="importmap">', '<script>window.studioBrowser = {};</script>\n'
                                  '<script src="./bridge.js"></script>\n<script type="importmap">', 1),
                {"pyodide": "py/", "packages": PACKAGES, "wheels": [f"py/{wheel.name}", f"py/{core.name}"]})
@@ -245,6 +248,7 @@ def main() -> None:
     parser.add_argument("out", type=Path, help="a folder for the result; what an earlier build left there is replaced")
     parser.add_argument("--artifact", action="store_true", help="also make OUT/artifact, without archives")
     parser.add_argument("--install", action="store_true", help="get what is missing: Pyodide, emsdk (1.7 GB), the Rust target")
+    parser.add_argument("--label", metavar="'TEXT: TIP'", help="what the page says about its version, beside its name")
     parser.add_argument("--tools", type=Path, default=Path(os.environ.get("BIOLGCA_BROWSER_TOOLS", Path.home() / ".cache/biolgca-browser")),
                         help="the folder of Pyodide and emsdk (default: BIOLGCA_BROWSER_TOOLS or ~/.cache/biolgca-browser)")
     given = parser.parse_args()
@@ -253,7 +257,7 @@ def main() -> None:
     for name in ("wheels", "site", "artifact"):
         shutil.rmtree(out / name, ignore_errors=True)
     core, wheel = build_core(tools, out / "wheels"), build_wheel(out / "wheels")
-    build_site(tools, wheel, core, out / "site")
+    build_site(tools, wheel, core, out / "site", given.label)
     print(described(out / "site"))
     if given.artifact:
         run("node", HERE / "modules.mjs", tools.pyodide, wheel, core, out / "wheels/modules.json")

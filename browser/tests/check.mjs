@@ -1,6 +1,6 @@
 // Checks the browser version of Studio in a real browser: node browser/tests/check.mjs FOLDER [BROWSER] [REFERENCE]
 //
-// FOLDER is what browser/build.py made (OUT/site or OUT/artifact); BROWSER is one of
+// FOLDER is what browser/build.py made (OUT/site or OUT/artifact), or the address of a published page; BROWSER is one of
 //   chromium  through Playwright (npm package `playwright`)
 //   firefox   through `geckodriver`
 //   webkit    WebKitGTK, the engine of Safari, through `WebKitWebDriver` and its MiniBrowser (Debian and Ubuntu:
@@ -165,7 +165,7 @@ const CHECKS = {
 
 // ---------------------------------------------------------------- run them
 
-const site = await serve(), expected = reference ? JSON.parse(fs.readFileSync(reference, 'utf8')) : null;
+const site = /^https?:/.test(folder) ? { url: folder, lost: [], close() {} } : await serve(), expected = reference ? JSON.parse(fs.readFileSync(reference, 'utf8')) : null;
 let browser, bad = 0;
 try {
   browser = await BROWSERS[name]();

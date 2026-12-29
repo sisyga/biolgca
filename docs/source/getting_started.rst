@@ -1,7 +1,9 @@
 Getting started
 ===============
 
-To look around first, install nothing: every notebook of the
+To look around first, install nothing:
+`biolgca Studio <https://sisyga.github.io/biolgca/>`_, the graphical interface, runs in your browser
+(a preview of version 3.0), and every notebook of the
 :doc:`tutorials/index` and the :doc:`zoo/index` has a button "Try it in your
 browser" that runs it in the browser. For work of your own, install biolgca.
 
@@ -46,7 +48,8 @@ the same way, for example ``uv run python my_simulation.py``, or activate
 ``.venv`` as usual.
 
 To start without programming, open the graphical interface,
-:doc:`how_to/studio`, with ``uv run biolgca studio``.
+:doc:`how_to/studio`, with ``uv run biolgca studio``, or `on the web
+<https://sisyga.github.io/biolgca/>`_.
 
 Without uv, biolgca installs into any Python 3.11+ environment: from PyPI
 with ``python -m pip install "biolgca[notebooks]"``, from a clone with
@@ -58,6 +61,28 @@ versions instead of the locked ones. Leave out ``[notebooks]`` where
 JupyterLab is not needed, for example in Colab, on a cluster or in an editor
 that runs notebooks itself. To check that the installation works, run
 ``biolgca examples list``.
+
+.. _install-3-0:
+
+Version 3.0, before its release
+-------------------------------
+
+Version 3.0 adds a compiled core, which runs models several times faster
+(:doc:`how_to/running_faster`). Until it is released it is on the branch
+``develop``, and ``pip install "biolgca[fast]"`` does not work yet.
+`Install Rust <https://rustup.rs>`_, which compiles the core, and uv as above,
+then:
+
+.. code-block:: bash
+
+   git clone --branch develop https://github.com/sisyga/biolgca.git
+   cd biolgca
+   uv sync --extra gui --extra fast
+   uv run biolgca studio
+
+This opens biolgca Studio, which uses the core by itself. Your own scripts ask
+for it with ``backend="fast"``. In a clone that you already have, run ``git fetch``
+and ``git switch develop`` instead of the first two lines.
 
 Your first model
 ----------------
