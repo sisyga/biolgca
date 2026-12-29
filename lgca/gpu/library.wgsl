@@ -16,7 +16,11 @@ fn exp_m1(x: f32) -> f32 {
   if (abs(x) > 0.5) { return exp(x) - 1.0; }
   return x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0 * (1.0 + x / 7.0 * (1.0 + x / 8.0)))))));
 }
-fn tanh_(x: f32) -> f32 { return select(tanh(clamp(x, -15.0, 15.0)), x, abs(x) < 1e-3); }
+// some cards give tanh and the cosine a little above 1, and rules check that their probabilities are not
+fn tanh_(x: f32) -> f32 { return select(clamp(tanh(clamp(x, -15.0, 15.0)), -1.0, 1.0), x, abs(x) < 1e-3); }
+fn exp_(x: f32) -> f32 { let r = exp(x); return select(min(r, 1.0), max(r, 1.0), x > 0.0); }
+fn sine(x: f32) -> f32 { return clamp(sin(x), -1.0, 1.0); }
+fn cosine(x: f32) -> f32 { return clamp(cos(x), -1.0, 1.0); }
 fn sign_(x: f32) -> f32 { return select(select(x, -1.0, x < 0.0), 1.0, x > 0.0); }
 fn power(a: f32, b: f32) -> f32 {
   if (b == 0.0 || a == 1.0) { return 1.0; }
