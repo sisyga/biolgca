@@ -81,7 +81,7 @@ export class OrbitCamera {
     for (let i = 0; i < 3; i += 1) { out[4 * i] = sx * right[i] - px * back[i]; out[4 * i + 1] = sv * up[i] - py * back[i]; out[4 * i + 2] = a * back[i]; out[4 * i + 3] = -back[i]; }
     const ez = e[2] - distance;
     out[12] = sx * e[0] - px * ez; out[13] = sv * e[1] - py * ez; out[14] = a * ez + b; out[15] = -ez;
-    this.eye = this.center.map((v, i) => v + back[i] * distance); this.near = distance - this.radius; this.far = distance + this.radius; this.distance = distance; this.back = back; this.m = Float32Array.from(out);
+    this.eye = this.center.map((v, i) => v + back[i] * distance); this.near = distance - this.radius; this.far = distance + this.radius; this.distance = distance; this.back = back; this.axes = [right, up, back]; this.m = Float32Array.from(out);
     return out;
   }
   /** Pixels per node spacing at distance 1. */
