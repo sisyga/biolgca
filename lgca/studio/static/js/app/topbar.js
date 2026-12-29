@@ -4,7 +4,7 @@ import { ui, setUi, doc, dirty, edit, undo, redo, canUndo, canRedo, undoLabel, r
 import { Button, Menu } from '../ui.js';
 import { StateChip } from './connection_state.js';
 import { SaveMenu } from './savemenu.js';
-import { chooseFile, setDialog, isNarrow, showSide } from './actions.js';
+import { chooseFile, openDocumentation, setDialog, isNarrow, showSide } from './actions.js';
 import { notesOpen, showNotes } from './notes.js';
 import { startTour } from './tour.js';
 import { atHome } from '../lessons/state.js';
@@ -64,7 +64,7 @@ export function TopBar() {
         { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onClick: () => setDialog('shortcuts') },
         '-',
         { label: 'Welcome page', icon: 'rocket', onClick: () => setDialog('welcome') },
-        { label: 'Documentation of biolgca', icon: 'external-link', description: 'On the web', onClick: () => window.open('https://biolgca.readthedocs.io', '_blank', 'noopener') },
+        { label: 'Documentation of biolgca', icon: 'external-link', description: 'On the web', onClick: openDocumentation },
       ]} />
     </div></header>`;
 }
