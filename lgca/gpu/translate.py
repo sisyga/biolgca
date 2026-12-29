@@ -8,6 +8,9 @@ All arrays lie in one buffer, ``data``, at places that :class:`Memory` gives out
 bit per channel, and the globals as numbers in single precision. A guard that fails writes its number into ``failed``.
 A shader between the stages and those that change the state notes it in ``clock``; the shaders after it do nothing any
 more, so that the state stays that of the last whole step. Only the guards use atomic operations: they are slow.
+
+A step may consist of several parts, e.g. rules, the equation of a field and more rules. Every part has its own seed and
+constants in ``params``, from ``P`` on. The first shader of such a step keeps a copy of the state.
 """
 
 from __future__ import annotations
@@ -17,15 +20,15 @@ from importlib import resources
 
 import numpy as np
 
-__all__ = ["Memory", "Pass", "UnsupportedError", "classes", "translate"]
+__all__ = ["Memory", "Pass", "UnsupportedError", "check", "classes", "commits_of", "keep", "stages_of"]
 
 GROUP = 256  # nodes per workgroup
 NOWHERE = 0x7fffffff
 LARGEST_NODES = 2 ** 24  # their numbers stay exact in single precision
 _HEADER = """
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;
-@group(0) @binding(1) var<storage, read_write> clock: array<u32, 2>;   // guard that failed, steps done
-@group(0) @binding(2) var<storage, read> params: array<u32>;   // infinity, seed (2), first step (1), then constants
+@group(0) @binding(1) var<storage, read_write> clock: array<u32, 3>;   // guard that failed, steps done, part that failed
+@group(0) @binding(2) var<storage, read> params: array<u32>;   // of a part: infinity, seed (2), first step (1), constants
 const RUNNING = 0xffffffffu;
 fn number(at: u32) -> f32 { return bitcast<f32>(data[at]); }
 """
@@ -36,7 +39,7 @@ fn stop(guard: u32) { atomicMin(&failed, guard); }
 PARAMETERS = 4  # words in front of the constants
 
 
-class UnsupportedError(Exception):
+class UnsupportedError(NotImplementedError):
     """Something that has no shader yet; the text says what."""
 
 
@@ -65,11 +68,11 @@ def library() -> str:
     return resources.files(__package__).joinpath("library.wgsl").read_text(encoding="utf-8")
 
 
-def shader(body, entries, before="", library_=True) -> str:
+def shader(body, entries, before="", library_=True, block=0) -> str:
     """A whole shader: ``body`` runs for ``i`` from 0 to ``entries - 1``."""
     groups = -(-entries // GROUP)
     wide = min(groups, 65535)
-    return (_HEADER + (_GUARDS if "stop(" in body else "") + (library() if library_ else "") + before + f"""
+    return (_HEADER + f"const P = {block}u;\n" + (_GUARDS if "stop(" in body else "") + (library() if library_ else "") + before + f"""
 @compute @workgroup_size({GROUP}) fn main(@builtin(global_invocation_id) id: vec3u) {{
   let i = id.x + id.y * {wide * GROUP}u;
   if (i >= {entries}u || clock[0] != RUNNING) {{ return; }}
@@ -174,11 +177,11 @@ class _Stage:
         used = sorted({k for k in range(len(self.constants)) if any(f"c{k}" in line for line in self.lines)})
         text = "\n".join(self.lines)
         for k in used:
-            lines.append(f"let c{k} = bitcast<f32>(params[{PARAMETERS + k}]);")
+            lines.append(f"let c{k} = bitcast<f32>(params[P + {PARAMETERS + k}u]);")
         for word in sorted(self.words):
             lines.append(f"let w{word} = data[{own.cells + word * own.nodes}u + i];")
         if self.random:
-            lines.append(f"start_rng(i, {self.number}u, params[3] + clock[1]);")
+            lines.append(f"start_rng(i, {self.number}u, params[P + 3u] + clock[1]);")
         for table, directions in self.around.items():
             place, class_at, many = self.tables[table]
             lines.append(f"let row{table} = {place}u + data[{class_at}u + i] * {many}u;")
@@ -216,7 +219,7 @@ class _Stage:
         elif operation == 4:
             self.lines.append(f"if ({value(given[1])} != 0.0) {{ stop({given[0]}u); }}")
         elif operation == 5:
-            self.new(out[0], "f32(params[3] + clock[1])")
+            self.new(out[0], "f32(params[P + 3u] + clock[1])")
         elif operation in _ONE:
             self.new(out[0], _ONE[operation].format(value(given[0])))
         elif operation in _TWO:
@@ -482,8 +485,22 @@ def writes_cells(stages) -> bool:
     return any(operation == 3 for _, code, _ in stages for _, operation, _, _ in _instructions(code))
 
 
-def translate(layout, tables, moves, scratch, stages, constants, commits, sums, propagate) -> list[Pass]:
-    """The shaders of one time step, in order."""
+def check(passes, number, last) -> Pass:
+    """Notes a guard of the part ``number`` that failed; the last part counts the step."""
+    code = "  clock[1] += 1u;\n" if last else ""
+    if any("failed" in own.code for own in passes):
+        code = (f"  let own = atomicLoad(&failed);\n  if (own != RUNNING) {{ clock[0] = own; clock[2] = {number}u; return; }}\n{code}")
+        return Pass(shader(code, 1, _GUARDS, False), 1, "clock")
+    return Pass(shader(code, 1, library_=False), 1, "clock") if code else None
+
+
+def keep(layout, places, back=False) -> Pass:
+    """Copies the words at ``places``, pairs (state, copy), at the start of a step, or back."""
+    return _copy(layout, [pair[::-1] if back else pair for pair in places], "copy of the state")
+
+
+def stages_of(layout, tables, scratch, stages, constants, sums, block) -> list[Pass]:
+    """The shaders that calculate, without those that change the state."""
     if layout.nodes >= LARGEST_NODES:
         raise UnsupportedError("a lattice of more than 16 million nodes")
     passes = []
@@ -494,12 +511,13 @@ def translate(layout, tables, moves, scratch, stages, constants, commits, sums, 
         if len(code):
             stage = _Stage(layout, constants, number, tables, sums)
             body = stage.write(code)
-            passes.append(Pass(shader(body, layout.nodes, "".join(stage.functions.values())), layout.nodes, f"stage {number}"))
-    guards = any("failed" in own.code for own in passes)
-    count = "  clock[1] += 1u;\n"
-    if guards:
-        count = "  let own = atomicLoad(&failed);\n  if (own != RUNNING) { clock[0] = own; } else { clock[1] += 1u; }\n"
-    passes.append(Pass(shader(count, 1, _GUARDS if guards else "", False), 1, "clock"))
+            passes.append(Pass(shader(body, layout.nodes, "".join(stage.functions.values()), block=block), layout.nodes, f"stage {number}"))
+    return passes
+
+
+def commits_of(layout, moves, stages, commits, propagate) -> list[Pass]:
+    """The shaders that change the state."""
+    passes = []
     pairs = [(layout.globals[at], layout.globals[to]) for at, to in commits if at != to]
     if pairs:
         passes.append(_copy(layout, pairs, "fields"))

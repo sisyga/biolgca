@@ -22,7 +22,7 @@ from ..operator_base import read_only
 from ..pipeline import BoltzmannReorientationOperator, _apply_operators, _field_groups
 from ..rules import CellWeights, FunctionInteractionOperator, StackOperator
 from .cells import NeedsFamiliesError, Population
-from .fields import FieldGroup, reason_against
+from .fields import FieldGroup
 from .outside import Outside
 from .program import EXACT, assemble
 from .record import MOST, Recorder, Traced, TraceError
@@ -135,7 +135,7 @@ class FastBackend:
     :func:`automatic_threads`; small lattices use fewer. The result does not depend on it.
     """
 
-    name = "fast"
+    name, field_group = "fast", FieldGroup
     most, exact = MOST, EXACT  # cells per channel, and whole numbers, that the core holds exactly
 
     def __init__(self, threads=None):
@@ -170,14 +170,14 @@ class FastBackend:
                 continue
             if self.stale:
                 self._plan_anew()
-            if len(self.plan) == 1 and self.plan[0].compiled:
+            if self._whole(self.plan):
                 model.lgca._validate_evolution()
-                done = self._run(self.plan[0], model._step + 1, steps)
+                done = self._together(model._step + 1, steps)
                 model._step += done
                 steps -= done
                 if not steps:
                     break
-                if self.unsupported or not (len(self.plan) == 1 and self.plan[0].compiled):
+                if self.unsupported or not self._whole(self.plan):
                     continue  # the model or a rule turned out to need NumPy
             if not (all(segment.compiled for segment in self.plan) and self._core_step(model)):
                 self._mixed_step(model)
@@ -205,6 +205,15 @@ class FastBackend:
                     self._record(segment, model._step + 1)
                 if self.plan is not plan:  # a rule turned out to need NumPy
                     break
+
+    @staticmethod
+    def _whole(plan) -> bool:
+        """Whether many steps can run at once."""
+        return len(plan) == 1 and plan[0].compiled
+
+    def _together(self, step, count) -> int:
+        """Up to ``count`` steps at once; fewer if the next one needs NumPy."""
+        return self._run(self.plan[0], step, count)
 
     def _core_step(self, model) -> bool:
         """One step in which everything runs in the core; false, and nothing has changed, if NumPy has to take part."""
@@ -238,7 +247,7 @@ class FastBackend:
         try:
             segment.fields.prepare()
         except Exception as error:  # noqa: BLE001 - whatever a reaction raises while it is recorded
-            reason = str(error) if isinstance(error, TraceError) else f"{type(error).__name__}: {error}"
+            reason = str(error) if isinstance(error, (TraceError, NotImplementedError)) else f"{type(error).__name__}: {error}"
             self.refused.update({id(operator): reason for operator in segment.fields.operators})
             self.plan = self._planned()
             return False
@@ -440,7 +449,7 @@ class FastBackend:
             operator = group[0]
             reason, equations = self.refused.get(id(operator)), isinstance(operator, PDEOperator)
             if reason is None and equations:
-                reason = reason_against(group, [other for other in _flat(self.pipeline.operators) if isinstance(other, PDEOperator)])
+                reason = self.field_group.reason_against(group, [other for other in _flat(self.pipeline.operators) if isinstance(other, PDEOperator)])
                 if reason is not None:
                     self.refused.update({id(member): reason for member in group})
             elif reason is None and not isinstance(operator, (FunctionInteractionOperator, BlocksOperator,
@@ -468,7 +477,7 @@ class FastBackend:
         """The solver of these ``pde`` operators, the same one after the rules are planned again."""
         own = next((segment.fields for segment in self.plan or () if segment.fields is not None
                     and segment.fields.operators == operators and segment.fields.core is self.core), None)
-        return FieldGroup(self, operators) if own is None else own
+        return self.field_group(self, operators) if own is None else own
 
     def _give_seeds(self, plan):
         for index, segment in enumerate(plan):  # streams of random numbers of their own

@@ -1,6 +1,6 @@
 // Functions that the programs written by translate.py use. All numbers are single precision.
 
-fn inf() -> f32 { return bitcast<f32>(params[0]); }   // from a buffer: a shader must not name it
+fn inf() -> f32 { return bitcast<f32>(params[P]); }   // from a buffer: a shader must not name it
 fn is_finite(a: f32) -> bool { return (bitcast<u32>(a) & 0x7f800000u) != 0x7f800000u; }
 fn is_nan(a: f32) -> bool { return (bitcast<u32>(a) & 0x7fffffffu) > 0x7f800000u; }
 fn flag(b: bool) -> f32 { return select(0.0, 1.0, b); }
@@ -47,6 +47,13 @@ fn log_add(a: f32, b: f32) -> f32 {
   return high + ln_1p(exp(low - high));
 }
 
+/// `c^(n-1) / (k^n + c^n)`, and `k^n / (k^n + c^n)`, with powers of numbers up to 1 only.
+fn hill(c: f32, k: f32, n: f32) -> vec2f {
+  if (c <= k) { let last = power(c / k, n - 1.0); let share = 1.0 / (1.0 + last * c / k); return vec2f(last * share / k, share); }
+  let whole = power(k / c, n); let share = 1.0 / (1.0 + whole);
+  return vec2f(share / c, whole * share);
+}
+
 // ---- random numbers: xoshiro128++ (Blackman and Vigna), one generator per node, stage and step; seeded with pcg4d
 // (Jarzynski and Olano 2020), twice, because numbers that differ in the highest bits alone give related results once
 var<private> rng: vec4u;
@@ -58,7 +65,7 @@ fn pcg4d(seed: vec4u) -> vec4u {
   return v;
 }
 fn start_rng(node: u32, stage: u32, step: u32) {
-  rng = pcg4d(pcg4d(vec4u(node, step, stage, params[1])) ^ vec4u(params[2], 0u, 0u, 0u));
+  rng = pcg4d(pcg4d(vec4u(node, step, stage, params[P + 1u])) ^ vec4u(params[P + 2u], 0u, 0u, 0u));
   rng.x |= u32(all(rng == vec4u(0u)));
 }
 fn bits() -> u32 {

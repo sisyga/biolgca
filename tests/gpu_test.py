@@ -12,9 +12,12 @@ from scipy import stats
 pytest.importorskip("wgpu")
 pytest.importorskip("lgca_core")
 
+import fast_fields_test as own  # noqa: E402
+
+from lgca.fields import PDESpec  # noqa: E402
 from lgca.gpu.card import card  # noqa: E402
 from lgca.gpu.core import GpuCore  # noqa: E402
-from lgca.gpu.translate import UnsupportedError
+from lgca.gpu.translate import UnsupportedError  # noqa: E402
 
 try:
     card()
@@ -132,3 +135,64 @@ def test_other_seeds_and_steps_give_other_numbers():
     assert (one == draws(80, [], seed=1)[0]).all()
     for own in (np.corrcoef(one, two)[0, 1], *(np.corrcoef(one[:-lag], one[lag:])[0, 1] for lag in (1, 2, 64, 512))):
         assert abs(own) < 5 / math.sqrt(NODES)
+
+
+@pytest.mark.parametrize("boundary", ["periodic", "no flux", "fixed", "mixed"])
+@pytest.mark.parametrize("geometry", ["lin", "square", "hex", "cubic", "moore"])
+def test_the_card_solves_the_same_equations(geometry, boundary):
+    """Every term and solver against the NumPy backend with a factorized matrix and a tight tolerance."""
+    cells, sides = own.BOUNDARIES[boundary]
+    if boundary == "mixed" and geometry in ("hex", "moore"):
+        sides = {"value": 0.2}
+    for number, (name, terms) in enumerate(own.TERMS.items()):
+        for solver, options in (("implicit", {"substeps": 1 + number % 2}), ("steady", {})):
+            if name == "logistic" and solver == "steady":
+                continue  # u = 0 is a solution as well
+            equation = {"field": "u", "diffusion": (0.4, 20.0)[number % 2], "solver": solver, "boundary": sides, **terms}
+            slow, fast = (own._model([PDESpec(**equation, solver_options={**options, **more})], backend, geometry, boundary=cells,
+                                     propagation=False, volume_exclusion=number % 3 > 0)
+                          for backend, more in (("numpy", own.EXACT), ("gpu", {})))
+            slow.advance(3)
+            fast.advance(3)
+            assert (fast.backend.refusal is None) == ("reactions" not in terms and ("decay" in terms or solver == "implicit"))
+            assert not fast.backend.lost
+            largest = np.abs(own._field(slow)).max()
+            np.testing.assert_allclose(own._field(fast), own._field(slow), rtol=0, atol=1e-5 * largest, err_msg=f"{name}, {solver}")
+
+
+@pytest.mark.parametrize("flow, D", [((0.2, -0.1), 0.5), ("flow", 4.0)])
+def test_fields_that_a_flow_carries(flow, D):
+    fields = {"u": np.random.default_rng(5).random((14, 11)), "w": 1.0, "flow": np.random.default_rng(6).normal(0, 0.3, size=(14, 11, 2))}
+    slow, fast = (own._model([PDESpec("u", diffusion=D, advection=flow, **own.TERMS["saturating"])], backend, fields=fields, propagation=False)
+                  for backend in ("numpy", "gpu"))
+    slow.advance(3)
+    fast.advance(3)
+    assert fast.backend.refusal is None and not fast.backend.lost
+    np.testing.assert_allclose(own._field(fast), own._field(slow), rtol=0, atol=1e-5 * own._field(slow).max())
+
+
+@pytest.mark.parametrize("backend", ["numpy", "fast"])
+def test_fields_and_rules_in_one_step_and_other_backends_after_it(backend):
+    """Rules before and after two coupled equations; Python changes a field; the backend changes."""
+    operators = [own.follow_the_cells(), PDESpec("u", diffusion=1.0, decay=0.1, production="w"),
+                 PDESpec("v", diffusion=5.0, decay=0.2, production="u"), own.leave()]
+    slow, fast = (own._model(operators, name, propagation=False) for name in ("numpy", "gpu"))
+    for model in (slow, fast):
+        model.advance(4)
+        model.lgca.u = model.lgca.u * 1.5
+        model.advance(3)
+    assert fast.backend.refusal is None and len(fast.backend.plan) > 1
+    fast.use_backend(backend)
+    for model in (slow, fast):
+        model.advance(2)
+    assert (slow.lgca.nodes == fast.lgca.nodes).all()
+    for name in "uvw":
+        np.testing.assert_allclose(own._field(fast, name), own._field(slow, name), rtol=2e-5)
+
+
+def test_a_model_that_the_card_cannot_run_goes_on_in_the_core():
+    model = own._model([PDESpec("u", diffusion=1.0, decay=0.1, reactions=[{"name": "_logistic"}])], "gpu")
+    model.advance(2)
+    assert "reaction" in model.backend.refusal
+    assert model.metadata["provenance"]["backend"]["name"] == "gpu"
+    assert type(model.backend.core).__name__ == "Core"

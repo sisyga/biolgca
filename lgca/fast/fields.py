@@ -58,6 +58,8 @@ class FieldGroup:
     ``engine`` is the :class:`~lgca.fast.engine.FastBackend` that holds the cells and fields.
     """
 
+    reason_against = staticmethod(reason_against)
+
     def __init__(self, engine, operators):
         self.engine, self.operators, self.core = engine, list(operators), engine.core
         self.given_up = 0  # steps that the solver left to PDEOperator

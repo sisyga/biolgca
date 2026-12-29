@@ -237,7 +237,7 @@ def runs(name, seeds, steps, other="fast"):
     return values, seconds, left
 
 
-def compare(values) -> dict:
+def compare(values, rounding=1e-9) -> dict:
     """p-values of all observables; the differences in standard errors and relative to the mean."""
     from scipy import stats
 
@@ -251,7 +251,7 @@ def compare(values) -> dict:
         difference = fast - slow
         error = difference.std(ddof=1) / math.sqrt(len(slow))
         scale = max(abs(slow.mean()), slow.std(), 1e-300)
-        if np.allclose(slow, fast, rtol=1e-9, atol=1e-9):
+        if np.allclose(slow, fast, rtol=rounding, atol=rounding):
             p, z = 1.0, 0.0
         elif error == 0:
             p, z = 0.0, math.inf
@@ -267,7 +267,7 @@ def check(pool, name, number, steps, first_seed, chunks=4, other="fast") -> dict
     """Run a model and compare the backends."""
     seeds = np.arange(first_seed, first_seed + number)
     parts = [pool.submit(runs, name, own.tolist(), steps, other) for own in np.array_split(seeds, chunks)]
-    return {"parts": parts, "name": name, "runs": number, "steps": steps}
+    return {"parts": parts, "name": name, "runs": number, "steps": steps, "rounding": 3e-6 if other == "gpu" else 1e-9}
 
 
 def result(job) -> dict:
@@ -284,7 +284,7 @@ def result(job) -> dict:
             seconds[backend] += spent[backend]
             for observable, more in own[backend].items():
                 found.setdefault(observable, []).extend(more)
-    rows = compare(values)
+    rows = compare(values, job["rounding"])
     worst = min(rows, key=lambda key: rows[key]["p"])
     precision = [row["error"] for row in rows.values() if math.isfinite(row["error"])]
     return {"name": job["name"], "runs": job["runs"], "steps": job["steps"], "tests": len(rows),

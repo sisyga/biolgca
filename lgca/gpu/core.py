@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -14,17 +15,30 @@ from .translate import (
     Layout,
     Memory,
     UnsupportedError,
+    check,
     classes,
+    commits_of,
     groups_of,
-    translate,
+    keep,
+    stages_of,
 )
 
-__all__ = ["MOST", "TOO_MANY", "GpuCore"]
+__all__ = ["MOST", "TOO_MANY", "GpuCore", "Part", "Snapshot"]
 
 MOST = 2.0 ** 16  # cells that a channel may hold, so that sums over a node and its neighbours stay exact
 TOO_MANY = 2 ** 31 - 1  # as in the compiled core
 _RUNNING = 0xffffffff
 _BATCH = 0.05  # seconds of steps that the card gets at once
+
+
+@dataclass
+class Part:
+    """What a step does, one after the other: a recorded program, or the solver of equations."""
+
+    program: int = -1
+    seed: int = 0
+    propagate: bool = False
+    solver: object = None
 
 
 class GpuCore:
@@ -45,6 +59,7 @@ class GpuCore:
         self.scratch = self.memory.take(nodes // 128 + 256)
         self.places = []  # of the globals
         self.waiting = {}  # place -> words that the card does not have yet
+        self.steps, self.copies = {}, {}  # shaders of a step; place -> place of its copy
         self.buffer, self.built = None, {}  # text of a shader -> pipeline
         self.per_step = 1e-3  # seconds, measured while it runs
 
@@ -63,7 +78,7 @@ class GpuCore:
             if old is not None:
                 self.card.copy(old, self.buffer, old.size)
             else:
-                self.clock, self.failed, self.params = self.card.buffer(8), self.card.buffer(4), None
+                self.clock, self.failed, self.params = self.card.buffer(12), self.card.buffer(4), None
         for place, words in self.waiting.items():
             self.card.write(self.buffer, 4 * place, words)
         self.waiting.clear()
@@ -147,24 +162,44 @@ class GpuCore:
     # ------------------------------------------------------------------------------------- programs
 
     def add_program(self, stages, constants, registers, commits, sums, instead_of=None, finish=None):
-        """Only notes the program: the propagation, which its shaders contain, is known when it runs."""
-        program = {"stages": stages, "constants": constants, "commits": commits, "sums": sums, "shaders": {}}
+        """Only notes the program: its shaders depend on where it runs."""
+        program = {"stages": stages, "constants": constants, "commits": commits, "sums": sums}
         if instead_of is not None:
             self.programs[instead_of] = program
+            self.steps = {key: own for key, own in self.steps.items() if all(part[0] != instead_of for part in key)}
             return instead_of
         self.programs.append(program)
-        self._shaders(program, False)  # raises UnsupportedError now rather than in a step
         return len(self.programs) - 1
 
-    def _shaders(self, program, propagate):
-        found = program["shaders"].get(propagate)
-        if found is None:
-            layout = Layout(self.nodes, self.channels, self.exclusion, self.place_cells, self.place_next, self.places, self.sizes,
-                            MOST, TOO_MANY)
-            found = program["shaders"][propagate] = translate(
-                layout, self.tables, self.moves, self.scratch, program["stages"], program["constants"], program["commits"],
-                program["sums"], propagate)
-        return found
+    def _step(self, parts):
+        """The shaders of a step of these parts, and the places of the copy that it keeps of the state."""
+        layout = Layout(self.nodes, self.channels, self.exclusion, self.place_cells, self.place_next, self.places, self.sizes,
+                        MOST, TOO_MANY)
+        passes, block, whole = [], 0, []
+        for number, part in enumerate(parts):
+            if part.solver is not None:
+                (own, after), constants = part.solver.passes(layout, self.scratch, block), ()
+                changed = part.solver.changed
+            else:
+                program = self.programs[part.program]
+                constants, stages, commits = program["constants"], program["stages"], program["commits"]
+                own = stages_of(layout, self.tables, self.scratch, stages, constants, program["sums"], block)
+                after = commits_of(layout, self.moves, stages, commits, part.propagate)
+                changed = [to for at, to in commits if at != to and self.sizes[to] > 1]
+            noted = check(own, number, number == len(parts) - 1)
+            passes += [*own, *([noted] if noted else ()), *after]
+            block += PARAMETERS + len(constants)
+            whole += changed
+        copies = []
+        if len(parts) > 1:  # a later part may fail after an earlier one has changed the state
+            places = [self.place_cells + word * self.nodes for word in range(self.words)]
+            places += [self.places[index] for index in dict.fromkeys(whole)]
+            for place in places:
+                if place not in self.copies:
+                    self.copies[place] = self.memory.take(self.nodes)
+            copies = [(place, self.copies[place]) for place in places]
+            passes.insert(0, keep(layout, copies))
+        return passes, copies
 
     def _pipelines(self, shaders):
         for own in shaders:
@@ -172,31 +207,53 @@ class GpuCore:
                 self.built[own.code] = self.card.pipeline(own.code)
         return [(self.built[own.code], *groups_of(own.entries)) for own in shaders]
 
-    def _parameters(self, seed, first, constants):
-        words = np.empty(PARAMETERS + len(constants), dtype=np.uint32)
-        words[:PARAMETERS] = 0x7f800000, seed & 0xffffffff, seed >> 32, first & 0xffffffff
-        words[PARAMETERS:] = np.array(constants, dtype=np.float32).view(np.uint32)
+    def _parameters(self, parts, first):
+        blocks = []
+        for part in parts:
+            seed = int(part.seed)
+            blocks.append(np.array([0x7f800000, seed & 0xffffffff, seed >> 32, first & 0xffffffff], dtype=np.uint32))
+            if part.solver is None:
+                blocks.append(np.array(self.programs[part.program]["constants"], dtype=np.float32).view(np.uint32))
+        words = np.concatenate(blocks)
         if self.params is None or self.params.size < words.nbytes:
             self.params, self.bound = self.card.buffer(max(words.nbytes, 256)), None
         self.card.write(self.params, 0, words)
-        self.card.write(self.clock, 0, np.array([_RUNNING, 0], dtype=np.uint32))
-        self.card.write(self.failed, 0, np.array([_RUNNING], dtype=np.uint32))
+        self._start_clock()
         if self.bound is None:
             self.bound = self.card.bind(self.buffer, self.clock, self.params, self.failed)
 
-    def run_program(self, index, seed, first, steps, propagate, threads=1):
-        """Up to ``steps`` time steps: how many were made, and the guard that stopped the run or -1."""
-        program = self.programs[index]
-        shaders = self._shaders(program, propagate)
+    def _start_clock(self):
+        self.card.write(self.clock, 0, np.array([_RUNNING, 0, 0], dtype=np.uint32))
+        self.card.write(self.failed, 0, np.array([_RUNNING], dtype=np.uint32))
+
+    def run(self, parts, first, steps):
+        """Up to ``steps`` time steps: how many were made, and the part and guard that stopped the run, or -1, -1."""
+        key = tuple((part.program, part.propagate, id(part.solver)) for part in parts)
+        if key not in self.steps:
+            self.steps[key] = self._step(parts)
+        passes, copies = self.steps[key]
         self._upload()
-        pipelines = self._pipelines(shaders)
-        self._parameters(int(seed), int(first), program["constants"])
+        pipelines = self._pipelines(passes)
+        self._parameters(parts, int(first))
         steps = min(steps, max(1, int(_BATCH / self.per_step)))
         started = time.perf_counter()
         self.card.run(pipelines, self.bound, steps)
-        guard, done = self.card.read(self.clock, 0, 8).tolist()
+        guard, done, part = self.card.read(self.clock, 0, 12).tolist()
         self.per_step = min(4 * self.per_step, max((time.perf_counter() - started) / steps, self.per_step / 4, 1e-6))
-        return done, -1 if guard == _RUNNING else guard
+        if guard == _RUNNING:
+            return done, -1, -1
+        if copies:
+            self._start_clock()
+            self.card.run(self._pipelines([keep(self._nodes_only(), copies, back=True)]), self.bound, 1)
+        return done, part, guard
+
+    def _nodes_only(self):
+        return Layout(self.nodes, self.channels, self.exclusion, 0, 0, [], [], MOST, TOO_MANY)
+
+    def run_program(self, index, seed, first, steps, propagate, threads=1):
+        """As in the compiled core: how many steps were made, and the guard that stopped the run or -1."""
+        done, _, guard = self.run([Part(index, seed, propagate)], first, steps)
+        return done, guard
 
 
 class Snapshot:
