@@ -54,7 +54,10 @@ that reproduces published LGCA models with these rules.
 
 ## Quick start
 
-To try biolgca without installing anything, open the
+To try biolgca without installing anything, open
+**[biolgca Studio](https://sisyga.github.io/biolgca/)**, the graphical interface: watch and change examples, take a
+lesson, or build a model from blocks. It is a preview of version 3.0 and runs entirely in your browser; the first visit
+downloads about 26 MB. If you prefer notebooks, open the
 [first tutorial in your browser](https://biolgca.readthedocs.io/en/latest/lite/notebooks/index.html?path=tutorials/01_fundamentals.ipynb)
 and choose *Run > Run All Cells*. Every notebook of the
 [documentation](https://biolgca.readthedocs.io/) has such a button. To install it:
