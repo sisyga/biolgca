@@ -11,6 +11,7 @@ import difflib
 import json
 import re
 import signal
+import sys
 import threading
 import time
 from ._warnings import warn_user
@@ -1364,7 +1365,7 @@ def _resolve_backend(name: str) -> str:
         return name
     from .fast import available
 
-    if name == "gpu" and importlib.util.find_spec("wgpu") is None:
+    if name == "gpu" and sys.platform != "emscripten" and importlib.util.find_spec("wgpu") is None:
         raise ImportError("backend='gpu' needs the package wgpu: install it with pip install \"biolgca[gpu]\"")
     if available():
         return "gpu" if name == "gpu" else "fast"
