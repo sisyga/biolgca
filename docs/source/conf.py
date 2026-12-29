@@ -125,6 +125,10 @@ add_module_names = True  # default True
 # to do: github button and read the rest
 html_theme_options = {
     'fixed_sidebar' : True,
+    'extra_nav_links': {  # below the contents, on every page
+        'Studio online (3.0 preview)': 'https://sisyga.github.io/biolgca/',
+        'Source code on GitHub': 'https://github.com/sisyga/biolgca',
+    },
 }
 html_logo = '../images/biolgca_v2.png'
 

@@ -2,7 +2,7 @@
 import { html, useEffect, useState } from '../lib.js';
 import { Button, Dialog } from '../ui.js';
 import { Icon } from '../icons.js';
-import { setDialog } from './actions.js';
+import { openDocumentation, setDialog } from './actions.js';
 import { newInteraction } from './shortcuts.js';
 import { startTour } from './tour.js';
 import { Thumb, firstOf, loadExamples } from './gallery.js';
@@ -37,6 +37,7 @@ export function WelcomeDialog() {
     { title: 'Build a model', text: 'Pick a lattice, then add rules.', action: 'Start a new model', run: go(() => setDialog('new')), picture: html`<${StepsPicture} />` },
     { title: 'Create your own interaction', text: 'Snap blocks together. No code.', action: 'Open the builder', run: go(newInteraction), picture: html`<${BlocksPicture} />` }];
   return html`<${Dialog} title="Welcome to biolgca Studio" width=${960} class="welcome" onClose=${close} footer=${html`
+      <${Button} kind="ghost" icon="external-link" onClick=${openDocumentation}>Documentation<//>
       <span class="grow"></span><${Button} onClick=${close}>Skip<//>
       <${Button} icon="graduation-cap" onClick=${go(startTour)}>Two-minute tour<//>`}>
     <p class="lead">Cells on a lattice follow simple rules, and patterns emerge.</p>

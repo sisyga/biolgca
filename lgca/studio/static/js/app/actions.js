@@ -7,6 +7,7 @@ import { optional } from './lazy.js';
 import { counterpart } from './themes.js';
 
 export const setDialog = (dialog) => setUi({ dialog });
+export const openDocumentation = () => window.open('https://biolgca.readthedocs.io', '_blank', 'noopener');
 
 /** The document as it is saved: with the view that is on the screen. */
 export const currentDocument = () => ({ ...doc.value, studio: { ...doc.value.studio, view: view.value } });
