@@ -21,7 +21,16 @@ from .. import switching
 from ..operator_base import read_only
 from .outside import Outside
 from .program import assemble
-from .record import DRAWS, ELSEWHERE, LATTICE, Recorder, Traced, TraceError, _cast, _values
+from .record import (
+    DRAWS,
+    ELSEWHERE,
+    LATTICE,
+    Recorder,
+    Traced,
+    TraceError,
+    _cast,
+    _values,
+)
 from .state import recording
 
 try:

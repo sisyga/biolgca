@@ -17,6 +17,9 @@ except for one example (see Changed).
     without a change, on every lattice, with and without volume exclusion: 3 to 11 times faster with 100,000 to
     250,000 cells, 8 to 23 times with 1,000 to 3,500.
   - Identity-based models run in it too: traits, mutations, inheritance, families, and movement that depends on a trait.
+  - Several processor cores share a step on lattices with 8192 nodes or more (`threads` in `build_model` and `run_model`,
+    `--threads` for `biolgca run`; by default all, up to 8). The result does not depend on their number.
+  - Regions of the lattice that are empty, or full with volume exclusion, take little time.
   - It solves the field equations (`pde`): implicit, steady, and the explicit solvers RK45 and RK23, with reactions,
     uptake and flow.
   - What it cannot take over, NumPy runs in the same model; `model.backend.report()` and `biolgca validate` say which

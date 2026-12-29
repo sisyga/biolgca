@@ -35,7 +35,7 @@ try:
 except ImportError:  # the core is a package of its own, which not every platform has
     lgca_core = None
 
-__all__ = ["FastBackend", "available", "automatic_threads"]
+__all__ = ["FastBackend", "automatic_threads", "available"]
 
 _FIRST_STEP = "NumPy makes the first step, in which the type of a field or trait changes"
 _BRANCHES = 16  # recorded in a row before a step is left to NumPy
