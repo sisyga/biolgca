@@ -146,16 +146,15 @@ def test_the_card_solves_the_same_equations(geometry, boundary):
         sides = {"value": 0.2}
     for number, (name, terms) in enumerate(own.TERMS.items()):
         for solver, options in (("implicit", {"substeps": 1 + number % 2}), ("steady", {})):
-            if name == "logistic" and solver == "steady":
-                continue  # u = 0 is a solution as well
+            if "reactions" in terms or solver == "steady" and "decay" not in terms:
+                continue  # left to the compiled core, see the tests below
             equation = {"field": "u", "diffusion": (0.4, 20.0)[number % 2], "solver": solver, "boundary": sides, **terms}
             slow, fast = (own._model([PDESpec(**equation, solver_options={**options, **more})], backend, geometry, boundary=cells,
                                      propagation=False, volume_exclusion=number % 3 > 0)
                           for backend, more in (("numpy", own.EXACT), ("gpu", {})))
             slow.advance(3)
             fast.advance(3)
-            assert (fast.backend.refusal is None) == ("reactions" not in terms and ("decay" in terms or solver == "implicit"))
-            assert not fast.backend.lost
+            assert fast.backend.refusal is None and not fast.backend.lost
             largest = np.abs(own._field(slow)).max()
             np.testing.assert_allclose(own._field(fast), own._field(slow), rtol=0, atol=1e-5 * largest, err_msg=f"{name}, {solver}")
 
@@ -190,9 +189,13 @@ def test_fields_and_rules_in_one_step_and_other_backends_after_it(backend):
         np.testing.assert_allclose(own._field(fast, name), own._field(slow, name), rtol=2e-5)
 
 
-def test_a_model_that_the_card_cannot_run_goes_on_in_the_core():
-    model = own._model([PDESpec("u", diffusion=1.0, decay=0.1, reactions=[{"name": "_logistic"}])], "gpu")
+@pytest.mark.parametrize("terms, reason", [
+    ({"decay": 0.1, "reactions": [{"name": "_logistic"}]}, "reaction"),
+    ({"solver": "steady", "boundary": {"value": 1.0}, "cells": [{"uptake": 0.1}]}, "only the cells or the edges remove"),
+    ({"solver": "explicit", "decay": 0.1}, "explicit")])
+def test_a_model_that_the_card_cannot_run_goes_on_in_the_core(terms, reason):
+    model = own._model([PDESpec("u", diffusion=1.0, **terms)], "gpu")
     model.advance(2)
-    assert "reaction" in model.backend.refusal
+    assert reason in model.backend.refusal
     assert model.metadata["provenance"]["backend"]["name"] == "gpu"
     assert type(model.backend.core).__name__ == "Core"
