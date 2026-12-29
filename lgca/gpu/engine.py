@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from ..fast.engine import FastBackend
-from .core import MOST, GpuCore, Snapshot, device
+from .card import card
+from .core import MOST, GpuCore, Snapshot
 from .translate import UnsupportedError
 
 __all__ = ["GpuBackend"]
@@ -27,7 +28,7 @@ class GpuBackend(FastBackend):
 
     def details(self):
         """The card, or why the model does not run there."""
-        return {"refusal": self.refusal} if self.refusal else {"card": device().adapter.info["device"]}
+        return {"refusal": self.refusal} if self.refusal else {"card": card().name}
 
     def _new_core(self, *arguments):
         if self.refusal is None:
