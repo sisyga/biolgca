@@ -3,6 +3,16 @@
 This file records notable user-facing changes. Changes remain under
 `Unreleased` until a release version and date are selected.
 
+## Unreleased
+
+### Changed
+
+- The example `custom_rest_or_align` shows how rules are written now: a cue of its own (`@reorientation_term`) next to the
+  built-in `polar_alignment`, under one name (`@stack`). The rule has the same probabilities, but the same seed gives
+  another random run. `custom.rest_or_align` keeps its name in model files and also works without volume exclusion, with
+  several species and with identity-based cells. `RestOrAlignOperator` is gone, and `rest_or_align` now gives an operator
+  entry for a model instead of changing an LGCA object.
+
 ## 2.2.0 (2026-12-23)
 
 New: biolgca Studio, a graphical interface in the browser (`biolgca studio`), and

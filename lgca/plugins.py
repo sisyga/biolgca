@@ -97,6 +97,8 @@ def register_shipped(name) -> bool:
     from .zoo import ENTRIES
 
     module, _, rule = str(name).partition(".")
+    if name == "custom.rest_or_align":  # named before rules were called after their module; model files use it
+        module = "custom_rest_or_align"
     if not rule or not module.isidentifier() or module.startswith("_"):
         return False
     package = "lgca.zoo" if module in ENTRIES else "lgca.examples"
@@ -274,32 +276,6 @@ def _law_for_kind(kind: str) -> ConservationLaw:
     return ConservationLaw(None, None, None)
 
 
-def _register_example_plugins() -> None:
-    custom_rest_or_align_info = PluginInfo(
-        name="custom.rest_or_align",
-        operator_kind="reorientation",
-        backend_families=("classical",),
-        parameters={
-            "beta": {"default": 2.0, "type_label": "finite scalar", "description": _PARAMETER_MEANINGS["beta"]},
-            "alpha": {"default": 2.0, "type_label": "finite scalar",
-                      "description": "Preference for resting over alignment."},
-        },
-        conservation_law=_law_for_kind("reorientation"),
-        port_status="native",
-        test_status="unit_tested",
-        description="Alignment with an added resting-channel preference.",
-    )
-
-    def custom_rest_or_align_factory(
-        parameters: Mapping[str, Any] | None = None,
-    ) -> InteractionOperator:
-        from .examples.custom_rest_or_align import RestOrAlignOperator
-
-        return RestOrAlignOperator(custom_rest_or_align_info, parameters)
-
-    register_plugin(custom_rest_or_align_info, custom_rest_or_align_factory)
-
-
 # Plain-language meaning of built-in interaction parameters, shown by
 # describe_plugin(). Entries keyed by (plugin, parameter) override the
 # shared meaning of a parameter name.
@@ -364,5 +340,3 @@ def _with_parameter_meanings(info: PluginInfo) -> PluginInfo:
         parameters[name] = spec
     return replace(info, parameters=parameters)
 
-
-_register_example_plugins()

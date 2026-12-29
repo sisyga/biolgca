@@ -12,11 +12,16 @@ import pytest
 from lgca.examples import alignment_spec, example_names, run_example
 from lgca.examples import tumour_spheroid as ts
 from lgca.model import (
+    ModelSpec,
+    SpaceSpec,
+    StateSpec,
+    TimeSpec,
     build_model,
     model_spec_from_json,
     model_spec_to_json,
     run_model,
 )
+from lgca.pipeline import InteractionPipelineSpec
 
 
 def _polarization(lgca, nodes):
@@ -156,3 +161,46 @@ def test_the_spheroid_runs_on_the_moore_lattice():
     medium = model.lgca.medium[model.lgca.nonborder]
     cells = model.lgca.cell_density[model.lgca.nonborder]
     assert medium[cells > 0].max() == 0 and medium[0, 0, 0] == 1
+
+
+def test_the_custom_rule_follows_its_formula():
+    """One node with 2 cells and known neighbours: P(s') ~ exp(beta J_nb · J(s') + alpha R_nb · cells at rest)."""
+    from itertools import combinations
+
+    from lgca.examples.custom_rest_or_align import rest_or_align
+
+    beta, alpha, runs = 0.6, 0.5, 4000
+    nodes = np.zeros((3 * runs, 4), dtype=bool)  # 1D, 2 rest channels; independent copies of three nodes
+    nodes[0::3] = [True, False, True, False]     # left: a cell moving right and one at rest
+    nodes[1::3] = [True, True, False, False]     # the node that is looked at
+    nodes[2::3] = [True, False, True, True]      # right: a cell moving right and two at rest
+    model = build_model(ModelSpec(
+        space=SpaceSpec(geometry="lin", dims=3 * runs), state=StateSpec(nodes=nodes, restchannels=2),
+        time=TimeSpec(steps=1, seed=4),
+        dynamics=InteractionPipelineSpec(operators=[rest_or_align(beta=beta, alpha=alpha)], propagation=False)))
+    model.step()
+    states = np.array([[channel in pair for channel in range(4)] for pair in combinations(range(4), 2)])
+    flux, resting = 1 + 1, 1 + 2  # of the two neighbours
+    weights = np.exp(beta * flux * (states[:, 0].astype(int) - states[:, 1]) + alpha * resting * states[:, 2:].sum(1))
+    expected = weights / weights.sum()
+    after = model.lgca.nodes[model.lgca.nonborder][1::3]
+    found = np.array([np.all(after == state, axis=1).mean() for state in states])
+    assert np.all(np.abs(found - expected) < 4.5 * np.sqrt(expected * (1 - expected) / runs))
+
+
+def test_the_custom_rule_works_on_every_lattice_and_model():
+    from lgca.examples.custom_rest_or_align import rest_or_align, rest_with_neighbors
+    from lgca.testing import check_interaction
+
+    check_interaction(rest_with_neighbors)
+    check_interaction(rest_or_align)
+
+
+@pytest.mark.needs_processes
+def test_a_model_file_finds_the_custom_rule_by_its_name():
+    """Files written before the rule was a stack name it ``custom.rest_or_align``; nothing imports the example."""
+    code = ("from lgca.plugins import create_plugin, describe_plugin\n"
+            "print(sorted(describe_plugin('custom.rest_or_align').parameter_specs))\n"
+            "print(create_plugin('custom.rest_or_align', {'beta': 1.0}).parameters)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.splitlines() == ["['alpha', 'beta']", "{'beta': 1.0}"]

@@ -1,14 +1,30 @@
-"""Custom rest-or-align interaction example.
+"""Write an interaction of your own: cells align with their neighbours and rest next to resting cells.
 
-This ports the custom interaction rule from ``BioLGCA.ipynb`` into a
-``ModelSpec`` example. It combines alignment with a local preference for rest
-channels, so students can see where custom Python dynamics still fit.
+A cell may leave its node in any direction or stay in a rest channel. Two cues
+compete in this one decision: cells tend to move the way their neighbours move,
+and they tend to rest where neighbouring cells rest. With ``J_nb`` the flux and
+``R_nb`` the resting cells of the neighbouring nodes, the cells of a node take
+the arrangement ``s'`` with probability ::
+
+    P(s') ~ exp(beta * J_nb . J(s') + alpha * R_nb * (resting cells of s'))
+
+The first cue is built in, as ``polar_alignment``. The second is not, and is all
+that has to be written, as a function of the lattice state: :func:`rest_with_neighbors`.
+:func:`rest_or_align` then puts the two cues under one name with its own
+parameters, so that a model refers to the rule like to a built-in one.
+
+Check a rule of your own on every kind of lattice and model with one line::
+
+    from lgca.testing import check_interaction
+    print(check_interaction(rest_with_neighbors))
+
+The rule comes from the notebook ``BioLGCA.ipynb`` of earlier versions. The guide
+"Custom interactions" in the documentation lists what a rule can use.
 """
 
 from __future__ import annotations
 
-import numpy as np
-
+from lgca import reorientation_term, stack
 from lgca.examples._helpers import main, run_spec
 from lgca.examples._types import ExampleInfo
 from lgca.model import (
@@ -19,83 +35,47 @@ from lgca.model import (
     StateSpec,
     TimeSpec,
 )
-from lgca.pipeline import InteractionPipelineSpec, _draw_occupations, _enumerates
-from lgca.plugins import PluginInfo, ReorientationOperator
+from lgca.pipeline import (
+    InteractionPipelineSpec,
+    ReorientationSpec,
+    ReorientationTermSpec,
+)
 from lgca.simulation import DensityRecorder, NodeRecorder, PopulationRecorder
-
 
 INFO = ExampleInfo(
     name="custom_rest_or_align",
     title="Custom rest-or-align example",
     category="custom dynamics",
-    question="How can a notebook interaction rule become a reusable model spec?",
+    question="How do I write a cue of my own and combine it with a built-in one?",
     concepts=("custom interaction", "alignment", "rest channels"),
     source_path="lgca/examples/custom_rest_or_align.py",
     source="BioLGCA.ipynb custom interaction rule",
 )
 
 
-def rest_or_align(lgca) -> None:
-    """Reorient particles using alignment and local resting-channel support."""
-
-    beta = float(lgca.interaction_params.get("beta", 2.0))
-    alpha = float(lgca.interaction_params.get("alpha", 2.0))
-    _apply_rest_or_align(lgca, beta=beta, alpha=alpha)
-
-
-class RestOrAlignOperator(ReorientationOperator):
-    """Portable operator for the custom rest-or-align example."""
-
-    def __init__(self, info: PluginInfo, parameters=None):
-        super().__init__(info=info, parameters=parameters)
-        self.beta = 2.0
-        self.alpha = 2.0
-
-    def validate(self, context) -> None:
-        if not context.spec.state.volume_exclusion:
-            raise ValueError(f"{self.name} requires state.volume_exclusion=True")
-        if context.spec.state.identity_based:
-            raise ValueError(f"{self.name} does not support identity-based states")
-        if context.spec.state.n_species != 1:
-            raise ValueError(f"{self.name} does not support multispecies states")
-        self.beta = float(self.parameters.get("beta", 2.0))
-        self.alpha = float(self.parameters.get("alpha", 2.0))
-
-    def apply(self, context, step: int) -> None:
-        _apply_rest_or_align(context.lgca, beta=self.beta, alpha=self.alpha)
-
-    def dependencies(self) -> set[str]:
-        return {"boundary_nodes"}
+@reorientation_term(coupling="rest", name="custom_rest_or_align.rest_with_neighbors")
+def rest_with_neighbors(state):
+    """Cells rest next to resting cells: a cell at rest scores the number of resting cells around its node."""
+    resting = state.counts[..., state.velocitychannels:]  # shape: dims + (species, rest channels)
+    return state.neighbor_sum(resting.sum(axis=(-2, -1)))
 
 
-def _apply_rest_or_align(lgca, *, beta: float, alpha: float) -> None:
-    newnodes = lgca.nodes.copy()
-    resting = lgca.nodes[..., lgca.velocitychannels :].sum(-1)
-    resting = lgca.nb_sum(resting)
-    flux = lgca.nb_sum(lgca.calc_flux(lgca.nodes))
-    relevant = (lgca.cell_density[lgca.nonborder] > 0) & (
-        lgca.cell_density[lgca.nonborder] < lgca.K
-    )
-    coords = [axis[relevant] for axis in lgca.nonborder]
-    for coord in zip(*coords):
-        n_particles = int(lgca.cell_density[coord])
-        if not _enumerates(lgca.K, n_particles):  # too many states to list: draw from the score per channel
-            channel_scores = np.append(beta * flux[coord] @ lgca.c,
-                                       np.full(lgca.K - lgca.velocitychannels, alpha * resting[coord]))
-            newnodes[coord] = _draw_occupations(channel_scores[None], n_particles, lgca.rng.random(1), lgca.rng)[0]
-            continue
-        permutations = lgca.get_permutations(n_particles)
-        permutation_flux = lgca.get_flux_permutations(n_particles)
-        n_rest = permutations[:, lgca.velocitychannels :].sum(-1)
-        scores = (
-            beta * np.einsum("i,ij", flux[coord], permutation_flux)
-            + alpha * n_rest * resting[coord]
-        )
-        weights = np.exp(scores - scores.max()).cumsum()  # large scores would overflow
-        index = np.searchsorted(weights, lgca.rng.random() * weights[-1])
-        newnodes[coord] = permutations[index]
+@stack(kind="reorientation", families=("classical", "nove", "ib", "nove_ib"), name="custom.rest_or_align")
+def rest_or_align(state, beta=2.0, alpha=2.0):
+    """Cells align with their neighbours or rest next to resting cells.
 
-    lgca.nodes = newnodes
+    Parameters
+    ----------
+    beta : float
+        Sensitivity to the direction in which the neighbours move.
+    alpha : float
+        Sensitivity to the resting cells of the neighbouring nodes; negative
+        values make cells next to them move.
+    """
+    return [ReorientationSpec(terms=[
+        ReorientationTermSpec("polar_alignment", beta=beta),
+        rest_with_neighbors(beta=alpha),
+    ])]
 
 
 def build_spec() -> ModelSpec:
@@ -104,19 +84,14 @@ def build_spec() -> ModelSpec:
     return ModelSpec(
         description=Description(
             title=INFO.title,
-            details="Notebook custom dynamics wrapped as a ModelSpec interaction operator.",
+            details="Built-in alignment combined with a cue written for this example.",
             tags=("example", "custom-interaction", "alignment"),
         ),
         space=SpaceSpec(geometry="hex", dims=(50, 50), boundary="periodic"),
         state=StateSpec(density=0.1, restchannels=1),
         time=TimeSpec(steps=100, seed=112),
         dynamics=InteractionPipelineSpec(
-            operators=[
-                {
-                    "name": "custom.rest_or_align",
-                    "parameters": {"beta": 2.0, "alpha": 2.0},
-                }
-            ],
+            operators=[rest_or_align(beta=2.0, alpha=2.0)],
         ),
         analysis=AnalysisSpec(
             observers=[NodeRecorder(), DensityRecorder(), PopulationRecorder()],
