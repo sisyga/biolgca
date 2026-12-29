@@ -28,6 +28,8 @@ export async function api(path, { method, body, raw, blob, signal: abort } = {})
   if (!response.ok) { let detail = null; try { detail = (await response.json()).error; } catch { /* not JSON */ } throw new StudioError(detail, response.status); }
   return blob ? { blob: await response.blob(), name: /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] } : response.json();
 }
+/** The name of this window's model on the server. */
+export const sessionKey = () => sessionId;
 /** The URL of a download of the running model, e.g. `sessionUrl('timeseries.csv')`. */
 export const sessionUrl = (name) => `/api/session/${sessionId}/${name}`;
 
@@ -76,8 +78,11 @@ function onMessage(message) {
   if (message.re !== undefined) {
     const call = waiting.get(message.re); waiting.delete(message.re);
     if (message.ok) call?.resolve(message); else call?.reject(new StudioError(message.error, 400));
-  } else if (message.type === 'status') status.value = { ...status.value, ...message };
-  else if (message.type === 'failed') {
+  } else if (message.type === 'status') {
+    const { operators, backend, ...rest } = message;
+    status.value = { ...status.value, ...rest };
+    if (operators && info.value) info.value = { ...info.value, operators, backend };
+  } else if (message.type === 'failed') {
     problems.value = [{ level: 'error', message: message.message, operator: message.operator ?? null, step: message.step }];
     const rule = doc.value?.model.dynamics.operators.find((one) => one._id === message.operator);
     const title = rule && (rule._label || catalogue.value?.rules.find((entry) => entry.name === rule.name)?.title);
@@ -205,8 +210,11 @@ effect(() => { void view.value; void info.value; void wanted.value; if (socket?.
 
 // ---------------------------------------------------------------- downloads
 
+/** Save a file. A page that cannot download by a link, such as the browser version in a frame, sets `studioSave`. */
 export function saveBlob(blob, name) {
+  if (window.studioSave) return window.studioSave(blob, name);
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
   link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  return undefined;
 }
 export async function loadCatalogue() { catalogue.value = await api('catalogue'); return catalogue.value; }

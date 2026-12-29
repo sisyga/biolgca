@@ -21,8 +21,8 @@ def paint(model, tool: str, nodes, *, species=0, channels="all", amount=None, fi
     net flux points there; ``"fill"`` and ``"clear"`` change single channels: entry i of ``channels`` (indices)
     belongs to entry i of ``nodes``; ``"trait"`` gives the cells of the nodes the ``value`` of ``trait``;
     ``"field"`` sets a field to ``value`` (a vector for a vector field), or to ``values``, one for every
-    entry of ``nodes`` (a soft brush). ``fresh`` draws the channels with random numbers from outside the model,
-    whose own ones stay as they are. Returns the number of cells added or removed, or of nodes set.
+    entry of ``nodes`` (a soft brush). ``fresh``, True or a seed, draws the channels with random numbers from outside
+    the model, whose own ones stay as they are. Returns the number of cells added or removed, or of nodes set.
     """
     lgca = model.lgca
     size = math.prod(int(n) for n in lgca.dims)
@@ -39,8 +39,8 @@ def paint(model, tool: str, nodes, *, species=0, channels="all", amount=None, fi
     if not len(nodes):
         return 0
     own = lgca.rng
-    if fresh:
-        lgca.rng = np.random.default_rng()
+    if fresh is not False:
+        lgca.rng = np.random.default_rng(None if fresh is True else fresh)
     try:
         changed = _paint(model, tool, nodes, species, channels, amount, field, value, each=values is not None,
                          over=over, direction=direction, trait=trait)

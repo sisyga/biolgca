@@ -149,24 +149,30 @@ def _directions(lgca) -> np.ndarray:
     return (c / np.linalg.norm(c, axis=0)).T
 
 
-def measure(lgca, fields=(), look=None) -> dict[str, float]:
+def measure(lgca, fields=(), look=None, totals=None) -> dict[str, float]:
     """The measurements of one step, plotted over time; described by :func:`describe_measures`.
 
     ``fields`` are the names of the fields to average (vector fields are left out). A value that does not
-    exist, e.g. the mean trait of no cells, is NaN.
+    exist, e.g. the mean trait of no cells, is NaN. ``totals`` are the cells per species and channel and the number of
+    occupied nodes, if they are known already.
     """
     look = look or Look(lgca)
-    counts, velocitychannels = look.counts, int(lgca.velocitychannels)
-    n_species, K = counts.shape[-2:]
-    # one sum over the nodes gives every measurement of the whole lattice
-    flat = counts.reshape(-1, n_species * K)
-    per_channel = (np.count_nonzero(flat, axis=0) if counts.dtype == bool else flat.sum(axis=0)).reshape(n_species, K)
+    velocitychannels = int(lgca.velocitychannels)
+    if totals is None:
+        # one sum over the nodes gives every measurement of the whole lattice
+        counts = look.counts
+        flat = counts.reshape(-1, counts.shape[-2] * counts.shape[-1])
+        per_channel = (np.count_nonzero(flat, axis=0) if counts.dtype == bool else flat.sum(axis=0)).reshape(counts.shape[-2:])
+        occupied = np.count_nonzero(flat.any(axis=1))
+    else:
+        per_channel, occupied = totals
+    n_species, K = per_channel.shape
     number = int(per_channel.sum())
     values = {"cells": number}
     if n_species > 1:
         values.update({f"cells:{index}": int(cells) for index, cells in enumerate(per_channel.sum(axis=1))})
     moving = per_channel[:, :velocitychannels].sum(axis=0)
-    values["occupied"] = float(np.count_nonzero(flat.any(axis=1)) / len(flat))
+    values["occupied"] = float(occupied / math.prod(look.dims))
     if K > velocitychannels:
         values["moving"] = float(moving.sum() / number) if number else math.nan
     if moving.any():

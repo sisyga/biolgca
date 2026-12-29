@@ -25,8 +25,9 @@ from copy import deepcopy
 
 import numpy as np
 
+from ..fast import available
 from ..model import CompiledModel, ModelContext, _compile_running, build_model
-from . import documents
+from . import documents, python_rules
 from .frames import (
     Look,
     describe_measures,
@@ -38,6 +39,7 @@ from .frames import (
     smallest,
 )
 from .messages import collect_warnings, explain, explain_warnings
+from .replay import core_version, engine
 
 UNDER_WAY = 2            # frames sent and not acknowledged
 FASTEST = 30             # frames per second of a run "as fast as possible": each takes time from the steps
@@ -47,6 +49,7 @@ MAX_SNAPSHOTS = 20
 MAX_SNAPSHOT_BYTES = 1e9  # of these 20; the newest one stays, however large it is
 MAX_KEPT = 20  # states that the user keeps on purpose, in addition
 MAX_CHANNELS = 60_000_000
+MAX_LOG = 5000           # changes of a run that a script can repeat
 MAX_POINTS_SENT = 4000   # of the measurements, when a browser gets those of the whole run at once
 
 
@@ -159,6 +162,7 @@ class Session:
         self.document = None
         self.ids: list = []
         self.playing = self.closed = False
+        self.fast = available()             # run what the compiled core can
         self.steps_per_frame, self.fps = 1, 12.0
         # unlike the run of an earlier server that the same page may have watched
         self.run_number = int(time.time()) % 10_000_000
@@ -173,11 +177,20 @@ class Session:
         self.subscribed = {"fields": [], "traits": [], "trait_values": None}
         self.history = History()
         self.changes: list[tuple[int, str]] = []
+        # what repeats the run: the document it was built from, and (step, kind, value) of all that was changed since
+        self.start: dict | None = None
+        self.log: list[tuple] = []
+        self.engines: dict = {}             # what runs the rules, as the page was last told
+        self.told: dict | None = None       # the engine of a project that the user was told of
         self.snapshots: dict[str, dict] = {}
         self.snapshot_number = 0
         self.recording: Recording | None = None
         self.noticed: set = set()
+        self.tried: set = set()             # the code of rules in Python that made a step
         self.look: Look | None = None
+        self._start()
+
+    def _start(self) -> None:
         self.thread = threading.Thread(target=self._loop, daemon=True, name="biolgca-studio-session")
         self.thread.start()
 
@@ -253,26 +266,56 @@ class Session:
         ids, found = [], []
         try:
             with collect_warnings() as found:
-                spec, ids = documents.spec_from_document(document, self.assets)
                 keep = self.model is not None and not restart and self._same_start(document)
+                spec, ids = documents.spec_from_document(document, self.assets, seed=self.model.spec.time.seed if keep else None)
                 changed = keep and _rules(self.document) != _rules(document)
+                fast = available() and (document.get("studio") or {}).get("backend") != "numpy"
                 if not keep:
-                    model = self._built(spec)
+                    self.fast = fast
+                # before the first step nothing has happened yet: the model starts with the new rules
+                anew = not keep or changed and not self.step_number and not self.log
+                model = self._built(spec) if anew else None
+                if anew or changed:
+                    self._try_code(spec, model)
                 with self._touch():
-                    if changed:
-                        self._reconfigure(spec)
-                        self._note_changes(document)
-                    elif not keep:
-                        self._replace(model)
+                    if anew and not (keep and self.step_number):
+                        self._replace(model, document, same_run=keep)
+                    elif changed:
+                        self._reconfigure(spec, document)
+                        self._note_changes(self.document, document)
                     self.document, self.ids = document, ids
                     self.look = None
-                    if not keep:
+                    if fast != self.fast:
+                        self._switch(fast)
+                    if anew:
                         self._show()
         except Exception as exc:
             exc._studio_ids = ids  # its rules are those of the document that failed
             raise
+        self._tell_engine((document.get("studio") or {}).get("ran"))
         names = [operator.name for operator in self.model.pipeline.operators]
         return {"info": self.info(), "restarted": not keep, "changed": changed, "warnings": explain_warnings(found, ids, names)}
+
+    def _try_code(self, spec, model) -> None:
+        """Make one step with a rule in Python whose code is new, on a copy: a mistake in it shows when it is written,
+        not when the model plays."""
+        code = {str(rule["parameters"].get("source")) for rule in spec.dynamics.operators
+                if isinstance(rule, Mapping) and rule.get("name") == python_rules.NAME} - self.tried
+        if not code:
+            return
+        if model is None:
+            with self._touch():
+                copy = _copy_model(self.model)
+            copy.reconfigure(_dynamics(spec))
+        else:
+            copy = _copy_model(model)
+        copy.use_backend("numpy")
+        try:
+            copy.step()
+        except Exception as error:
+            if python_rules.line_of(error):
+                raise
+        self.tried |= code
 
     def _same_start(self, document) -> bool:
         """Whether the document gives the lattice and starting cells that the model was built from."""
@@ -282,12 +325,42 @@ class Session:
         seeds = [(model.get("time") or {}).get("seed") for model in (old, new)]
         return seeds[0] == seeds[1] or seeds[1] == self.model.spec.time.seed
 
-    def _reconfigure(self, spec):
-        self.model.reconfigure({"dynamics.operators": spec.dynamics.operators, "dynamics.propagation": spec.dynamics.propagation,
-                                "dynamics.field_updates": spec.dynamics.field_updates})
+    def _reconfigure(self, spec, document):
+        fields = any(operator.operator_kind == "field" for operator in self.model.pipeline.operators)
+        self.model.reconfigure(_dynamics(spec))
         # the session keeps its own, short log; this one holds all rules, old and new, for every move of a slider
         self.model.metadata.pop("reconfigurations", None)
         self.noticed.clear()
+        _prepare(self.model)
+        # a slider on its way: the last value counts, but for steady fields, whose solution starts from the one before
+        if self.log and self.log[-1][:2] == (self.step_number, "rules") and not fields:
+            self.log.pop()
+        self._remember("rules", document)
+
+    def _switch(self, fast):
+        """Go on with the compiled core or with NumPy: the same model, but other random numbers."""
+        self.fast = fast
+        self.model.use_backend("fast" if fast else "numpy")
+        _prepare(self.model)
+        self.pace.clear()
+        if not self.step_number and not self.log:
+            self.start["backend"] = self._backend()
+        else:
+            self._note(f"run with {'the compiled core' if fast else 'NumPy'}")
+            self._remember("backend", "fast" if fast else "numpy")
+
+    def _tell_engine(self, ran) -> None:
+        """Tell once that a project ran with a compiled core that is not here: its seed then gives another run."""
+        if not isinstance(ran, Mapping) or ran == self.told or ran.get("backend") != "fast" or not self.document:
+            return
+        self.told, wanted, here = dict(ran), str(ran.get("lgca_core"))[:40], core_version()
+        if wanted != here:
+            self._notice("warning", f"This project ran with {engine('fast', wanted)}, which is " + (
+                "not installed here" if here is None else f"version {here} here") + ". The same seed may give another run.")
+
+    def _backend(self) -> str:
+        """What runs the model; one that the core cannot run at all runs as with NumPy alone."""
+        return "numpy" if self.model.backend is None or self.model.backend.unsupported else "fast"
 
     def do_play(self, message):
         if message.get("interrupts", self.interrupts) != self.interrupts:
@@ -339,12 +412,12 @@ class Session:
             if seed == "same":
                 seed = self.model.spec.time.seed
             elif seed == "new":
-                seed = int(np.random.SeedSequence().generate_state(1)[0]) % 1_000_000
+                seed = _new_seed() % 1_000_000
             with collect_warnings() as found:
                 spec, ids = documents.spec_from_document(self.document, self.assets, seed=int(seed))  # also for random patterns
                 model = self._built(spec)
             with self._touch():
-                self._replace(model)
+                self._replace(model, self.document)
                 self.ids = ids
                 self._show()
             return {"info": self.info(), "warnings": explain_warnings(found, ids, model.pipeline.operator_names)}
@@ -369,18 +442,20 @@ class Session:
     def do_paint(self, message):
         from .brush import paint
 
+        given = {name: message[name] for name in ("species", "channels", "amount", "field", "value", "values", "over",
+                                                  "direction", "trait") if message.get(name) is not None}
+        given = {"tool": message.get("tool"), "nodes": message.get("nodes", ()), "species": None, **given}
+        if message.get("fresh"):
+            given["fresh"] = _new_seed()
         with self.commands, self._touch():
             transaction = self.model._begin()  # a brush that fails leaves no trace
             try:
-                changed = paint(self.model, message.get("tool"), message.get("nodes", ()), species=message.get("species"),
-                                channels=message.get("channels") or "all", amount=message.get("amount"),
-                                field=message.get("field"), value=message.get("value"), values=message.get("values"),
-                                fresh=bool(message.get("fresh")), over=message.get("over"),
-                                direction=message.get("direction"), trait=message.get("trait"))
+                changed = paint(self.model, **given)
             except BaseException:
                 transaction.rollback()
                 raise
             transaction.commit()
+            self._remember("paint", given)
             if changed:
                 self.look = None
                 self._measure(again=True)
@@ -440,8 +515,9 @@ class Session:
                 raise StudioError(f"{MAX_KEPT} states are kept already; remove one that you do not need any more")
             self.snapshot_number += 1
             name = f"s{self.snapshot_number}"
-            self.snapshots[name] = {"step": self.step_number, "copy": _copy_model(self.model), "dynamics": _rules(self.document),
+            self.snapshots[name] = {"step": self.step_number, "copy": _copy_model(self.model), "document": self.document,
                                     "shape": self._shape(self.model), "history": self.history.copy(), "changes": list(self.changes),
+                                    "start": dict(self.start), "log": list(self.log),
                                     "keep": keep, "bytes": _bytes_of(self.model, self.history)}
             passing = [one for one, item in self.snapshots.items() if not item["keep"]]
             while len(passing) > MAX_SNAPSHOTS or len(passing) > 1 and (
@@ -460,17 +536,20 @@ class Session:
                 if snapshot["shape"] != self._shape(self.model):
                     raise StudioError("this state belongs to another lattice, other channels or other fields than the model has "
                                       "now; undo the changes of Setup to go back to it")
-                model = _copy_model(snapshot["copy"])
-                spec = self.model.spec
-                old, self.model = self.model, model
+                old = self.model, self.start, self.log, self.changes
+                spec, self.model = self.model.spec, _copy_model(snapshot["copy"])
+                self.start, self.log, self.changes = dict(snapshot["start"]), list(snapshot["log"]), list(snapshot["changes"])
                 try:
-                    if snapshot["dynamics"] != _rules(self.document):
-                        self._reconfigure(spec)
+                    if _rules(snapshot["document"]) != _rules(self.document):
+                        self._reconfigure(spec, self.document)
+                        self._note_changes(snapshot["document"], self.document)
+                    if self.fast != (self.model.backend is not None):
+                        self._switch(self.fast)
                 except Exception:
-                    self.model = old
+                    self.model, self.start, self.log, self.changes = old
                     raise
                 self.run_number += 1
-                self.look, self.history, self.changes = None, snapshot["history"].copy(), list(snapshot["changes"])
+                self.look, self.history = None, snapshot["history"].copy()
                 self._forget_recording()
                 self.pace.clear()
                 self._show()
@@ -504,6 +583,7 @@ class Session:
             with self.turn:
                 self.waiting -= 1
                 self.turn.notify_all()
+            self._export()
             yield
 
     @contextlib.contextmanager
@@ -521,12 +601,21 @@ class Session:
         if channels > MAX_CHANNELS:
             raise StudioError(f"this lattice is too large to watch ({np.prod(dims):,.0f} nodes); choose a smaller one here and "
                               "run the large one with 'biolgca run'")
-        return build_model(spec)
+        model = build_model(spec, backend="fast" if self.fast else "numpy")
+        _prepare(model)
+        return model
 
-    def _replace(self, model) -> None:
+    def _export(self) -> None:
+        """The compiled core keeps the cells to itself while the model runs."""
+        if self.model is not None and self.model.backend is not None:
+            self.model.backend.export()
+
+    def _replace(self, model, document, same_run=False) -> None:
         self.model = model
-        self.run_number += 1
+        self.run_number += not same_run
         self.look, self.history, self.changes = None, History(), []
+        self.start = {"document": document, "seed": model.spec.time.seed, "backend": self._backend()}
+        self.log = []
         self.noticed.clear()
         self.pace.clear()
         self._forget_recording()
@@ -546,23 +635,30 @@ class Session:
 
     def _about_run(self) -> dict[str, np.ndarray]:
         """What a recording tells about its model, which may be another one by the time it is saved."""
-        return {"seed": np.array(self.model.spec.time.seed), "model": np.array(self._model_json()),
+        return {"seed": np.array(self.model.spec.time.seed), "backend": np.array(engine(self._backend(), core_version())),
+                "model": np.array(self._model_json()),
                 "changes": np.array([f"step {step}: {text}" for step, text in self.changes], dtype=str)}
 
     def _look(self) -> Look:
         """What the browser is shown of the present state, computed once per step."""
+        self._export()
         if self.look is None or self.look.lgca is not self.model.lgca:
             self.look = Look(self.model.lgca)
         return self.look
 
     def _measure(self, again=False) -> None:
         if again or self.history.wants(self.step_number):
-            self.history.add(self.step_number, measure(self.model.lgca, self.model.spec.state.fields, self._look()))
+            backend, fields = self.model.backend, self.model.spec.state.fields
+            if backend is not None and backend.ahead and backend.written.isdisjoint(fields):
+                look, totals = Look(self.model.lgca), backend.measure()  # without a copy of all cells
+            else:
+                look, totals = self._look(), None
+            self.history.add(self.step_number, measure(self.model.lgca, fields, look, totals))
 
     def _advance(self) -> None:
         """One step; one that fails is rolled back by the model."""
         with collect_warnings() as found:
-            self.model.step()
+            self.model.step(export=False)
         self.look = None
         self._measure()
         if self.recording is not None and self.recording.on and self.step_number % self.recording.every == 0:
@@ -642,9 +738,20 @@ class Session:
                 "c": np.asarray(lgca.c, dtype=float).reshape(-1, lgca.velocitychannels).T.tolist(),
                 "fields": [{"name": name, "vector": look.is_vector(name)} for name in state.fields], "traits": look.traits(),
                 "measures": describe_measures(self.history.values, self._species_names()),
-                "operators": [{"id": identifier, "name": operator.name, "kind": operator.operator_kind}
-                              for identifier, operator in zip(self.ids, model.pipeline.operators)],
-                "snapshots": self._snapshot_list()}
+                **self._engines(always=True), "snapshots": self._snapshot_list()}
+
+    def _engines(self, always=False) -> dict:
+        """What runs the rules; empty if that is as last told. It can change on the way: a rule that does something new at
+        some step may need NumPy then, and so may a model whose numbers grow too large."""
+        if self.model is None:
+            return {}
+        backend, operators = self.model.backend, self.model.pipeline.operators
+        engines = {"operators": [{"id": identifier, "name": operator.name, "kind": operator.operator_kind, **_engine(self.model, operator)}
+                                 for identifier, operator in zip(self.ids, operators)],
+                   "backend": {"available": available(), "fast": self.fast,
+                               "reason": backend.unsupported if backend is not None else None}}
+        changed, self.engines = engines != self.engines, engines
+        return engines if always or changed else {}
 
     # ------------------------------------------------------------- the log
 
@@ -652,14 +759,29 @@ class Session:
         if not (self.changes and self.changes[-1] == (self.step_number, text)):
             self.changes.append((self.step_number, text))
 
-    def _note_changes(self, document) -> None:
+    def _remember(self, kind, value) -> None:
+        """What a script has to do again to repeat the run."""
+        if len(self.log) <= MAX_LOG:  # one more than a script takes: it is told that the log is not whole
+            self.log.append((self.step_number, kind, value))
+
+    def what_ran(self, document=None) -> dict | None:
+        """What the files of a model tell about its run, and what a script needs to repeat it (:mod:`lgca.studio.export`);
+        None if this session runs another model than ``document``."""
+        with self._touch():
+            if self.model is None or document is not None and not (
+                    self._same_start(document) and _rules(document) == _rules(self.document)):
+                return None
+            return {**self.start, "backend_now": self._backend(), "wanted": "fast" if self.fast else "numpy",
+                    "core": core_version(), "step": self.step_number, "changes": list(self.changes),
+                    "log": list(self.log) if len(self.log) <= MAX_LOG else None}
+
+    def _note_changes(self, before, after) -> None:
         """What the user changed in the rules while the model ran, for the file of the measurements."""
-        old, new = _rules(self.document), _rules(document)
-        for path, before, after in _differences(old, new):
+        for path, old, new in _differences(_rules(before), _rules(after)):
             step, start = self.step_number, f"{path}: "
             if self.changes and self.changes[-1][0] == step and self.changes[-1][1].startswith(start):  # a slider on its way
-                before = self.changes.pop()[1][len(start):].partition(" -> ")[0]
-            self.changes.append((step, f"{start}{before} -> {after}"))
+                old = self.changes.pop()[1][len(start):].partition(" -> ")[0]
+            self.changes.append((step, f"{start}{old} -> {new}"))
 
     # ------------------------------------------------------------ frames
 
@@ -700,7 +822,7 @@ class Session:
         self.last_status = now
         rate = self._rate() if self.playing or not force else 0.0
         self._send({"type": "status", "playing": self.playing, "step": self.step_number,
-                    "steps_per_second": round(rate, 1 if rate >= 1 else 3), **self._recorded()})
+                    "steps_per_second": round(rate, 1 if rate >= 1 else 3), **self._recorded(), **self._engines()})
 
     # ------------------------------------------------------------ the thread
 
@@ -790,7 +912,8 @@ class Session:
         size = " x ".join(str(size) for size in self.model.lgca.dims)
         return [f"model: {title or 'untitled'}",
                 (f"biolgca {_package_version()}, {spec.space.geometry} lattice {size}, {spec.space.boundary} boundary, "
-                 f"seed {spec.time.seed}")]
+                 f"seed {spec.time.seed}"),
+                f"run by {engine(self.start['backend'], core_version())}"]
 
     def timeseries_csv(self) -> str:
         """The measurements of every step; lines that start with # tell the model, its seed and what changed."""
@@ -836,7 +959,8 @@ class Session:
                 arrays |= {"cell_label": cells.label[order], "cell_node": cells.index[order], "cell_channel": cells.channel[order]}
                 arrays |= {f"trait_{name}": np.array(look.trait(name)[order]) for name in look.traits()}
             arrays |= {f"field_{name}": np.array(look.field(name)) for name in state.fields}
-            arrays |= {"step": np.array(self.step_number), "seed": np.array(model.spec.time.seed), "model": np.array(self._model_json())}
+            arrays |= {"step": np.array(self.step_number), "seed": np.array(model.spec.time.seed),
+                       "backend": np.array(engine(self._backend(), core_version())), "model": np.array(self._model_json())}
             return arrays
 
     def recording_arrays(self) -> dict[str, np.ndarray]:
@@ -847,6 +971,29 @@ class Session:
             counts, steps = list(self.recording.counts), list(self.recording.steps)
             head = {"steps": np.array(steps), **(self.recording.about or self._about_run())}
         return {"counts": np.stack(counts).astype(np.result_type(*counts), copy=False), **head}
+
+
+def _dynamics(spec) -> dict:
+    """The parts of a model that may change while it runs."""
+    return {"dynamics.operators": spec.dynamics.operators, "dynamics.propagation": spec.dynamics.propagation,
+            "dynamics.field_updates": spec.dynamics.field_updates}
+
+
+def _prepare(model) -> None:
+    if model.backend is not None:
+        model.backend.prepare(model)
+
+
+def _engine(model, operator) -> dict:
+    """Whether the compiled core runs a rule, and if not, why."""
+    if model.backend is None:
+        return {"compiled": False, "reason": ""}
+    rows = model.backend.report([operator])
+    return {"compiled": all(row["compiled"] for row in rows), "reason": next((row["reason"] for row in rows if not row["compiled"]), "")}
+
+
+def _new_seed() -> int:
+    return int(np.random.SeedSequence().generate_state(1)[0])
 
 
 def _nobody(message) -> None:

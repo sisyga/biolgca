@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import struct
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -20,7 +21,6 @@ from lgca.model import (
     StateSpec,
     TimeSpec,
     build_model,
-    run_model,
 )
 from lgca.pipeline import InteractionPipelineSpec
 from lgca.studio import catalogue, course, documents, export, frames, gallery
@@ -33,6 +33,7 @@ from lgca.studio.documents import (
 )
 from lgca.studio.frames import Look, channel_counts, describe_measures, measure
 from lgca.studio.patterns import lattice_of
+from lgca.studio.replay import core_version, replay
 from lgca.studio.session import Session, _copy_model
 
 # ------------------------------------------------------------------------------- documents, examples and scripts
@@ -114,7 +115,7 @@ def script_run(made, assets, monkeypatch, plot=False):
     if plot:
         plt.close("all")
         return space["result"].lgca
-    return space["run_model"](space["build_spec"](), showprogress=False).lgca
+    return space["replay"](space["build_spec"](), showprogress=False).lgca
 
 
 SCRIPTS = ["start:epidemic", "start:traffic_jam", "start:tumour_3d", "start:slime_mould", "start:evolution",
@@ -127,7 +128,7 @@ SCRIPTS = ["start:epidemic", "start:traffic_jam", "start:tumour_3d", "start:slim
 def test_the_script_gives_the_same_run(identifier, monkeypatch):
     assets = AssetStore()
     made = gallery.document(identifier, assets)
-    made["model"]["time"]["steps"] = 5
+    made["model"]["time"]["steps"], made["studio"]["backend"] = 5, "numpy"
     plot = identifier in ("start:traffic_jam", "start:tumour_3d", "example:contact_guidance")
     lgca = script_run(made, assets, monkeypatch, plot)
     expected = end_of(spec_of(made, assets), 5)
@@ -138,6 +139,174 @@ def test_the_script_gives_the_same_run(identifier, monkeypatch):
 
 HOSTILE = ['"); PWNED(); ("', "\n    PWNED()\n", '"""\nPWNED()\n"""', "\'\'\'\nPWNED()\n\'\'\'", '\\"); PWNED(); #', "\\", "a\rPWNED()", "a\u2028PWNED()",
            "a\x00PWNED()", "x=PWNED(), y", "x: PWNED()", "{PWNED()}", "a\ud83d", "zip", "coding: rot13", ""]
+
+
+def nudged(value, factor):
+    """Changes the numbers of rules, as sliders do."""
+    for key, item in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
+        if isinstance(item, float) and key not in ("capacity", "interaction_radius"):
+            value[key] = item * factor
+        elif key != "program":
+            nudged(item, factor)
+
+
+REPEAT = """
+import runpy, sys
+import numpy as np
+from lgca.studio.frames import Look
+script = runpy.run_path(sys.argv[1], run_name="__main__")
+look = Look(script["result"].lgca)
+np.savez(sys.argv[1] + ".npz", counts=look.counts, **{name: look.field(name) for name in script["build_spec"]().state.fields})
+"""
+
+
+@pytest.mark.needs_threads
+@pytest.mark.needs_processes
+@pytest.mark.parametrize("identifier", ["start:epidemic", "start:quorum_sensing", "start:evolution"])
+def test_a_script_repeats_the_run_with_what_was_changed_on_the_way(identifier, browser, tmp_path, monkeypatch):
+    """In a new process, cell by cell: rules made of blocks, a field that NumPy solves, cells with traits."""
+    page = browser()
+    made = gallery.document(identifier, page.assets)
+    rules = made["model"]["dynamics"]["operators"]
+
+    def go(steps=3):
+        page.ask("sync", document=made)
+        page.ask("step", n=steps)
+
+    page.ask("sync", document=made)
+    rules[0]["_label"] = "before the first step"
+    nudged(rules, 0.9)
+    go()
+    nudged(rules, 0.9)
+    page.ask("sync", document=made)  # a slider on its way
+    nudged(rules, 0.9)
+    go()
+    page.ask("paint", tool="erase", nodes=list(range(300)), species=None)
+    page.ask("paint", tool="add", nodes=[3, 4, 5], amount=2)
+    go()
+    kept = page.ask("snapshot")["snapshot"]
+    nudged(rules, 1.2)
+    go()
+    page.ask("restore", snapshot=kept)
+    go()
+    rules[0]["_muted"] = True
+    go()
+    made["studio"]["backend"] = "numpy"
+    go()
+    name, data = export.write("python", {"document": made}, page.assets, page.session)
+    (tmp_path / name).write_bytes(data)
+    monkeypatch.setenv("MPLBACKEND", "agg")
+    subprocess.run([sys.executable, "-c", REPEAT, tmp_path / name], check=True, capture_output=True, cwd=Path(__file__).parents[1])
+    look = Look(page.session.model.lgca)
+    with np.load(tmp_path / f"{name}.npz") as repeated:
+        assert np.array_equal(repeated["counts"], look.counts) and look.counts.sum() > 100
+        assert all(np.array_equal(repeated[field], look.field(field)) for field in made["model"]["state"]["fields"])
+
+
+@pytest.mark.needs_threads
+@pytest.mark.skipif(core_version() is None, reason="needs the compiled core")
+def test_the_page_learns_on_the_way_which_rules_numpy_runs(browser):
+    """The first step of the tumour spheroid stirs its medium, which needs NumPy; the other rules stay in the core."""
+    page = browser()
+    made = gallery.document("example:tumour_spheroid", page.assets)
+    before = page.ask("sync", document=made)["info"]["operators"]
+    page.ask("step", n=1)
+    told = [message["operators"] for message in page.messages if "operators" in message]
+    assert before[0]["compiled"] and [rule["compiled"] for rule in told[-1]] == [False] + [True] * (len(before) - 1)
+    page.ask("step", n=1)
+    assert len(told) == len([message for message in page.messages if "operators" in message])
+
+
+@pytest.mark.needs_threads
+def test_files_say_what_ran_the_model(browser, monkeypatch):
+    page = browser()
+    made = gallery.document("start:flocking", page.assets)
+    page.ask("sync", document=made)
+    page.ask("step", n=2)
+    core = core_version()
+    engine = f"the compiled core (lgca_core {core})" if core else f"NumPy {np.__version__}"
+    assert f"run by {engine}" in page.session.timeseries_csv() and str(page.session.state_arrays()["backend"]) == engine
+    project = json.loads(export.write("project", {"document": made}, page.assets, page.session)[1])
+    assert project["studio"]["backend"] == ("fast" if core else "numpy")
+    assert project["studio"]["ran"]["steps"] == 2 and project["studio"]["ran"].get("lgca_core") == core
+    name, model = export.write("model", {"document": made}, page.assets, page.session)
+    details = json.loads(model)["model"]["description"]["details"]
+    assert details.endswith(f"Run in biolgca Studio by {engine}, seed 1.")
+    again = open_file(name, model, page.assets)  # the line is not part of the notes
+    assert again["model"]["description"] == made["model"]["description"]
+    assert again["studio"].get("backend") == (None if core else "numpy")
+    # a model that runs from its start does not repeat the run; one that does not run says nothing
+    assert "changes=" not in export.write("python", {"document": made, "repeat": False}, page.assets, page.session)[1].decode()
+    made["model"]["time"]["seed"] = 2
+    assert "ran" not in json.loads(export.write("project", {"document": made}, page.assets, page.session)[1])["studio"]
+
+    # where the core is missing, or is another one
+    project["studio"] |= {"backend": "fast", "ran": {"backend": "fast", "lgca_core": "0.0.1"}}
+    page.ask("sync", document=project)
+    assert any("lgca_core 0.0.1" in message.get("message", "") for message in page.messages)
+    spec = spec_of(made, page.assets)
+    if core:
+        with pytest.warns(UserWarning, match="lgca_core 0.0.1"):
+            replay(spec, backend="fast", core="0.0.1", showprogress=False)
+    monkeypatch.setattr("lgca.studio.replay.available", lambda: False)
+    with pytest.raises(ImportError, match=r"lgca_core 9\.9\).*not installed"):
+        replay(spec, backend="fast", core="9.9")
+
+
+VERSIONS = """import numpy as np
+
+LIMIT = 3  # cells
+
+def crowded(state):
+    return state.density > LIMIT
+
+@interaction(kind="birth_death", families=["classical"])
+def crowding(state, rate=0.1):
+    \"\"\"Cells die at crowded nodes.\"\"\"
+    state.remove_cells(rate * crowded(state))
+"""
+
+
+def test_two_versions_of_a_rule_in_python_stay_apart(monkeypatch):
+    from lgca.studio import python_rules
+
+    monkeypatch.setitem(python_rules._state, "enabled", False)
+    python_rules.enable()
+    first, second = ({"name": python_rules.NAME, "parameters": {"source": source, "title": "", "values": {"rate": 0.5}}}
+                     for source in (VERSIONS, VERSIONS.replace("= 3 ", "= 2 ")))
+    made, assets = document("hex", density=4.0, operators=[first, second]), AssetStore()
+    source = export.python_script(made, assets)[1].decode()
+    space = {"__name__": "script"}
+    exec(source, space)  # noqa: S102 - the script that was just written
+    assert (space["LIMIT"], space["LIMIT_rule"]) == (3, 2) and "return state.density > LIMIT_rule" in source
+    expected = build_model(spec_of(made, assets), backend="fast" if core_version() else "numpy")
+    for _ in range(10):
+        expected.step()
+    repeated = space["replay"](space["build_spec"](), backend="fast" if core_version() else "numpy", showprogress=False).lgca
+    assert np.array_equal(channel_counts(repeated), channel_counts(expected.lgca))
+
+
+@pytest.mark.needs_threads
+def test_a_mistake_in_a_rule_in_python_shows_before_the_model_plays(browser, monkeypatch):
+    from lgca.studio import python_rules
+
+    monkeypatch.setitem(python_rules._state, "enabled", False)
+    python_rules.enable()
+    wrong = VERSIONS.replace("remove_cells", "remove_cels")
+    assert python_rules.check(wrong)["ok"]  # only a step can tell
+
+    def made(source):
+        return document("hex", density=4.0, operators=[{"name": python_rules.NAME, "_id": "mine", "parameters": {"source": source}}])
+
+    page = browser()
+    page.ask("sync", document=made(VERSIONS))
+    page.ask("step", n=2)
+    cells = channel_counts(page.session.model.lgca).copy()
+    for restart in (False, True):
+        answer = page.session.answer({"type": "sync", "id": 1, "document": made(wrong), "restart": restart})
+        assert not answer["ok"] and answer["error"]["operator"] == "mine"
+        assert answer["error"]["message"].startswith("Line 11: AttributeError") and "remove_cels" in answer["error"]["message"]
+        assert page.session.step_number == 2 and np.array_equal(channel_counts(page.session.model.lgca), cells)
 
 
 @pytest.mark.parametrize("text", HOSTILE)
@@ -162,7 +331,17 @@ def test_names_and_texts_cannot_write_code_into_the_script(text):
         # a field may well be called PWNED; nothing may call it
         calls = [ast.unparse(node.func) for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
         assert not any("PWNED" in call for call in calls)
-    del rule["parameters"]["values"][text]
+    changed = copy.deepcopy(made)  # what was changed while the model ran
+    del changed["model"]["dynamics"]["operators"][0]["parameters"]["values"][text]
+    changed["model"]["dynamics"]["operators"].append({"name": "random_walk", "parameters": {text: text}, "_label": text})
+    made["model"]["dynamics"]["operators"][0]["parameters"]["values"].pop(text)
+    again = copy.deepcopy(changed)
+    again["model"]["dynamics"]["operators"][-1]["parameters"][text] = 2.0
+    log = [(1, "rules", changed), (2, "paint", {"tool": text, "nodes": [1], "field": text, "species": None}), (3, "rules", again)]
+    run = {"document": made, "seed": 1, "backend": "numpy", "core": None, "step": 5, "changes": [(1, text)], "log": log}
+    source = export.python_script(made, assets, run)[1]
+    calls = [ast.unparse(node.func) for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
+    assert "changes" in calls and not any("PWNED" in call for call in calls)
     json.loads(export.project_file(made, assets)[1])
 
 
@@ -455,7 +634,10 @@ def test_watching_a_model_does_not_change_its_course(browser, family, geometry):
     page.ask("inspect", node=1)
     page.ask("anatomy")
     page.ask("step", n=2)
-    same_state(page.session.model, run_model(spec, showprogress=False))
+    expected = build_model(spec, backend="fast" if page.session.fast else "numpy")
+    for _ in range(10):
+        expected.step()
+    same_state(page.session.model, expected)
 
     info, frame, dims = page.synced["info"], page.frames[-1], tuple(np.atleast_1d(DIMS[geometry]))
     assert info["family"] == family and tuple(info["dims"]) == dims

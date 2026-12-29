@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import contextvars
+import functools
 import importlib.metadata
 import importlib.resources
 import difflib
 import json
 import re
+import signal
+import threading
+import time
 from ._warnings import warn_user
 from copy import deepcopy
 from dataclasses import MISSING as dataclass_missing
@@ -39,6 +43,8 @@ ARRAY_FILE_SUFFIX = ".arrays.npz"
 MODEL_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml"})
 DEFAULT_MAX_INLINE_ARRAY = 100  # arrays with more elements go to the array file of save_model_spec
 MODEL_SPEC_INITIALIZER_NAMES = frozenset({"region", "from_npz"})
+BACKENDS = ("numpy", "fast", "auto")  # what runs the time steps, see _resolve_backend
+_AT_ONCE_SECONDS = 0.1  # the compiled core answers Ctrl-C and moves the progress bar about this often
 
 __all__ = [
     "AnalysisSpec",
@@ -1344,6 +1350,61 @@ class ModelContext:
     _copies: dict | None = field(default=None, repr=False, compare=False)
 
 
+def _resolve_backend(name: str) -> str:
+    """What the argument ``backend`` of a run stands for on this computer: ``"numpy"`` or ``"fast"``.
+
+    ``"numpy"`` runs the time steps with NumPy, ``"fast"`` with the compiled core (:mod:`lgca.fast`; an
+    :class:`ImportError` says how to install it), and ``"auto"`` with the compiled core if it is installed, else
+    with NumPy.
+    """
+    if name not in BACKENDS:
+        raise ValueError(f"backend must be 'numpy', 'fast' or 'auto', got {name!r}")
+    if name == "numpy":
+        return name
+    from .fast import available
+
+    if available():
+        return "fast"
+    if name == "auto":
+        return "numpy"
+    raise ImportError("backend='fast' needs the compiled core, the package biolgca-core: install it with "
+                      "pip install \"biolgca[fast]\", or use backend='auto', which runs with NumPy where it is "
+                      "missing")
+
+
+class _InterruptLater:
+    """While this lasts, Ctrl-C waits for the end; a second one does not."""
+
+    def __enter__(self):
+        self.waiting = []
+        self.before = signal.getsignal(signal.SIGINT)
+        # only the main thread gets signals, and None is a handler that Python did not set
+        self.active = self.before is not None and threading.current_thread() is threading.main_thread()
+        if self.active:
+            signal.signal(signal.SIGINT, self._interrupted)
+        return self
+
+    def _interrupted(self, number, frame):
+        if self.waiting:
+            signal.signal(signal.SIGINT, self.before)
+            self.active = False
+            self._pass_on(number, frame)
+        else:
+            self.waiting.append((number, frame))
+
+    def __exit__(self, *failure):
+        if self.active:
+            signal.signal(signal.SIGINT, self.before)
+            if self.waiting:
+                self._pass_on(*self.waiting[0])
+
+    def _pass_on(self, number, frame):
+        if callable(self.before):
+            self.before(number, frame)
+        else:  # the system's own handling, or none
+            signal.raise_signal(number)
+
+
 @dataclass
 class CompiledModel:
     """Built LGCA model plus compiled interaction pipeline.
@@ -1365,6 +1426,46 @@ class CompiledModel:
     _failed: str | None = field(default=None, repr=False)
     _transaction: Any = field(default=None, repr=False, compare=False)
     _initial_spec: ModelSpec | None = field(default=None, repr=False, compare=False)
+    backend: Any = field(default=None, repr=False, compare=False)  # lgca.fast.FastBackend, or None for NumPy
+    _at_once: int = field(default=1, repr=False, compare=False)  # steps of the compiled core that take about 0.1 s
+
+    def use_backend(self, name: str) -> None:
+        """Run the next steps with NumPy (``"numpy"``), with the compiled core (``"fast"``, see :mod:`lgca.fast`), or
+        with the compiled core if it is installed (``"auto"``).
+
+        The compiled core draws other random numbers than NumPy: the same seed then gives another run of the
+        same model, with the same statistics. Rules that it cannot run, and models it does not support, run
+        with NumPy; ``model.backend.report()`` names them after the first step.
+
+        ``metadata["provenance"]["backend"]`` says what runs the model. A change after the first step is also
+        recorded in ``metadata["reconfigurations"]``, under ``"backend"``.
+        """
+        name = _resolve_backend(name)
+        old = "numpy" if self.backend is None else "fast"
+        if name == old:
+            return
+        if name == "numpy":
+            self.backend.release()
+            self.backend = None
+        else:
+            from .fast import FastBackend
+
+            self.backend = FastBackend()
+        self._record_backend()
+        if self._step:
+            self.metadata["reconfigurations"] = [*self.metadata.get("reconfigurations", []), {
+                "from_step": self._step + 1, "changes": {"backend": {"old": old, "new": name}}}]
+
+    def _record_backend(self) -> None:
+        """Note in the metadata what runs the steps, and which rules the compiled core runs."""
+        from .provenance import backend_record
+
+        self.metadata.setdefault("provenance", {})["backend"] = backend_record(self.backend)
+
+    def __getstate__(self):  # of a copy: with the cells that the compiled core still has for itself
+        if self.backend is not None:
+            self.backend.export()
+        return self.__dict__
 
     @property
     def initial_spec(self) -> ModelSpec:
@@ -1419,6 +1520,8 @@ class CompiledModel:
                 raise ValueError(f"{path!r} is not part of the dynamics: space, state and time are set when "
                                  "the model is built; build a new model, e.g. from "
                                  "vary(model.initial_spec, changes)")
+        if self.backend is not None:  # the change is tried on the present cells, and steady fields follow them
+            self.backend.export()
         paths = {path: deepcopy(value) for path, value in paths.items()}  # the model's own, like its spec
         old = {path: deepcopy(_get(self.spec, _tokens(path))) for path in paths}
         spec = _normalize_and_validate_spec(vary(self.spec, paths))
@@ -1438,8 +1541,12 @@ class CompiledModel:
         self.context, self.pipeline, self.spec, self.metadata = context, pipeline, spec, metadata
         self.lgca.enable_propagation = spec.dynamics.propagation not in (False, None, "none", "disabled")
 
-    def step(self, **timing):
+    def step(self, *, export: bool = True, **timing):
         """Advance the compiled dynamics once, retaining RNG and model time.
+
+        With ``export=False``, a model that runs with the compiled core (:meth:`use_backend`) leaves ``lgca`` as it
+        was until ``model.backend.export()``: faster, where only some steps are looked at. :meth:`advance` runs
+        several steps at once. ``timing`` (the times of the operators) is measured only by NumPy.
 
         A step is applied as a whole or not at all: if it raises (also when
         interrupted), the model is put back in the state before the step,
@@ -1455,10 +1562,65 @@ class CompiledModel:
         and multigrid hierarchies of field solvers, and writes through
         ``TraitArray.values``.
         """
+        self._refuse_after_failure()
+        if self.backend is not None and not self.backend.unsupported:
+            self._in_core(1, export)
+        else:
+            self._numpy_step(**timing)
+
+    def advance(self, steps: int) -> None:
+        """Run ``steps`` time steps; ``lgca`` then holds the state after the last one.
+
+        The same as calling :meth:`step` as often, and faster with the compiled core (:meth:`use_backend`), which
+        hands its cells over only once. If a step fails or is interrupted, the model is in the state before it,
+        and the steps before it count.
+
+        Examples
+        --------
+        >>> model = build_model(spec, backend="auto")                  # doctest: +SKIP
+        >>> model.advance(100)                                         # doctest: +SKIP
+        >>> model.lgca.cell_density                                    # doctest: +SKIP
+        """
+        if not _is_whole_number(steps) or steps < 0:
+            raise ValueError(f"steps must be a non-negative integer, got {steps!r}")
+        end = self._step + int(steps)
+        try:
+            while self._step < end:
+                if self.backend is not None and not self.backend.unsupported:
+                    self._advance_a_while(end - self._step)
+                else:
+                    self.step()
+        finally:
+            if self.backend is not None:
+                self.backend.export()
+
+    def _advance_a_while(self, most: int) -> None:
+        """At most ``most`` steps in the compiled core, as many as take about 0.1 s; ``lgca`` stays behind."""
+        self._refuse_after_failure()
+        count, start = min(most, self._at_once), time.perf_counter()
+        self._in_core(count, False)
+        elapsed = max(time.perf_counter() - start, 1e-6)
+        if count == self._at_once or elapsed > _AT_ONCE_SECONDS:
+            self._at_once = max(1, min(int(count * _AT_ONCE_SECONDS / elapsed), 8 * count))
+
+    def _in_core(self, steps, export):
+        """Steps with the compiled core. An interrupt waits until they are done: raised in between, it would leave
+        the core ahead of the number of steps."""
+        try:
+            with _InterruptLater():
+                self.backend.advance(self, steps, sync=export)
+        except BaseException as exc:
+            if type(exc).__module__ == "pyo3_runtime":  # the core itself broke off, somewhere in a step
+                self._failed = f"{type(exc).__name__}: {exc}"
+            raise
+
+    def _refuse_after_failure(self):
         if self._failed is not None:
             raise RuntimeError(f"step {self._step + 1} of this model failed ({self._failed}) and may have "
                                "been applied in part; rebuild the model to go on, e.g. with "
                                "build_model(model.spec) (Reset in lgca.explore)")
+
+    def _numpy_step(self, **timing):
         before = self._step
         transaction = self._begin() if self.rollback else None
         try:
@@ -1535,6 +1697,7 @@ def build_model(
     *,
     resource_base: str | Path | None = None,
     trusted_paths: bool = False,
+    backend: str = "numpy",
 ) -> CompiledModel:
     """Build an LGCA instance and compile its interaction pipeline.
 
@@ -1565,10 +1728,18 @@ def build_model(
     ``resource_base``, as the ``biolgca`` command does: relative paths are then
     found from there and must stay inside it, so that a model file from
     someone else reads no other files, unless ``trusted_paths=True``.
+
+    ``backend`` selects what runs the time steps: ``"numpy"``; ``"fast"``, the compiled core, which is faster and
+    draws other random numbers; or ``"auto"``, the compiled core if it is installed, else NumPy (see
+    :meth:`CompiledModel.use_backend`). It is not part of ``spec``: a model file describes the model, and
+    ``metadata["provenance"]["backend"]`` records what ran it.
     """
 
-    return _build_owned_model(_owned_spec(_normalize_and_validate_spec(spec)), resource_base=resource_base,
-                              trusted_paths=trusted_paths)
+    backend = _resolve_backend(backend)  # a wrong name or a missing core shows before the model is built
+    model = _build_owned_model(_owned_spec(_normalize_and_validate_spec(spec)), resource_base=resource_base,
+                               trusted_paths=trusted_paths)
+    model.use_backend(backend)
+    return model
 
 
 def _build_owned_model(spec: ModelSpec, *, resource_base=None, trusted_paths=False) -> CompiledModel:
@@ -1577,7 +1748,7 @@ def _build_owned_model(spec: ModelSpec, *, resource_base=None, trusted_paths=Fal
     seed_drawn = spec.time.seed is None
     if seed_drawn:
         spec = replace(spec, time=replace(spec.time, seed=_draw_seed()))
-    from .provenance import environment
+    from .provenance import backend_record, environment
 
     lgca = _build_lgca(spec)
     inputs = {}  # file as given -> hash of what was read
@@ -1593,7 +1764,7 @@ def _build_owned_model(spec: ModelSpec, *, resource_base=None, trusted_paths=Fal
     _validate_field_names(lgca, spec.state.fields)
     metadata = _metadata_from_spec(spec, lgca=lgca)
     metadata["seed_drawn"] = seed_drawn
-    metadata["provenance"] = {**environment(), "inputs": inputs}
+    metadata["provenance"] = {**environment(), "backend": backend_record(None), "inputs": inputs}
     context = ModelContext(
         lgca=lgca,
         spec=spec,
@@ -1738,15 +1909,18 @@ def run_model(
     *,
     resource_base: str | Path | None = None,
     trusted_paths: bool = False,
+    backend: str = "numpy",
 ) -> ModelRunResult:
     """Build and run a declarative LGCA model.
 
-    The model runs its own copy of ``spec`` (see :func:`build_model`); the
-    result's ``spec`` and ``pipeline`` are that copy and the operators that ran.
+    The model runs its own copy of ``spec`` (see :func:`build_model`, also for the arguments); the
+    result's ``spec`` and ``pipeline`` are that copy and the operators that ran. ``backend="fast"`` or ``"auto"``
+    runs the time steps with the compiled core; ``result.metadata["provenance"]["backend"]`` says which rules it
+    ran.
     """
 
     compiled = build_model(
-        spec, resource_base=resource_base, trusted_paths=trusted_paths
+        spec, resource_base=resource_base, trusted_paths=trusted_paths, backend=backend
     )
     return compiled.run(showprogress=showprogress)
 
@@ -2183,6 +2357,13 @@ def _run_compiled_model(compiled: CompiledModel, showprogress: bool = True,
     operator_timings: dict[tuple[str, str], dict[str, Any]] = {}
     timing_trace: list[dict[str, Any]] = []
     timing_trace_limit = int(compiled.spec.time.timing_trace)
+    in_core = compiled.backend is not None
+    if in_core:
+        compiled.backend.prepare(compiled)  # a rule that cannot be recorded shows now
+        in_core = not compiled.backend.unsupported
+    if in_core and timing_trace_limit:
+        warn_user("time.timing_trace measures the operators only with backend='numpy': the compiled core runs them "
+                  "as one program")
 
     def execute_pipeline_step(_lgca, step, _runner):
         compiled.step(
@@ -2196,7 +2377,7 @@ def _run_compiled_model(compiled: CompiledModel, showprogress: bool = True,
         timesteps=int(compiled.spec.time.steps),
         observers=observers,
         showprogress=showprogress,
-        step_function=execute_pipeline_step,
+        step_function=None if in_core else execute_pipeline_step,
         context=compiled,
         max_recording_bytes=max_recording_bytes,
     )
@@ -2211,6 +2392,7 @@ def _run_compiled_model(compiled: CompiledModel, showprogress: bool = True,
             "timing_trace": timing_trace,
         }
         compiled.metadata["output_paths"] = _collect_output_paths(observers)
+        compiled._record_backend()  # which rules turned out to need NumPy
 
     try:
         runner.run()
@@ -2232,6 +2414,7 @@ def _run_compiled_model(compiled: CompiledModel, showprogress: bool = True,
     )
 
 
+@functools.cache
 def _package_version() -> str:
     try:
         return importlib.metadata.version("biolgca")

@@ -3,10 +3,27 @@
 import { html, useState, useEffect, useMemo, useRef } from '../lib.js';
 import { doc, catalogue, info } from '../store.js';
 import { saveBlob } from '../connection.js';
-import { Dialog, Button, Field, NumberField, Select, Switch, Note, Empty, Help, formatNumber, toast } from '../ui.js';
+import { Dialog, Button, Field, NumberField, Segmented, Select, Switch, Note, Empty, formatNumber, toast } from '../ui.js';
 import { Icon } from '../icons.js';
-import { job, startSweep, stopSweep, groups, canUse, useValues } from './sweepjob.js';
+import { job, startSweep, stopSweep, groups, canUse, useValues, RANGES } from './sweepjob.js';
+import { detailsOf, isPython } from '../rules/python.js';
+import { DISTRIBUTIONS } from '../rules/editors/mutation.js';
 import { SweepChart } from './sweepchart.js';
+
+/** What the events of a mutation hold: how often they happen, and by how much a trait changes. */
+function mutated(value, parameter, path, add) {
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  list.forEach((event, i) => {
+    const at = Array.isArray(value) ? `${path}[${i}]` : path, full = 'traits' in event, which = list.length > 1 ? `event ${i + 1}, ` : '';
+    const name = (text) => `${parameter.label || parameter.name}: ${which}${text}`;
+    if (full) add(`${at}.probability`, name(parameter.name === 'switch' ? 'probability per cell and step' : 'probability per daughter'), event.probability ?? 1, { min: 0, max: 1 });
+    for (const [trait, effect] of Object.entries(full ? event.traits ?? {} : event)) {
+      const place = `${at}${full ? '.traits' : ''}.${trait}`;
+      if (typeof effect === 'number') add(place, name(`${trait}, typical size`), effect, { min: 0 });
+      else for (const [key, text, , min] of 'value' in effect ? [['value', 'value']] : DISTRIBUTIONS[effect.distribution]?.parameters ?? []) add(`${place}.${key}`, name(`${trait}, ${text}`), effect[key], { min });
+    }
+  });
+}
 
 /** The numbers of the model that can be varied: `{path, label, value, min, max, integer}`. */
 export function variables(model, rules, species = []) {
@@ -23,13 +40,14 @@ export function variables(model, rules, species = []) {
         own(term.parameters?.values, term.parameters?.ranges, `terms[${i}].parameters.values`, name);
       });
     } else if (operator.parameters?.program) own(operator.parameters.values, operator.parameters.ranges, 'parameters.values', title);
-    else for (const parameter of known?.parameters ?? []) {
+    else for (const parameter of (isPython(operator) ? detailsOf(operator) : known)?.parameters ?? []) {
       if (parameter.type === 'pde_cells') {   // what cells release or take up: one rate for each entry
         const terms = operator.parameters?.[parameter.name] ?? [];
         terms.forEach((term, i) => { for (const [key, name] of [['production', 'Release per cell'], ['uptake', 'Uptake per cell']]) add(`parameters.${parameter.name}[${i}].${key}`, `${title}: ${name}${terms.length > 1 ? `, ${i + 1}` : ''}`, term[key], { min: 0 }); });
       }
+      if (parameter.type === 'mutation') mutated(operator.parameters?.[parameter.name], parameter, `parameters.${parameter.name}`, add);
       if (!['number', 'integer', 'probability'].includes(parameter.type)) continue;
-      const value = operator.parameters?.[parameter.name] ?? parameter.default, path = `parameters.${parameter.name}`, name = `${title}: ${parameter.label || parameter.name}`;
+      const inside = isPython(operator) ? 'parameters.values' : 'parameters', value = (isPython(operator) ? operator.parameters.values : operator.parameters)?.[parameter.name] ?? parameter.default, path = `${inside}.${parameter.name}`, name = `${title}: ${parameter.label || parameter.name}`;
       const limits = { min: parameter.min, max: parameter.type === 'probability' ? 1 : parameter.max, integer: parameter.type === 'integer', advanced: parameter.advanced };
       if (Array.isArray(value)) value.forEach((one, i) => add(`${path}[${i}]`, `${name} (${species[i]?.name || `type ${i + 1}`})`, one, limits)); else add(path, name, value, limits);
     }
@@ -65,6 +83,8 @@ function Axis({ label, options, axis, onChange }) {
     <${Switch} checked=${axis.log} disabled=${!(axis.from > 0 && axis.to > 0)} onChange=${(log) => set({ log })} label="Logarithmic steps" help="Such as 0.001, 0.01, 0.1. “From” must be above 0." /></div>`;
 }
 
+const duration = (seconds) => (seconds < 90 ? `${Math.round(seconds)} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`);
+
 /** Changes the number of cells or their type, so that the number of cells is worth measuring. */
 const usualMeasure = () => (info.value.operators.some(({ kind }) => kind === 'birth_death' || kind === 'phenotype_switch') || !info.value.measures.some(({ name }) => name === 'alignment') ? 'cells' : 'alignment');
 
@@ -72,14 +92,17 @@ export function SweepDialog({ onClose }) {
   const options = useMemo(() => variables(doc.value.model, catalogue.value.rules, doc.value.studio.species), []);
   const describe = (axis) => ({ path: axis.path, log: axis.log, label: options.find((item) => item.path === axis.path).label, values: spread(axis.from, axis.to, axis.count, { log: axis.log, integer: options.find((item) => item.path === axis.path).integer }) });
   const [first, setFirst] = useState(() => options[0] && { path: options[0].path, ...around(options[0]) }), [second, setSecond] = useState(null);
-  const [seeds, setSeeds] = useState(4), [steps, setSteps] = useState(100), [measure, setMeasure] = useState(usualMeasure);
+  const [seeds, setSeeds] = useState(5), [steps, setSteps] = useState(100), [measure, setMeasure] = useState(usualMeasure);
+  const [range, setRange] = useState('interval'), [single, setSingle] = useState(true), [hovered, hover] = useState(null);
+  useEffect(() => { window.studioPrepare?.(); }, []);   // the browser version starts a worker for the runs
   const [chosen, choose] = useState(null), [error, setError] = useState(null), figure = useRef(null);
   const now = job.value, busy = now?.state === 'running', known = now?.measures.filter(({ name }) => !name.startsWith('trait_sd')) ?? [];
   useEffect(() => { if (known.length && !known.some(({ name }) => name === measure)) setMeasure(known[0].name); }, [now?.id]);
   if (!options.length && !now) return html`<${Dialog} title="Compare parameter values" onClose=${onClose}><${Empty} icon="sliders-horizontal" title="This model has no numbers to vary"><p>Add a rule with a parameter first.</p><//><//>`;
   const axes = first ? [first, second].filter(Boolean).map(describe) : [], runs = axes.reduce((n, axis) => n * axis.values.length, seeds);
   const run = async () => { setError(null); choose(null); try { await startSweep(axes, { seeds, steps }); } catch (exc) { setError(exc.message); } };
-  const results = now ? groups(now.rows, measure) : [], title = known.find(({ name }) => name === measure)?.label ?? measure, point = results.find((group) => group.key === chosen);
+  const results = now ? groups(now.rows, measure, range) : [], title = known.find(({ name }) => name === measure)?.label ?? measure, [at, point] = [hovered ?? chosen, chosen].map((key) => results.find((group) => group.key === key));
+  const left = busy && now.done > 3 ? (now.seconds / now.done) * (now.total - now.done) : 0, engines = [...new Set((now?.rows ?? []).map((row) => row.backend).filter(Boolean))];
   const use = () => { useValues(now.axes, point.values); toast(now.axes.map((axis, i) => `${axis.label} = ${formatNumber(point.values[i])}`).join(', ')); onClose(); };
   const picture = () => {
     const svg = figure.current.querySelector('svg').cloneNode(true), style = getComputedStyle(document.documentElement);
@@ -99,14 +122,17 @@ export function SweepDialog({ onClose }) {
       <p class="hint">Runs begin with the start of the model and go on when you close this window.</p>`}</div>
     <div class="sweep-result">
       <div class="sweep-head">${now && html`<${Select} aria-label="Measured at the end" value=${measure} options=${known.map((item) => ({ value: item.name, label: `${item.label || item.name} after ${now.steps} steps` }))} onChange=${setMeasure} class="grow" />
-        <span class="hint num">${now.done} of ${now.total} runs</span>`}
+        <span class="hint num tap-tip" data-tip=${engines.length ? `Run by ${engines.join(' and ')}` : null}>${now.done} of ${now.total} runs${now.state === 'cancelled' ? ', stopped' : left > 5 ? `, ${duration(left)} left` : ''}</span>`}
         ${busy && html`<div class="progress"><i style=${{ width: `${(100 * now.done) / now.total}%` }}></i></div>`}
-        ${(error || now?.error) && html`<${Note} level="error">${error || now.error}<//>`}</div>
-      ${results.length ? html`<div ref=${figure} class="sweep-figure"><${SweepChart} job=${now} groups=${results} title=${title} chosen=${chosen} onChoose=${choose} /></div>`
-        : html`<${Empty} icon="chart-column" title=${busy ? 'Running…' : 'See what a parameter does'}><p>${second ? 'Two parameters give a phase diagram.' : 'One dot per run; the line joins the means.'}</p><//>`}
+        ${(error || now?.error) && html`<${Note} level="error">${error || now.error}<//>`}
+        ${now?.failed > 0 && !now.error && html`<${Note} level="warning">${now.failed} ${now.failed === 1 ? 'run' : 'runs'} failed: ${now.rows.find((row) => row.error)?.error}<//>`}
+        ${results.length > 0 && now.axes.length === 1 && now.seeds > 1 && html`<div class="sweep-show"><${Segmented} label="What the band shows" value=${range} onChange=${setRange} options=${Object.entries(RANGES).map(([value, { label }]) => ({ value, label }))} />
+          <${Switch} checked=${single} onChange=${setSingle} label="Single runs" /></div>`}</div>
+      ${results.length ? html`<div ref=${figure} class="sweep-figure"><${SweepChart} job=${now} groups=${results} title=${title} chosen=${chosen} range=${RANGES[range].label} single=${single} onChoose=${choose} onHover=${hover} /></div>`
+        : html`<${Empty} icon="chart-column" title=${busy ? 'Running…' : 'See what a parameter does'}><p>${second ? 'Two parameters give a phase diagram.' : 'Every value runs with several seeds: their spread shows chance.'}</p><//>`}
       ${results.length > 0 && html`<div class="sweep-foot">
-        ${point ? html`<span class="num">${now.axes.map((axis, i) => `${axis.label.split(': ').at(-1)} = ${formatNumber(point.values[i])}`).join(', ')}: <b>${formatNumber(point.mean)}</b>${point.results.length > 1 && html` ± ${formatNumber(point.error, 2)} <${Help} text=${`Mean and standard error of ${point.results.length} runs.`} />`}</span>
-          <${Button} size="small" kind="primary" icon="check" onClick=${use} disabled=${!canUse(now.axes)}>Use in the model<//>` : html`<span class="hint">Click a point to read or use it.</span>`}
+        ${at ? html`<span class="num" data-tip=${at.results.length > 1 ? `Mean and ${RANGES[range].label.toLowerCase()} of ${at.results.length} runs` : null}>${now.axes.map((axis, i) => `${axis.label.split(': ').at(-1)} = ${formatNumber(at.values[i])}`).join(', ')}: <b>${formatNumber(at.mean)}</b>${at.results.length > 1 && ` ± ${formatNumber(at.half, 2)}`}</span>
+          ${point && html`<${Button} size="small" kind="primary" icon="check" onClick=${use} disabled=${!canUse(now.axes)}>Use in the model<//>`}` : html`<span class="hint">Click a point to read or use it.</span>`}
         <span class="grow"></span><${Button} size="small" icon="image" tip="SVG" onClick=${picture}>Picture<//>
         <a class="btn small" href=${`/api/sweep/${now.id}.csv`} download data-tip="All runs (CSV)"><${Icon} name="download" size=${14} />Table</a></div>`}
     </div></div><//>`;

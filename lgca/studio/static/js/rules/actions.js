@@ -4,6 +4,7 @@ import { catalogue, doc, status, edit, editRule, sealEdit, newId, setUi, undo, u
 import { toast } from '../ui.js';
 import { change as changeModel, cellLimit, resizeSpecies, startOf, writeStart } from '../setup/model.js';  // keeps the start of the cells and other rules consistent
 import { also, fit, giveTypes, misfit, showTypes } from '../blocks/needs.js';
+import { isPython, pythonRule } from './python.js';
 import { describeName, describeRule, ruleTitle, dimensions, isUnset, isBlocks, DECISION, TERM } from './facts.js';
 
 /** The rule that was just added: its card scrolls into view and lights up. */
@@ -123,6 +124,19 @@ export function addOwnRule(template = null, { open = true } = {}) {
   return id;
 }
 
+/** A rule written in Python, with the code of one of the catalogue's examples; opens its editor. */
+export function addPythonRule(template) {
+  const rule = pythonRule(template);
+  edit(`Add “${template.title}”`, (draft) => { list(draft).push(rule); });
+  fresh.value = rule._id;
+  openBuilder(rule._id);
+}
+/** A rule made of blocks becomes the same rule in Python, to go on with what blocks cannot say. */
+export function continueInPython(rule, source) {
+  editRule(rule._id, 'Continue in Python', (draft) => { const { title, values } = draft.parameters; Object.assign(draft, pythonRule({ title, source, values: { ...values } }), { _id: rule._id }); });
+  openBuilder(rule._id);
+}
+
 /** The program of a template; the model gets what it needs (js/blocks/needs.js). */
 const programFor = (draft, template) => (template ? fit(draft, template) : []);
 /** Why a template cannot be used in this model, or null; what adding it changes besides, in words. */
@@ -145,7 +159,7 @@ export function setParameter(rule, parameter, value, live) {
 }
 export function rename(rule, label) {
   const text = label.trim();
-  if (isBlocks(rule)) return editRule(rule._id, 'Rename rule', (draft) => { draft.parameters.title = text || 'My rule'; delete draft._label; });
+  if (isBlocks(rule) || isPython(rule)) return editRule(rule._id, 'Rename rule', (draft) => { draft.parameters.title = text || 'My rule'; delete draft._label; });
   return editRule(rule._id, 'Rename rule', (draft) => { if (text && text !== describeRule(rule).title) draft._label = text; else delete draft._label; });
 }
 export function mute(rule, on) {
@@ -157,7 +171,7 @@ export function duplicate(rule) {
   const id = newId();
   edit(`Duplicate “${ruleTitle(rule)}”`, (draft) => {
     const rules = list(draft), at = rules.findIndex((item) => item._id === rule._id), copy = { ...structuredClone(rule), _id: id };
-    if (isBlocks(rule)) copy.parameters.title = `${copy.parameters.title} (copy)`; else if (copy._label) copy._label = `${copy._label} (copy)`;
+    if (isBlocks(rule) || isPython(rule)) copy.parameters.title = `${copy.parameters.title} (copy)`; else if (copy._label) copy._label = `${copy._label} (copy)`;
     rules.splice(at + 1, 0, copy);
   });
   fresh.value = id;
@@ -238,8 +252,8 @@ function placeByType(draft) {
 /**
  * What the model lacks for a rule: `[{message, action, fix(draft)}]`; without `fix` the user has to decide.
  */
-export function requirements(name, draft = doc.value) {
-  const entry = describeName(name), state = draft.model.state, found = [], needs = entry.needs || [];
+export function requirements(name, draft = doc.value, entry = describeName(name)) {
+  const state = draft.model.state, found = [], needs = entry.needs || [];
   const add = (message, action, fix) => found.push({ message, action, fix: fix || null });
   const families = entry.families || [];
   if (families.length && !families.includes(familyOf(state))) {
@@ -291,6 +305,7 @@ function strays(rule, draft = doc.value) {
 export function misfits(rule) { return [...lacks(rule), ...strays(rule)]; }
 function lacks(rule) {
   if (isBlocks(rule)) return requirements(rule.name);
+  if (isPython(rule)) return requirements(rule.name, doc.value, describeRule(rule));
   if (rule.type === 'reorientation') return rule.terms.flatMap((term, index) => (term.name === 'blocks.cue' ? [] : [...requirements(term.name), ...missingFields(term.name, term.parameters, (target) => (target.terms[index].parameters ||= {}))])).filter((need, i, all) => all.findIndex((other) => other.message === need.message) === i);
   return [...requirements(rule.name), ...missingFields(rule.name, rule.parameters, (target) => (target.parameters ||= {}))];
 }

@@ -10,6 +10,8 @@ import re
 import threading
 import warnings
 
+from .python_rules import line_of
+
 _PLACE = re.compile(r"(?:model\.)?dynamics\.operators\[(\d+)\]((?:\.\w+|\[[^\]\s]*\])*)")
 _STATE_PLACE = re.compile(r"\bmodel\.((?:state|space|time)\.\w+(?:\.\w+)?)")
 _LEAD = re.compile(r"^(?:model\.)?dynamics\.operators\[\d+\](?:\.parameters\b)?[.:]?\s*")
@@ -131,6 +133,9 @@ def explain(exc: BaseException, ids=()) -> dict:
     message = plain(text)
     if not isinstance(exc, (ValueError, KeyError, RuntimeError, NotImplementedError, OSError)) or not message:
         message = f"{type(exc).__name__}: {message}".rstrip(": ")  # a bug, perhaps in a rule of the user
+    line = line_of(exc)
+    if line is not None:  # in a rule that the user wrote in Python
+        message = f"Line {line}: {message}"
     operator = getattr(exc, "operator", None)  # an error raised for the interface may name its rule itself
     if operator is None and index is not None and index < len(ids):
         operator = ids[index]

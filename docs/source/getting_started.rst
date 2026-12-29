@@ -184,6 +184,9 @@ Optional features are extras:
    * - ``plot3d``
      - Mayavi-based three-dimensional plotting
      - ``uv sync --extra plot3d``
+   * - ``fast``
+     - Compiled core for faster runs (:doc:`how_to/running_faster`)
+     - ``uv sync --extra fast`` (needs `Rust <https://rustup.rs>`_)
 
 With pip, use ``python -m pip install -e ".[yaml]"`` and so on. Contributor
 tools are dependency groups rather than extras: ``test``, ``docs`` and

@@ -249,7 +249,7 @@ def _validate_node_values(nodes: np.ndarray, target_dtype) -> None:
 def _reject_unknown(parameters, allowed, name: str) -> None:
     unknown = sorted(set(parameters) - set(allowed))
     if unknown:
-        raise ValueError(f"{name} initializer has unknown parameters: {unknown}")
+        raise ValueError(f"{name} initializer has unknown parameters: {unknown}; it takes: {', '.join(sorted(allowed))}")
 
 
 _INITIALIZERS = {

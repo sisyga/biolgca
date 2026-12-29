@@ -41,11 +41,15 @@ Decisions:
 | `lgca/studio/documents.py` | documents: patterns and arrays, to and from `ModelSpec` |
 | `lgca/studio/catalogue.py` | what the interface shows about rules, cues, parameters, lattices |
 | `lgca/studio/patterns.py` | patterns of cells and fields as lines of NumPy, run by `documents.py` and shown by `export.py` |
+| `lgca/studio/python_rules.py`, `python_templates.py` | rules written in Python inside a document; code to start from |
 | `lgca/studio/describe.py` | every rule in one sentence; checks of blocks |
 | `lgca/studio/gallery.py`, `lgca/studio/examples/*.json` | examples of the gallery; a file is a document with `gallery: {question, level, order}` |
 | `lgca/studio/course.py`, `lgca/studio/lessons/*.json` | the guided lessons (below) |
 | `lgca/studio/export.py` | model file, Python script, project file, data |
+| `lgca/studio/replay.py` | repeats a run cell by cell: what the Python script calls |
 | `lgca/studio/static/index.html`, `css/`, `js/` | the interface |
+| `lgca/fast/`, `rust/` | the compiled core that runs the rules, if `lgca_core` is installed ("Compiled core") |
+| `browser/` | the interface as a web page without a server (`browser/README.md`) |
 
 ## The document
 
@@ -110,6 +114,12 @@ The browser owns the document and always sends all of it. It is JSON:
 A **project file** (`*.biolgca.json`) is the document with its arrays added under `"arrays"`. A **model
 file** is the plain `ModelSpec` JSON (patterns filled in, muted rules left out). Both can be opened.
 
+`studio.backend` (`"fast"` or `"numpy"`) is the user's choice of what runs the rules; without it, the compiled core
+does if it is installed. A project file also has `studio.ran`: `{backend, lgca_core or numpy (the version), biolgca,
+seed, steps, changes}` of the run in the window. If another core is installed where the project is opened, a notice
+says that the same seed may give another run. A model file has no place for this, so that it is the last line of the
+details, which goes away when Studio opens the file.
+
 ## HTTP
 
 The page is opened as `/?token=...`; the server then sets a cookie. Every other request needs the cookie
@@ -138,6 +148,14 @@ for more than the file holds, or with more than 1 GB of arrays are refused, and 
 an exported model file records the numbers of cells and the densities. The exported script imports the modules of the
 user's own rules, cues and reactions; for those of a notebook it says where to copy their code.
 
+**Repeating a run.** The session keeps the document that the run was built from and a log of all that was changed
+since: rules, strokes of the brush, the compiled core switched on or off, each with its step (`Session.what_ran`).
+The exported script writes them as `changes()`, and `lgca.studio.replay.replay` makes them again after the same
+steps, so that it ends with the same cells. For this, everything that changes the running model must be in the log,
+and nothing else may draw from its random numbers. A model that has not made a step starts anew with the new rules,
+without an entry. Going back to a kept state goes back to its log. If the core is missing where the script runs, it
+stops and says so; another version of the core gives a warning.
+
 | Request | Answer |
 | --- | --- |
 | `GET /api/catalogue` | see "Catalogue" |
@@ -145,8 +163,9 @@ user's own rules, cues and reactions; for those of a notebook it says where to c
 | `GET /api/gallery/<id>` | a document |
 | `GET /api/lessons`, `GET /api/lessons/<id>` | the guided lessons, one of them with its steps (see Lessons) |
 | `POST /api/open` (raw file body, `?name=`) | a document, from a project, model (JSON/YAML) or `.npz`-backed file |
-| `POST /api/export/model`, `/python`, `/project` (a document) | the file, as attachment |
+| `POST /api/export/model`, `/python`, `/project` `{"document", "session", "repeat"}` | the file, as attachment. The session, if it runs this document, adds what ran it; with `repeat` (default) the script repeats this run, else it runs the model from its start |
 | `POST /api/blocks/check` `{"kind": "rule" or "cue", "program", "values", "document"}` | see "Blocks" |
+| `POST /api/python/check` `{"source"}` | see "Rules written in Python"; only in the browser version |
 | `POST /api/operators/describe` `{"document"}` | `[{id, summary}]`, one line per rule |
 | `POST /api/network` `{"document"}` | `{nodes, links}`: cell types and fields, and what the rules make them do to each other (`network.py`) |
 | `GET /api/session/<id>/timeseries.csv`, `/state.npz`, `/recording.npz` | data of the running model |
@@ -161,7 +180,7 @@ connection for ten minutes; a client that reconnects with the same session id go
 
 | `type` | Fields | Effect |
 | --- | --- | --- |
-| `sync` | `document`, `restart` (bool) | make the running model match the document. If only the dynamics (and names, notes, view) changed, the cells stay and the run goes on (`CompiledModel.reconfigure`); otherwise, or with `restart`, the model is built again at step 0. Answer: `info`, `restarted`, `warnings`. A document that fails changes nothing. |
+| `sync` | `document`, `restart` (bool) | make the running model match the document. If only the dynamics (and names, notes, view) changed, the cells stay and the run goes on (`CompiledModel.reconfigure`); otherwise, or with `restart`, the model is built again at step 0. `studio.backend` takes effect from the present state on. Answer: `info`, `restarted`, `warnings`. A document that fails changes nothing. |
 | `play`, `pause` | | |
 | `step` | `n` | `n` steps, then a frame |
 | `reset` | `seed` (`"same"`, `"new"` or a number) | build again; `"new"` draws a seed, returned as `info.seed` |
@@ -176,7 +195,8 @@ connection for ten minutes; a client that reconnects with the same session id go
 | `values` | `program`, `values`, `node` | the present value of every value block of a rule |
 | `anatomy` | | one step taken apart, on a copy of the model: `stages: [{operator: id or null, name, title, changed: [flat indices], counts: base64, dtype, shape}]` - the state before, after every rule, and after propagation. The running model does not change. |
 
-The server sends, unasked: `{"type": "status", "playing", "step", "steps_per_second", "recording"}`;
+The server sends, unasked: `{"type": "status", "playing", "step", "steps_per_second", "recording"}`, with `operators` and
+`backend` as in the model info when what runs the rules has changed;
 `{"type": "failed", "message", "operator", "step"}` (a step failed, was rolled back, and the run paused);
 `{"type": "notice", "level", "message"}`; and binary frames.
 
@@ -235,11 +255,36 @@ frame. `run` grows by one whenever the model is built again: clear histories whe
 **`info`** (answer of `sync` and `reset`): `run, step, seed, geometry, dims, boundary, n_species, K,
 velocitychannels, restchannels, volume_exclusion, identity_based, family` (`classical`, `nove`, `ib`,
 `nove_ib`), `capacity, c` (velocity vectors, one `[x, y, ...]` per velocity channel), `fields: [{name,
-vector}]`, `traits: [names]`, `measures: [{name, label}]`, `operators: [{id, name, kind}]`.
+vector}]`, `traits: [names]`, `measures: [{name, label}]`, `operators: [{id, name, kind, compiled,
+reason}]` (`reason`: why a rule runs in NumPy), `backend: {available, fast, reason}` (`reason`: why the whole model does).
 
 Lattice geometry in the plane (y points up): square `(x, y)`; hex `(x + 0.5 * (y % 2 == 0), y * sqrt(3)/2)`;
 1D `x`. After a step, a cell in velocity channel `i` at node `r` came from `r - c_i`: views may let it
 glide there without further data.
+
+## Compiled core
+
+With `lgca_core` installed (`rust/`, built with `maturin`), a session runs its model with `backend="fast"`
+(`lgca/fast/`). Every rule is run once on arrays that write down what is done to them; the core repeats this program
+for the whole lattice, together with the propagation, also in identity-based models and for `pde`. What cannot be written
+down runs in NumPy as before: rules that loop over cells or nodes, and the inflow boundary (`architecture.md`, "Compiled core").
+A seed gives other random numbers in the core than in NumPy, so another run of the same model: files say which of them
+ran it. The session measures in the core and copies the cells to
+Python only for a frame (`model.step(export=False)`).
+
+## Rules written in Python
+
+`{"name": "python.rule", "parameters": {"title", "source", "values"}}`: `source` holds a function with `@interaction` or
+`@reorientation_term`, with `np` and both decorators at hand, and `values` those of its parameters that differ from the
+defaults. Opening a document must not run code on the user's machine, so the operator exists only after
+`python_rules.enable()`, which the browser version calls: there, Python runs in a worker of the page. Elsewhere the
+document is refused with an explanation. A loop is stopped after 10 seconds. The first sync with new code makes one step
+on a copy of the model (`Session._try_code`), so that a mistake is shown with its line at "Run" and changes nothing.
+
+`check` answers `{ok, error, line}` and, of a rule that is right, `name, kind, families, summary, parameters` (as in the
+catalogue). `catalogue.python` (null where such rules are not allowed) holds the `templates` and the `words` of the
+reference beside the editor. The editor is `js/blocks/pythoneditor.js`. A rule made of blocks goes on as Python with the
+code that `blocks/check` gives. The exported script defines the function.
 
 ## Sweeps
 
@@ -249,11 +294,25 @@ the document. Runs start from the document, not from the running model. A path i
 `state.density` or `dynamics.operators[0].parameters.beta` (counted without the muted rules, as in
 `lgca.study`), or begins with the `_id` of a rule: `r3.parameters.values.r_b`, `r3.terms[0].beta`.
 
+Runs use the compiled core if the document does (`studio.backend`), in the worker processes too. All values get the
+same seeds, so that they can be compared run by run.
+
 The answer, and that of `GET /api/sweep/<id>`, is `{id, state, done, total, paths, steps, measures, rows, failed,
 error, seconds}` with `state` one of `running`, `done`, `failed`, `cancelled`, and a row `{values: [one per path],
-seed, result, results: {measure: value}, error}`: `result` is the first measure at the end, null if the run failed.
+seed, result, results: {measure: value}, backend, error}`: `result` is the first measure at the end, null if the run
+failed; `backend` is what ran it, e.g. `lgca_core 0.1.0`. The table has one row per run, with numbers in full. The page
+calculates means, standard errors and 95% intervals (t distribution) from the rows, and the picture says which it shows.
 `DELETE` stops the runs; the rows so far stay, also for the `.csv`. One sweep runs at a time (otherwise 409), in at
 most eight processes and half of the processors that the server may use (`taskset` limits them).
+
+## Without a server
+
+`browser/` puts the interface on a page without a server (`browser/README.md`: build and checks). `browser.py` answers
+the same requests as `server.py`, in Pyodide, so a new address of `/api` belongs in both. A worker has no threads: there
+`Session._start` and `Sweep._start`, which start a thread here, start a task of the event loop, and a comparison runs one
+run after another. The page gives comparisons a second worker where there is memory for it (`bridge.js`): it is started
+when the window for comparisons opens (`window.studioPrepare`), gets the arrays of the document as a project file, and
+is closed after a minute without work. `browser/tests/check.mjs` tries the built page in Chromium, Firefox and WebKit.
 
 ## Starting
 
@@ -507,6 +566,17 @@ The app loads each panel with `lazy`, so that a panel that fails leaves the othe
 `saveProject`, `setSeed`, `showRule(id)`. The stage stays mounted when the builder opens; only the grid changes. A new seed
 is a change of the document (`time.seed`), so that a saved model repeats the run on the screen. The tour finds
 its places by `data-tour="..."`. `autosave.js` keeps the model in the browser, with the arrays that it refers to.
+
+**Small windows.** Below 1000 pixels the side panels are drawers over the lattice; the block editor closes them. Below 700
+pixels (a phone) the top bar keeps only icons, the toolbox of the block editor becomes a narrow rail, and the lattice
+below it shows without its tools. A phone on its side (height below 500) has the blocks, or the step of a lesson, beside
+the lattice. A finger cannot hover: a tap on `.help` or `.tap-tip` shows what `data-tip` says. Fields have letters of 16
+pixels on touch screens, because Safari enlarges the page otherwise. `test_a_phone_reaches_every_button` looks for buttons
+outside the window.
+
+**What runs the rules** is small print beside the speed (`compiled`, `mixed` or `NumPy`; `js/app/transport.js`) with the
+switch of the compiled core behind it. Only a rule that NumPy runs inside a compiled model says so on its card, with the
+reason.
 
 The pictures of the gallery, `static/thumbs/<id with - for :>.webp`, are drawn from short runs:
 `uv run python docs/studio_thumbs.py --missing`, or with the ids of examples that have changed.

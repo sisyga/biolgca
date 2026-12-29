@@ -5,7 +5,8 @@ the versions of Python, the package and its main dependencies, the platform,
 a SHA-256 hash of the source of every rule the model runs (rules change more
 often than versions; taken when the rule is defined, so that it is the code
 that runs also if the file is edited later), the parameters of every operator with their defaults,
-and the hashes of the files the model read. ``lgca.study.sweep`` and the
+what ran the time steps (NumPy or the compiled core, which draw other random numbers: a seed repeats a run
+only with the same one), and the hashes of the files the model read. ``lgca.study.sweep`` and the
 ``biolgca`` command add theirs to the table and to the files they write. A
 person who compares two runs compares these blocks; the library itself
 compares only hashes it wrote (array files of model files, the archive of a
@@ -30,7 +31,7 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["environment", "pipeline_record", "sha256"]
+__all__ = ["backend_record", "environment", "pipeline_record", "sha256"]
 
 
 def sha256(data: bytes) -> str:
@@ -57,6 +58,16 @@ def environment() -> dict[str, Any]:
     if pandas is not None:
         versions["pandas"] = pandas.__version__
     return {"versions": versions, "platform": platform.platform()}
+
+
+def backend_record(backend) -> dict[str, Any]:
+    """What runs the time steps of a model: ``{"name": "numpy"}``, or for the compiled core (``model.backend``) its
+    version and, once it knows the rules, for each whether the core runs it (``compiled``), and if not, why."""
+    if backend is None:
+        return {"name": "numpy"}
+    import lgca_core
+
+    return {"name": "fast", "lgca_core": lgca_core.__version__, "rules": backend.report()}
 
 
 def vcs_commit() -> dict[str, Any] | None:

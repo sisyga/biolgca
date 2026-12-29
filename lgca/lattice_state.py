@@ -64,6 +64,24 @@ def _unknown_attribute(state, owner, name):
     return f"{owner}.{name} = ... changes nothing in the model, as {owner} has no attribute {name!r}: {advice}"
 
 
+# what NumPy says about code that does not work on the arrays of a state -> what to write instead
+_ADVICE = {
+    "truth value of an array": (
+        "a rule acts at all nodes at once, and `if`, `and` and `min` ask one question for the whole lattice: "
+        "np.where(condition, value, other) chooses at every node"),
+    "read-only": (
+        "the arrays that a rule reads cannot be changed in place: calculate new values and hand them to an operation of "
+        "the state, e.g. state.set_field(name, values), state.remove_cells(p) or state.cells.set_trait(which, name, values)"),
+}
+
+
+def add_advice(exc):
+    """Say in a note on ``exc``, an error in the code of a rule, what to write instead where that is known."""
+    for words, advice in _ADVICE.items():
+        if words in str(exc):
+            exc.add_note(advice)
+
+
 class LatticeState:
     """Interior channel states of an LGCA, with a species axis.
 
@@ -441,7 +459,8 @@ class LatticeState:
         if values.shape[:len(self._dims)] == padded:
             return values
         if values.shape[:len(self._dims)] != self._dims:
-            raise ValueError(f"field {name!r} has shape {values.shape}, which does not match the lattice")
+            raise ValueError(f"field {name!r} has shape {values.shape}, which does not match the lattice; its first "
+                             f"axes must be those of the lattice, {self._dims}")
         return _pad_field(self._lgca, name, values)
 
     @property

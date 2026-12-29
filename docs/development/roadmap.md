@@ -51,6 +51,17 @@ the 30 September review are done, apart from the items below:
   with software rendering); measurements of one's own, built from blocks like
   the rules.
 
+- Compiled core (`architecture.md`, "Compiled core"). To release it: a trusted publisher for the project `biolgca-core` on
+  PyPI (repository `sisyga/biolgca`, workflow `core-wheels.yml`, environment `pypi`), then the tag `core-v0.1.0`, and the
+  version of biolgca with the extra `fast` after that. Rules that a student may write and that still run in NumPy, in
+  the order of their use: one random number for the whole lattice, `np.roll` along the lattice, `np.interp` and long
+  tables read with the state, `values[cells.node] += ...`, `np.array([a, b])` of arrays of the state; the inflow
+  boundary. Not tried: ARM, Safari on a Mac or iPhone.
+- From a test as a student with new projects (2026-12-28): a measure of the position of the front in Studio (the number of
+  cells misleads in questions about invasion); a warning for a rule that returns an array and changes nothing; the name of
+  the term, not of the reorientation, where the report says why NumPy runs it; the shape of fields checked when a model is
+  built; numbers inside responses (Hill and others) in Studio's comparisons.
+
 ### Optional engineering (when profiling or users ask)
 
 - Field solver, direct backend: a chord finishing step and SuperLU's
@@ -125,6 +136,8 @@ Decisions for the maintainer; details and numbers are in
   objects remain for class-based operators that are not registered, and for
   objects that hold more than their name and parameters or that another
   object refers to.
+- The compiled core is optional, NumPy stays the default and the reference. A seed may give another run in the core than in
+  NumPy, with the same statistics (2026-12-27).
 - Rules built in Studio are data, not code: a block program in the parameters
   of a registered operator (`lgca.blocks`), so that model files never run
   code. The Python shown for a rule is the source that runs (2026-12-23).

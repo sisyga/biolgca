@@ -1,6 +1,7 @@
 // What the panel knows about rules: their entry in the catalogue, title, colour, parameters, and the cues
 // that point a cell somewhere. Reads the store, changes nothing.
 import { catalogue, doc, family, info, GEOMETRY } from '../store.js';
+import { detailsOf, isPython } from './python.js';
 
 export const isBlocks = (rule) => !!rule?.name?.startsWith('blocks.');
 export const isCombined = (rule) => rule?.type === 'reorientation';
@@ -11,7 +12,7 @@ export const GROUPS = {
   growth: { title: 'Growth and death', color: 'var(--growth)', icon: 'sprout', help: 'Division and death' },
   switching: { title: 'Switching', color: 'var(--switching)', icon: 'shuffle', help: 'Changes of type, behaviour or traits' },
   fields: { title: 'Fields', color: 'var(--fields)', icon: 'droplets', help: 'Signals, nutrients, matrix' },
-  custom: { title: 'Your own', color: 'var(--custom)', icon: 'blocks', help: 'Built from blocks' },
+  custom: { title: 'Your own', color: 'var(--custom)', icon: 'blocks', help: 'Built from blocks or written in Python' },
 };
 const GROUP_OF_KIND = { reorientation: 'movement', birth_death: 'growth', phenotype_switch: 'switching', field: 'fields' };
 
@@ -38,6 +39,11 @@ export function describeRule(rule) {
     const entry = describeName(rule.name);
     return { ...entry, title: rule.parameters?.title || 'Your own rule', color: 'var(--custom)', icon: 'blocks', group: 'custom', parameters: [], families: entry.known ? entry.families : null,
       summary: rule.parameters?.program?.length ? 'Built from blocks.' : 'Empty. Build it from blocks.' };
+  }
+  if (isPython(rule)) {
+    const { name = 'python rule', parameters = [], families = null, summary = '', error } = detailsOf(rule) || {};
+    return { name, title: rule.parameters?.title || 'My rule', color: 'var(--custom)', icon: 'file-code', group: 'custom', parameters, families, species: 'any', known: true,
+      summary: error ? 'This code does not run yet.' : summary || 'Written in Python.' };
   }
   if (isCombined(rule)) {
     const names = (rule.terms || []).map((term) => cueTitle(term).toLowerCase());

@@ -1,0 +1,33 @@
+[package]
+name = "lgca_core"
+version = "0.1.0" # also in pyproject.toml
+edition = "2021"
+rust-version = "1.85"
+description = "Compiled core of biolgca: runs recorded rules node by node"
+license = "BSD-3-Clause"
+repository = "https://github.com/sisyga/biolgca"
+publish = false # on crates.io; the package of PyPI is biolgca-core (pyproject.toml)
+
+[lib]
+name = "lgca_core"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+profile = [] # time per operation, lgca_core.profile()
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
+numpy = "0.30"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+# a mistake raises PanicException; for the browser build with CARGO_PROFILE_RELEASE_PANIC=abort (browser/README.md)
+panic = "unwind"
+
+[lints.clippy]
+# CI fails on wrong or suspicious code; opinions on style change with every version of clippy
+style = { level = "allow", priority = -1 }
+complexity = { level = "allow", priority = -1 }
+perf = { level = "allow", priority = -1 }
