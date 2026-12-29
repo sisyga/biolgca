@@ -34,7 +34,8 @@ NumPy stays the default; models that do not ask for the core give the same numbe
   - comparisons take the probability and the size of mutations.
 - Errors in your own rules, in initializers, fields and the paths of a sweep say what to write instead.
 - biolgca Studio as a web page without a server (`browser/`), with the compiled core and a place to write rules in Python.
-  One command builds it; it is checked in Chromium, Firefox and WebKit. It is not published yet.
+  One command builds it; it is checked in Chromium, Firefox and WebKit. The branch `develop` is published at
+  <https://sisyga.github.io/biolgca/> as a preview.
 
 ### Changed
 

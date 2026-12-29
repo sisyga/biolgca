@@ -11,6 +11,9 @@ import { atHome } from '../lessons/state.js';
 import { ThemeMenu } from './thememenu.js';
 import { MOD } from './shortcuts.js';
 
+/** What browser/build.py --label says about the version of a published page; the server has none. */
+const label = window.studioLabel;
+
 /** The name of the model; click it to change it. */
 function ModelName() {
   const title = doc.value.model.description.title, [draft, setDraft] = useState(null);
@@ -39,6 +42,7 @@ export function TopBar() {
   return html`<header class="topbar">
     ${!building && html`<${Button} class="only-narrow" kind="ghost" icon="panel-left" tip="Rules and setup" active=${drawer === 'left'} onClick=${() => (drawer === 'left' ? setUi({ drawer: null }) : showSide('left'))} />`}
     <div class="wordmark"><img src="/static/icon.svg" alt="" width="26" height="26" /><span>biolgca <b>Studio</b></span></div>
+    ${label && html`<span class="badge label" data-tip=${label.tip || undefined}>${label.text}</span>`}
     <nav class="group files" aria-label="Files">
       <${Button} kind="ghost" icon="plus" class="labelled" tip="Start a new model" onClick=${() => setDialog('new')}>New<//>
       <${Button} kind="ghost" icon="book-open" class="labelled" data-tour="examples" tip="Examples" onClick=${() => setDialog('gallery')}>Examples<//>

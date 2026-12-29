@@ -55,7 +55,10 @@ that reproduces published LGCA models with these rules.
 
 ## Quick start
 
-To try biolgca without installing anything, open the
+To try biolgca without installing anything, open
+**[biolgca Studio](https://sisyga.github.io/biolgca/)**, the graphical interface: watch and change examples, take a
+lesson, or build a model from blocks. It is a preview of version 3.0 and runs entirely in your browser; the first visit
+downloads about 26 MB. If you prefer notebooks, open the
 [first tutorial in your browser](https://biolgca.readthedocs.io/en/latest/lite/notebooks/index.html?path=tutorials/01_fundamentals.ipynb)
 and choose *Run > Run All Cells*. Every notebook of the
 [documentation](https://biolgca.readthedocs.io/) has such a button. To install it:
@@ -95,6 +98,19 @@ and choose *Run > Run All Cells*. Every notebook of the
 
    `beta` sets how strongly cells align with their neighbours. Try `beta=0`
    (no alignment) or `density=0.2` (sparser cells) and run again.
+
+### Version 3.0, before its release
+
+Version 3.0 adds the compiled core, which runs models several times faster. Until it is released it is on the branch
+`develop`, and `pip install "biolgca[fast]"` does not work yet. [Install Rust](https://rustup.rs), which compiles the core,
+then:
+
+```bash
+git clone --branch develop https://github.com/sisyga/biolgca.git
+cd biolgca
+uv sync --extra gui --extra fast
+uv run biolgca studio
+```
 
 ## Build a model from mechanisms
 

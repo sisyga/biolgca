@@ -13,8 +13,22 @@ runs from Python and the command line.
    A model in Studio: its rules (left), the running lattice (middle) and
    measurements of every step (right).
 
+Try it without installing anything
+----------------------------------
+
+`Open biolgca Studio in your browser <https://sisyga.github.io/biolgca/>`_. Everything runs on your own
+computer: the page has no server that sees your models. The first visit
+downloads about 26 MB. The page is a preview of version 3.0.
+
+Models are kept in the browser until you clear its data; **Save** writes them to
+a file, which the installed Studio opens too. Rules written in Python work only on
+this page. For large lattices and long comparisons, install biolgca: a
+comparison then uses several processor cores.
+
 Start
 -----
+
+Once biolgca is installed (:doc:`../getting_started`):
 
 .. code-block:: bash
 

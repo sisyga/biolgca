@@ -43,6 +43,7 @@
 .topbar .btn.active { border-color: transparent; background: var(--panel-3); color: var(--ink); }
 .wordmark { display: flex; flex: none; align-items: center; gap: 9px; padding-right: var(--s1); font-size: 15px; letter-spacing: -.01em; white-space: nowrap; }
 .wordmark b { font-weight: 600; }
+.topbar .label { flex: none; }
 .model-name { display: flex; flex: 0 1 auto; align-items: center; gap: var(--s2); min-width: 60px; }
 .model-name .sizer { display: inline-grid; min-width: 0; max-width: 340px; }
 .model-name .sizer::after { content: attr(data-text); grid-area: 1 / 1; visibility: hidden; overflow: hidden; height: var(--control); padding: 0 9px; font-weight: 600; white-space: pre; }
@@ -228,7 +229,7 @@
   .ways, .concepts, .concept-words, .shortcut-groups { grid-template-columns: minmax(0, 1fr); } .pick-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 }
 @media (max-width: 700px) {   /* phones: the bar keeps what a thumb needs; a server that answers needs no mark */
-  .wordmark, .topbar .redo, .server-state.ok { display: none; }
+  .wordmark, .topbar .label, .topbar .redo, .server-state.ok { display: none; }
   .topbar { gap: 4px; padding: 0 6px; } .topbar .group.end { gap: 0; }
   .server-state { margin: 0; padding: 0 5px; }
   .model-name { flex: 1 1 0; min-width: 0; } .model-name .sizer { min-width: 0; max-width: 100%; }

@@ -1,0 +1,101 @@
+name: Studio on the web
+
+# Builds biolgca Studio as a page without a server (browser/README.md), tries it in a browser and publishes it at
+# https://sisyga.github.io/biolgca/. A pull request only builds and tries it.
+#
+# The repository settings must allow this: Pages > Source is "GitHub Actions", and the environment `github-pages`
+# accepts deployments from the branch below. Once version 3.0 is released, publish from `master` instead: change the
+# two `branches`, take `--label` away, and let the environment accept `master`.
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop]
+    paths:
+      - ".github/workflows/pages.yml"
+      - "browser/**"
+      - "lgca/**"
+      - "rust/**"
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # a deployment under way is finished
+
+env:
+  PLAYWRIGHT: "1.63.0"
+
+jobs:
+  build:
+    name: Build and try the page
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"  # as in .github/actions/pyodide-core
+          targets: wasm32-unknown-emscripten
+      - name: Build the page
+        run: >-
+          uv run --no-project python browser/build.py "$RUNNER_TEMP/web" --install --tools "$RUNNER_TEMP/tools"
+          --label "3.0 preview: Built from the branch develop, before the release of 3.0"
+      - name: Run the examples on the desktop, to compare
+        run: |
+          uv sync --locked --extra fast
+          uv run --no-sync python browser/tests/reference.py "$RUNNER_TEMP/web/reference.json"
+      - name: Try the page in Chromium
+        run: |
+          npm install --no-save --prefix browser/tests "playwright@$PLAYWRIGHT"
+          browser/tests/node_modules/.bin/playwright install --with-deps chromium
+          node browser/tests/check.mjs "$RUNNER_TEMP/web/site" chromium "$RUNNER_TEMP/web/reference.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reference
+          path: ${{ runner.temp }}/web/reference.json
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/web/site
+
+  deploy:
+    name: Publish
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      address: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  live:
+    name: Try the published page
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: reference
+          path: ${{ runner.temp }}
+      - name: Try it in Chromium
+        env:
+          ADDRESS: ${{ needs.deploy.outputs.address }}
+        run: |
+          npm install --no-save --prefix browser/tests "playwright@$PLAYWRIGHT"
+          browser/tests/node_modules/.bin/playwright install --with-deps chromium
+          node browser/tests/check.mjs "$ADDRESS" chromium "$RUNNER_TEMP/reference.json"

@@ -56,6 +56,11 @@ Install the core
 
    python -m pip install "biolgca[fast]"
 
+.. note::
+
+   This works once version 3.0 is released. Until then, build the core from its
+   source: :ref:`install-3-0`.
+
 There are wheels for Linux, macOS and Windows. In a clone of the repository,
 ``uv sync --extra fast`` builds the core from its source, which needs `Rust
 <https://rustup.rs>`_.

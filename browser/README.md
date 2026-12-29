@@ -28,6 +28,12 @@ A comparison of parameter values runs in a second worker, so that the model on t
 about 300 MB, and is closed after a minute without work. Phones and tablets do without it: there the model and the
 comparison take turns.
 
+## The published page
+
+`.github/workflows/pages.yml` builds the page from every push to the branch `develop`, runs the checks below in Chromium,
+publishes it at <https://sisyga.github.io/biolgca/> and runs them again there. `--label 'TEXT: TIP'` is the mark beside the
+name in the top bar, which says that the page is a preview.
+
 ## Checks
 
 ```bash
@@ -37,7 +43,7 @@ node browser/tests/check.mjs OUT/site firefox REFERENCE.json
 xvfb-run -a node browser/tests/check.mjs OUT/site webkit REFERENCE.json
 ```
 
-They start the page, run all examples and compare the cells with those of the reference, write a rule in Python, run a
+Instead of the folder, `check.mjs` also takes the address of a published page. The checks start the page, run all examples and compare the cells with those of the reference, write a rule in Python, run a
 comparison, and save and open files. Chromium runs through the npm package `playwright`, Firefox needs `geckodriver`, and
 WebKit is WebKitGTK (package `webkit2gtk-driver` of Debian and Ubuntu). Safari itself has to be tried on a Mac or iPhone.
 
