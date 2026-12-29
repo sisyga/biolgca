@@ -11,9 +11,9 @@ globalThis.gpuLab = async (commit, files, stub = true) => {
       py = await loadPyodide({ indexURL: base + 'py/', stdout: (line) => { lines.push(line); }, stderr: (line) => { lines.push(line); } });
       await py.loadPackage(config.packages, { messageCallback() {} });
       for (const wheel of config.wheels) py.unpackArchive(await (await fetch(new URL(wheel, base))).arrayBuffer(), 'wheel');
-      const place = py.runPython('import site; site.getsitepackages()[0]') + '/';
+      const place = '/home/pyodide/';
       for (const file of files) { const to = place + file; py.FS.mkdirTree(to.slice(0, to.lastIndexOf('/'))); py.FS.writeFile(to, await text(raw + file)); }
-      ${stub ? "py.runPython('import sys, types; sys.modules[\"lgca_core\"] = types.SimpleNamespace(INTERFACE=3, __version__=\"none\")');" : ''}
+      ${stub ? "py.runPython('import sys, types; sys.modules[\"lgca_core\"] = types.SimpleNamespace(INTERFACE=3, TOO_MANY=2**31-1, cores=lambda: 1, __version__=\"none\")');" : ''}
     }
     onmessage = async ({ data }) => {
       try {

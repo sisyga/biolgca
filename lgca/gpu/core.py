@@ -63,7 +63,7 @@ class GpuCore:
             if old is not None:
                 self.card.copy(old, self.buffer, old.size)
             else:
-                self.flags, self.params = self.card.buffer(16), None
+                self.clock, self.failed, self.params = self.card.buffer(8), self.card.buffer(4), None
         for place, words in self.waiting.items():
             self.card.write(self.buffer, 4 * place, words)
         self.waiting.clear()
@@ -179,9 +179,10 @@ class GpuCore:
         if self.params is None or self.params.size < words.nbytes:
             self.params, self.bound = self.card.buffer(max(words.nbytes, 256)), None
         self.card.write(self.params, 0, words)
-        self.card.write(self.flags, 0, np.array([_RUNNING, 0, 0, 0], dtype=np.uint32))
+        self.card.write(self.clock, 0, np.array([_RUNNING, 0], dtype=np.uint32))
+        self.card.write(self.failed, 0, np.array([_RUNNING], dtype=np.uint32))
         if self.bound is None:
-            self.bound = self.card.bind(self.buffer, self.flags, self.params)
+            self.bound = self.card.bind(self.buffer, self.clock, self.params, self.failed)
 
     def run_program(self, index, seed, first, steps, propagate, threads=1):
         """Up to ``steps`` time steps: how many were made, and the guard that stopped the run or -1."""
@@ -193,7 +194,7 @@ class GpuCore:
         steps = min(steps, max(1, int(_BATCH / self.per_step)))
         started = time.perf_counter()
         self.card.run(pipelines, self.bound, steps)
-        guard, done = self.card.read(self.flags, 0, 8).tolist()
+        guard, done = self.card.read(self.clock, 0, 8).tolist()
         self.per_step = min(4 * self.per_step, max((time.perf_counter() - started) / steps, self.per_step / 4, 1e-6))
         return done, -1 if guard == _RUNNING else guard
 

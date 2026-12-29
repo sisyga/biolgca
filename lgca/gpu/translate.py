@@ -5,8 +5,9 @@ becomes one shader, which a graphics card runs for all nodes at once. Sums over 
 shaders of their own.
 
 All arrays lie in one buffer, ``data``, at places that :class:`Memory` gives out: the cells, with volume exclusion as one
-bit per channel, and the globals as numbers in single precision. A guard that fails writes its number into ``flags``; the
-shaders after it do nothing any more, so that the state stays that of the last whole step.
+bit per channel, and the globals as numbers in single precision. A guard that fails writes its number into ``failed``.
+A shader between the stages and those that change the state notes it in ``clock``; the shaders after it do nothing any
+more, so that the state stays that of the last whole step. Only the guards use atomic operations: they are slow.
 """
 
 from __future__ import annotations
@@ -23,12 +24,14 @@ NOWHERE = 0x7fffffff
 LARGEST_NODES = 2 ** 24  # their numbers stay exact in single precision
 _HEADER = """
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;
-@group(0) @binding(1) var<storage, read_write> flags: array<atomic<u32>, 4>;   // guard, steps done
+@group(0) @binding(1) var<storage, read_write> clock: array<u32, 2>;   // guard that failed, steps done
 @group(0) @binding(2) var<storage, read> params: array<u32>;   // infinity, seed (2), first step (1), then constants
 const RUNNING = 0xffffffffu;
 fn number(at: u32) -> f32 { return bitcast<f32>(data[at]); }
-fn stopped() -> bool { return atomicLoad(&flags[0]) != RUNNING; }
-fn stop(guard: u32) { atomicMin(&flags[0], guard); }
+"""
+_GUARDS = """
+@group(0) @binding(3) var<storage, read_write> failed: atomic<u32>;
+fn stop(guard: u32) { atomicMin(&failed, guard); }
 """
 PARAMETERS = 4  # words in front of the constants
 
@@ -62,14 +65,14 @@ def library() -> str:
     return resources.files(__package__).joinpath("library.wgsl").read_text(encoding="utf-8")
 
 
-def shader(body, entries, before="", library_=True, check=True) -> str:
+def shader(body, entries, before="", library_=True) -> str:
     """A whole shader: ``body`` runs for ``i`` from 0 to ``entries - 1``."""
     groups = -(-entries // GROUP)
     wide = min(groups, 65535)
-    return (_HEADER + (library() if library_ else "") + before + f"""
+    return (_HEADER + (_GUARDS if "stop(" in body else "") + (library() if library_ else "") + before + f"""
 @compute @workgroup_size({GROUP}) fn main(@builtin(global_invocation_id) id: vec3u) {{
   let i = id.x + id.y * {wide * GROUP}u;
-  if (i >= {entries}u{" || stopped()" if check else ""}) {{ return; }}
+  if (i >= {entries}u || clock[0] != RUNNING) {{ return; }}
 {body}}}
 """)
 
@@ -175,7 +178,7 @@ class _Stage:
         for word in sorted(self.words):
             lines.append(f"let w{word} = data[{own.cells + word * own.nodes}u + i];")
         if self.random:
-            lines.append(f"start_rng(i, {self.number}u, params[3] + atomicLoad(&flags[1]));")
+            lines.append(f"start_rng(i, {self.number}u, params[3] + clock[1]);")
         for table, directions in self.around.items():
             place, class_at, many = self.tables[table]
             lines.append(f"let row{table} = {place}u + data[{class_at}u + i] * {many}u;")
@@ -213,7 +216,7 @@ class _Stage:
         elif operation == 4:
             self.lines.append(f"if ({value(given[1])} != 0.0) {{ stop({given[0]}u); }}")
         elif operation == 5:
-            self.new(out[0], "f32(params[3] + atomicLoad(&flags[1]))")
+            self.new(out[0], "f32(params[3] + clock[1])")
         elif operation in _ONE:
             self.new(out[0], _ONE[operation].format(value(given[0])))
         elif operation in _TWO:
@@ -492,6 +495,11 @@ def translate(layout, tables, moves, scratch, stages, constants, commits, sums, 
             stage = _Stage(layout, constants, number, tables, sums)
             body = stage.write(code)
             passes.append(Pass(shader(body, layout.nodes, "".join(stage.functions.values())), layout.nodes, f"stage {number}"))
+    guards = any("failed" in own.code for own in passes)
+    count = "  clock[1] += 1u;\n"
+    if guards:
+        count = "  let own = atomicLoad(&failed);\n  if (own != RUNNING) { clock[0] = own; } else { clock[1] += 1u; }\n"
+    passes.append(Pass(shader(count, 1, _GUARDS if guards else "", False), 1, "clock"))
     pairs = [(layout.globals[at], layout.globals[to]) for at, to in commits if at != to]
     if pairs:
         passes.append(_copy(layout, pairs, "fields"))
@@ -500,5 +508,4 @@ def translate(layout, tables, moves, scratch, stages, constants, commits, sums, 
         if not writes_cells(stages):
             passes.append(_copy(layout, whole, "cells"))
         passes.append(_propagation(layout, moves) if propagate else _copy(layout, [(b, a) for a, b in whole], "cells"))
-    passes.append(Pass(shader("  atomicAdd(&flags[1], 1u);\n", 1, library_=False), 1, "count"))
     return passes

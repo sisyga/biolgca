@@ -11,7 +11,7 @@ from .translate import UnsupportedError
 __all__ = ["card"]
 
 _STORAGE, _COPY_FROM, _COPY_TO, _COMPUTE = 0x80, 0x4, 0x8, 0x4  # flags of WebGPU
-_KINDS = ("storage", "storage", "read-only-storage")  # data, flags, params
+_KINDS = ("storage", "storage", "read-only-storage", "storage")  # data, clock, params, failed
 _CARDS = []
 
 
