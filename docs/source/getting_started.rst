@@ -1,7 +1,9 @@
 Getting started
 ===============
 
-To look around first, install nothing: every notebook of the
+To look around first, install nothing:
+`biolgca Studio <https://sisyga.github.io/biolgca/>`_, the graphical interface, runs in your browser
+(a preview of version 3.0), and every notebook of the
 :doc:`tutorials/index` and the :doc:`zoo/index` has a button "Try it in your
 browser" that runs it in the browser. For work of your own, install biolgca.
 
@@ -46,7 +48,8 @@ the same way, for example ``uv run python my_simulation.py``, or activate
 ``.venv`` as usual.
 
 To start without programming, open the graphical interface,
-:doc:`how_to/studio`, with ``uv run biolgca studio``.
+:doc:`how_to/studio`, with ``uv run biolgca studio``, or `on the web
+<https://sisyga.github.io/biolgca/>`_.
 
 Without uv, biolgca installs into any Python 3.11+ environment: from PyPI
 with ``python -m pip install "biolgca[notebooks]"``, from a clone with
