@@ -102,12 +102,13 @@ _SCRIPT = """
       device.queue.submit([encoder.finish()]);
     },
     async pipeline(code) {
-      device.pushErrorScope("validation");
       const module = device.createShaderModule({code});
-      const made = await device.createComputePipelineAsync({layout, compute: {module, entryPoint: "main"}});
-      const error = await device.popErrorScope();
-      if (error) throw new Error(error.message);
-      return made;
+      try {
+        return await device.createComputePipelineAsync({layout, compute: {module, entryPoint: "main"}});
+      } catch (error) {
+        const { messages } = await module.getCompilationInfo(), lines = code.split("\\n");
+        throw new Error(messages.map((own) => `${own.message}: ${lines[own.lineNum - 1]}`).join("; ") || error.message);
+      }
     },
     bind: (...buffers) => device.createBindGroup({layout: group, entries: buffers.map((buffer, binding) => ({binding, resource: {buffer}}))}),
     run(pipelines, groups, bound, times) {
