@@ -392,11 +392,12 @@ class Session:
         """References to the present cells and fields, for a document that starts from them."""
         with self._touch():
             state, look = self.model.spec.state, self._look()
-            nodes, count = None, int(look.counts.sum())
+            nodes, count, lattice = None, int(look.counts.sum()), documents.lattice_of(self.document["model"])
             if message.get("cells", True):
                 counts = look.counts if state.n_species > 1 else look.counts[..., 0, :]
-                nodes = self.assets.put(counts.astype(bool) if state.volume_exclusion else smallest(counts))
-            fields = {str(name): self.assets.put(look.field(name)) for name in message.get("fields") or ()}
+                nodes = documents.with_like(self.assets.put(
+                    counts.astype(bool) if state.volume_exclusion else smallest(counts)), self.assets, lattice)
+            fields = {str(name): documents.with_like(self.assets.put(look.field(name)), self.assets, lattice, cells=False) for name in message.get("fields") or ()}
             traits = self._traits_of_the_start(look) if nodes is not None and state.identity_based else {}
             return {"nodes": nodes, "fields": fields, "traits": traits, "count": count, "step": self.step_number}
 

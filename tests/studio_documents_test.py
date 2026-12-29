@@ -31,7 +31,12 @@ from lgca.studio.documents import (
     spec_from_document,
 )
 from lgca.studio.frames import channel_counts
-from lgca.studio.patterns import lattice_of
+from lgca.studio.patterns import (
+    lattice_of,
+    pattern_of_field,
+    similar_cells,
+    similar_field,
+)
 
 DIMS = {"lin": [40], "square": [24, 30], "hex": [24, 30], "cubic": [10, 11, 12], "moore": [8, 9, 10]}
 
@@ -112,6 +117,34 @@ def test_the_density_of_a_pattern_is_met():
         nodes = spec_of(made).state.nodes
         assert nodes[:40].sum(axis=-1).mean() == pytest.approx(3, rel=0.03)
         assert nodes[40:].sum() == 0
+
+
+@pytest.mark.parametrize("exclusion, channels", [(True, "all"), (False, [0, 2, 5]), (False, "rest")])
+def test_an_exact_region_holds_the_same_number_on_every_node(exclusion, channels):
+    region = cells(density=2, channels=channels, exact=True, shape="disc", center=[0.5, 0.5], radius=0.3)
+    nodes = np.asarray(spec_of(document("hex", [10, 8], restchannels=1, volume_exclusion=exclusion, nodes=region)).state.nodes)
+    total, used = nodes.sum(-1), {"all": range(7), "rest": [6]}.get(channels) if isinstance(channels, str) else channels
+    assert set(np.unique(total)) == {0, 2} and not np.delete(nodes, used, axis=-1).any()
+    assert channels == "rest" or len(np.unique(nodes[total > 0], axis=0)) >= 3  # in channels drawn at random
+
+
+def test_given_cells_and_fields_have_shapes_that_are_like_them():
+    lattice = lattice_of(document("square", [20, 20], boundary="reflecting", restchannels=1)["model"])
+    nodes = np.zeros((20, 20, 5), dtype=bool)
+    nodes[:3, :, 4] = True                                    # a layer of resting cells at the left edge
+    x, y = np.indices((20, 20))
+    disc = (x - 12)**2 + (y - 11)**2 <= 9
+    nodes[disc, 0] = nodes[disc, 1] = True                    # and a disc of moving ones
+    layer, ball = similar_cells(nodes, lattice)["regions"]
+    assert layer == {"shape": "rectangle", "from": [0, 0], "to": [0.15, 1], "species": 0, "density": 1, "channels": "rest", "exact": True}
+    assert ball["shape"] == "disc" and ball["channels"] == "velocity" and ball["density"] == 2
+    assert ball["center"] == pytest.approx([12.5 / 20, 11.5 / 20]) and ball["radius"] == pytest.approx(3 / 20, abs=0.01)
+    scattered = np.random.default_rng(1).random((20, 20, 5)) < 0.05
+    only, = similar_cells(scattered, lattice)["regions"]
+    assert only["shape"] == "rectangle" and only["density"] == pytest.approx(0.25, abs=0.1)
+    area = pattern_of_field(np.where(x < 5, 2.0, 0.5), lattice)
+    assert area == {"$pattern": "area", "center": [0.125, 0.5], "size": [0.25, 1], "value": 2.0, "base": 0.5}
+    assert similar_field(x + 0.1 * y, lattice)["$pattern"] == "constant"
 
 
 def test_cells_spread_evenly_are_the_density_of_the_model():
@@ -465,6 +498,11 @@ def test_every_example_runs(entry):
     lgca = run(spec, 2)
     assert channel_counts(lgca).sum() > 0
     model, studio = made["model"], made["studio"]
+    given = gallery.load(entry["id"]).state.nodes
+    if not entry["id"].startswith("start:") and given is not None:
+        assert np.array_equal(spec.state.nodes, given)
+    for part in (model["state"]["nodes"], *model["state"]["fields"].values()):  # what it becomes on another lattice
+        assert not isinstance(part, dict) or "$pattern" in part or "$pattern" in part["like"]
     assert model["description"]["title"] == entry["title"] and studio["notes"]
     view, state = studio["view"], model["state"]
     assert view["mode"] in ("cells", "density", "flux", "species", "field", "trait")

@@ -3,6 +3,7 @@
 import { computed } from '../lib.js';
 import { catalogue, edit, undo, series, defaultSpecies, isVectorField, SPECIES_COLORS } from '../store.js';
 import { toast } from '../ui.js';
+import { carryDims, carryField, carryRegions, exactCells, moreRoom, scaled } from './carry.js';
 
 export const GEOMETRIES = {
   lin: { label: 'Line', d: 1, v: 2, axes: ['Length'], sizes: [100, 300, 1000], max: 20000, default: [200],
@@ -55,7 +56,7 @@ const finite = (value, fill) => (value === null || value === undefined || !Numbe
 /** A region with every value it needs: files written by hand may leave some out. */
 function regionOf(region, d) {
   const { shape = 'everywhere', species, density, channels } = region ?? {};
-  const full = { shape: ['disc', 'rectangle'].includes(shape) ? shape : 'everywhere', species: finite(species, 0), density: finite(density, 0), channels: channels ?? 'all' };
+  const full = { shape: ['disc', 'rectangle'].includes(shape) ? shape : 'everywhere', species: finite(species, 0), density: finite(density, 0), channels: channels ?? 'all', ...(region?.exact ? { exact: true } : {}) };
   if (full.shape === 'disc') return { ...full, center: positionOf(region.center, d, 0.5), radius: finite(region.radius, 0.1) };
   if (full.shape === 'everywhere') return full;
   const from = positionOf(region.from, d, 0), to = positionOf(region.to, d, 1);
@@ -86,7 +87,7 @@ export function writeStart(draft, regions) {
   const { state } = draft.model;
   state.initializer = null;
   const [only] = regions;
-  if (regions.length === 1 && state.n_species === 1 && only.shape === 'everywhere' && only.channels === 'all') { state.nodes = null; state.density = only.density; return; }
+  if (regions.length === 1 && state.n_species === 1 && only.shape === 'everywhere' && only.channels === 'all' && !only.exact) { state.nodes = null; state.density = only.density; return; }
   state.density = null;
   state.nodes = { $pattern: 'cells', regions };
 }
@@ -136,10 +137,16 @@ export const measuredStart = computed(() => { void series.version.value; return 
 
 // ----------------------------------------------------- following a change of the model
 
-/** Makes a document consistent after a change of the lattice or the cells; returns what had to change, in words. */
-function settle(draft, before) {
-  const notes = [], { space, state } = draft.model, geometry = GEOMETRIES[space.geometry], old = before.model;
-  const { d } = geometry;
+/** The start of `old` as regions, also of an array that has some `like` it; null if there are none. */
+const regionsOf = (model) => startOf(model.state.nodes?.like ? { ...model, state: { ...model.state, nodes: model.state.nodes.like } } : model).regions ?? null;
+
+/**
+ * Makes a document consistent after a change of the lattice or the cells; returns what had to change, in words.
+ * `old` is the model that the starting cells and fields were made for.
+ */
+function settle(draft, old, before = old) {
+  const notes = [], { space, state } = draft.model, geometry = GEOMETRIES[space.geometry];
+  const { d } = geometry, moves = space.geometry !== old.space.geometry;
   if (space.boundary === 'inflow' && d !== 2) { space.boundary = 'reflecting'; notes.push('Inflow needs a 2D lattice: the edges now reflect.'); }
   if (Array.isArray(space.dims) && space.dims.length !== d) space.dims = geometry.default;
   if (space.geometry === 'hex' && space.boundary === 'periodic') {
@@ -149,58 +156,66 @@ function settle(draft, before) {
   if (state.identity_based && state.n_species > 1) { resizeSpecies(draft, null, 1); }
   if (familyOf(state) === 'nove_ib' && state.restchannels !== 1) state.restchannels = 1;
   if (!state.identity_based && Object.keys(state.traits).length) { notes.push('Traits need individual cells: removed.'); state.traits = {}; }
+  // A crowding scale of all channels stays one
+  if (moves && state.volume_exclusion && state.capacity !== null && state.capacity === channelCount(old)) state.capacity = channelCount(draft.model);
 
   // Starting cells
   const dims = dimsOf(space), K = channelCount(draft.model);
-  let replaced = false;
   if (state.nodes?.$array) {
     const shape = state.nodes.shape.join(), fits = [[...dims, K].join(), [...dims, state.n_species, K].join()];
     const other = familyOf(state) !== familyOf(old.state) && state.nodes.dtype !== 'bool';
     if (!(state.n_species > 1 ? shape === fits[1] : fits.includes(shape)) || other) {
-      const cells = measuredStart.peek(), density = cells ? cells / nodesOf(old.space) : 0.2 * channelCount(old);
-      state.nodes = null; replaced = true;
-      const each = Number(Math.min(density / state.n_species, cellLimit(draft.model) * 0.9).toPrecision(2));
-      writeStart(draft, Array.from({ length: state.n_species }, (_, species) => ({ shape: 'everywhere', species, density: each, channels: 'all' })));
-      notes.push('The starting cells no longer fit: cells now start everywhere, at about the same density.');
-    }
-  } else if (state.initializer && space.geometry !== old.space.geometry) writeStart(draft, startOf({ space: old.space, state: before.model.state }).regions ?? []);
-  if (state.nodes?.$pattern === 'cells') {
-    const fit = (values, fill) => Array.from({ length: d }, (_, axis) => values?.[axis] ?? fill);
-    state.nodes.regions = startOf({ space: old.space, state }).regions.map((region) => {
-      const next = { ...region };
-      if (region.center) next.center = fit(region.center, 0.5);
-      if (region.center && region.radius * radiusUnit(old.space) < 0.51) {  // one node stays one node
-        next.center = next.center.map((v, axis) => Number(((Math.min(dims[axis] - 1, Math.floor(v * dims[axis])) + 0.5) / dims[axis]).toFixed(5)));
-        next.radius = Number((0.5 / radiusUnit(space)).toFixed(5));
+      if (state.nodes.like?.regions.length && state.nodes.like.regions.every((region) => (region.species ?? 0) < state.n_species)) {
+        state.nodes = state.nodes.like;
+        notes.push('The starting cells were placed one by one for the old lattice: simple shapes now take their place.');
+      } else {
+        const cells = measuredStart.peek(), density = cells ? cells / nodesOf(before.space) : 0.2 * channelCount(old);
+        state.nodes = null;
+        const each = Number(Math.min(density / state.n_species, cellLimit(old) * 0.9).toPrecision(2));
+        writeStart(draft, Array.from({ length: state.n_species }, (_, species) => ({ shape: 'everywhere', species, density: each, channels: 'all' })));
+        notes.push('The starting cells no longer fit: cells now start everywhere, at about the same density.');
       }
-      if (region.from) { next.from = fit(region.from, 0); next.to = fit(region.to, 1); }
-      if ((region.channels === 'rest' && !restOf(state)) || (Array.isArray(region.channels) && region.channels.some((channel) => channel >= K))) next.channels = 'all';
-      next.density = Math.min(region.density, cellLimit(draft.model, next.channels));
-      return next;
-    });
-  } else if (state.density !== null && state.density !== undefined) state.density = Math.min(state.density, cellLimit(draft.model) * state.n_species);
+    }
+  } else if (state.initializer && moves) writeStart(draft, startOf(old).regions ?? []);
+  if (state.nodes?.$pattern === 'cells') state.nodes.regions = carryRegions(startOf({ space: old.space, state }).regions, old, draft.model);
+  else if (state.density !== null && state.density !== undefined) state.density = scaled(state.density, moreRoom(old, draft.model), cellLimit(draft.model) * state.n_species, nodesOf(space));
 
   // Fields and traits given node by node or cell by cell
   const oldD = GEOMETRIES[old.space.geometry].d;
   for (const [name, value] of Object.entries(state.fields)) {
-    if (value?.$array && value.shape.slice(0, d).join() !== dims.join()) {
-      const vector = isVectorField(value, oldD);
-      state.fields[name] = vector ? { $pattern: 'direction', angle: 0, strength: 1 } : { $pattern: 'constant', value: 1 };
-      notes.push(`The field “${name}” no longer fits: it is now ${vector ? 'one direction' : 'the same'} everywhere.`);
-    } else if (value?.$pattern) {
-      if (value.center) value.center = Array.from({ length: d }, (_, axis) => value.center[axis] ?? 0.5);
-      if (value.axis >= d) value.axis = 0;
-    }
+    const next = carryField(value, old, draft.model), vector = isVectorField(value, oldD);
+    state.fields[name] = next ?? (vector ? { $pattern: 'direction', angle: 0, strength: 1 } : { $pattern: 'constant', value: 1 });
+    if (next === null) notes.push(`The field “${name}” no longer fits: it is now ${vector ? 'one direction' : 'the same'} everywhere.`);
   }
-  const moved = replaced || ['nodes', 'density', 'initializer'].some((key) => JSON.stringify(state[key]) !== JSON.stringify(old.state[key]));
-  for (const [name, value] of Object.entries(state.traits)) if (value?.$array && moved) { state.traits[name] = 1; notes.push(`The trait “${name}” had one value per cell: it is now 1 for all.`); }
+  if (['nodes', 'density', 'initializer'].some((key) => JSON.stringify(state[key]) !== JSON.stringify(old.state[key]))) {
+    const cells = state.nodes?.$pattern === 'cells' ? exactCells(state.nodes.regions, draft.model) : null;
+    for (const [name, value] of Object.entries(state.traits)) if (value?.$array && value.shape[0] !== cells) { state.traits[name] = 1; notes.push(`The trait “${name}” had one value per cell: it is now 1 for all.`); }
+  }
   return notes;
+}
+
+// The model as it was before its lattice was changed, for as long as nothing else about its start is changed. The
+// next lattice takes its start from there: from 2D over 1D to 3D as from 2D to 3D, and back to 2D as it was.
+let origin = null;  // {model, key}
+const keyOf = (model) => JSON.stringify([model.description.title, model.space, model.state]);
+const originOf = (model) => (origin?.key === keyOf(model) ? origin.model : model);
+
+/** Another geometry for the model, with a size that suits its start; `standard`: the usual size of that geometry. */
+export function toGeometry(model, geometry, standard) {
+  const old = originOf(model);
+  return { ...model.space, geometry, dims: carryDims(geometry, GEOMETRIES[geometry].d === dimsOf(model.space).length ? model : old, regionsOf(old), standard) };
 }
 
 /** `edit` for changes of the lattice, the cells or their start: keeps the document consistent and says so. */
 export function change(label, make, options) {
   let notes = [];
-  edit(label, (draft) => { const before = structuredClone(draft); const extra = make(draft); notes = [...(Array.isArray(extra) ? extra : []), ...settle(draft, before)]; }, options);
+  edit(label, (draft) => {
+    const before = structuredClone(draft.model), extra = make(draft), same = (part) => JSON.stringify(draft.model[part]) === JSON.stringify(before[part]);
+    const lattice = !same('space') && same('state'), old = lattice ? structuredClone(originOf(before)) : before;
+    if (lattice) draft.model.state = structuredClone(old.state);
+    notes = [...(Array.isArray(extra) ? extra : []), ...settle(draft, old, before)];
+    if (lattice) origin = { model: old, key: keyOf(draft.model) };
+  }, options);
   if (notes.length) toast(notes.join(' '), { level: 'warning', duration: 9000, action: { label: 'Undo', onClick: undo } });
 }
 

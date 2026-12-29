@@ -549,6 +549,10 @@ PATTERNS = [
     {"value": "spot", "label": "Spot", "kind": "scalar", "icon": "circle-dot", "parameters": [
         _place(), _number("width", "Width", 0.15, 0.01, 1.0), _number("height", "Height", 1.0, 0.0, 5.0),
         _number("base", "Background", 0.0, 0.0, 5.0)]},
+    {"value": "area", "label": "Area", "kind": "scalar", "icon": "scan", "parameters": [
+        _place(), {"name": "size", "label": "Size", "type": "position", "default": 0.3,
+                   "help": "Fractions of the lattice. 1: from edge to edge."},
+        _number("value", "Inside", 1.0, 0.0, 5.0), _number("base", "Outside", 0.0, 0.0, 5.0)]},
     {"value": "stripes", "label": "Stripes", "kind": "scalar", "icon": "columns-2", "parameters": [
         _AXIS, _number("period", "Distance of the stripes", 0.25, 0.02, 1.0), _number("low", "Low", 0.0, 0.0, 5.0),
         _number("high", "High", 1.0, 0.0, 5.0)]},
