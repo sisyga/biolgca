@@ -7,9 +7,10 @@
 //! The traits of the living cells move with the rows, so that a step reads them one after the other however many cells
 //! there have been. Python has them by label, with those of all dead cells: they are brought there when it asks.
 
-use crate::machine::LANE;
+use crate::machine::{subsets, wide, Streams, CHUNK, LANE};
 use crate::math;
 use crate::sampling::{log_add, Rng};
+use crate::team::{Parts, Team};
 
 /// A slot from which cells leave the lattice.
 pub const OUT: u32 = u32::MAX;
@@ -77,7 +78,7 @@ pub struct Population {
     counts: Vec<u32>,
     targets: Vec<u32>, // of the rows, when the table is sorted
     spare: (Vec<u32>, Vec<u32>, Vec<u8>, Vec<f64>),
-    arrangement: Arrangement,
+    weights: Weights,
 }
 
 impl Population {
@@ -101,7 +102,7 @@ impl Population {
         self.slots.clear();
         self.slots.extend_from_slice(slots);
         self.ends[0] = labels.len();
-        self.sort(&[]);
+        self.sort(&[], &Team::alone());
         self.traits.iter_mut().for_each(|own| own.fetch(&self.label));
     }
 
@@ -200,31 +201,38 @@ impl Population {
         order.extend(new);
     }
 
-    /// Calls `f(node, rows)` for every node that has selected cells.
+    /// The rows of a version whose nodes belong to a chunk: one piece per division, each in the order of the nodes.
     #[inline(always)]
-    fn at_nodes(&mut self, version: usize, selected: &[f64], mut f: impl FnMut(usize, &mut [u32])) {
-        self.order(version);
-        let node = &self.node[..self.ends[version - 1]];
-        let mut rows: Vec<u32> = Vec::with_capacity(64);
-        let mut here = OUT;
-        let each = |row: u32| {
-            if selected[row as usize] == 0.0 {
-                return;
-            }
-            let own = node[row as usize];
-            if own != here {
-                if !rows.is_empty() {
-                    f(here as usize, &mut rows);
-                    rows.clear();
-                }
-                here = own;
-            }
-            rows.push(row);
-        };
-        if version == 1 { (0..node.len() as u32).for_each(each) } else { self.orders[version - 1].iter().copied().for_each(each) }
-        if !rows.is_empty() {
-            f(here as usize, &mut rows);
+    fn pieces(&self, version: usize, chunk: usize) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        let nodes = (chunk * CHUNK) as u32..((chunk + 1) * CHUNK) as u32;
+        (0..version).map(move |k| {
+            let first = if k == 0 { 0 } else { self.ends[k - 1] };
+            let own = &self.node[first..self.ends[k]];
+            first + own.partition_point(|&n| n < nodes.start)..first + own.partition_point(|&n| n < nodes.end)
+        })
+    }
+
+    /// Calls `f(node, rows)` for every node of a chunk that has selected cells.
+    #[inline(always)]
+    fn at_nodes(&self, version: usize, chunk: usize, selected: &[f64], mut f: impl FnMut(usize, &mut [u32])) {
+        let mut rows: Vec<u32> = vec![];
+        for piece in self.pieces(version, chunk) {
+            rows.reserve(piece.len());
+            rows.extend(piece.filter(|&row| selected[row] != 0.0).map(|row| row as u32));
         }
+        let node = |row: u32| self.node[row as usize];
+        if version > 1 {
+            rows.sort_by_key(|&row| node(row)); // merges the pieces
+        }
+        for rows in rows.chunk_by_mut(|&a, &b| node(a) == node(b)) {
+            f(node(rows[0]) as usize, rows);
+        }
+    }
+
+    /// Calls `work(chunk)` for all chunks of nodes.
+    #[inline(always)]
+    fn by_nodes(&self, team: &Team, work: impl Fn(usize) + Sync) {
+        team.each(self.nodes.div_ceil(CHUNK), &|_, chunk| wide(#[inline(always)] || work(chunk)));
     }
 
     /// The selected cells divide: another version of the table. False if there are not enough labels.
@@ -268,73 +276,102 @@ impl Population {
         }
     }
 
-    pub fn tally(&self, version: usize, values: &[f64], out: &mut [f64]) {
-        out.fill(0.0);
-        for (&node, &v) in self.node[..self.ends[version - 1]].iter().zip(values) {
-            out[node as usize] += v;
-        }
-    }
+    // In the following, every chunk of nodes writes to its nodes, or to the rows of the cells there.
 
-    pub fn count(&self, version: usize, alive: &[f64], channel: &[f64], out: &mut [Vec<f64>]) {
-        out.iter_mut().for_each(|o| o.fill(0.0));
-        for ((&node, &a), &c) in self.node[..self.ends[version - 1]].iter().zip(alive).zip(channel) {
-            if let Some(own) = out[c as usize].get_mut(node as usize) {
-                *own += a;
-            }
-        }
-    }
-
-    /// At most `number` of the selected cells of every node.
-    #[inline(always)]
-    pub fn choose(&mut self, version: usize, selected: &[f64], number: &[f64], out: &mut [f64], rng: &mut Rng) {
+    pub fn tally(&self, version: usize, values: &[f64], out: &mut [f64], team: &Team) {
         out.fill(0.0);
-        self.at_nodes(version, selected, |node, rows| {
-            let most = number[node].max(0.0) as usize;
-            for &row in some_of(rows, most, rng) {
-                out[row as usize] = 1.0;
+        let out = Parts::of(out);
+        self.by_nodes(team, #[inline(always)] |chunk| {
+            let first = chunk * CHUNK;
+            let own = unsafe { out.write(first, CHUNK.min(self.nodes - first)) };
+            for piece in self.pieces(version, chunk) {
+                for (&node, &v) in self.node[piece.clone()].iter().zip(&values[piece]) {
+                    own[node as usize - first] += v;
+                }
             }
         });
     }
 
+    pub fn count(&self, version: usize, alive: &[f64], channel: &[f64], out: &mut [Vec<f64>], team: &Team) {
+        out.iter_mut().for_each(|o| o.fill(0.0));
+        let out: Vec<Parts<f64>> = out.iter_mut().map(|o| Parts::of(o)).collect();
+        self.by_nodes(team, #[inline(always)] |chunk| {
+            let first = chunk * CHUNK;
+            // nothing for channels that nobody asks for
+            let mut own: Vec<&mut [f64]> = out.iter().map(|o| unsafe { o.write(first.min(o.len()), CHUNK.min(o.len().saturating_sub(first))) }).collect();
+            for piece in self.pieces(version, chunk) {
+                for ((&node, &a), &c) in self.node[piece.clone()].iter().zip(&alive[piece.clone()]).zip(&channel[piece]) {
+                    if let Some(own) = own[c as usize].get_mut(node as usize - first) {
+                        *own += a;
+                    }
+                }
+            }
+        });
+    }
+
+    /// At most `number` of the selected cells of every node.
+    pub fn choose(&self, version: usize, selected: &[f64], number: &[f64], out: &mut [f64], team: &Team, rng: &Streams) {
+        out.fill(0.0);
+        let out = Parts::of(out);
+        self.by_nodes(team, #[inline(always)] |chunk| {
+            let mut rng = rng(chunk as u64);
+            self.at_nodes(version, chunk, selected, #[inline(always)] |node, rows| {
+                let most = number[node].max(0.0) as usize;
+                for &row in some_of(rows, most, &mut rng) {
+                    unsafe { out.set(row as usize, 1.0) };
+                }
+            });
+        });
+    }
+
     /// Random free channels for the selected cells, one for each as long as there are any; `free` has a bit for each.
-    #[inline(always)]
-    pub fn place(&mut self, version: usize, selected: &[f64], free: &[f64], won: &mut [f64], channel: &mut [f64], rng: &mut Rng) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn place(&self, version: usize, selected: &[f64], free: &[f64], won: &mut [f64], channel: &mut [f64], team: &Team, rng: &Streams) {
         won.fill(0.0);
         channel.fill(0.0);
-        let (mut options, mut count, mut known) = ([0u8; 64], 0, 0);
-        self.at_nodes(version, selected, |node, rows| {
-            let mut bits = free[node] as u64;
-            if bits != known {
-                (count, known) = (0, bits);
-                while bits != 0 {
-                    options[count] = bits.trailing_zeros() as u8;
-                    count += 1;
-                    bits &= bits - 1;
+        let (won, channel) = (Parts::of(won), Parts::of(channel));
+        self.by_nodes(team, #[inline(always)] |chunk| {
+            let mut rng = rng(chunk as u64);
+            let (mut options, mut count, mut known) = ([0u8; 64], 0, 0);
+            self.at_nodes(version, chunk, selected, #[inline(always)] |node, rows| {
+                let mut bits = free[node] as u64;
+                if bits != known {
+                    (count, known) = (0, bits);
+                    while bits != 0 {
+                        options[count] = bits.trailing_zeros() as u8;
+                        count += 1;
+                        bits &= bits - 1;
+                    }
+                } // else they are still there, in another order, which does not matter
+                for (k, &row) in some_of(rows, count, &mut rng).iter().enumerate() {
+                    let other = k + rng.below(count - k);
+                    options.swap(k, other);
+                    unsafe {
+                        won.set(row as usize, 1.0);
+                        channel.set(row as usize, options[k] as f64);
+                    }
                 }
-            } // else they are still there, in another order, which does not matter
-            for (k, &row) in some_of(rows, count, rng).iter().enumerate() {
-                let other = k + rng.below(count - k);
-                options.swap(k, other);
-                won[row as usize] = 1.0;
-                channel[row as usize] = options[k] as f64;
-            }
+            });
         });
     }
 
     /// The selected cells of every node on different channels, `P ~ exp(sum of the scores)`; `scores[k]` holds those
     /// of the k-th channel for all cells.
-    #[inline(always)]
-    pub fn arrange(&mut self, version: usize, selected: &[f64], scores: &[&[f64]], sweeps: usize, out: &mut [f64], rng: &mut Rng) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn arrange(&mut self, version: usize, selected: &[f64], scores: &[&[f64]], sweeps: usize, out: &mut [f64], team: &Team, rng: &Streams) {
         out.fill(0.0);
-        let mut arrangement = std::mem::take(&mut self.arrangement);
-        arrangement.weigh(scores);
-        self.at_nodes(version, selected, |_, rows| arrangement.draw(rows, scores, sweeps, out, rng));
-        arrangement.finish(scores, out, rng);
-        self.arrangement = arrangement;
+        self.weights.weigh(scores, team);
+        let out = Parts::of(out);
+        self.by_nodes(team, #[inline(always)] |chunk| {
+            let mut rng = rng(chunk as u64);
+            let mut arrangement = Arrangement::new(&self.weights, scores, out);
+            self.at_nodes(version, chunk, selected, #[inline(always)] |_, rows| arrangement.draw(rows, sweeps, &mut rng));
+            arrangement.finish(&mut rng);
+        });
     }
 
     /// The end of a step: labels and traits of the daughters, the new traits, and the cells that are left move.
-    pub fn finish(&mut self, alive: Option<&[f64]>, channel: Option<&[f64]>, traits: &[(usize, &[f64])], propagate: bool) {
+    pub fn finish(&mut self, alive: Option<&[f64]>, channel: Option<&[f64]>, traits: &[(usize, &[f64])], propagate: bool, team: &Team) {
         let new = self.node.len() - self.ends[0];
         for (index, own) in self.traits.iter_mut().enumerate().filter(|_| new > 0) {
             if traits.iter().all(|&(other, _)| other != index) {
@@ -349,26 +386,33 @@ impl Population {
         self.families += self.founded.len();
         self.ancestors.append(&mut self.founded);
         let k = self.channels as u32;
-        self.slots.clear();
-        match channel {
-            Some(channel) => self.slots.extend(self.node.iter().zip(channel).map(|(&n, &c)| n * k + c as u32)),
-            None => self.slots.extend(self.node.iter().zip(&self.channel).map(|(&n, &c)| n * k + c as u32)),
-        }
-        if propagate {
-            for slot in &mut self.slots {
-                *slot = self.destinations[*slot as usize];
+        self.slots.resize(self.node.len(), 0);
+        let slots = Parts::of(&mut self.slots);
+        team.each(slots.len().div_ceil(CHUNK), &|_, chunk| wide(#[inline(always)] || {
+            let first = chunk * CHUNK;
+            let rows = first..slots.len().min(first + CHUNK);
+            let slots = unsafe { slots.write(first, rows.len()) };
+            let nodes = slots.iter_mut().zip(&self.node[rows.clone()]);
+            match channel {
+                Some(channel) => nodes.zip(&channel[rows.clone()]).for_each(|((slot, &n), &c)| *slot = n * k + c as u32),
+                None => nodes.zip(&self.channel[rows.clone()]).for_each(|((slot, &n), &c)| *slot = n * k + c as u32),
             }
-        }
-        if let Some(alive) = alive {
-            for (slot, &a) in self.slots.iter_mut().zip(alive) {
-                *slot |= if a == 0.0 { OUT } else { 0 };
+            if propagate {
+                for slot in slots.iter_mut() {
+                    *slot = self.destinations[*slot as usize];
+                }
             }
-        }
-        self.sort(traits);
+            if let Some(alive) = alive {
+                for (slot, &a) in slots.iter_mut().zip(&alive[rows]) {
+                    *slot |= if a == 0.0 { OUT } else { 0 };
+                }
+            }
+        }));
+        self.sort(traits, team);
     }
 
     /// The cells at their `slots`, sorted by them, with their traits; `traits` holds those that are not in `rows`.
-    fn sort(&mut self, traits: &[(usize, &[f64])]) {
+    fn sort(&mut self, traits: &[(usize, &[f64])], team: &Team) {
         let k = self.channels;
         self.counts.clear();
         self.counts.resize(self.nodes * k + 1, 0);
@@ -383,29 +427,49 @@ impl Population {
             *count = total; // counts[slot + 1]: where the cells of the slot begin
             total += own;
         }
-        let (node, label, channel, values) = &mut self.spare;
-        node.resize(total as usize, 0);
-        label.resize(total as usize, 0);
-        channel.resize(total as usize, 0);
         self.targets.resize(self.slots.len(), 0);
-        for ((&slot, &own), target) in self.slots.iter().zip(&self.label).zip(&mut self.targets) {
+        for (&slot, target) in self.slots.iter().zip(&mut self.targets) {
             *target = total; // cells that are gone, behind the others
             if slot != OUT {
                 let count = &mut self.counts[slot as usize + 1];
-                let (at, here) = (*count as usize, slot / k as u32);
-                (label[at], node[at], channel[at]) = (own, here, (slot - here * k as u32) as u8);
                 *target = *count;
                 *count += 1;
             }
         }
+        // every cell that is left has a target of its own
+        let targets = &self.targets[..];
+        let chunks = targets.len().div_ceil(CHUNK);
+        let (node, label, channel, values) = &mut self.spare;
+        node.resize(total as usize, 0);
+        label.resize(total as usize, 0);
+        channel.resize(total as usize, 0);
+        let (nodes, labels, channels) = (Parts::of(node), Parts::of(label), Parts::of(channel));
+        team.each(chunks, &|_, chunk| {
+            let rows = chunk * CHUNK..targets.len().min((chunk + 1) * CHUNK);
+            for ((&slot, &own), &target) in self.slots[rows.clone()].iter().zip(&self.label[rows.clone()]).zip(&targets[rows]) {
+                if target != total {
+                    let (at, here) = (target as usize, slot / k as u32);
+                    unsafe {
+                        labels.set(at, own);
+                        nodes.set(at, here);
+                        channels.set(at, (slot - here * k as u32) as u8);
+                    }
+                }
+            }
+        });
         for (index, own) in self.traits.iter_mut().enumerate() {
             let rows = traits.iter().find(|&&(other, _)| other == index).map_or(&own.rows[..], |&(_, rows)| rows);
-            values.resize(total as usize + 1, 0.0);
-            for (&target, &value) in self.targets.iter().zip(rows) {
-                values[target as usize] = value;
-            }
-            values.truncate(total as usize);
-            let gone = if (total as usize) < rows.len() { &self.targets[..] } else { &[] };
+            values.resize(total as usize, 0.0);
+            let sorted = Parts::of(values);
+            // (there are no values yet for a table that is new)
+            team.each(chunks.min(rows.len().div_ceil(CHUNK)), &|_, chunk| {
+                for (&target, &value) in targets[chunk * CHUNK..].iter().zip(&rows[chunk * CHUNK..]).take(CHUNK) {
+                    if target != total {
+                        unsafe { sorted.set(target as usize, value) };
+                    }
+                }
+            });
+            let gone = if (total as usize) < rows.len() { targets } else { &[] };
             for ((&target, &label), &value) in gone.iter().zip(&self.label).zip(rows) {
                 if target == total {
                     keep(&mut own.labels, &mut own.changed, label, value);
@@ -446,66 +510,87 @@ fn some_of<'a>(rows: &'a mut [u32], n: usize, rng: &mut Rng) -> &'a [u32] {
     &rows[..n]
 }
 
-/// Draws the channels of the selected cells of a node, all different.
+/// The weights of the channels for every cell.
 #[derive(Default)]
-struct Arrangement {
-    weights: Vec<f64>,   // cells times channels: `exp(score)`, relative to the best score of the cell
-    bounds: Vec<f64>,    // their running sums over the channels
+struct Weights {
+    weights: Vec<f64>, // cells times channels: `exp(score)`, relative to the best score of the cell
+    bounds: Vec<f64>,  // their running sums over the channels
+}
+
+impl Weights {
+    fn weigh(&mut self, scores: &[&[f64]], team: &Team) {
+        let (rows, options) = (scores[0].len(), scores.len());
+        self.weights.resize(rows * options, 0.0);
+        self.bounds.resize(rows * options, 0.0);
+        let (weights, bounds) = (Parts::of(&mut self.weights), Parts::of(&mut self.bounds));
+        team.each(rows.div_ceil(CHUNK), &|_, chunk| wide(#[inline(always)] || {
+            for first in (chunk * CHUNK..rows.min((chunk + 1) * CHUNK)).step_by(LANE) {
+                let cells = LANE.min(rows - first);
+                let (weights, bounds) = unsafe {
+                    (weights.write(first * options, cells * options), bounds.write(first * options, cells * options))
+                };
+                let own = |k: usize| &scores[k][first..first + cells];
+                let (mut top, mut sums, mut now) = ([f64::NEG_INFINITY; LANE], [0.0; LANE], [0.0; LANE]);
+                (0..options).for_each(|k| highest(&mut top, own(k)));
+                for k in 0..options {
+                    for (((now, sum), &top), &score) in now.iter_mut().zip(&mut sums).zip(&top).zip(own(k)) {
+                        *now = math::exp(score - top);
+                        *sum += *now;
+                    }
+                    for cell in 0..cells {
+                        (weights[cell * options + k], bounds[cell * options + k]) = (now[cell], sums[cell]);
+                    }
+                }
+            }
+        }));
+    }
+}
+
+/// Draws the channels of the selected cells of a node, all different, and writes them to `out`.
+struct Arrangement<'a> {
+    of: &'a Weights,
+    scores: &'a [&'a [f64]],
+    out: Parts<f64>,
     left: Vec<Vec<u32>>, // rows of the nodes for `finish`, by the number of cells there
 }
 
-impl Arrangement {
+impl<'a> Arrangement<'a> {
+    fn new(of: &'a Weights, scores: &'a [&'a [f64]], out: Parts<f64>) -> Self {
+        Arrangement { of, scores, out, left: vec![vec![]; scores.len() + 1] }
+    }
+
     #[inline(always)]
-    fn weigh(&mut self, scores: &[&[f64]]) {
-        let options = scores.len();
-        self.left.resize(options + 1, vec![]);
-        self.weights.resize(scores[0].len() * options, 0.0);
-        self.bounds.resize(self.weights.len(), 0.0);
-        let blocks = self.weights.chunks_mut(LANE * options).zip(self.bounds.chunks_mut(LANE * options));
-        for (block, (weights, bounds)) in blocks.enumerate() {
-            let cells = bounds.len() / options;
-            let own = |k: usize| &scores[k][block * LANE..][..cells];
-            let (mut top, mut sums, mut now) = ([f64::NEG_INFINITY; LANE], [0.0; LANE], [0.0; LANE]);
-            (0..options).for_each(|k| highest(&mut top, own(k)));
-            for k in 0..options {
-                for (((now, sum), &top), &score) in now.iter_mut().zip(&mut sums).zip(&top).zip(own(k)) {
-                    *now = math::exp(score - top);
-                    *sum += *now;
-                }
-                for cell in 0..cells {
-                    (weights[cell * options + k], bounds[cell * options + k]) = (now[cell], sums[cell]);
-                }
-            }
-        }
+    fn put(&self, row: u32, channel: usize) {
+        unsafe { self.out.set(row as usize, channel as f64) } // rows of nodes that nobody else works on
     }
 
     /// The channels of the cells at one node. Each cell draws one for itself; if they are all different, that is a draw
     /// from the distribution. If they are not after some attempts, the node waits for `finish`, or takes `chain`.
     #[inline(always)]
-    fn draw(&mut self, rows: &[u32], scores: &[&[f64]], sweeps: usize, out: &mut [f64], rng: &mut Rng) {
-        let options = scores.len();
+    fn draw(&mut self, rows: &[u32], sweeps: usize, rng: &mut Rng) {
+        let options = self.scores.len();
         for _ in 0..if options > MOST_OPTIONS { 50 } else { 3 } {
             let mut taken = 0u64;
             for &row in rows {
-                let bounds = &self.bounds[row as usize * options..][..options];
+                let bounds = &self.of.bounds[row as usize * options..][..options];
                 let u = rng.uniform() * bounds[options - 1];
                 let channel = bounds.iter().map(|&bound| (bound <= u) as usize).sum::<usize>();
-                out[row as usize] = channel as f64;
+                self.put(row, channel);
                 taken |= 1 << channel;
             }
             if taken.count_ones() as usize == rows.len() {
                 return;
             }
         }
-        if options > MOST_OPTIONS { chain(rows, scores, sweeps, out, rng) } else { self.left[rows.len()].extend_from_slice(rows) }
+        if options > MOST_OPTIONS { chain(rows, self.scores, sweeps, self.out, rng) } else { self.left[rows.len()].extend_from_slice(rows) }
     }
 
     /// The nodes that are left, from the sums over all arrangements.
     #[inline(always)]
-    fn finish(&mut self, scores: &[&[f64]], out: &mut [f64], rng: &mut Rng) {
+    fn finish(&mut self, rng: &mut Rng) {
         for cells in 2..self.left.len() {
-            self.sum_up::<false>(cells, scores, out, rng);
-            self.sum_up::<true>(cells, scores, out, rng);
+            self.sum_up::<false>(cells, rng);
+            self.sum_up::<true>(cells, rng);
         }
     }
 
@@ -513,16 +598,16 @@ impl Arrangement {
     /// all arrangements vanish. (With differences above 1e15, which leave no digits for the logarithm of 2, equally good
     /// arrangements on the same channels count as one.)
     #[inline(always)]
-    fn sum_up<const LOG: bool>(&mut self, cells: usize, scores: &[&[f64]], out: &mut [f64], rng: &mut Rng) {
+    fn sum_up<const LOG: bool>(&mut self, cells: usize, rng: &mut Rng) {
         let rows = std::mem::take(&mut self.left[cells]);
         if rows.is_empty() {
             return;
         }
+        let scores = self.scores;
         let options = scores.len();
         let (zero, one) = if LOG { (f64::NEG_INFINITY, 0.0) } else { (0.0, 1.0) };
         let times = |a: f64, b: f64| if LOG { a + b } else { a * b };
-        let mut sets = vec![vec![]; cells + 1]; // of channels, by their size
-        (0..1usize << options).filter(|s| s.count_ones() as usize <= cells).for_each(|s| sets[s.count_ones() as usize].push(s));
+        let sets = &subsets()[options]; // of channels, by their size
         let mut weights = vec![[0.0; TOGETHER]; cells * options];
         let mut sums = vec![[one; TOGETHER]; 1 << options]; // for a set, of all ways to put the first cells on it
         let mut values = vec![];
@@ -530,11 +615,11 @@ impl Arrangement {
             for (cell, weights) in weights.chunks_exact_mut(options).enumerate() {
                 for (node, row) in rows.iter().skip(cell).step_by(cells).map(|&row| row as usize).enumerate() {
                     let top = if LOG { scores.iter().fold(f64::NEG_INFINITY, |top, own| own[row].max(top)) } else { 0.0 };
-                    for ((weight, &w), own) in weights.iter_mut().zip(&self.weights[row * options..]).zip(scores) {
+                    for ((weight, &w), own) in weights.iter_mut().zip(&self.of.weights[row * options..]).zip(scores) {
                         weight[node] = if LOG { own[row] - top } else { w };
                     }
                 }
-                for &set in &sets[cell + 1] {
+                for set in sets[cell + 1].iter().map(|&set| set as usize) {
                     let mut sum = [zero; TOGETHER];
                     for k in members(set) {
                         for ((sum, &rest), &own) in sum.iter_mut().zip(&sums[set ^ 1 << k]).zip(&weights[k]) {
@@ -546,9 +631,9 @@ impl Arrangement {
             }
             // the channels that are taken in the end, and then the cells from the last one on
             values.clear();
-            values.extend(sets[cells].iter().map(|&set| sums[set]));
+            values.extend(sets[cells].iter().map(|&set| sums[set as usize]));
             let (places, totals) = pick::<LOG>(&mut values, rng);
-            let mut taken = places.map(|place| sets[cells][place]);
+            let mut taken = places.map(|place| sets[cells][place] as usize);
             for cell in (0..cells).rev() {
                 values.clear();
                 values.resize(options, [zero; TOGETHER]);
@@ -561,7 +646,7 @@ impl Arrangement {
                 for ((set, channel), rows) in taken.iter_mut().zip(places).zip(rows.chunks_exact(cells)) {
                     // without any possible arrangement, still different channels
                     let channel = if *set >> channel & 1 == 1 { channel } else { set.trailing_zeros() as usize };
-                    out[rows[cell] as usize] = channel as f64;
+                    self.put(rows[cell], channel);
                     *set ^= 1 << channel;
                 }
             }
@@ -574,7 +659,7 @@ impl Arrangement {
 
 /// As `BoltzmannReorientationOperator._arrange`: pairs of channels swap what they hold, from a random start on.
 #[inline(never)]
-fn chain(rows: &[u32], scores: &[&[f64]], sweeps: usize, out: &mut [f64], rng: &mut Rng) {
+fn chain(rows: &[u32], scores: &[&[f64]], sweeps: usize, out: Parts<f64>, rng: &mut Rng) {
     let (options, cells) = (scores.len(), rows.len());
     let mut content: Vec<usize> = (0..options).collect(); // cells, or numbers from `cells` on: empty
     rng.choose(&mut content, options);
@@ -596,7 +681,7 @@ fn chain(rows: &[u32], scores: &[&[f64]], sweeps: usize, out: &mut [f64], rng: &
         }
     }
     for (channel, &cell) in content.iter().enumerate().filter(|(_, &cell)| cell < cells) {
-        out[rows[cell] as usize] = channel as f64;
+        unsafe { out.set(rows[cell] as usize, channel as f64) };
     }
 }
 
@@ -670,7 +755,7 @@ mod tests {
         p.set_trait(0, &[0.0, 0.1, 0.2, 0.3]);
         p.destinations = vec![2, 3, 4, 5, OUT, 1]; // the cell at slot 4 leaves
         p.divide(1, &[0.0, 1.0, 0.0]);
-        p.finish(Some(&[1.0, 0.0, 1.0, 1.0]), Some(&[0.0, 1.0, 0.0, 0.0]), &[(0, &[0.1, 0.2, 0.3, 0.5])], true);
+        p.finish(Some(&[1.0, 0.0, 1.0, 1.0]), Some(&[0.0, 1.0, 0.0, 0.0]), &[(0, &[0.1, 0.2, 0.3, 0.5])], true, &Team::alone());
         // left: label 1 (slot 0 -> 2) and the daughter, label 4, in channel 0 of node 1 (slot 2 -> 4)
         assert_eq!((p.label.clone(), p.node.clone(), p.channel.clone()), (vec![1, 4], vec![1, 2], vec![0, 0]));
         assert_eq!((p.traits[0].rows.clone(), p.labels), (vec![0.1, 0.5], 5));
@@ -679,7 +764,7 @@ mod tests {
         let mut saved = Saved::default();
         p.save(&mut saved);
         p.divide(1, &[1.0, 1.0]);
-        p.finish(Some(&[0.0, 1.0, 1.0, 1.0]), Some(&[0.0, 0.0, 0.0, 1.0]), &[(0, &[0.9, 0.8, 0.7, 0.6])], false);
+        p.finish(Some(&[0.0, 1.0, 1.0, 1.0]), Some(&[0.0, 0.0, 0.0, 1.0]), &[(0, &[0.9, 0.8, 0.7, 0.6])], false, &Team::alone());
         assert_eq!((p.label.clone(), p.traits[0].rows.clone()), (vec![5, 4, 6], vec![0.7, 0.8, 0.6]));
         p.restore(&saved);
         assert_eq!((p.label.clone(), p.labels), (vec![1, 4], 5));
@@ -687,18 +772,18 @@ mod tests {
     }
 
     /// Compares the draws for a node with an enumeration.
-    fn arrangements(scores: &[f64], options: usize, way: fn(&mut Arrangement, &[&[f64]], &[u32], &mut [f64], &mut Rng)) {
+    fn arrangements(scores: &[f64], options: usize, way: fn(&mut Arrangement, &[u32], &mut Rng)) {
         let cells = scores.len() / options;
         let by_channel: Vec<Vec<f64>> = (0..options).map(|k| (0..cells).map(|a| scores[a * options + k]).collect()).collect();
         let by_channel: Vec<&[f64]> = by_channel.iter().map(|own| &own[..]).collect();
-        let (mut a, mut rng) = (Arrangement::default(), Rng::new(1, 2, 3, 4));
-        a.weigh(&by_channel);
+        let (mut weights, mut rng) = (Weights::default(), Rng::new(1, 2, 3, 4));
+        weights.weigh(&by_channel, &Team::alone());
         let rows: Vec<u32> = (0..cells as u32).collect();
         let mut seen = std::collections::HashMap::new();
         let draws = 200_000;
         for _ in 0..draws {
             let mut out = vec![0.0; cells];
-            way(&mut a, &by_channel, &rows, &mut out, &mut rng);
+            way(&mut Arrangement::new(&weights, &by_channel, Parts::of(&mut out)), &rows, &mut rng);
             *seen.entry(out.iter().map(|&k| k as usize).collect::<Vec<_>>()).or_insert(0usize) += 1;
         }
         let mut all = vec![vec![]];
@@ -722,18 +807,18 @@ mod tests {
 
     #[test]
     fn arrangements_follow_their_weights() {
-        let whole = |a: &mut Arrangement, scores: &[&[f64]], rows: &[u32], out: &mut [f64], rng: &mut Rng| {
-            a.draw(rows, scores, 0, out, rng);
-            a.finish(scores, out, rng);
+        let whole = |a: &mut Arrangement, rows: &[u32], rng: &mut Rng| {
+            a.draw(rows, 0, rng);
+            a.finish(rng);
         };
-        let sums = |a: &mut Arrangement, scores: &[&[f64]], rows: &[u32], out: &mut [f64], rng: &mut Rng| {
+        let sums = |a: &mut Arrangement, rows: &[u32], rng: &mut Rng| {
             a.left[rows.len()].extend_from_slice(rows);
-            a.finish(scores, out, rng);
+            a.finish(rng);
         };
         let mild = [0.5, -1.0, 0.3, 1.2, 0.0, 0.7, -0.4, 0.2, 1.0, 0.1, 0.6, -2.0];
         arrangements(&mild, 4, whole);
         arrangements(&mild, 4, sums);
-        arrangements(&mild, 4, |_, scores, rows, out, rng| chain(rows, scores, 60, out, rng));
+        arrangements(&mild, 4, |a, rows, rng| chain(rows, a.scores, 60, a.out, rng));
         let never = f64::NEG_INFINITY;
         for hard in [[0.0, 900.0, 900.5, -30.0, 899.0, 900.0], [never, 0.0, 1.0, 0.5, never, 0.0], [7.0; 6],
                 [1e300, 0.0, -1e300, 1e300, -1e300, 0.0], [-1e300, 1e300, 1e300, 0.0, 1.0, 1e300]] {

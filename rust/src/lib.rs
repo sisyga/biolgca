@@ -7,13 +7,17 @@ mod multigrid;
 mod population;
 mod runge_kutta;
 mod sampling;
+mod shortcut;
 mod solver;
 mod stencil;
+mod team;
 
-use machine::{Between, Cells, Finish, Machine, Program, Run, Stage, Table, LANE, MOST, NOWHERE, TOO_MANY};
+use machine::{Between, Cells, Finish, Machine, Move, Program, Run, Stage, Sum, Table, CHUNK, LANE, MOST, NOWHERE, TOO_MANY};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use shortcut::Shortcut;
+use team::Team;
 
 fn wrong(message: &str) -> PyErr {
     PyValueError::new_err(message.to_string())
@@ -24,7 +28,7 @@ fn wrong(message: &str) -> PyErr {
 struct Core(Machine);
 
 /// The number of the interface between this package and `lgca/fast`: raised with every change of what they exchange.
-const INTERFACE: u32 = 2;
+const INTERFACE: u32 = 3;
 
 /// More would not fit into the memory anyway; the number of lanes times their width has to stay within `usize`.
 const MOST_REGISTERS: usize = 1 << 20;
@@ -191,12 +195,12 @@ impl Core {
         if runs.as_array().ncols() != 4 {
             return Err(wrong("wrong runs"));
         }
-        let mut table = Table { directions: vec![vec![]; directions] };
+        let mut table = vec![vec![]; directions];
         for row in runs.as_array().rows() {
             let run = self.run(row[1], row[2], row[3])?;
-            table.directions.get_mut(row[0] as usize).ok_or_else(|| wrong("wrong direction"))?.push(run);
+            table.get_mut(row[0] as usize).ok_or_else(|| wrong("wrong direction"))?.push(run);
         }
-        self.0.tables.push(table);
+        self.0.tables.push(Table::new(table, self.0.nodes).ok_or_else(|| wrong("two neighbours in one direction"))?);
         Ok(self.0.tables.len() - 1)
     }
 
@@ -213,22 +217,33 @@ impl Core {
             }
             moves.get_mut(row[0] as usize).ok_or_else(|| wrong("wrong channel"))?.push((row[2] as usize, run));
         }
-        self.0.moves = moves;
+        self.0.moves = moves.into_iter().map(|runs| Move::new(runs, self.0.nodes)).collect();
         Ok(())
     }
 
     /// `instead_of`: the number of a program that is not needed any more. `stages`: for every stage the work before it,
-    /// `(code, table, inputs, outputs, weights)`, its code, and what it goes through. `finish`: what the program leaves
-    /// in the table of cells, `(version, alive, channel, traits)`.
+    /// `(code, table, inputs, outputs, weights)`, its code, and what it goes through. `sums`: the sums over neighbours
+    /// that the code asks for by their number, `(table, weights)`. `finish`: what the program leaves in the table of
+    /// cells, `(version, alive, channel, traits)`.
     #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn add_program(&mut self, stages: Vec<(Works, PyReadonlyArray1<i32>, usize)>, constants: Vec<f64>,
-                   registers: usize, commits: Vec<(usize, usize)>, instead_of: Option<usize>,
+                   registers: usize, commits: Vec<(usize, usize)>, sums: Vec<(usize, Vec<f64>)>, instead_of: Option<usize>,
                    finish: Option<(usize, Option<usize>, Option<usize>, Vec<(usize, usize)>)>) -> PyResult<usize> {
         if constants.len() > registers || registers > MOST_REGISTERS {
             return Err(wrong("wrong number of registers"));
         }
         let m = &self.0;
+        let sums: Vec<Sum> = sums.into_iter().map(|(table, weights)| Sum { table, weights }).collect();
+        if sums.iter().any(|sum| m.tables.get(sum.table).is_none_or(|t| t.directions() != sum.weights.len())) {
+            return Err(wrong("a sum over the neighbours does not fit the lattice"));
+        }
         let (mut checked, mut moves, mut versions) = (vec![], false, 1);
+        // the cells of identity-based models are in a table, where empty nodes cost nothing
+        let mut shortcuts = if m.population.is_some() { vec![] } else { vec![Shortcut::new(0.0)] };
+        if matches!(m.cells, Cells::One(_)) && !shortcuts.is_empty() {
+            shortcuts.push(Shortcut::new(1.0));
+        }
+        let mut known = vec![];
         // for every global with a value per cell, the version of the table for which it was written last
         let mut filled = vec![0; m.globals.len()];
         for (before, code, over) in stages {
@@ -250,15 +265,24 @@ impl Core {
             if over >= 1 && (over > versions || m.population.is_none()) {
                 return Err(wrong("wrong version of the table of cells"));
             }
-            check(&code, m, constants.len()..registers, over, &filled, &mut stores).ok_or_else(|| wrong("malformed program"))?;
+            check(&code, m, &sums, constants.len()..registers, over, &filled, &mut stores).ok_or_else(|| wrong("malformed program"))?;
             for &at in stores.iter().filter(|_| over > 0) {
                 filled[at] = over;
             }
             moves |= over == 0 && writes_cells(&code);
-            checked.push(Stage { before: works, code, over, stores });
+            let mut short = [None, None];
+            for (short, shortcut) in short.iter_mut().zip(&mut shortcuts) {
+                *short = shortcut.stage(&code, &constants, registers, &mut known);
+            }
+            checked.push(Stage { before: works, code, over, stores, short });
         }
         if commits.iter().any(|&(a, b)| m.size(a) != Some(m.nodes) || m.size(b) != Some(m.nodes)) {
             return Err(wrong("wrong global"));
+        }
+        let mut ends: Vec<usize> = commits.iter().flat_map(|&(a, b)| [a, b]).collect();
+        ends.sort();
+        if ends.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(wrong("a global takes part in the end of a step twice"));
         }
         if finish.is_some() != m.population.is_some() {
             return Err(wrong("wrong end of a step"));
@@ -271,7 +295,7 @@ impl Core {
                 return Err(wrong("wrong end of a step of cells"));
             }
         }
-        let program = Program { stages: checked, constants, registers, commits, finish, moves };
+        let program = Program { stages: checked, constants, registers, known, sums, commits, finish, moves };
         self.0.forget_constants();
         match instead_of {
             Some(index) if index < self.0.programs.len() => {
@@ -287,7 +311,10 @@ impl Core {
 
     /// Up to `steps` time steps with one program: how many were made, and the guard that stopped the run or -1. After a
     /// tenth of a second it returns, too, so that Python can deal with signals; other threads run in the meantime.
-    fn run_program(&mut self, py: Python<'_>, program: usize, seed: u64, first: u64, steps: u64, propagate: bool) -> PyResult<(u64, i32)> {
+    /// `threads`: how many threads share the work, which does not change the result.
+    #[pyo3(signature = (program, seed, first, steps, propagate, threads=1))]
+    #[allow(clippy::too_many_arguments)]
+    fn run_program(&mut self, py: Python<'_>, program: usize, seed: u64, first: u64, steps: u64, propagate: bool, threads: usize) -> PyResult<(u64, i32)> {
         let machine = &mut self.0;
         let ready = match &machine.population {
             Some(p) => p.destinations.len() == p.nodes * p.channels,
@@ -296,10 +323,11 @@ impl Core {
         if program >= machine.programs.len() || propagate && !ready {
             return Err(wrong("wrong program"));
         }
-        py.detach(|| {
+        let most = machine.nodes.max(machine.population.as_ref().map_or(0, |p| p.len(1))).div_ceil(CHUNK);
+        py.detach(|| Team::with(threads.min(most), |team| {
             let started = std::time::Instant::now();
             for done in 0..steps {
-                if let Some(guard) = machine.step(program, seed, first + done, propagate) {
+                if let Some(guard) = machine.step(program, seed, first + done, propagate, team) {
                     return Ok((done, guard));
                 }
                 if started.elapsed().as_millis() > 100 {
@@ -307,7 +335,7 @@ impl Core {
                 }
             }
             Ok((steps, -1))
-        })
+        }))
     }
 }
 
@@ -330,15 +358,13 @@ fn fits(work: &Between, m: &Machine, versions: usize, filled: &[usize]) -> bool 
     let (inputs, outputs) = (&work.inputs[..], &work.outputs[..]);
     let per_node = |g: usize| m.size(g) == Some(m.nodes);
     let per_cell = |g: usize| m.size(g) == Some(0) && filled[g] == work.table;
-    if inputs.iter().any(|g| outputs.contains(g)) || work.code != 0 && work.table > if m.population.is_some() { versions } else { 0 } {
+    if inputs.iter().any(|g| outputs.contains(g)) || work.table > if m.population.is_some() { versions } else { 0 } {
         return false;
     }
     let channels = m.population.as_ref().map_or(0, |p| p.channels);
     let nodes_out = |number: usize| outputs.len() == number && outputs.iter().all(|&g| g == NOWHERE || per_node(g));
     let cells_out = |number: usize| outputs.len() == number && outputs.iter().all(|&g| g == NOWHERE || m.size(g) == Some(0));
     match (work.code, inputs) {
-        (0, &[a]) => per_node(a) && nodes_out(1) && outputs[0] != NOWHERE
-            && m.tables.get(work.table).is_some_and(|t| t.directions.len() == work.weights.len()),
         (1..=3, &[a]) => outputs.len() == 1 && m.size(outputs[0]) == Some(1) && if work.table > 0 { per_cell(a) } else { per_node(a) },
         _ if work.table == 0 => false,
         (4, &[a, b]) => per_cell(a) && per_cell(b) && nodes_out(channels),
@@ -364,9 +390,11 @@ fn writes_cells(code: &[i32]) -> bool {
 }
 
 /// Every instruction is known, has the operands it needs and stays within the registers and arrays; it writes only to
-/// the registers in `free`, those behind the constants. The globals that the code writes are added to `stores`.
-fn check(code: &[i32], machine: &Machine, free: std::ops::Range<usize>, over: usize, filled: &[usize], stores: &mut Vec<usize>) -> Option<()> {
+/// the registers in `free`, those behind the constants. The globals that the code writes are added to `stores`; it does
+/// not read values of theirs that belong to other nodes or cells, because their blocks may run at the same time.
+fn check(code: &[i32], machine: &Machine, sums: &[Sum], free: std::ops::Range<usize>, over: usize, filled: &[usize], stores: &mut Vec<usize>) -> Option<()> {
     let mut at = 0;
+    let mut elsewhere = vec![]; // the globals that are read at other entries
     let mut loops = vec![]; // where the code that may be repeated begins
     while at < code.len() {
         let (operation, outs, ins) = (code[at], usize::try_from(*code.get(at + 1)?).ok()?, usize::try_from(*code.get(at + 2)?).ok()?);
@@ -378,6 +406,7 @@ fn check(code: &[i32], machine: &Machine, free: std::ops::Range<usize>, over: us
             0 | 1 => outs == 1 && ins == 1,
             5 => outs == 1 && ins == 0,
             2 | 3 => outs == 0 && ins == 2,
+            96 => over == 0 && outs == 1 && ins == 2,
             6..=9 => over > 0 && outs == 1 && ins == 1,
             4 => outs == 0 && ins == 2,
             10..=28 => outs == 1 && ins == 1,
@@ -409,6 +438,7 @@ fn check(code: &[i32], machine: &Machine, free: std::ops::Range<usize>, over: us
             6 => (0..4).contains(&index) && (index > 0 || over == 1),
             7 => over == 1 && usize::try_from(index).is_ok_and(|t| t < traits),
             8 => size == Some(machine.nodes),
+            96 => size == Some(machine.nodes) && input.get(1).is_some_and(|&k| (0..sums.len() as i32).contains(&k)),
             9 => size == Some(0) && (version() == over || version() + 1 == over),
             91 => loops.is_empty(), // one count of the repetitions
             92 => loops.pop().is_some_and(|start: usize| (at - 3 - outs - ins).checked_sub(start) == usize::try_from(index).ok()),
@@ -416,11 +446,14 @@ fn check(code: &[i32], machine: &Machine, free: std::ops::Range<usize>, over: us
         };
         match operation {
             2 => stores.push(index as usize),
+            8 | 9 | 96 => elsewhere.push(index as usize),
             91 => loops.push(at),
             _ => (),
         }
         if operation < 5 || (6..=9).contains(&operation) || operation == 92 {
             input = &input[1.min(ins)..];
+        } else if operation == 96 {
+            input = &[];
         }
         let written = if operation == 92 { &input[..input.len().min(2)] } else { out };
         let read = if operation == 92 { &input[written.len()..] } else { input };
@@ -430,7 +463,7 @@ fn check(code: &[i32], machine: &Machine, free: std::ops::Range<usize>, over: us
             return None;
         }
     }
-    loops.is_empty().then_some(())
+    (loops.is_empty() && !elsewhere.iter().any(|global| stores.contains(global))).then_some(())
 }
 
 /// `(x, iterations, converged)` for the matrix (CSR) times x = right, from `start`.
@@ -448,6 +481,12 @@ fn conjugate_gradients<'py>(py: Python<'py>, starts: PyReadonlyArray1<i32>, colu
     Ok((x.into_pyarray(py), count, converged))
 }
 
+/// How many threads can run at the same time: the processors that the system allows this process to use.
+#[pyfunction]
+fn cores() -> usize {
+    if cfg!(target_family = "wasm") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) }
+}
+
 #[cfg(feature = "profile")]
 #[pyfunction]
 fn profile() -> Vec<(u64, u64)> {
@@ -460,6 +499,7 @@ fn lgca_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("TOO_MANY", TOO_MANY)?;
     m.add("INTERFACE", INTERFACE)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add_function(wrap_pyfunction!(cores, m)?)?;
     m.add_function(wrap_pyfunction!(conjugate_gradients, m)?)?;
     #[cfg(feature = "profile")]
     m.add_function(wrap_pyfunction!(profile, m)?)?;

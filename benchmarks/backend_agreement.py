@@ -51,15 +51,22 @@ def cases() -> dict:
                 boundary += 1  # every rule and every geometry meets all of them
                 name = f"rules {rule}, {geometry}, {family}, {BOUNDARIES[boundary % 3]}"
                 found[name] = lambda a=(geometry, family, BOUNDARIES[boundary % 3], operators, options): _spec(*a)
+            if not FAMILIES[family][1]:  # for blocks of empty or full nodes, the core has shorter programs
+                found[f"regions {rule}, {family}"] = lambda a=("hex", family, "reflect", operators, options): _spec(*a, regions=True)
     return found
 
 
-def _spec(geometry, family, boundary, operators, options):
+def _spec(geometry, family, boundary, operators, options, regions=False):
     from lgca.model import ModelSpec, SpaceSpec, StateSpec
     from lgca.pipeline import InteractionPipelineSpec
 
     exclusion, identity = FAMILIES[family]
     dims, state = DIMS[geometry], {"density": 2.5, "restchannels": 2 if exclusion else 1, **options}
+    if regions:
+        dims, species = (24, 36), state.get("n_species", 1)
+        y = np.arange(36)[:, None, None]  # from empty nodes over mixed ones to full ones
+        nodes = np.random.default_rng(1).random((*dims, species, 6 + state["restchannels"])) < np.where(y < 12, 0, np.where(y < 24, 0.4, 1))
+        state |= {"density": None, "nodes": (nodes if species > 1 else nodes[:, :, 0]).astype(int)}
     traits = state.pop("traits", {})
     fields = {name: _field(kind, dims) for name, kind in state.pop("fields", {}).items()}
     drawn = {name: own for name, own in traits.items() if callable(own)}

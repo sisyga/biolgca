@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "biolgca-core"
-version = "0.1.0"  # also in Cargo.toml, which gives lgca_core.__version__
+version = "0.2.0"  # also in Cargo.toml, which gives lgca_core.__version__
 description = "Compiled core of biolgca: runs the rules of lattice-gas cellular automata"
 readme = "README.md"
 requires-python = ">=3.11"

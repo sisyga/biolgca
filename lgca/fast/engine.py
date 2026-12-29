@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import multiprocessing
+import os
 import pickle
 import types
 from collections.abc import Mapping
@@ -33,17 +35,33 @@ try:
 except ImportError:  # the core is a package of its own, which not every platform has
     lgca_core = None
 
-__all__ = ["FastBackend", "available"]
+__all__ = ["FastBackend", "available", "automatic_threads"]
 
 _FIRST_STEP = "NumPy makes the first step, in which the type of a field or trait changes"
 _BRANCHES = 16  # recorded in a row before a step is left to NumPy
 _FEWEST_NODES = 32  # smaller lattices gain nothing, and their shapes look like those of channels and species
-INTERFACE = 2  # of the core that this module works with, ``INTERFACE`` in rust/src/lib.rs
+_NODES_PER_THREAD = 4096  # with fewer, a thread takes longer to wake up than it saves
+_MOST_THREADS = 8  # unless the user asks for more: it may be a computer that others use, too
+INTERFACE = 3  # of the core that this module works with, ``INTERFACE`` in rust/src/lib.rs
 
 
 def available() -> bool:
     """Whether the compiled core is installed, in a version that fits."""
     return _problem() is None
+
+
+def automatic_threads() -> int:
+    """How many threads a step may use if nobody says: one per processor core, up to 8, or ``OMP_NUM_THREADS``.
+
+    One in a process that another Python process started: that one probably has as many of them as there are cores.
+    """
+    try:
+        return max(1, int(os.environ.get("OMP_NUM_THREADS", "").split(",")[0]))
+    except ValueError:
+        pass
+    if lgca_core is None or multiprocessing.parent_process() is not None:
+        return 1
+    return min(lgca_core.cores(), _MOST_THREADS)
 
 
 def _problem() -> str | None:
@@ -113,10 +131,12 @@ class FastBackend:
 
     ``advance(model, steps)`` runs steps. The model's own arrays (``model.lgca.nodes``, fields, ``cell_density``) are
     brought up to date after every call, or, with ``sync=False``, by :meth:`export`. Changes that Python makes to
-    them between two calls are noticed.
+    them between two calls are noticed. ``threads``: how many may share the work of a step, None for
+    :func:`automatic_threads`; small lattices use fewer. The result does not depend on it.
     """
 
-    def __init__(self):
+    def __init__(self, threads=None):
+        self.threads = threads
         self.lgca, self.unsupported = None, None
         self.ahead = False  # of the arrays of the model
         self.stale = False  # the traits of the cells have changed: record the rules again
@@ -126,7 +146,7 @@ class FastBackend:
         self.refused = {}  # id of an operator -> why NumPy runs it
 
     def __reduce__(self):  # copies, too; they find their lattice when they run
-        return FastBackend, ()
+        return FastBackend, (self.threads,)
 
     # --------------------------------------------------------------- running
 
@@ -138,6 +158,7 @@ class FastBackend:
                 model._numpy_step()
             return
         self._import()
+        self.team = min(self.threads or automatic_threads(), max(1, self.nodes // _NODES_PER_THREAD))
         while steps > 0:
             if self.unsupported:  # since the last step, see _give_up
                 self.export()
@@ -284,7 +305,7 @@ class FastBackend:
                     break
             segment.choices = entry.choices
             wanted = count - total if entry.step is None else 1
-            done, guard = self.core.run_program(entry.index, segment.seed, step + total, wanted, segment.propagate)
+            done, guard = self.core.run_program(entry.index, segment.seed, step + total, wanted, segment.propagate, self.team)
             total += done
             self.ahead = self.ahead or done > 0
             if guard == lgca_core.TOO_MANY:
@@ -488,8 +509,8 @@ class FastBackend:
             return None  # e.g. whole numbers to which the rules add others: they are floats from the next step on
         arguments, finish = assemble(recorder, cells, fields).placed(lambda key: self._place(key, recorder))
         self.written |= {key[1] for key in fields}
-        stages, constants, _, commits = arguments
-        content = (tuple(constants), tuple(commits), repr(finish),
+        stages, constants, _, commits, sums = arguments
+        content = (tuple(constants), tuple(commits), repr(finish), repr(sums),
                    tuple((repr(before), code.tobytes(), over) for before, code, over in stages))
         index = segment.by_content.get(content)
         if index is None:

@@ -1372,6 +1372,12 @@ def _resolve_backend(name: str) -> str:
                       "missing")
 
 
+def _checked_threads(threads: int | None) -> int | None:
+    if threads is not None and (not _is_whole_number(threads) or threads < 1):
+        raise ValueError(f"threads must be a positive integer or None, got {threads!r}")
+    return threads if threads is None else int(threads)
+
+
 class _InterruptLater:
     """While this lasts, Ctrl-C waits for the end; a second one does not."""
 
@@ -1429,7 +1435,7 @@ class CompiledModel:
     backend: Any = field(default=None, repr=False, compare=False)  # lgca.fast.FastBackend, or None for NumPy
     _at_once: int = field(default=1, repr=False, compare=False)  # steps of the compiled core that take about 0.1 s
 
-    def use_backend(self, name: str) -> None:
+    def use_backend(self, name: str, threads: int | None = None) -> None:
         """Run the next steps with NumPy (``"numpy"``), with the compiled core (``"fast"``, see :mod:`lgca.fast`), or
         with the compiled core if it is installed (``"auto"``).
 
@@ -1437,12 +1443,19 @@ class CompiledModel:
         same model, with the same statistics. Rules that it cannot run, and models it does not support, run
         with NumPy; ``model.backend.report()`` names them after the first step.
 
+        ``threads`` is the number of processor cores that may share a step in the compiled core. The result does not
+        depend on it. Default: all cores, up to 8, or the environment variable ``OMP_NUM_THREADS``; one in a process
+        that Python started for parallel work. Lattices with fewer than 4096 nodes per thread use fewer.
+
         ``metadata["provenance"]["backend"]`` says what runs the model. A change after the first step is also
         recorded in ``metadata["reconfigurations"]``, under ``"backend"``.
         """
         name = _resolve_backend(name)
+        threads = _checked_threads(threads)
         old = "numpy" if self.backend is None else "fast"
         if name == old:
+            if self.backend is not None:
+                self.backend.threads = threads
             return
         if name == "numpy":
             self.backend.release()
@@ -1450,7 +1463,7 @@ class CompiledModel:
         else:
             from .fast import FastBackend
 
-            self.backend = FastBackend()
+            self.backend = FastBackend(threads)
         self._record_backend()
         if self._step:
             self.metadata["reconfigurations"] = [*self.metadata.get("reconfigurations", []), {
@@ -1698,6 +1711,7 @@ def build_model(
     resource_base: str | Path | None = None,
     trusted_paths: bool = False,
     backend: str = "numpy",
+    threads: int | None = None,
 ) -> CompiledModel:
     """Build an LGCA instance and compile its interaction pipeline.
 
@@ -1732,13 +1746,15 @@ def build_model(
     ``backend`` selects what runs the time steps: ``"numpy"``; ``"fast"``, the compiled core, which is faster and
     draws other random numbers; or ``"auto"``, the compiled core if it is installed, else NumPy (see
     :meth:`CompiledModel.use_backend`). It is not part of ``spec``: a model file describes the model, and
-    ``metadata["provenance"]["backend"]`` records what ran it.
+    ``metadata["provenance"]["backend"]`` records what ran it. ``threads`` is the number of processor cores that may
+    share a step in the compiled core, by default all, up to 8; the result does not depend on it.
     """
 
+    threads = _checked_threads(threads)
     backend = _resolve_backend(backend)  # a wrong name or a missing core shows before the model is built
     model = _build_owned_model(_owned_spec(_normalize_and_validate_spec(spec)), resource_base=resource_base,
                                trusted_paths=trusted_paths)
-    model.use_backend(backend)
+    model.use_backend(backend, threads)
     return model
 
 
@@ -1910,17 +1926,18 @@ def run_model(
     resource_base: str | Path | None = None,
     trusted_paths: bool = False,
     backend: str = "numpy",
+    threads: int | None = None,
 ) -> ModelRunResult:
     """Build and run a declarative LGCA model.
 
     The model runs its own copy of ``spec`` (see :func:`build_model`, also for the arguments); the
     result's ``spec`` and ``pipeline`` are that copy and the operators that ran. ``backend="fast"`` or ``"auto"``
-    runs the time steps with the compiled core; ``result.metadata["provenance"]["backend"]`` says which rules it
-    ran.
+    runs the time steps with the compiled core, on ``threads`` processor cores (default: all, up to 8);
+    ``result.metadata["provenance"]["backend"]`` says which rules it ran.
     """
 
     compiled = build_model(
-        spec, resource_base=resource_base, trusted_paths=trusted_paths, backend=backend
+        spec, resource_base=resource_base, trusted_paths=trusted_paths, backend=backend, threads=threads
     )
     return compiled.run(showprogress=showprogress)
 
