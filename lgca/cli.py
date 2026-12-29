@@ -503,16 +503,16 @@ def _run_backend(given: str | None, model_path: Path) -> str:
             pass  # not the archive of a run; _load warns of one that cannot be read
     if recorded.get("name") not in BACKENDS:
         return _resolve_backend(given or "numpy")
-    if given is None and recorded["name"] == "fast":
+    if given is None and recorded["name"] in ("fast", "gpu"):
         try:
-            _resolve_backend("fast")
+            _resolve_backend(recorded["name"])
         except ImportError as exc:
-            raise ImportError(f"{model_path} is the model of a run with the compiled core (backend 'fast'), and "
-                              "only the core repeats its random numbers; install it with "
-                              "pip install \"biolgca[fast]\", or run the model with other ones: --backend numpy"
+            raise ImportError(f"{model_path} is the model of a run with the backend {recorded['name']!r}, and "
+                              "only that repeats its random numbers; install it with "
+                              f"pip install \"biolgca[{recorded['name']}]\", or run the model with other ones: --backend numpy"
                               ) from exc
     backend = _resolve_backend(given or recorded["name"])
-    if backend == recorded["name"] == "fast":
+    if backend == recorded["name"] != "numpy":
         import lgca_core
 
         if recorded.get("lgca_core") != lgca_core.__version__:

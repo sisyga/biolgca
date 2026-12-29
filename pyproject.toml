@@ -61,6 +61,11 @@ gui = [
 fast = [
     "biolgca-core>=0.2,<0.3",
 ]
+# The graphics card for backend="gpu" (lgca.gpu); rules that it cannot run go to the compiled core.
+gpu = [
+    "biolgca-core>=0.2,<0.3",
+    "wgpu>=0.33",
+]
 plot3d = [
     "mayavi>=4.9",
     # Mayavi needs a Qt binding for on-screen windows and animations.

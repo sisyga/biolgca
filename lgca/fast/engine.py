@@ -135,6 +135,7 @@ class FastBackend:
     :func:`automatic_threads`; small lattices use fewer. The result does not depend on it.
     """
 
+    name = "fast"
     most, exact = MOST, EXACT  # cells per channel, and whole numbers, that the core holds exactly
 
     def __init__(self, threads=None):
@@ -472,6 +473,10 @@ class FastBackend:
     def _give_seeds(self, plan):
         for index, segment in enumerate(plan):  # streams of random numbers of their own
             segment.seed = int(np.random.SeedSequence([abs(self.seed), index]).generate_state(1, np.uint64)[0])
+
+    def details(self) -> dict:
+        """What else the metadata of a run says about the backend."""
+        return {}
 
     def report(self, operators=None) -> list[dict]:
         """For every rule of the pipeline, or of ``operators``, whether the core runs it, and if not, why."""

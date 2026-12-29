@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..fast.engine import FastBackend
-from .core import MOST, GpuCore, Snapshot
+from .core import MOST, GpuCore, Snapshot, device
 from .translate import UnsupportedError
 
 __all__ = ["GpuBackend"]
@@ -15,6 +15,7 @@ class GpuBackend(FastBackend):
     A model that it cannot run goes on with the compiled core as a whole; ``refusal`` says why.
     """
 
+    name = "gpu"
     most, exact = MOST, 2 ** 24  # single precision holds smaller integers without rounding
 
     def __init__(self, threads=None):
@@ -23,6 +24,10 @@ class GpuBackend(FastBackend):
 
     def __reduce__(self):
         return GpuBackend, (self.threads,)
+
+    def details(self):
+        """The card, or why the model does not run there."""
+        return {"refusal": self.refusal} if self.refusal else {"card": device().adapter.info["device"]}
 
     def _new_core(self, *arguments):
         if self.refusal is None:
