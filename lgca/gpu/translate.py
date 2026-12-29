@@ -421,7 +421,7 @@ fn boltzmann{size}(n: f32, scores: array<f32, {size}>) -> u32 {{
 
 def _reduction(layout, scratch, code, source, target):
     """The sum, maximum or minimum over all nodes, in rounds of 256 values each."""
-    start, combine = {1: ("0.0", "a + b"), 2: ("-3.4028235e38", "max(a, b)"), 3: ("3.4028235e38", "min(a, b)")}[code]
+    start, combine = {1: ("0.0", "a + b"), 2: ("-3.4028234e38", "max(a, b)"), 3: ("3.4028234e38", "min(a, b)")}[code]
     passes, many, at = [], layout.sizes[source], layout.globals[source]
     if many == 1:
         raise UnsupportedError("a sum over the lattice of one number")
