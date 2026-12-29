@@ -65,15 +65,16 @@ class Program:
                 self.sums), finish
 
 
-def assemble(recorder, cells, fields) -> Program:
+def assemble(recorder, cells, fields, exact=EXACT) -> Program:
     """The program that computes the values ``cells`` (one per channel) and ``fields`` (key of a global -> value).
 
-    ``cells`` is None for identity-based models, whose cells ``recorder.population`` holds.
+    ``cells`` is None for identity-based models, whose cells ``recorder.population`` holds. ``exact``: smaller integers
+    are held without rounding.
     """
     made_by, constants, domain, population = recorder.made_by, recorder.constants, recorder.domain, recorder.population
     # first, because they record operations: how daughters get traits that were set before the division, and checks
     outputs = _outputs(population)
-    inexact = _inexact(recorder, [*fields.values(), *outputs.values()])
+    inexact = _inexact(recorder, [*fields.values(), *outputs.values()], exact)
     kinds = 1 if population is None else 1 + population.version
 
     def align(stage, own):
@@ -250,14 +251,14 @@ def _outputs(population) -> dict:
     return outputs
 
 
-def _inexact(recorder, outputs) -> list:
+def _inexact(recorder, outputs, exact) -> list:
     """Values that are not 0 where an integer has grown so large that floats round it, in products, e.g. of a hash, and in
     what the step leaves behind, e.g. codes of lineages. NumPy then has to go on."""
     constants, bounds, whole = recorder.constants, recorder.bounds, recorder.whole
     large = [value for name, (value, *_), _, _ in recorder.instructions if name in ("mul", "pow") and value in whole]
     large += [value for value in outputs if value in whole]
-    limits = {value: max(map(abs, bounds.get(value, (EXACT,)))) for value in dict.fromkeys(large) if value not in constants}
-    return [recorder.do("le", recorder.constant(EXACT), recorder.do("abs", value)) for value, limit in limits.items() if limit >= EXACT]
+    limits = {value: max(map(abs, bounds.get(value, (exact,)))) for value in dict.fromkeys(large) if value not in constants}
+    return [recorder.do("le", recorder.constant(exact), recorder.do("abs", value)) for value, limit in limits.items() if limit >= exact]
 
 
 def _operands(needed, made_by, goals):

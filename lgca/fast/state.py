@@ -885,7 +885,7 @@ def _namespaces(functions):
     """The namespaces of functions and, transitively, of the functions that these call by name."""
     found, waiting = {}, [f for f in functions]
     library = [module.__dict__ for name, module in list(sys.modules.items())
-               if name.startswith("lgca.") and not name.startswith("lgca.fast") and "np" in getattr(module, "__dict__", {})]
+               if name.startswith("lgca.") and not name.startswith(("lgca.fast", "lgca.gpu")) and "np" in getattr(module, "__dict__", {})]
     for space in library:
         found[id(space)] = space
     while waiting:
@@ -893,7 +893,7 @@ def _namespaces(functions):
         function = getattr(function, "__wrapped__", function)
         space = getattr(function, "__globals__", None)
         module = (space or {}).get("__name__", "")
-        if space is None or id(space) in found or module.split(".")[0] in ("numpy", "scipy") or module.startswith("lgca.fast"):
+        if space is None or id(space) in found or module.split(".")[0] in ("numpy", "scipy") or module.startswith(("lgca.fast", "lgca.gpu")):
             continue
         found[id(space)] = space
         waiting += [value for value in space.values() if isinstance(value, (types.FunctionType, functools._lru_cache_wrapper))]

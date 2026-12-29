@@ -1,8 +1,8 @@
 """Writes recorded programs (:mod:`lgca.fast.program`) as shaders in WGSL, the language of WebGPU.
 
 A program is a list of stages. The compiled core runs a stage operation by operation on blocks of nodes; here a stage
-becomes one shader, which a graphics card runs for all nodes at once. What needs other nodes (sums over neighbours or over
-the lattice, the propagation) becomes shaders of its own between the stages.
+becomes one shader, which a graphics card runs for all nodes at once. Sums over the lattice and the propagation become
+shaders of their own.
 
 All arrays lie in one buffer, ``data``, at places that :class:`Memory` gives out: the cells, with volume exclusion as one
 bit per channel, and the globals as numbers in single precision. A guard that fails writes its number into ``flags``; the
@@ -139,8 +139,9 @@ class Layout:
 class _Stage:
     """Writes the shader of one stage. Registers are used again and again; every value gets a name of its own."""
 
-    def __init__(self, layout, constants, number):
-        self.layout, self.constants, self.number = layout, constants, number
+    def __init__(self, layout, constants, number, tables, sums):
+        self.layout, self.constants, self.number, self.tables, self.sums = layout, constants, number, tables, sums
+        self.around = {}  # tables of neighbours that the stage uses -> directions
         self.lines, self.functions, self.names, self.count = [], {}, {}, 0
         self.words, self.puts, self.random, self.loop = set(), {}, False, None
 
@@ -175,6 +176,12 @@ class _Stage:
             lines.append(f"let w{word} = data[{own.cells + word * own.nodes}u + i];")
         if self.random:
             lines.append(f"start_rng(i, {self.number}u, params[3] + atomicLoad(&flags[1]));")
+        for table, directions in self.around.items():
+            place, class_at, many = self.tables[table]
+            lines.append(f"let row{table} = {place}u + data[{class_at}u + i] * {many}u;")
+            for k in sorted(directions):
+                lines += [f"let e{table}_{k} = data[row{table} + {k}u];", f"let h{table}_{k} = e{table}_{k} != {NOWHERE}u;",
+                          f"let j{table}_{k} = i + select(0u, e{table}_{k}, h{table}_{k});"]
         lines.append(text)
         if self.puts:
             if own.exclusion:
@@ -223,6 +230,15 @@ class _Stage:
             self.start_loop(out, given)
         elif operation == 92:
             self.end_loop(given)
+        elif operation == 96:
+            table, weights = self.sums[given[1]]
+            at, terms = own.globals[given[0]], []
+            for k, weight in enumerate(weights):
+                if weight:
+                    self.around.setdefault(table, set()).add(k)
+                    term = f"select(0.0, number({at}u + j{table}_{k}), h{table}_{k})"
+                    terms.append(term if weight == 1 else f"({float(weight)!r}) * {term}")
+            self.new(out[0], " + ".join(terms) or "0.0")
         elif operation >= 80:
             self.random = True
             self.draw(operation, out, [value(k) for k in given])
@@ -397,25 +413,6 @@ fn boltzmann{size}(n: f32, scores: array<f32, {size}>) -> u32 {{
 
 # ---------------------------------------------------------------------------------- between the stages
 
-def _neighbours(layout, tables, works):
-    """Weighted sums over the neighbours, those of one table together."""
-    place, class_at, directions = tables[works[0][1]]
-    lines = [f"let row = {place}u + data[{class_at}u + i] * {directions}u;"]
-    lines += [f"var s{k} = 0.0;" for k in range(len(works))]
-    for direction in range(directions):
-        weights = [work[4][direction] if direction < len(work[4]) else 0.0 for work in works]
-        if not any(weights):
-            continue
-        lines += [f"{{ let to = data[row + {direction}u];", f"if (to != {NOWHERE}u) {{ let j = i + to;"]
-        for k, (weight, work) in enumerate(zip(weights, works)):
-            if weight:
-                own = f"number({layout.globals[work[2][0]]}u + j)"
-                lines.append(f"s{k} += {own};" if weight == 1 else f"s{k} += ({weight!r}) * {own};")
-        lines.append("} }")
-    lines += [f"data[{layout.globals[work[3][0]]}u + i] = bitcast<u32>(s{k});" for k, work in enumerate(works)]
-    return Pass(shader("\n".join(lines) + "\n", layout.nodes, library_=False), layout.nodes, "neighbours")
-
-
 def _reduction(layout, scratch, code, source, target):
     """The sum, maximum or minimum over all nodes, in rounds of 256 values each."""
     start, combine = {1: ("0.0", "a + b"), 2: ("-3.4028235e38", "max(a, b)"), 3: ("3.4028235e38", "min(a, b)")}[code]
@@ -440,19 +437,13 @@ def _reduction(layout, scratch, code, source, target):
     return passes
 
 
-def _between(layout, tables, scratch, before):
-    passes, sums = [], {}
-    for work in before:
-        code, table, sources, targets, _ = work
-        if code == 0:
-            sums.setdefault(table, []).append(work)
-        elif code <= 3:
-            if table:
-                raise UnsupportedError("cells with labels and traits")
-            passes += _reduction(layout, scratch, code, sources[0], targets[0])
-        else:
+def _between(layout, scratch, before):
+    passes = []
+    for code, table, sources, targets, _ in before:
+        if table or not 1 <= code <= 3:
             raise UnsupportedError("cells with labels and traits")
-    return [_neighbours(layout, tables, works) for works in sums.values()] + passes
+        passes += _reduction(layout, scratch, code, sources[0], targets[0])
+    return passes
 
 
 # ------------------------------------------------------------------------------------- whole programs
@@ -488,17 +479,17 @@ def writes_cells(stages) -> bool:
     return any(operation == 3 for _, code, _ in stages for _, operation, _, _ in _instructions(code))
 
 
-def translate(layout, tables, moves, scratch, stages, constants, commits, propagate) -> list[Pass]:
+def translate(layout, tables, moves, scratch, stages, constants, commits, sums, propagate) -> list[Pass]:
     """The shaders of one time step, in order."""
     if layout.nodes >= LARGEST_NODES:
         raise UnsupportedError("a lattice of more than 16 million nodes")
     passes = []
     for number, (before, code, over) in enumerate(stages):
-        passes += _between(layout, tables, scratch, before)
+        passes += _between(layout, scratch, before)
         if over:
             raise UnsupportedError("cells with labels and traits")
         if len(code):
-            stage = _Stage(layout, constants, number)
+            stage = _Stage(layout, constants, number, tables, sums)
             body = stage.write(code)
             passes.append(Pass(shader(body, layout.nodes, "".join(stage.functions.values())), layout.nodes, f"stage {number}"))
     pairs = [(layout.globals[at], layout.globals[to]) for at, to in commits if at != to]

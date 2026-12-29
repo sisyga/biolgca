@@ -107,6 +107,7 @@ packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.fast", "lgca.schemas",
 
 [tool.setuptools.package-data]
 "lgca.schemas" = ["*.json"]
+"lgca.gpu" = ["*.wgsl"]
 # the page with its scripts, styles, bundled JavaScript libraries and fonts; the examples and the lessons
 "lgca.studio" = ["static/**/*", "examples/*.json", "lessons/*.json"]
 

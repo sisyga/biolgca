@@ -24,7 +24,7 @@ from ..rules import CellWeights, FunctionInteractionOperator, StackOperator
 from .cells import NeedsFamiliesError, Population
 from .fields import FieldGroup, reason_against
 from .outside import Outside
-from .program import assemble
+from .program import EXACT, assemble
 from .record import MOST, Recorder, Traced, TraceError
 from .rules import recordable
 from .state import RecordedCellState, RecordedState, _table, recording
@@ -135,6 +135,8 @@ class FastBackend:
     :func:`automatic_threads`; small lattices use fewer. The result does not depend on it.
     """
 
+    most, exact = MOST, EXACT  # cells per channel, and whole numbers, that the core holds exactly
+
     def __init__(self, threads=None):
         self.threads = threads
         self.lgca, self.unsupported = None, None
@@ -162,7 +164,7 @@ class FastBackend:
         while steps > 0:
             if self.unsupported:  # since the last step, see _give_up
                 self.export()
-                model._numpy_step()
+                self._without_core(model)
                 steps -= 1
                 continue
             if self.stale:
@@ -315,6 +317,14 @@ class FastBackend:
                 segment.choices = entry.choices[:guard] + (not entry.choices[guard],)
         return total
 
+    def _without_core(self, model):
+        """A step of a model that the core can no longer hold."""
+        model._numpy_step()
+
+    def _new_core(self, nodes, channels, exclusion, identity):
+        """The core, and what takes and restores a copy of its cells and fields."""
+        return lgca_core.Core(nodes, channels, exclusion, identity), lgca_core.Snapshot()
+
     def _give_up(self):
         """From here on, NumPy runs the model: it has numbers that the core cannot hold."""
         self.unsupported = "more cells in a channel, more labels or larger integers than the core can count"
@@ -398,11 +408,10 @@ class FastBackend:
             self.exclusion = lgca.nodes.dtype == bool
             self.species_axis = lgca.nodes.ndim == len(self.dims) + 2
             self.n_species = lgca.nodes.shape[-2] if self.species_axis else 1
-        self.core = lgca_core.Core(self.nodes, self.n_species * self.K, bool(self.exclusion), identity)
+        self.core, self.snapshot = self._new_core(self.nodes, self.n_species * self.K, bool(self.exclusion), identity)
         # without a seed, the generator of the model gives one, which it does not notice
         self.seed = int(copy.deepcopy(lgca.rng).integers(2 ** 63)) if seed is None else int(seed)
         self.changed, self.ahead, self.last, self.fields, self._places = True, False, None, {}, {}
-        self.snapshot = lgca_core.Snapshot()
         self.written = set()
         self._tables = {}
         # the order in which neighbours are added: that of lgca.gradient of the hexagonal lattice, where equal ones cancel
@@ -507,7 +516,7 @@ class FastBackend:
         kinds = {} if self.table is None else recorder.population.kinds
         if any(self._field(key[1]).dtype != float for key in fields) or any(kind != self.kinds[name] for name, kind in kinds.items()):
             return None  # e.g. whole numbers to which the rules add others: they are floats from the next step on
-        arguments, finish = assemble(recorder, cells, fields).placed(lambda key: self._place(key, recorder))
+        arguments, finish = assemble(recorder, cells, fields, self.exact).placed(lambda key: self._place(key, recorder))
         self.written |= {key[1] for key in fields}
         stages, constants, _, commits, sums = arguments
         content = (tuple(constants), tuple(commits), repr(finish), repr(sums),
@@ -588,7 +597,7 @@ class FastBackend:
             recorder.population = Population(recorder, self.kinds, self.K, int(self.lgca.velocitychannels), self.exclusion,
                                              hasattr(self.lgca, "family_props"))
             return None
-        ids = [recorder.source("cell", channel, (0.0, 1.0 if self.exclusion else MOST), True, bool(self.exclusion))
+        ids = [recorder.source("cell", channel, (0.0, 1.0 if self.exclusion else self.most), True, bool(self.exclusion))
                for channel in range(self.n_species * self.K)]
         return Traced(recorder, np.reshape(ids, (self.n_species, self.K)), "i")
 
@@ -761,7 +770,7 @@ class FastBackend:
             cells = nodes[self.interior].reshape(self.dims + (self.n_species, self.K))
             cells = np.moveaxis(cells, (-2, -1), (0, 1))
             cells = cells.transpose((0, 1, *range(cells.ndim - 1, 1, -1)))
-            if not self.exclusion and cells.max(initial=0) > MOST:
+            if not self.exclusion and cells.max(initial=0) > self.most:
                 return self._give_up()
             if self.exclusion:
                 self.core.set_flags(np.ascontiguousarray(cells).view(np.uint8).ravel())
