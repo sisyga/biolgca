@@ -30,7 +30,7 @@ from typing import Any
 import numpy as np
 
 from ._warnings import warn_user
-from .lattice_state import _WIDTH, ContractWarning, LatticeState
+from .lattice_state import _WIDTH, ContractWarning, LatticeState, add_advice
 from .operator_base import (
     InteractionOperator,
     PluginInfo,
@@ -259,7 +259,8 @@ class FunctionInteractionOperator(InteractionOperator):
         if family not in rule.families:
             raise ValueError(
                 f"{rule.name} is written for {_family_list(rule.families)}, but this model is "
-                f"{FAMILIES[family]}. If the rule works there too, add {family!r} to families=")
+                f"{FAMILIES[family]}. Change identity_based or volume_exclusion in StateSpec, or, if the rule "
+                f"works there too, add {family!r} to families=")
         if rule.n_species is not None and state.n_species != rule.n_species:
             raise ValueError(f"{rule.name} needs n_species={rule.n_species}, but the model has "
                              f"{state.n_species}")
@@ -278,7 +279,11 @@ class FunctionInteractionOperator(InteractionOperator):
         state = LatticeState(context.lgca, step=step, capacity=self._capacity, kind=self.operator_kind)
         state._owner = self
         before = state._counts  # operations and assignments put a new array in its place
-        result = self.rule.function(state, **read_only({**self._array_defaults, **self.parameters}))
+        try:
+            result = self.rule.function(state, **read_only({**self._array_defaults, **self.parameters}))
+        except ValueError as exc:
+            add_advice(exc)
+            raise
         if isinstance(result, np.ndarray) and state._counts is before and not state.fields_written:
             self._refuse_lost_counts(result, state)
         if "momentum" in self.rule.conserves:

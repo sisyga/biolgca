@@ -1,17 +1,19 @@
 // One rule of the time step as a card.
 import { html, useEffect, useLayoutEffect, useRef, useState } from '../lib.js';
-import { problems, rules, status, ui } from '../store.js';
+import { info, problems, rules, status, ui } from '../store.js';
 import { play, reset } from '../connection.js';
 import { Icon } from '../icons.js';
-import { Button, Menu, Note } from '../ui.js';
+import { Button, Menu, Note, toast } from '../ui.js';
 import { describeRule, isBlocks, isCombined, isCue, cueShape, isUnset, ruleTitle } from './facts.js';
-import { applyFix, change, collapsed, duplicate, fresh, misfits, move, mute, openBuilder, remove, rename, setParameter, toggleCollapsed, untried, isLate } from './actions.js';
+import { applyFix, change, collapsed, continueInPython, duplicate, fresh, misfits, move, mute, openBuilder, remove, rename, setParameter, toggleCollapsed, untried, isLate } from './actions.js';
+import { isPython, pythonRules, sourceOfBlocks } from './python.js';
 import { sentences } from './sentences.js';
 import { Parameters } from './editors/index.js';
 import { ResponseCurve } from './editors/probability.js';
 import { Rose } from './rose.js';
 import { CombinedBody, OwnValues } from './cues.js';
 import { openLibrary } from './library.js';
+import { PythonValues } from '../blocks/pythoneditor.js';
 import { grab } from './drag.js';
 
 /** The name of the rule: click to change it; empty brings back the usual name. */
@@ -61,6 +63,10 @@ function Body({ rule, entry }) {
     return html`<${OwnValues} values=${values} ranges=${ranges} onChange=${(name, value, live) => change(rule, `values.${name}`, `Change ${name}`, (draft) => { draft.parameters.values[name] = value; }, live)} />
       <${Button} icon="blocks" kind=${program?.length ? undefined : 'primary'} class="wide" onClick=${() => openBuilder(rule._id)}>${program?.length ? 'Edit blocks' : 'Build it from blocks'}<//>`;
   }
+  if (isPython(rule)) {
+    return html`${entry.parameters.length > 0 && html`<${PythonValues} rule=${rule} details=${entry} />`}
+      <${Button} icon="file-code" class="wide" onClick=${() => openBuilder(rule._id)}>Edit the code<//>`;
+  }
   const shape = isCue(rule.name) && cueShape(rule.name), { beta = 1 } = rule.parameters || {};
   const switches = ['go_or_rest', 'go_or_grow.switch'].includes(rule.name);
   return html`${switches && html`<${RestCurve} rule=${rule} set=${set} />`}
@@ -81,6 +87,18 @@ function Troubles({ rule }) {
   if (!lacking.length && !reported.length) return null;
   if (lacking.length) return lacking.map((need) => html`<${Note} level="warning" key=${need.message}>${need.message}${need.fix ? html` <button type="button" class="link-button" onClick=${() => applyFix(rule, need)}>${need.action}</button>` : need.action ? ' Change this in Setup.' : ''}<//>`);
   return reported.map((problem) => html`<${Note} level=${problem.level || 'error'} key=${problem.message}>${problem.message}<//>`);
+}
+
+/** A rule that the compiled core cannot run slows the whole model: the card says so, and why. Of a model that NumPy
+ *  runs as a whole, the transport says it once. */
+function Slow({ rule }) {
+  const { backend, operators = [] } = info.value ?? {}, engine = operators.find((item) => item.id === rule._id);
+  if (!backend?.fast || backend.reason || rule._muted || !engine || engine.compiled) return null;
+  return html`<button type="button" class="engine tap-tip" data-tip=${`Slower: NumPy runs this rule, not the compiled core. Reason: ${engine.reason}`}>NumPy</button>`;
+}
+
+async function toPython(rule) {
+  try { continueInPython(rule, await sourceOfBlocks(rule)); } catch (error) { toast(error.message); }
 }
 
 /** Why nothing is to be seen of a rule, and what to do about it. */
@@ -109,22 +127,25 @@ export function RuleCard({ rule, index, count, listRef, say }) {
     requestAnimationFrame(() => requestAnimationFrame(() => { const grip = listRef.current?.querySelector(`[data-rule="${rule._id}"] .grip`); grip?.focus(); grip?.scrollIntoView({ block: 'nearest' }); }));
   };
   const onGripKey = (event) => { const by = { ArrowUp: -1, ArrowDown: 1 }[event.key]; if (by) { event.preventDefault(); shift(by); } };
-  const canCombine = !isBlocks(rule) && !isCombined(rule) && isCue(rule.name);
+  const own = isBlocks(rule) || isPython(rule), canCombine = !own && !isCombined(rule) && isCue(rule.name);
   return html`<li ref=${card} data-rule=${rule._id} class=${`rule ${folded ? 'folded' : ''} ${muted ? 'muted' : ''} ${broken ? 'broken' : ''} ${isFresh ? 'fresh' : ''}`} style=${{ '--group': entry.color }}>
     <div class="rule-head"><button type="button" class="grip" aria-label=${`Move “${ruleTitle(rule)}”, ${index + 1} of ${count}. Use the arrow keys.`} data-tip="Drag to reorder" onPointerDown=${(event) => grab(event, rule._id, listRef.current)} onKeyDown=${onGripKey}><${Icon} name="grip-vertical" size=${15} /></button>
       <button type="button" class="rule-icon" aria-expanded=${!folded} aria-label=${folded ? 'Show settings' : 'Hide settings'} data-tip=${folded ? 'Show settings' : 'Hide settings'} onClick=${() => toggleCollapsed(rule._id)}><${Icon} name=${entry.icon} size=${16} /></button>
       <${Title} rule=${rule} entry=${entry} editing=${editing} setEditing=${setEditing} />
+      <${Slow} rule=${rule} />
       <label class="switch" data-tip=${muted ? 'Off' : 'On'}><input type="checkbox" role="switch" checked=${!muted} aria-label=${`${ruleTitle(rule)}: on or off`} onChange=${(event) => mute(rule, !event.target.checked)} /></label>
       <${Menu} align="end" button=${({ toggle, open }) => html`<${Button} size="small" kind="ghost" icon="ellipsis-vertical" tip="More" aria-expanded=${open} onClick=${toggle} />`} items=${[
         isBlocks(rule) && { label: 'Edit blocks', icon: 'blocks', onClick: () => openBuilder(rule._id) },
-        isBlocks(rule) && '-',
+        isBlocks(rule) && pythonRules() && !!rule.parameters?.program?.length && { label: 'Continue in Python', icon: 'file-code', onClick: () => toPython(rule) },
+        isPython(rule) && { label: 'Edit the code', icon: 'file-code', onClick: () => openBuilder(rule._id) },
+        own && '-',
         { label: 'Rename', icon: 'pencil', onClick: () => setEditing(true) },
         { label: 'Duplicate', icon: 'copy', onClick: () => duplicate(rule) },
         { label: 'Move up', icon: 'arrow-up', disabled: index === 0, onClick: () => shift(-1) },
         { label: 'Move down', icon: 'arrow-down', disabled: index === count - 1, onClick: () => shift(1) },
-        !isBlocks(rule) && (entry.formula || entry.help || entry.summary) && { label: about ? 'Hide the explanation' : 'Explain this rule', icon: 'book-open', onClick: () => setAbout(!about) },
+        !own && (entry.formula || entry.help || entry.summary) && { label: about ? 'Hide the explanation' : 'Explain this rule', icon: 'book-open', onClick: () => setAbout(!about) },
         '-', { label: 'Delete', icon: 'trash-2', danger: true, onClick: () => remove(rule) }]} /></div>
-    ${(folded || isBlocks(rule)) && html`<${Sentence} text=${sentence} />`}<${Next} rule=${rule} />
+    ${(folded || own) && html`<${Sentence} text=${sentence} />`}<${Next} rule=${rule} />
     <div class="rule-body"><${Troubles} rule=${rule} />
       ${about && html`<div class="about"><div class="row"><strong class="grow">What it does</strong><${Button} size="small" kind="ghost" icon="x" tip="Close" onClick=${() => setAbout(false)} /></div>
         <p>${sentence}</p>${entry.help && html`<p>${entry.help}</p>`}${entry.formula && html`<p class="formula">${entry.formula}</p>`}${entry.known && !isCombined(rule) && html`<p class="hint">In Python: <code>${rule.name}</code></p>`}</div>`}

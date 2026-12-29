@@ -434,10 +434,8 @@ class Open(Api):
 
 class Export(Api):
     async def post(self, kind):
-        document = self.json()
-        document = document.get("document", document)
-        write = {"model": export.model_file, "python": export.python_script, "project": export.project_file}[kind]
-        name, data = await self.result(write, document, self.studio.assets)
+        body = self.json()
+        name, data = await self.result(export.write, kind, body, self.studio.assets, self.studio.sessions.get(body.get("session")))
         self.attach(name, {"python": "text/x-python; charset=UTF-8"}.get(kind, _content_type(name)))
         self.finish(data if isinstance(data, bytes) else data.encode())
 

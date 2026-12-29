@@ -1,6 +1,6 @@
 // What the buttons, menus and shortcuts do with files and documents: open, save, export, new, seeds.
 import { signal, batch } from '../lib.js';
-import { api, saveBlob, sessionUrl, send, play } from '../connection.js';
+import { api, saveBlob, sessionKey, sessionUrl, send, settle, play } from '../connection.js';
 import { doc, dirty, edit, openDocument, view, info, status, setUi, ui } from '../store.js';
 import { toast } from '../ui.js';
 import { optional } from './lazy.js';
@@ -75,19 +75,25 @@ export const fileStem = () => modelTitle().trim().toLowerCase().normalize('NFKD'
 /** Moves the focus out of a field first, so that what was typed there counts. */
 function commitTyping() { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); }
 
+/** A file of the document; the session adds what ran it. */
+async function exported(kind, more) {
+  await settle();
+  return api(`export/${kind}`, { body: { document: currentDocument(), session: sessionKey(), ...more }, blob: true });
+}
 export async function saveProject() {
   commitTyping();
   const saved = doc.value;
-  return api('export/project', { body: currentDocument(), blob: true }).then(({ blob, name }) => {
+  return exported('project').then(({ blob, name }) => {
     saveBlob(blob, name || `${fileStem()}.biolgca.json`);
     if (doc.value === saved) dirty.value = false;
     toast('Project saved to Downloads');
     return true;
   }).catch(failed('the project'));
 }
-export const saveModel = () => api('export/model', { body: currentDocument(), blob: true })
+export const saveModel = () => exported('model')
   .then(({ blob, name }) => { saveBlob(blob, name || `${fileStem()}.json`); toast('Model file saved to Downloads'); }).catch(failed('the model file'));
-export const pythonScript = async () => { const { blob, name } = await api('export/python', { body: currentDocument(), blob: true }); return { text: await blob.text(), name: name || `${fileStem()}.py` }; };
+/** `repeat`: the run in the window, with what was changed on the way; else the model from its start. */
+export const pythonScript = async (repeat) => { const { blob, name } = await exported('python', { repeat }); return { text: await blob.text(), name: name || `${fileStem()}.py` }; };
 
 const SESSION_FILES = {
   'timeseries.csv': { what: 'the measurements', done: 'Measurements saved to Downloads', suffix: '-measurements.csv' },
@@ -119,6 +125,8 @@ export function setSeed(seed) {
   const before = dirty.value;
   batch(() => { edit(`Seed ${seed}`, (draft) => { draft.model.time.seed = seed; }, { restart: true, merge: 'seed' }); dirty.value = before; });
 }
+/** Run the rules in the compiled core, or in NumPy; the model goes on from where it is. */
+export const setFast = (fast) => edit(fast ? 'Compiled core' : 'NumPy', (draft) => { draft.studio = { ...draft.studio, backend: fast ? 'fast' : 'numpy' }; });
 export const newSeed = () => setSeed(1 + Math.floor(Math.random() * 99999));
 
 // ------------------------------------------------------------ jump to a rule

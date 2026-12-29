@@ -121,8 +121,13 @@ def resolve_path(spec, path: str) -> str:
         known = sorted({short for short, _ in _short_names(spec)})
         matches = difflib.get_close_matches(path, known, n=1)
         hint = f" (did you mean {matches[0]!r}?)" if matches else ""
-        raise KeyError(f"no field or parameter of the model is named {path!r}{hint}; give a path such as "
-                       f"'dynamics.operators[0].parameters.{path}'")
+        # traits and fields have names of their own, which are no short names
+        place = next((f"state.{kind}.{path}" for kind in ("traits", "fields")
+                      if path in (getattr(spec.state, kind) or {})), f"dynamics.operators[0].parameters.{path}")
+        if place.startswith("state."):
+            raise KeyError(f"no parameter of the model is named {path!r}; for its {place.split('.')[1][:-1]} give "
+                           f"the path {place!r}")
+        raise KeyError(f"no field or parameter of the model is named {path!r}{hint}; give a path such as {place!r}")
     raise KeyError(f"{path!r} occurs in several places: {', '.join(places)}; give one of these paths")
 
 
@@ -135,9 +140,9 @@ def final_population(result) -> int:
 
 def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | None = None, *,
           seeds: Iterable[int] | None = None, measure: Mapping[str, Any] | None = None, n_jobs: int = 1,
-          backend: str = "processes", long: bool = False, plugins: Sequence[str] = (),
+          backend: str = "numpy", long: bool = False, plugins: Sequence[str] = (),
           showprogress: bool = True, resource_base: str | Path | None = None, trusted_paths: bool = False,
-          keep_files: bool = False, errors: str = "raise"):
+          keep_files: bool = False, errors: str = "raise", workers: str = "processes"):
     """Run a model for every combination of parameter values and seeds; one table row per run.
 
     Parameters
@@ -160,14 +165,16 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         ``{"population": final_population}``.
     n_jobs : int, default=1
         Number of runs at the same time. With more than one, runs go to worker processes (or
-        threads, see ``backend``); the results do not depend on ``n_jobs``. Python in the
+        threads, see ``workers``); the results do not depend on ``n_jobs``. Python in the
         browser (Pyodide) starts neither: there the runs go one after another, with a warning.
         Worker processes import the rules themselves: if the file of a rule changed after Python
         had imported it, they can run another version than this session, which gives a warning.
-    backend : {"processes", "threads"}, default="processes"
-        Worker processes run in parallel; they need functions that can be sent to them (defined
-        with ``def`` in a module, not lambdas) and rules they can import (``plugins``). Threads
-        take any function and the rules defined in a notebook, but run only partly in parallel.
+    backend : {"numpy", "fast", "auto"}, default="numpy"
+        What runs the time steps of every run, as in :func:`~lgca.model.build_model`: NumPy, the
+        compiled core (faster; the same seed gives another run of the same model), or the compiled
+        core if it is installed. The recorded provenance names the rules that the core ran.
+        (``"processes"`` and ``"threads"``, the values of this argument up to version 2.2, still
+        select the ``workers``.)
     long : bool, default=False
         One row per run and recorded step instead of one row per run: time series (named
         recordings and :class:`pandas.Series`) are spread over a column ``step``, and numbers are
@@ -197,6 +204,11 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         selects them). If a worker process ends abruptly, e.g. because memory ran out, the runs
         that had not finished count as failed.
         Interrupting the sweep (Ctrl-C) always stops it, in the same way.
+    workers : {"processes", "threads"}, default="processes"
+        Where the runs go with ``n_jobs`` > 1. Worker processes run in parallel; they need functions
+        that can be sent to them (defined with ``def`` in a module, not lambdas) and rules they can
+        import (``plugins``). Threads take any function and the rules defined in a notebook; with
+        NumPy they run only partly in parallel, in the compiled core almost as fast as processes.
 
     Returns
     -------
@@ -220,7 +232,9 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
     Files that the runs read, the arrays of a ``from_npz`` initializer, are read once before the
     first run: a file that changes during the sweep changes no run. ``table.attrs["provenance"]``
     records the versions of Python and the packages, the platform, the modules in ``plugins``, the
-    SHA-256 hashes of the rules' source code and of the files read (see :mod:`lgca.provenance`).
+    SHA-256 hashes of the rules' source code and of the files read (see :mod:`lgca.provenance`), and
+    under ``"backend"`` what ran the time steps: for the compiled core its version, and for each rule
+    whether the core ran it, in how many of the runs, and if not, why.
 
     Examples
     --------
@@ -238,8 +252,13 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
     """
     import pandas as pd
 
-    from .model import _package_version
+    from .model import _package_version, _resolve_backend
 
+    if backend in ("processes", "threads"):  # what this argument selected before the compiled core
+        warn_user(f"sweep(backend={backend!r}) is now workers={backend!r}; backend selects what runs the time "
+                  "steps: 'numpy', 'fast' or 'auto'", DeprecationWarning)
+        backend, workers = "numpy", backend
+    backend = _resolve_backend(backend)  # once: every run of the sweep has the same
     for module in plugins:  # their rules may be named in the grid
         import_module(module)
     combinations, paths = _combinations(spec, grid)
@@ -285,9 +304,9 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
     else:
         jobs = [(combination, seed, None) for combination, seed in jobs]
     preloaded, inputs = _read_inputs(spec, jobs, resources)
-    results = _execute(spec, jobs, measures, n_jobs, backend, tuple(plugins), showprogress, columns, resources,
-                       errors, preloaded, long)
-    rows, rules = [], {}
+    results = _execute(spec, jobs, measures, n_jobs, workers, tuple(plugins), showprogress, columns, resources,
+                       errors, preloaded, long, backend)
+    rows, rules, backends = [], {}, []
     for (combination, seed, _), outcome in zip(jobs, results):
         base = {columns[path]: value for path, value in combination.items()}
         base["seed"] = seed
@@ -298,6 +317,7 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
             measured, provenance = outcome
             for name, source in provenance.get("rules", {}).items():  # runs may vary the rules
                 rules.setdefault(name, source)
+            backends.append(provenance.get("backend", {}))
         rows.extend(_rows(base, measured, long))
     failed = sum(isinstance(outcome, _RunError) for outcome in results)
     if failed:
@@ -311,8 +331,24 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
             table = table.reindex(columns=[*table.columns, *(["step"] if long else []), *measures])
     table.attrs["biolgca_version"] = _package_version()
     table.attrs["paths"] = {columns[path]: path for path in paths}
-    table.attrs["provenance"] = {**environment(), "plugins": list(plugins), "rules": rules, "inputs": inputs}
+    table.attrs["provenance"] = {**environment(), "backend": _backend_of_runs(backend, backends),
+                                 "plugins": list(plugins), "rules": rules, "inputs": inputs}
     return table
+
+
+def _backend_of_runs(backend, records) -> dict[str, Any]:
+    """What ran the time steps of the runs (:func:`lgca.provenance.backend_record`): for every rule, whether the
+    compiled core ran it, in how many runs, and if not, the reason that the first of them gave."""
+    found, rules = {"name": backend}, {}
+    for record in records:
+        found.update({key: value for key, value in record.items() if key != "rules"})
+        seen = set()  # a model may have a rule twice: the run counts once
+        for row in record.get("rules", ()):
+            key = row["name"], row["compiled"]
+            if key not in seen:
+                seen.add(key)
+                rules.setdefault(key, {**row, "runs": 0})["runs"] += 1
+    return {**found, "rules": list(rules.values())} if backend != "numpy" else found
 
 
 def _read_inputs(spec, jobs, resources):
@@ -726,14 +762,14 @@ def _with_recorders(spec, measures):
     return replace(spec, analysis=AnalysisSpec(observers=tuple(observers)))
 
 
-def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, columns, resources, errors="raise",
-             preloaded=None, long=False):
+def _execute(spec, jobs, measures, n_jobs, workers, plugins, showprogress, columns, resources, errors="raise",
+             preloaded=None, long=False, backend="numpy"):
     from tqdm.auto import tqdm
 
     if isinstance(n_jobs, bool) or not isinstance(n_jobs, (int, np.integer)) or n_jobs < 1:
         raise ValueError(f"n_jobs must be a positive integer, got {n_jobs!r}")
-    if backend not in ("processes", "threads"):
-        raise ValueError(f"backend must be 'processes' or 'threads', got {backend!r}")
+    if workers not in ("processes", "threads"):
+        raise ValueError(f"workers must be 'processes' or 'threads', got {workers!r}")
     if len(jobs) > 1:
         n_jobs = _serial_here(n_jobs)
     logger.info("sweep: %d runs, %d at a time", len(jobs), min(n_jobs, len(jobs)))
@@ -743,10 +779,10 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
         if n_jobs == 1 or len(jobs) == 1:
             for index, job in enumerate(jobs):
                 results[index] = _guarded(spec, job, measures, (), columns, None, resources, errors,
-                                          preloaded[index] if preloaded else None, long)
+                                          preloaded[index] if preloaded else None, long, backend)
                 progress.update()
             return results
-        processes = backend == "processes"
+        processes = workers == "processes"
         if processes:
             process = multiprocessing.current_process()
             if getattr(process, "_inheriting", False) or _stopped is not None:
@@ -756,7 +792,7 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
             if process.daemon:
                 raise RuntimeError(f"this process ({process.name}) is daemonic, e.g. a worker of "
                                    "multiprocessing.Pool, and may not start worker processes; use n_jobs=1 or "
-                                   "backend='threads' here, or start it with "
+                                   "workers='threads' here, or start it with "
                                    "concurrent.futures.ProcessPoolExecutor")
             _check_picklable(spec, measures)
             session = session_hashes([spec.dynamics, *{id(job[0]): job[0] for job in jobs}.values()])
@@ -770,8 +806,8 @@ def _execute(spec, jobs, measures, n_jobs, backend, plugins, showprogress, colum
         try:
             try:
                 futures = {pool.submit(run, spec, job, measures, plugins if processes else (), columns,
-                                       backend, resources, errors, preloaded[index] if preloaded else None,
-                                       long): index
+                                       workers, resources, errors, preloaded[index] if preloaded else None,
+                                       long, backend): index
                            for index, job in enumerate(jobs)}
                 broken = None
                 for future in as_completed(futures):
@@ -816,7 +852,7 @@ _FD_LOST = "did not receive acknowledgement of fd"  # RuntimeError of multiproce
 
 _MAIN_GUARD = ("Worker processes import the script that runs the sweep; in a script, put the code that "
                "calls sweep under  if __name__ == \"__main__\":  so that it runs only once. In a notebook, "
-               "define measures and rules in a module, or use backend=\"threads\".")
+               "define measures and rules in a module, or use workers=\"threads\".")
 
 
 def _warn_of_other_code(session, outcome) -> bool:
@@ -861,11 +897,11 @@ def _check_picklable(spec, measures):
             pickle.dumps(what)
         except (pickle.PicklingError, TypeError, AttributeError) as exc:  # lambdas, local functions
             raise TypeError(f"measure[{name!r}] cannot be sent to worker processes ({exc}); define it with "
-                            f"def at the top level of a module, or use backend='threads' or n_jobs=1") from None
+                            f"def at the top level of a module, or use workers='threads' or n_jobs=1") from None
     try:
         pickle.dumps(spec)
     except (pickle.PicklingError, TypeError, AttributeError) as exc:
-        raise TypeError(f"the model cannot be sent to worker processes ({exc}); use backend='threads' or "
+        raise TypeError(f"the model cannot be sent to worker processes ({exc}); use workers='threads' or "
                         f"n_jobs=1") from None
 
 
@@ -876,10 +912,10 @@ class _RunError:
     message: str
 
 
-def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="raise", preloaded=None,
-             long=False):
+def _guarded(spec, job, measures, plugins, columns, workers, resources, errors="raise", preloaded=None,
+             long=False, backend="numpy"):
     """One run, with the run named in errors; with ``errors="record"`` a failure gives a :class:`_RunError`."""
-    if backend == "processes" and _stopped.value:
+    if workers == "processes" and _stopped.value:
         return None  # nobody waits for the run
     combination, seed, folder = job
     try:
@@ -889,17 +925,17 @@ def _guarded(spec, job, measures, plugins, columns, backend, resources, errors="
 
         token = _PRELOADED.set(preloaded or None)  # the files as the sweep read them before the first run
         try:
-            return _run_one(spec, combination, seed, measures, resources, folder, long)
+            return _run_one(spec, combination, seed, measures, resources, folder, long, backend)
         finally:
             _PRELOADED.reset(token)
     except Exception as exc:
         label = ", ".join([f"{columns[path]}={value!r}" for path, value in combination.items()] + [f"seed={seed}"])
         hint = ""
         text = str(exc)
-        if backend == "processes" and ("unknown operator" in text or "unknown reorientation term" in text
+        if workers == "processes" and ("unknown operator" in text or "unknown reorientation term" in text
                                        or "Can't get attribute" in text):
             hint = (" Worker processes only know the rules and functions they can import: put them in a "
-                    "module and pass plugins=['my_module'], or use backend='threads'.")
+                    "module and pass plugins=['my_module'], or use workers='threads'.")
         if errors == "record":
             return _RunError(f"{type(exc).__name__}: {exc}.{hint}")
         error = RuntimeError(f"the run with {label} failed: {type(exc).__name__}: {exc}.{hint}")
@@ -915,7 +951,7 @@ def _guarded_strictly(*args):
         return _guarded(*args)
 
 
-def _run_one(spec, combination, seed, measures, resources, folder=None, long=False):
+def _run_one(spec, combination, seed, measures, resources, folder=None, long=False, backend="numpy"):
     from .model import AnalysisSpec, run_model
 
     # the run's model copies the operator objects of the model and of the grid, so runs in threads do not
@@ -926,7 +962,7 @@ def _run_one(spec, combination, seed, measures, resources, folder=None, long=Fal
     observers = deepcopy(tuple(variant.analysis.observers)) if variant.analysis is not None else ()
     observers = tuple(observer for observer in observers if _redirect(observer, folder))
     variant = replace(variant, analysis=AnalysisSpec(observers=observers))
-    result = run_model(variant, showprogress=False, **resources)
+    result = run_model(variant, showprogress=False, backend=backend, **resources)
     measured = {}
     for name, what in measures.items():
         if isinstance(what, str):
@@ -936,7 +972,8 @@ def _run_one(spec, combination, seed, measures, resources, folder=None, long=Fal
             if long and not isinstance(value, (_Series, str)) and np.ndim(value) > 0:
                 raise ValueError(f"measure {name!r} gave an array; for long=True give time series as the name of "
                                  f"a recording or as a pandas.Series indexed by step")
-    return measured, {"rules": result.metadata.get("provenance", {}).get("rules", {})}
+    provenance = result.metadata.get("provenance", {})
+    return measured, {name: provenance.get(name, {}) for name in ("rules", "backend")}
 
 
 def _redirect(observer, folder):

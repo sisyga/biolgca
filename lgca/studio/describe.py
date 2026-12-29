@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ..blocks.words import many_cells
+from . import python_rules
 
 
 def describe(operator: Mapping, document: Mapping) -> str:
@@ -20,6 +21,8 @@ def describe(operator: Mapping, document: Mapping) -> str:
         name, parameters = operator["name"], dict(operator.get("parameters") or {})
         if name.startswith("blocks."):
             return _blocks_text(name, parameters, document)
+        if name == python_rules.NAME:
+            return python_rules.sentence(parameters)
         if name in _RULES:
             return _RULES[name](words, parameters)
         if name in _CUES:

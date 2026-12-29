@@ -56,7 +56,16 @@
 .lessons-line { display: flex; align-items: center; gap: var(--s3); margin: var(--s3) 0 var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r3); background: var(--panel-2); }
 .lessons-line > .icon { color: var(--accent); } .lessons-line strong { display: block; font-size: var(--text-l); font-weight: 600; } .lessons-line span { color: var(--ink-2); }
 .lessons-hint { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); color: var(--ink-2); } .lessons-hint .icon { color: var(--accent); }
-@media (max-width: 700px) { .lesson-card { grid-template-columns: 30px minmax(0, 1fr); } .lesson-go { grid-column: 2; align-items: flex-start; } .lessons-line { flex-wrap: wrap; } }
+@media (max-width: 700px) { .lesson-card { grid-template-columns: 30px minmax(0, 1fr); } .lesson-go { grid-column: 2; align-items: flex-start; } .lessons-line { flex-wrap: wrap; } .lessons-line .grow { flex: 1 1 calc(100% - 60px); } }
+@media (max-width: 700px) {   /* beside the block editor of a phone the step comes first, the lattice takes what is left */
+  .window.building:has(.lesson.at-stage:not(.folded)) { grid-template-rows: var(--bar) minmax(0, 1.35fr) minmax(0, 1fr); }
+  .window.building .lesson.at-stage { flex: 0 1 auto; max-height: none; } .window.building .lesson-body { padding-block: var(--s2); }
+}
+@media (max-width: 999px) and (max-height: 500px) {   /* a phone on its side: the step beside the lattice */
+  .window:not(.building) .centre:has(.lesson.at-stage:not(.folded)) { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 300px) minmax(0, 1fr); }
+  .window:not(.building) .lesson.at-stage { max-height: none; } .window:not(.building) .lesson.at-stage ~ .deck { grid-column: 1 / -1; }
+  .window.building .lesson.at-stage { flex: 0 1 auto; max-height: none; }
+}
 .lesson-code { position: relative; margin-top: var(--s2); border-radius: var(--r2); background: var(--panel-3); color: var(--ink); }
 .lesson-code pre { margin: 0; padding: var(--s2) var(--s3) var(--s3); font-size: var(--text-s); line-height: 1.5; }
 .lesson-code .btn { position: absolute; top: 3px; right: 3px; background: var(--panel-3); }

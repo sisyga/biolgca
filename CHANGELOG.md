@@ -3,6 +3,44 @@
 This file records notable user-facing changes. Changes remain under
 `Unreleased` until a release version and date are selected.
 
+## Unreleased
+
+New: a compiled core runs the rules of a model, also those you write yourself in Python, several times faster.
+NumPy stays the default; models that do not ask for the core give the same numbers as before.
+
+### Added
+
+- The compiled core, an optional package written in Rust: `pip install "biolgca[fast]"` and `backend="fast"` in
+  `build_model`, `run_model`, `sweep` and `lgca.explore`, or `--backend fast` for `biolgca run`, `sweep` and `validate`.
+  - It runs the built-in rules, rules made of blocks and rules written with `@interaction` and `@reorientation_term`
+    without a change, on every lattice, with and without volume exclusion: 3 to 11 times faster with 100,000 to
+    250,000 cells, 8 to 23 times with 1,000 to 3,500.
+  - Identity-based models run in it too: traits, mutations, inheritance, families, and movement that depends on a trait.
+  - It solves the field equations (`pde`): implicit, steady, and the explicit solvers RK45 and RK23, with reactions,
+    uptake and flow.
+  - What it cannot take over, NumPy runs in the same model; `model.backend.report()` and `biolgca validate` say which
+    rules, and why.
+  - A seed repeats a run on each backend, but the two draw different random numbers: the same seed gives two runs with the
+    same statistics. `benchmarks/backend_agreement.py` checks this for all examples and built-in rules.
+  - See [Run models faster](docs/source/how_to/running_faster.rst).
+- `CompiledModel.advance(steps)` makes many steps and brings the arrays of the model up to date once.
+- The provenance of a run names the backend, the version of the core and what ran each rule. `biolgca run` on the model
+  file in a run directory repeats that run with the same backend.
+- biolgca Studio:
+  - uses the compiled core where it is installed, shows what runs the rules, and lets you choose;
+  - comparisons show the mean with its 95 % interval, or every run, for several measures at once;
+  - an exported script repeats the run cell by cell, with everything that was changed on the way;
+  - fits on phones;
+  - comparisons take the probability and the size of mutations.
+- Errors in your own rules, in initializers, fields and the paths of a sweep say what to write instead.
+- biolgca Studio as a web page without a server (`browser/`), with the compiled core and a place to write rules in Python.
+  One command builds it; it is checked in Chromium, Firefox and WebKit. It is not published yet.
+
+### Changed
+
+- `sweep(workers="processes")` or `"threads"` says what the runs share the work with; `backend`, which said this before, now
+  names what computes the model. The old values still work and warn.
+
 ## 2.2.0 (2026-12-23)
 
 New: biolgca Studio, a graphical interface in the browser (`biolgca studio`), and

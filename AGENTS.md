@@ -36,6 +36,7 @@ committed `uv.lock`. Run everything from the repository root:
 
 ```bash
 uv sync                                    # install locked dependencies
+uv sync --extra fast                       # with the compiled core, built from rust/ (needs Rust)
 uv run pytest -q tests/x_test.py           # one test file while you work
 uv run pytest -q                           # full suite without the slow tests: about 2 minutes
 uv run pytest -q --run-slow                # also the zoo's paper reproductions (marked slow; CI
@@ -120,6 +121,11 @@ Practical notes:
   documents, gallery, and the page in `static/`, plain ES modules without a
   build step). The contracts between its parts are in
   `docs/development/studio.md`: change them together with the code.
+- `fast/`: the compiled backend (`backend="fast"`): records the rules of a
+  model once and runs the record in the Rust core of `rust/`, which is a
+  package of its own (`biolgca-core`, the extra `fast`). NumPy stays the
+  reference and runs without it. How it works and what to keep in mind when
+  changing rules: `docs/development/architecture.md`, "Compiled core".
 - `examples/`: curated runnable models (`lgca.examples.run_example`); the
   advanced ones have a notebook in `docs/source/examples/`;
   `zoo/`: the model zoo (one module per paper, `_card.py` for the cards).
@@ -136,7 +142,10 @@ Elsewhere:
   `roadmap.md` (the open work and the decisions that hold),
   `architecture.md`, `studio.md` (biolgca Studio), and `archive/` (finished plans, specs, reviews and
   reports, kept for reference).
-- `benchmarks/`: profiling and benchmark scripts.
+- `rust/`: the compiled core; `browser/`: the Studio as a page without a
+  server. Each has a README with its commands.
+- `benchmarks/`: profiling and benchmark scripts; `backend_agreement.py`
+  compares the compiled core with NumPy over many runs.
 - `notebooks/legacy/`: historical notebooks, not maintained.
 
 ## Design rules

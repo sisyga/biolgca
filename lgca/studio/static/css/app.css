@@ -77,7 +77,7 @@
 /* --------------------------------------------------------------- transport */
 .transport { height: 52px; padding: 0 var(--s4) 4px; color: var(--ink); container-type: inline-size; container-name: transport; }
 .transport-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--s3); height: 100%; }
-@container transport (max-width: 620px) { .transport-row { grid-template-columns: auto auto auto; justify-content: space-between; } }
+@container transport (max-width: 720px) { .transport-row { grid-template-columns: auto auto auto; justify-content: space-between; } }
 .transport-main { display: flex; align-items: center; gap: var(--s2); }
 .transport .btn.icon-only { width: 34px; height: 34px; border-radius: 50%; }
 .transport .btn.icon-only.small { width: 26px; height: 26px; }
@@ -108,7 +108,7 @@
 .rec { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border: 1px solid rgba(255, 138, 128, .5); border-radius: 13px; background: rgba(255, 138, 128, .12); color: #ffb3ac; font-size: var(--text-s); font-weight: 500; white-space: nowrap; cursor: pointer; }
 .rec .stop { display: none; } .rec:hover .stop, .rec:focus-visible .stop { display: inline; } .rec .stop::before { content: "· "; }
 .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff5d50; animation: pulse 1s infinite alternate; }
-@container transport (max-width: 620px) { .speed input[type=range] { width: 64px; } .transport-right { gap: var(--s2); } .seed span { display: none; } }
+@container transport (max-width: 800px) { .speed input[type=range] { width: 64px; } .transport-right { gap: var(--s2); } .seed span { display: none; } }
 @container transport (max-width: 440px) { .seed, .speed input[type=range] { display: none; } .rec { font-size: 0; gap: 0; } }
 @container transport (max-width: 350px) { .speed .speed-end { display: none; } }
 
@@ -171,7 +171,7 @@
 
 /* ----------------------------------------------------------------- welcome */
 .welcome .dialog-body { padding-bottom: var(--s5); } .welcome > header h2 { font-size: var(--text-xl); letter-spacing: -.01em; }
-.dialog > footer { align-items: center; }
+.dialog > footer { align-items: center; } .dialog > footer code { overflow-wrap: anywhere; }
 .ways { --way-1: #b4394a; --way-2: #0f7186; --way-3: #2563c9; --way-4: #5b6470; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); }
 .way { display: flex; flex-direction: column; gap: 6px; padding: 0 0 var(--s4); border: 1px solid var(--line-2); border-radius: var(--r3); background: var(--panel); text-align: left; overflow: hidden; cursor: pointer; transition: border-color .12s, box-shadow .15s; }
 .way:hover { border-color: var(--accent); box-shadow: var(--shadow-2); } .way:focus-visible { border-radius: var(--r3); }
@@ -187,6 +187,7 @@
 .concept-words { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); } .concept-words strong { color: var(--ink); font-weight: 600; }
 
 /* ----------------------------------------------------------- Python, shortcuts */
+.python-what { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-bottom: var(--s4); } .python-what .lead { margin: 0; }
 .python-code { display: grid; grid-template-columns: auto minmax(0, 1fr); max-height: min(56vh, 520px); border: 1px solid var(--line); border-radius: var(--r2); background: var(--panel-2); font: 400 12px/1.6 var(--mono); }
 .python-code pre { margin: 0; padding: var(--s3); font-size: 12px; } .python-code .lines { padding-left: 0; tab-size: 4; } .python-code .line-numbers { position: sticky; left: 0; background: var(--panel-2); color: var(--ink-3); text-align: right; user-select: none; }
 .python-code .lines { position: relative; } .python-code .line-numbers { z-index: 1; } .changed-line { position: absolute; left: 0; right: 0; opacity: 0; background: color-mix(in oklab, var(--accent) 28%, transparent); scroll-margin: 24px 0; pointer-events: none; }
@@ -226,7 +227,20 @@
   .drawer-shade { display: block; position: absolute; z-index: 35; inset: var(--bar) 0 0; background: rgba(8, 15, 20, .45); }
   .ways, .concepts, .concept-words, .shortcut-groups { grid-template-columns: minmax(0, 1fr); } .pick-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 }
-@media (max-width: 700px) { .topbar .undo, .wordmark { display: none; } .model-name .sizer { max-width: 140px; } }
+@media (max-width: 700px) {   /* phones: the bar keeps what a thumb needs; a server that answers needs no mark */
+  .wordmark, .topbar .redo, .server-state.ok { display: none; }
+  .topbar { gap: 4px; padding: 0 6px; } .topbar .group.end { gap: 0; }
+  .server-state { margin: 0; padding: 0 5px; }
+  .model-name { flex: 1 1 0; min-width: 0; } .model-name .sizer { min-width: 0; max-width: 100%; }
+  .window.building { grid-template-rows: var(--bar) minmax(0, 1.9fr) minmax(0, 1fr); }
+  .backdrop { padding: var(--s2); } .dialog > header { padding-left: var(--s4); } .dialog > .dialog-body { padding-inline: var(--s4); }
+}
+@media (max-width: 420px) { .topbar .notes-button { display: none; } }   /* the notes also stand above the measurements */
+@media (max-width: 999px) and (max-height: 500px) {   /* a phone on its side: the blocks beside the lattice */
+  .window.building { grid-template: var(--bar) minmax(0, 1fr) / minmax(0, 1.5fr) minmax(0, 1fr); grid-template-areas: "top top" "builder stage"; }
+}
+/* Safari on iPhones enlarges the page when a field with smaller letters is touched, and leaves it so */
+@media (pointer: coarse) and (max-width: 999px) { input:not([type=range], [type=checkbox], [type=radio]), select, textarea { font-size: 16px !important; } }
 
 /* a suggestion that can be pressed (js/app/attempts.js) */
 .attempt { min-height: 24px; padding: 1px 9px; margin-left: -4px; border: 1px solid var(--accent-line); border-radius: 999px; color: var(--accent); font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--panel); cursor: pointer; }

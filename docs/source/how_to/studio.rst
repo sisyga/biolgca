@@ -201,9 +201,13 @@ Compare parameter values
 
 *Compare parameter values*, below the measurements, runs the model for several
 values of one parameter, several times each with different random numbers. Each
-run is a dot, the line joins the means. With a second parameter the result is
-a phase diagram. A click on a point puts its values into the model on the
-lattice; *Table* saves every run as CSV.
+run is a dot, the line joins the means, and the band shows how well the runs
+determine them: the 95% interval of the mean (from the *t* distribution) or
+its standard error. With a second parameter the result is a phase diagram. A
+click on a point puts its values into the model on the lattice. *Table* saves
+the runs as CSV, one per row: the parameters, the seed, the steps, every
+measurement at the end, and what ran it (NumPy or the compiled core, with its
+version). All that the figure shows can be calculated again from it.
 
 Save and go on
 --------------
@@ -220,15 +224,19 @@ Save and go on
      - ``biolgca run model.json``, or :func:`lgca.model.load_model_spec`; see
        :doc:`model_specs_and_plugins`
    * - Python script
-     - go on in Python: the script builds and runs the same model
+     - go on in Python: *This run* repeats what happened in the window, cell by
+       cell; *The model* runs the model as it is now, from its start
    * - Picture, video, GIF
      - a figure or a talk
    * - Measurements (CSV), state and recording (NPZ)
      - your own analysis with NumPy and pandas, ``pd.read_csv(file, comment="#")``
 
-A model runs the same in Studio, from the script and from the command line:
-the same version of biolgca and the same seed give the same cells, unless you
-drew cells or changed parameters during the run.
+The same seed gives the same cells if the same version of biolgca and the same
+engine run the model. There are two: NumPy and the compiled core, which is much
+faster and draws other random numbers. The word beside the speed says which of
+them runs the rules, and all files say which one ran the model. The script of
+*This run* also repeats what you changed or drew on the way. If it needs the
+compiled core and the computer has none, it says so.
 
 A rule from blocks is stored in the model file as data, in the parameters of a
 registered operator (``blocks.birth_death`` and so on, :mod:`lgca.blocks`).

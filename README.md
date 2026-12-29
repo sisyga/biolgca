@@ -33,7 +33,8 @@ With biolgca you can:
 - build models and your own interactions from blocks in the browser, without
   programming (`biolgca studio`);
 - watch a model run in a notebook while you change its parameters with sliders;
-- run on 1D, square, hexagonal and 3D lattices; and
+- run on 1D, square, hexagonal and 3D lattices, and let a compiled core run the same
+  rules several times faster (`pip install "biolgca[fast]"`); and
 - save every model as a JSON file that reruns from its seed with the same data
   (given the same biolgca and dependency versions).
 

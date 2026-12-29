@@ -573,19 +573,22 @@ def catalogue() -> dict:
     from ..model import _package_version
     from ..plugins import list_plugins
     from ..switching import _CUES
+    from .python_rules import MARK, enabled
+    from .python_templates import TEMPLATES, WORDS
 
     _import_shipped()
     rules = [COMBINATION]
     names = {info.name for info in list_plugins()}
     order = {name: index for index, name in enumerate(RULES)}
     for info in sorted(list_plugins(), key=lambda info: (order.get(info.name, len(order)), info.name)):
-        if info.name.startswith("blocks."):  # rules of the block builder describe themselves
+        # rules of the block builder describe themselves, and so do those written in Python inside a document
+        if info.name.startswith(("blocks.", "python.")) or MARK in info.name:
             continue
         rules.append(_rule(info))
     from ..pipeline import _REORIENTATION_TERMS
 
     for name, term in sorted(_REORIENTATION_TERMS.items()):
-        if name not in names and not name.startswith("blocks."):  # a term that is no rule of its own
+        if name not in names and not name.startswith("blocks.") and MARK not in name:  # a term that is no rule of its own
             rules.append(_rule(term.info, term_only=True))
     group_order = {group["name"]: index for index, group in enumerate(GROUPS)}
     rules.sort(key=lambda rule: group_order[rule["group"]])
@@ -596,6 +599,7 @@ def catalogue() -> dict:
                               if name not in SWITCH_CUES),
                             _switch_cue("trait")],
             "switch_forms": SWITCH_FORMS, "mutations": MUTATIONS,
+            "python": {"templates": TEMPLATES, "words": WORDS} if enabled() else None,
             "reactions": [_reaction(name, function) for name, function in sorted(_REACTIONS.items())],
             "region_shapes": REGION_SHAPES, "patterns": PATTERNS, "blocks": blocks.catalogue()}
 

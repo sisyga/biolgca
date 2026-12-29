@@ -1,0 +1,149 @@
+name: Wheels of the compiled core
+
+# Builds biolgca-core (rust/) for every platform. A tag core-v<version> uploads the result to PyPI, after the
+# approval that the `pypi` environment asks for. PyPI accepts the upload through trusted publishing (no token): the
+# project biolgca-core on PyPI names this repository, this workflow file and the `pypi` environment as its trusted
+# publisher. biolgca itself has its own workflow, publish.yml, and its own tags, v<version>.
+on:
+  push:
+    tags:
+      - "core-v*"
+  pull_request:
+    paths:  # what the packaging depends on; ci.yml tests the code of the core
+      - ".github/workflows/core-wheels.yml"
+      - ".github/actions/pyodide-core/**"
+      - "rust/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust/pyproject.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    name: Wheel (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # `test`: whether the runner can run the wheel. There are no wheels of pyamg for Linux on ARM, so there the
+        # tests would build it from source, and only the import of the core is tried.
+        include:
+          - {name: linux-x86_64, os: ubuntu-latest, target: x86_64, manylinux: "2_17", test: full}
+          - {name: linux-aarch64, os: ubuntu-24.04-arm, target: aarch64, manylinux: "2_17", test: import}
+          - {name: musllinux-x86_64, os: ubuntu-latest, target: x86_64, manylinux: musllinux_1_2, test: none}
+          - {name: musllinux-aarch64, os: ubuntu-24.04-arm, target: aarch64, manylinux: musllinux_1_2, test: none}
+          - {name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, test: full}
+          - {name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin, test: none}
+          - {name: windows-x86_64, os: windows-latest, target: x64, test: full}
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        if: matrix.test != 'none'  # unused, it would fail at the end, for there is no cache to save
+        with:
+          python-version: "3.13"
+      - name: Build
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: rust
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --locked --out dist
+      - name: Try the import
+        if: matrix.test == 'import'
+        shell: bash
+        run: uv run --no-project --with rust/dist/*.whl python -c "import lgca_core; print(lgca_core.__version__)"
+      - name: Test the wheel with biolgca
+        if: matrix.test == 'full'
+        shell: bash
+        run: |
+          uv sync --locked
+          uv pip install --no-deps rust/dist/*.whl
+          uv run --no-sync python -m pytest -q tests/fast*_test.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.name }}
+          path: rust/dist/
+
+  pyodide:
+    name: Wheel (Pyodide)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: ./.github/actions/pyodide-core
+        with:
+          out: dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-pyodide
+          path: rust/dist/
+
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build
+        working-directory: rust
+        run: uvx --from "maturin>=1.9,<2" maturin sdist --out dist
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install it as pip does where there is no wheel
+        run: uv run --no-project --with rust/dist/*.tar.gz python -c "import lgca_core; print(lgca_core.__version__)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-sdist
+          path: rust/dist/
+
+  check:
+    name: Check the distributions
+    needs: [wheel, pyodide, sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-*
+          merge-multiple: true
+          path: dist/
+      - name: Check that Cargo.toml, pyproject.toml and the tag give the same version
+        run: |
+          uv run --no-project python - <<'PYTHON'
+          import os, tomllib
+
+          versions = {name: tomllib.load(open(f"rust/{name}.toml", "rb"))[table]["version"]
+                      for name, table in (("Cargo", "package"), ("pyproject", "project"))}
+          if os.environ["GITHUB_REF_TYPE"] == "tag":
+              versions["tag"] = os.environ["GITHUB_REF_NAME"].removeprefix("core-v")
+          if len(set(versions.values())) > 1:
+              raise SystemExit(f"::error::the versions differ: {versions}")
+          PYTHON
+      - name: Check the files
+        run: |
+          ls -l dist
+          uvx twine check --strict dist/*
+
+  publish:
+    name: Upload to PyPI
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/core-v')
+    needs: check
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/biolgca-core/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-*
+          merge-multiple: true
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

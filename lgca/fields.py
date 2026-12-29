@@ -388,6 +388,21 @@ class PDESpec:
     gradients, and the multigrid hierarchy is pyamg's approximate ideal
     restriction (AIR) instead of smoothed aggregation.
 
+    The compiled backend (``model.use_backend("fast")``) solves the same
+    equations to the same tolerance, without a stored matrix: chains by
+    elimination, other lattices by Chebyshev iteration or, where that
+    converges slowly (large ``D``, few losses), by conjugate gradients with
+    a geometric multigrid cycle. ``backend="cg"`` asks for conjugate
+    gradients with the Jacobi preconditioner and ``"amg"`` for the
+    multigrid cycle. ``model.metadata["fields"][field]["backend"]`` names
+    the method of the last step. The explicit methods ``"RK45"`` and
+    ``"RK23"`` take the same steps as SciPy's, and an implicit step with
+    advection uses BiCGSTAB with the Jacobi preconditioner. Steady fields
+    with advection, flows that a rule changes, Picard iteration,
+    ``backend="direct"`` and the other explicit methods run in NumPy and
+    SciPy, as does every step that the compiled solver cannot finish, which
+    then warns or raises :class:`FieldSolverError` as described above.
+
     Examples
     --------
     >>> PDESpec(field="oxygen", diffusion=50.0, cells=[{"uptake": 0.2}], boundary={"value": 1.0}).parameters
@@ -488,6 +503,7 @@ class PDEOperator(FieldOperator):
         self.options = _solver_options(self.solver, parameters.get("solver_options") or {})
         self.statistics: dict[str, Any] = {"solver": self.solver, "calls": 0}
         self._warned = False
+        self.conjugate_gradients = spla.cg  # the compiled backend puts its own here, with the same arguments
 
     # --------------------------------------------------------------- pipeline
 
@@ -1271,6 +1287,8 @@ class PDEOperator(FieldOperator):
         if self.solver == "steady":  # (without pyamg it also factors every other matrix of up to _DIRECT_LIMIT
             # nodes in 1D and 2D)
             limit = max(limit, _DIRECT_LIMIT)
+        elif self._symmetric and self.conjugate_gradients is not spla.cg:
+            limit = 0  # compiled, a few iterations take less time than the factors
         return backend == "direct" or (backend == "auto" and size <= limit)
 
     def _constant_factors(self, matrix):
@@ -1419,7 +1437,7 @@ class PDEOperator(FieldOperator):
                 elif residual > 1e3 * best[0]:
                     raise _Diverges
 
-        method, restarts = (spla.cg, 0) if self._symmetric else (spla.bicgstab, _BICGSTAB_RESTARTS)
+        method, restarts = (self.conjugate_gradients, 0) if self._symmetric else (spla.bicgstab, _BICGSTAB_RESTARTS)
         # SciPy's BiCGSTAB takes scalar products below eps² for a breakdown, whatever the unit of the field:
         # solve for a right side of norm near 1 (a power of 2 as the scale leaves the iterates as they are)
         size = _norm(right)
@@ -1449,7 +1467,7 @@ class PDEOperator(FieldOperator):
             if maxiter is not None:
                 return None, count[0]
             raise FieldSolverError(f"pde {self.field!r}: the iterative solver did not converge "
-                                   f"(scipy.sparse.linalg.{method.__name__} returned {info}); try solver_options "
+                                   f"({method.__name__} returned {info}); try solver_options "
                                    "{'backend': 'direct'}", "linear")
         return values, count[0]
 

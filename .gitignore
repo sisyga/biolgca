@@ -86,3 +86,6 @@ docs/development/papers/
 
 # npm package pyodide, for tests/pyodide/run_tests.mjs
 node_modules/
+
+# compiled core
+rust/target/

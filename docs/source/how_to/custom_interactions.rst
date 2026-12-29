@@ -106,7 +106,10 @@ rule therefore works for one and for several species.
      - ``a`` at the neighbour each velocity channel points to, shape
        ``dims + (velocitychannels,)``; beyond the edge as above.
    * - ``state.field(name)``
-     - A field from ``StateSpec.fields``.
+     - A field from ``StateSpec.fields``; read-only.
+   * - ``state.set_field(name, values)``
+     - Gives the field new values, e.g. ``state.set_field("oxygen",
+       np.maximum(state.field("oxygen") - 0.1 * state.density, 0))``.
    * - ``state.gradient(name)``
      - Gradient of a field, with the field's own boundary condition. Pass the
        name: ``state.gradient(state.field(name))`` takes the field as 0 beyond
@@ -143,6 +146,12 @@ channel indices, a boolean mask of the channels, or one of these per species,
 e.g. ``{0: "velocity", 1: "rest"}``. It is one set for all cells; to send every
 cell to a channel of its own, move the cells of one channel at a time, e.g.
 ``cells.move(target == i, [i])``.
+
+A rule is called once per step and acts at all nodes at once: ``state.density``
+is an array with one value per node. ``if state.density > 3`` asks one question
+for the whole lattice, which NumPy refuses. ``np.where(state.density > 3, 0.1,
+0)`` chooses at every node. The arrays of the state cannot be changed in place:
+calculate new values and pass them to an operation.
 
 The kind says what a rule may do. A ``reorientation`` moves cells between the
 channels of their node (``shuffle_cells``, or ``state.counts = new`` with the

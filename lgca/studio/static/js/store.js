@@ -24,7 +24,8 @@ export const ui = signal({
   screen: 'model', tab: 'rules', builder: null, dialog: null, right: true, drawing: null, network: false,
   theme: localStorage.getItem('studio.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
 });
-export const setUi = (changes) => { ui.value = { ...ui.value, ...changes }; };
+/** The block editor takes the whole window, so a side panel that lay over the lattice of a small window closes. */
+export const setUi = (changes) => { ui.value = { ...ui.value, ...(changes.screen === 'builder' ? { drawer: null } : {}), ...changes }; };
 
 /** The view settings; saved in the document without counting as a change of the model. */
 export const DEFAULT_VIEW = {

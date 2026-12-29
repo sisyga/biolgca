@@ -1,11 +1,12 @@
 // Play, pause, step, restart, seed and speed, under the stage. The step counter is written straight into
 // the page, because it changes with every frame.
 import { html, computed, effect, useEffect, useRef } from '../lib.js';
-import { status, info, speed, doc } from '../store.js';
+import { status, info, speed, doc, rules } from '../store.js';
 import { togglePlay, step, reset, setSpeed } from '../connection.js';
-import { Button, Popover, NumberField, Field } from '../ui.js';
+import { Button, Popover, NumberField, Field, Switch } from '../ui.js';
 import { Icon } from '../icons.js';
-import { newSeed, setSeed, record, saveData } from './actions.js';
+import { ruleTitle } from '../rules/facts.js';
+import { newSeed, setSeed, setFast, record, saveData } from './actions.js';
 
 // -------------------------------------------------------------------- speed
 
@@ -27,6 +28,13 @@ const position = computed(() => {
 export const changeSpeed = (direction) => setSpeed(SPEEDS[Math.max(0, Math.min(TOP, position.value + direction))]);
 const speedText = (item) => (item.fps === 0 ? 'as fast as it can' : `${Number(perSecond(item).toPrecision(3))} ${perSecond(item) === 1 ? 'step' : 'steps'} per second`);
 
+/** What runs the rules, in a word or two. */
+const engine = computed(() => {
+  const { backend, operators = [] } = info.value || {}, compiled = operators.filter((item) => item.compiled).length;
+  if (!backend) return '';
+  return !backend.fast || backend.reason || (operators.length && !compiled) ? 'NumPy' : compiled === operators.length ? 'compiled' : 'mixed';
+});
+
 function Speed() {
   const now = speed.value, at = position.value;
   return html`<div class="speed" data-tour="speed">
@@ -34,14 +42,27 @@ function Speed() {
     <input type="range" min="0" max=${TOP} step="1" value=${at} aria-label="Speed" aria-valuetext=${speedText(now)} data-tip=${`Speed: ${speedText(now)}`}
       style=${{ '--fill': `${(100 * at) / TOP}%` }} onInput=${(event) => setSpeed(SPEEDS[Number(event.target.value)])} />
     <button type="button" class="speed-end" aria-label="Faster" data-tip="Faster (+)" onClick=${() => changeSpeed(1)}><${Icon} name="rabbit" size=${17} /></button>
-    <${Popover} align="end" class="speed-panel" button=${({ toggle, open }) => html`<${Button} kind="ghost" size="small" icon="gauge" tip="Speed" aria-expanded=${open} onClick=${toggle} />`}>
+    <${Popover} align="end" class="speed-panel" button=${({ toggle, open }) => html`<button type="button" class="engine-button" aria-label=${`Speed, ${engine.value}`} aria-expanded=${open} onClick=${toggle}
+        data-tip=${ENGINES[engine.value]}><${Icon} name="gauge" size=${16} /><span>${engine.value}</span></button>`}>
       <div class="popover-pad stack">
         <strong>Speed</strong>
         <p class="hint">Now: ${speedText(now)}. Skipping steps between pictures shows slow changes sooner; the model itself is the same.</p>
         <div class="cols-2">
           <${Field} label="Steps per picture"><${NumberField} integer min=${1} max=${10000} value=${now.steps_per_frame} aria-label="Steps per picture" onChange=${(value) => setSpeed({ steps_per_frame: value })} /><//>
           <${Field} label="Pictures per second" help="0: as fast as it can"><${NumberField} min=${0} max=${60} value=${now.fps} aria-label="Pictures per second" onChange=${(value) => setSpeed({ fps: value })} /><//>
-        </div></div><//></div>`;
+        </div><${Engine} /></div><//></div>`;
+}
+const ENGINES = { compiled: 'Speed. The compiled core runs the rules', mixed: 'Speed. The compiled core runs some of the rules, NumPy the others', NumPy: 'Speed. NumPy runs the rules' };
+
+/** Below the speed: the compiled core, on or off, and the rules that it cannot take. */
+function Engine() {
+  const { backend, operators = [] } = info.value || {};
+  if (!backend) return null;
+  if (!backend.available) return html`<p class="hint engine-panel">NumPy runs the rules. With the compiled core they run faster; <code>pip install "biolgca[fast]"</code> installs it.</p>`;
+  const titles = new Map(rules.value.map((rule) => [rule._id, ruleTitle(rule)])), slow = backend.fast && !backend.reason ? operators.filter((item) => !item.compiled) : [];
+  return html`<div class="engine-panel"><${Switch} checked=${backend.fast} label="Compiled core" onChange=${setFast} help="Much faster than NumPy, by the same rules. A seed gives other random numbers in each of them, so another run." />
+    ${backend.fast && backend.reason && html`<p class="hint">NumPy runs this model: ${backend.reason}.</p>`}
+    ${slow.map((item) => html`<p class="hint" key=${item.id}>NumPy runs “${titles.get(item.id) || item.name}”: ${item.reason}.</p>`)}</div>`;
 }
 
 // -------------------------------------------------------------------- seed

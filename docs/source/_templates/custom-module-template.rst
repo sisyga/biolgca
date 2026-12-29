@@ -52,6 +52,7 @@
    {% endblock %}
 
 {% block modules %}
+{# how lgca.fast records rules is internal: a page of its engine only #}
 {% if modules %}
 .. rubric:: Modules
 
@@ -59,7 +60,7 @@
    :toctree:
    :template: custom-module-template.rst
    :recursive:
-{% for item in modules %}
+{% for item in modules if fullname != "lgca.fast" or item.endswith("engine") %}
    {{ item }}
 {%- endfor %}
 {% endif %}
