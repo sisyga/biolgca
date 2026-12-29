@@ -78,6 +78,25 @@ What to keep in mind when changing rules or the state: a new method of `LatticeS
 (`INTERFACE`), which rises with every change that an older core would misunderstand. After a change of how anything is
 drawn, run `benchmarks/backend_agreement.py`.
 
+## Graphics card
+
+`model.use_backend("gpu")` gives the steps to `lgca.gpu.engine.GpuBackend`. It records the rules as above, and
+`lgca.gpu.translate` writes the programs as shaders in WGSL, one per stage, which run through WebGPU: the package `wgpu`,
+or the browser in Pyodide (`lgca.gpu.card`). `lgca.gpu.core.GpuCore` has the methods of `lgca_core.Core` that the engine
+uses. Everything lies in one buffer in single precision, with volume exclusion one bit per channel. Many steps go to the
+card at once, about 50 ms of them; it stops by itself where a guard fails. `lgca.gpu.fields` solves implicit and steady
+field equations by an iteration without sums over the lattice, whose number of rounds follows from the matrix.
+
+A model runs on the card as a whole or not at all: where something has no shader (cells with labels and traits, reactions
+that depend on their field, `solver="explicit"`, rules that NumPy runs), the compiled core takes over and
+`model.backend.refusal` says why. A small lattice is slower on the card than in the core, because reading the
+state back takes some milliseconds.
+
+`tests/gpu_test.py` compares every draw with its exact distribution, on any adapter, also Mesa's in software
+(`apt install mesa-vulkan-drivers`). Cards round differently: `browser/tests/gpu_page.js` and `gpu_tests.py` run the same
+tests in the page of Studio on a real one, and `benchmarks/backend_agreement.py --backend gpu` compares whole models
+with NumPy.
+
 ## The get_lgca front door
 
 `lgca.legacy_names` holds one stack per interaction name of earlier versions

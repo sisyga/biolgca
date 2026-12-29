@@ -133,8 +133,8 @@ def test_configurations_alike(n):
 def test_other_seeds_and_steps_give_other_numbers():
     one, two = draws(80, [], seed=1)[0], draws(80, [], seed=2)[0]
     assert (one == draws(80, [], seed=1)[0]).all()
-    for own in (np.corrcoef(one, two)[0, 1], *(np.corrcoef(one[:-lag], one[lag:])[0, 1] for lag in (1, 2, 64, 512))):
-        assert abs(own) < 5 / math.sqrt(NODES)
+    for related in (np.corrcoef(one, two)[0, 1], *(np.corrcoef(one[:-lag], one[lag:])[0, 1] for lag in (1, 2, 64, 512))):
+        assert abs(related) < 5 / math.sqrt(NODES)
 
 
 @pytest.mark.parametrize("boundary", ["periodic", "no flux", "fixed", "mixed"])
