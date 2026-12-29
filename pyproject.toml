@@ -59,7 +59,7 @@ gui = [
 # The compiled core for backend="fast" (lgca.fast), a package of its own with wheels for every platform. In this
 # repository `uv sync --extra fast` builds it from rust/, which needs Rust (see tool.uv.sources).
 fast = [
-    "biolgca-core>=0.1,<0.2",
+    "biolgca-core>=0.2,<0.3",
 ]
 plot3d = [
     "mayavi>=4.9",

@@ -167,6 +167,8 @@ def sweep(spec, grid: Mapping[str, Sequence] | Sequence[Mapping[str, Any]] | Non
         Number of runs at the same time. With more than one, runs go to worker processes (or
         threads, see ``workers``); the results do not depend on ``n_jobs``. Python in the
         browser (Pyodide) starts neither: there the runs go one after another, with a warning.
+        With the compiled core, which can use several processor cores for a step (see
+        :meth:`~lgca.model.CompiledModel.use_backend`), the runs share them.
         Worker processes import the rules themselves: if the file of a rule changed after Python
         had imported it, they can run another version than this session, which gives a warning.
     backend : {"numpy", "fast", "auto"}, default="numpy"
@@ -773,6 +775,11 @@ def _execute(spec, jobs, measures, n_jobs, workers, plugins, showprogress, colum
     if len(jobs) > 1:
         n_jobs = _serial_here(n_jobs)
     logger.info("sweep: %d runs, %d at a time", len(jobs), min(n_jobs, len(jobs)))
+    if backend != "numpy":
+        from .fast.engine import automatic_threads
+
+        # runs at the same time share the processor cores
+        resources = {**resources, "threads": max(1, automatic_threads() // min(n_jobs, max(len(jobs), 1)))}
     results = [None] * len(jobs)
     progress = tqdm(total=len(jobs), disable=not showprogress)
     try:

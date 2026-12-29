@@ -2,15 +2,25 @@
 //!
 //! A program works on *lanes*: the values of one quantity at `LANE` neighbouring nodes. It consists of stages.
 //! A stage goes through the lattice block by block and keeps everything it computes for a block in registers;
-//! what needs the values of neighbours or of the whole lattice happens between two stages, on arrays with one
-//! value per node ("globals"). `lgca/fast/program.py` writes the programs and names the codes used here.
-//! In identity-based models, whose cells are in a table (`population.rs`), a stage may also go through the cells.
+//! what an earlier stage has computed for the neighbours it reads from arrays with one value per node ("globals"), and
+//! what needs the values of the whole lattice happens between two stages. `lgca/fast/program.py` writes the programs
+//! and names the codes used here. In identity-based models, whose cells are in a table (`population.rs`), a stage may
+//! also go through the cells.
+//!
+//! The threads of a `Team` share the blocks of a stage, `CHUNK` nodes at a time. Every block has random numbers of its
+//! own, and sums over the lattice are added up by chunks, so that the number of threads does not change the result.
+//!
+//! Blocks in which all channels are empty, or all full, run a shorter version of the code (`shortcut.rs`).
 
 use crate::math;
 use crate::population::Population;
 use crate::sampling::{log_add, Rng};
+use crate::team::{Parts, Team};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub const LANE: usize = 128;
+/// Nodes, or cells, that a thread takes at a time: whole blocks.
+pub const CHUNK: usize = 16 * LANE;
 /// Cells that a channel may hold, so that sums over a node and its neighbours stay exact and fit.
 pub const MOST: f64 = (i32::MAX / 256) as f64;
 /// The guard that fails when a channel would hold more, or when labels or whole numbers (`lgca/fast/program.py`) no
@@ -19,7 +29,7 @@ pub const TOO_MANY: i32 = i32::MAX;
 
 #[cfg(feature = "profile")]
 thread_local! {
-    /// Nanoseconds and calls per operation.
+    /// Nanoseconds and calls per operation, of the thread that owns the team.
     pub static PROFILE: std::cell::RefCell<Vec<(u64, u64)>> = std::cell::RefCell::new(vec![(0, 0); 100]);
 }
 
@@ -36,19 +46,79 @@ pub struct Run {
     pub len: usize,
 }
 
+impl Run {
+    /// The part for `len` nodes from `start` on: where it begins, counted from `start`, its first source, and its length.
+    #[inline(always)]
+    fn within(&self, start: usize, len: usize) -> (usize, usize, usize) {
+        let (first, end) = (self.to.max(start), (self.to + self.len).min(start + len));
+        (first - start, self.from + (first - self.to), end.saturating_sub(first))
+    }
+}
+
 /// The neighbour of every node in every direction, as runs; nodes without a neighbour are in none.
 pub struct Table {
-    pub directions: Vec<Vec<Run>>,
+    directions: Vec<Vec<Run>>, // in the order of the nodes
+    first: Vec<Vec<u32>>,      // for every block, the first run that does not end before it
+}
+
+impl Table {
+    /// None if a node has two neighbours in one direction.
+    pub fn new(mut directions: Vec<Vec<Run>>, nodes: usize) -> Option<Self> {
+        for runs in &mut directions {
+            runs.retain(|r| r.len > 0);
+            runs.sort_by_key(|r| r.to);
+            if runs.windows(2).any(|pair| pair[0].to + pair[0].len > pair[1].to) {
+                return None;
+            }
+        }
+        let first = directions.iter().map(|runs| {
+            (0..nodes.div_ceil(LANE)).map(|block| runs.partition_point(|r| r.to + r.len <= block * LANE) as u32).collect()
+        }).collect();
+        Some(Table { directions, first })
+    }
+
+    pub fn directions(&self) -> usize {
+        self.directions.len()
+    }
+}
+
+/// Where the cells of a channel come from in the propagation.
+#[derive(Default)]
+pub struct Move {
+    layers: Vec<Vec<(usize, Run)>>, // (channel of origin, run); the runs of a layer are in order and do not overlap
+    covered: bool,                  // one layer gives every node a cell
+}
+
+impl Move {
+    pub fn new(mut runs: Vec<(usize, Run)>, nodes: usize) -> Self {
+        runs.retain(|(_, r)| r.len > 0);
+        runs.sort_by_key(|(_, r)| r.to);
+        let mut layers: Vec<Vec<(usize, Run)>> = vec![];
+        for run in runs {
+            match layers.iter_mut().find(|layer| layer.last().is_none_or(|(_, r)| r.to + r.len <= run.1.to)) {
+                Some(layer) => layer.push(run),
+                None => layers.push(vec![run]),
+            }
+        }
+        let covered = layers.len() == 1 && layers[0].iter().map(|(_, r)| r.len).sum::<usize>() == nodes;
+        Move { layers, covered }
+    }
+}
+
+/// A weighted sum over the neighbours, with a weight for every direction.
+pub struct Sum {
+    pub table: usize,
+    pub weights: Vec<f64>,
 }
 
 /// The global of a result that nobody needs.
 pub const NOWHERE: usize = usize::MAX;
 
 pub struct Between {
-    /// 0: weighted sum over the neighbours, 1 sum, 2 maximum, 3 minimum over all nodes or cells; for the cells of every
-    /// node 4: count, 5 tally, 6 choose, 7 place, 8 arrange, 9 divide, 10 found (see `Population`)
+    /// 1 sum, 2 maximum, 3 minimum over all nodes or cells; for the cells of every node 4: count, 5 tally, 6 choose,
+    /// 7 place, 8 arrange, 9 divide, 10 found (see `Population`)
     pub code: i32,
-    pub table: usize, // of neighbours; or what `inputs` has one value for: 0 the nodes, else a version of the cells
+    pub table: usize, // what `inputs` has one value for: 0 the nodes, else a version of the cells
     pub inputs: Vec<usize>,
     pub outputs: Vec<usize>,
     pub weights: Vec<f64>,
@@ -59,6 +129,7 @@ pub struct Stage {
     pub code: Vec<i32>,
     pub over: usize,        // 0: goes through the nodes, else through a version of the table of cells
     pub stores: Vec<usize>, // the globals that it writes
+    pub short: [Option<Vec<i32>>; 2], // the code for blocks with empty and with full channels, if it is shorter
 }
 
 /// What a program leaves in the table of cells: globals with a value for every cell of the last version.
@@ -73,6 +144,8 @@ pub struct Program {
     pub stages: Vec<Stage>,
     pub constants: Vec<f64>, // the first registers hold these
     pub registers: usize,
+    pub known: Vec<f64>, // and the registers behind the others these, for the short versions of the code
+    pub sums: Vec<Sum>,
     pub commits: Vec<(usize, usize)>, // globals that become the fields of the next step
     pub finish: Option<Finish>,
     pub moves: bool, // whether it writes the cells of all channels
@@ -87,11 +160,52 @@ pub struct Machine {
     pub globals: Vec<Vec<f64>>,
     pub sizes: Vec<usize>, // of the globals: 1, `nodes`, or 0 for a value per cell of any version of the table
     pub tables: Vec<Table>,
-    pub moves: Vec<Vec<(usize, Run)>>, // for every channel: (channel of origin, run)
+    pub moves: Vec<Move>, // for every channel
     pub programs: Vec<Program>,
+    kinds: Vec<u8>, // of the blocks: MIXED, EMPTY or FULL
+    workers: Vec<Worker>,
+}
+
+/// What a thread needs for itself.
+#[derive(Default)]
+struct Worker {
     registers: Vec<f64>,
     scratch: Scratch,
-    prepared: usize, // the program whose constants are in the registers
+    prepared: Option<usize>, // the program whose constants are in the registers
+}
+
+impl Worker {
+    fn prepare(&mut self, program: usize, p: &Program) {
+        if self.prepared != Some(program) {
+            let size = p.registers + p.known.len();
+            self.registers.resize(self.registers.len().max(size * LANE), 0.0);
+            let mut lanes = self.registers.chunks_exact_mut(LANE);
+            lanes.by_ref().zip(&p.constants).for_each(|(lane, &value)| lane.fill(value));
+            let lanes = self.registers[p.registers * LANE..].chunks_exact_mut(LANE);
+            lanes.zip(&p.known).for_each(|(lane, &value)| lane.fill(value));
+            self.prepared = Some(program);
+        }
+    }
+}
+
+const MIXED: u8 = 0;
+const EMPTY: u8 = 1;
+const FULL: u8 = 2;
+
+/// Runs `work` compiled for processors with wider registers, if this is one; as `stencil::widest`.
+#[inline(always)]
+pub fn wide<R>(work: impl FnOnce() -> R) -> R {
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx2,bmi1,bmi2,popcnt")]
+        unsafe fn with_avx2<R>(work: impl FnOnce() -> R) -> R {
+            work()
+        }
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("bmi2") {
+            return unsafe { with_avx2(work) };
+        }
+    }
+    work()
 }
 
 impl Machine {
@@ -99,7 +213,7 @@ impl Machine {
         let empty = || if exclusion { Cells::One(vec![0; nodes * channels]) } else { Cells::Many(vec![0; nodes * channels]) };
         Machine {
             nodes, channels, cells: empty(), next: empty(), population: None, globals: vec![], sizes: vec![], tables: vec![], moves: vec![],
-            programs: vec![], registers: vec![], scratch: Scratch::default(), prepared: usize::MAX,
+            programs: vec![], kinds: vec![MIXED; nodes.div_ceil(LANE)], workers: vec![],
         }
     }
 
@@ -117,46 +231,25 @@ impl Machine {
 
     /// The next program writes its constants into the registers again.
     pub fn forget_constants(&mut self) {
-        self.prepared = usize::MAX;
+        self.workers.iter_mut().for_each(|worker| worker.prepared = None);
     }
 
     /// One time step. If a guard finds a case for which the program was not recorded, its number is returned and
     /// nothing has changed.
-    pub fn step(&mut self, program: usize, seed: u64, step: u64, propagate: bool) -> Option<i32> {
-        #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("bmi2") {
-            return unsafe { self.step_with_avx2(program, seed, step, propagate) };
-        }
-        self.any_step(program, seed, step, propagate)
-    }
-
-    /// The same code, compiled for processors with wider registers.
-    #[cfg(target_arch = "x86_64")]
-    #[target_feature(enable = "avx2,bmi1,bmi2,popcnt")]
-    unsafe fn step_with_avx2(&mut self, program: usize, seed: u64, step: u64, propagate: bool) -> Option<i32> {
-        self.any_step(program, seed, step, propagate)
-    }
-
-    #[inline(always)]
-    fn any_step(&mut self, program: usize, seed: u64, step: u64, propagate: bool) -> Option<i32> {
+    pub fn step(&mut self, program: usize, seed: u64, step: u64, propagate: bool, team: &Team) -> Option<i32> {
         let p = &self.programs[program];
-        self.registers.resize(self.registers.len().max(p.registers * LANE), 0.0);
-        if self.prepared != program {
-            for (lane, &value) in self.registers.chunks_exact_mut(LANE).zip(&p.constants) {
-                lane.fill(value);
-            }
-            self.prepared = program;
+        if self.workers.len() < team.size() {
+            self.workers.resize_with(team.size(), Worker::default);
         }
-        let mut scratch = std::mem::take(&mut self.scratch);
         if let Some(population) = &mut self.population {
             population.begin();
         }
         let mut works = 1 << 20; // the works have streams of random numbers behind those of the stages
+        let mut sorted = !p.stages.iter().any(|stage| stage.short.iter().any(Option::is_some)); // no need for `kinds`
         for (index, stage) in p.stages.iter().enumerate() {
             for work in &stage.before {
                 works += 1;
-                if !between(work, &mut self.globals, &self.tables, &mut self.population, || Rng::new(seed, step, works, 0)) {
-                    self.scratch = scratch;
+                if !between(work, &mut self.globals, &mut self.population, team, &|chunk| Rng::new(seed, step, works, chunk)) {
                     return Some(TOO_MANY);
                 }
             }
@@ -170,54 +263,74 @@ impl Machine {
             if stage.code.is_empty() {
                 continue;
             }
-            for block in 0..entries.div_ceil(LANE) {
-                let start = block * LANE;
-                let mut rng = Rng::new(seed, step, index as u64, block as u64);
-                let mut run = Block {
-                    registers: self.registers.as_mut_ptr(), start, width: LANE.min(entries - start), nodes: self.nodes,
-                    step: step as f64, cells: &self.cells, next: &mut self.next, globals: &mut self.globals, scratch: &mut scratch,
-                    population: self.population.as_ref(), version: stage.over,
-                };
-                if let Some(guard) = run.execute(&stage.code, &mut rng) {
-                    self.scratch = scratch;
-                    return Some(guard);
+            let globals: Vec<Parts<f64>> = self.globals.iter_mut().map(|own| Parts::of(own)).collect();
+            let (kinds, workers) = (Parts::of(&mut self.kinds), Parts::of(&mut self.workers));
+            let sort = !std::mem::replace(&mut sorted, true);
+            let pass = Pass {
+                nodes: self.nodes, channels: self.channels, step: step as f64, cells: &self.cells, globals: &globals, tables: &self.tables,
+                sums: &p.sums, population: self.population.as_ref(), version: stage.over, fixed: p.registers,
+                next: match &mut self.next {
+                    Cells::One(next) => Next::One(Parts::of(next)),
+                    Cells::Many(next) => Next::Many(Parts::of(next)),
+                },
+            };
+            let failed = AtomicU64::new(u64::MAX); // the first block in which a guard failed, and the guard
+            team.each(entries.div_ceil(CHUNK), &|thread, chunk| {
+                // the chunks before that one have all begun, and they go on: they may have failed earlier
+                if failed.load(Relaxed) >> 32 < (chunk * CHUNK / LANE) as u64 {
+                    return;
                 }
+                let worker = &mut unsafe { workers.write(thread, 1) }[0];
+                worker.prepare(program, p);
+                wide(#[inline(always)] || {
+                    for start in (chunk * CHUNK..entries.min((chunk + 1) * CHUNK)).step_by(LANE) {
+                        let (block, width) = (start / LANE, LANE.min(entries - start));
+                        let mut code = &stage.code;
+                        if stage.over == 0 {
+                            let kind = &mut unsafe { kinds.write(block, 1) }[0];
+                            if sort {
+                                *kind = pass.kind(start, width);
+                            }
+                            if *kind != MIXED {
+                                code = stage.short[(*kind - EMPTY) as usize].as_ref().unwrap_or(code);
+                            }
+                        }
+                        let mut rng = Rng::new(seed, step, index as u64, block as u64);
+                        let mut run = Block { pass: &pass, registers: worker.registers.as_mut_ptr(), start, width, scratch: &mut worker.scratch };
+                        if let Some(guard) = run.execute(code, &mut rng) {
+                            failed.fetch_min((block as u64) << 32 | guard as u64, Relaxed);
+                            return;
+                        }
+                    }
+                });
+            });
+            let failed = failed.into_inner();
+            if failed != u64::MAX {
+                return Some(failed as u32 as i32);
             }
         }
-        self.scratch = scratch;
         for &(from, to) in &p.commits {
-            if from != to {
-                let (a, b) = pair(&mut self.globals, from, to);
-                b.copy_from_slice(a);
-            }
+            self.globals.swap(from, to); // nobody reads the old values any more
         }
         if let Some(population) = &mut self.population {
             if let Some(finish) = &p.finish {
                 let global = |at: usize| &self.globals[at][..];
                 let traits: Vec<_> = finish.traits.iter().map(|&(own, at)| (own, global(at))).collect();
                 if propagate || finish.version > 1 || finish.alive.is_some() || finish.channel.is_some() || !traits.is_empty() {
-                    population.finish(finish.alive.map(global), finish.channel.map(global), &traits, propagate);
+                    population.finish(finish.alive.map(global), finish.channel.map(global), &traits, propagate, team);
                 }
             }
             return None;
         }
-        if !p.moves {
-            if !propagate {
-                return None;
-            }
-            match (&mut self.next, &self.cells) {
-                (Cells::One(next), Cells::One(cells)) => next.copy_from_slice(cells),
-                (Cells::Many(next), Cells::Many(cells)) => next.copy_from_slice(cells),
+        if propagate {
+            // from the present cells if the program does not write any
+            match if p.moves { (&self.next, &mut self.cells) } else { (&self.cells, &mut self.next) } {
+                (Cells::One(from), Cells::One(to)) => propagation(from, to, &self.moves, self.nodes, team),
+                (Cells::Many(from), Cells::Many(to)) => propagation(from, to, &self.moves, self.nodes, team),
                 _ => unreachable!(),
             }
         }
-        if propagate {
-            match (&self.next, &mut self.cells) {
-                (Cells::One(from), Cells::One(to)) => propagation(from, to, &self.moves, self.nodes),
-                (Cells::Many(from), Cells::Many(to)) => propagation(from, to, &self.moves, self.nodes),
-                _ => unreachable!(),
-            }
-        } else {
+        if propagate != p.moves {
             std::mem::swap(&mut self.next, &mut self.cells);
         }
         None
@@ -246,31 +359,37 @@ fn measure<T: Copy + Into<f64> + PartialOrd + Default>(cells: &[T], nodes: usize
     (totals, occupied.iter().map(|&o| o as usize).sum())
 }
 
-#[inline(always)]
-fn propagation<T: Copy + Default + std::ops::AddAssign>(from: &[T], to: &mut [T], moves: &[Vec<(usize, Run)>], nodes: usize) {
-    for (channel, runs) in to.chunks_exact_mut(nodes).zip(moves) {
-        let covered = runs.iter().try_fold(0, |end, (_, r)| (r.to == end).then_some(end + r.len));
-        if covered != Some(nodes) {
-            channel.fill(T::default()); // some nodes get no cell, or cells from two sides
-            for &(origin, run) in runs {
-                let source = &from[origin * nodes + run.from..][..run.len];
-                for (a, &b) in channel[run.to..run.to + run.len].iter_mut().zip(source) {
-                    *a += b;
+fn propagation<T: Copy + Default + std::ops::AddAssign + Send + Sync>(from: &[T], to: &mut [T], moves: &[Move], nodes: usize, team: &Team) {
+    let to = Parts::of(to);
+    team.each(nodes.div_ceil(CHUNK), &|_, chunk| {
+        let start = chunk * CHUNK;
+        let len = CHUNK.min(nodes - start);
+        for (k, channel) in moves.iter().enumerate() {
+            let own = unsafe { to.write(k * nodes + start, len) };
+            if !channel.covered {
+                own.fill(T::default()); // some nodes get no cell, or cells from two sides
+            }
+            for layer in &channel.layers {
+                let first = layer.partition_point(|(_, r)| r.to + r.len <= start);
+                for (origin, run) in layer[first..].iter().take_while(|(_, r)| r.to < start + len) {
+                    let (at, source, count) = run.within(start, len);
+                    let (own, source) = (&mut own[at..at + count], &from[origin * nodes + source..][..count]);
+                    if channel.covered {
+                        own.copy_from_slice(source);
+                    } else {
+                        own.iter_mut().zip(source).for_each(|(a, &b)| *a += b);
+                    }
                 }
             }
-        } else {
-            for &(origin, run) in runs {
-                channel[run.to..run.to + run.len].copy_from_slice(&from[origin * nodes + run.from..][..run.len]);
-            }
         }
-    }
+    });
 }
 
 /// Up to this many channels, all sets of channels are listed.
 const SMALL: usize = 12;
 
 /// `subsets()[len][n]`: the sets of `n` out of `len` things.
-fn subsets() -> &'static Vec<Vec<Vec<u16>>> {
+pub fn subsets() -> &'static Vec<Vec<Vec<u16>>> {
     static SUBSETS: std::sync::OnceLock<Vec<Vec<Vec<u16>>>> = std::sync::OnceLock::new();
     SUBSETS.get_or_init(|| {
         (0..=SMALL).map(|len| {
@@ -299,16 +418,6 @@ const ONE: u64 = 0x3FF0000000000000;
 #[inline(always)]
 fn whole(v: f64) -> u64 {
     (v + 4503599627370496.0).to_bits() & 0xFFFFFFFFFFFFF
-}
-
-fn pair(globals: &mut [Vec<f64>], from: usize, to: usize) -> (&[f64], &mut [f64]) {
-    if from < to {
-        let (a, b) = globals.split_at_mut(to);
-        (&a[from], &mut b[0])
-    } else {
-        let (a, b) = globals.split_at_mut(from);
-        (&b[0], &mut a[to])
-    }
 }
 
 /// As NumPy's: what is not a number stays.
@@ -353,40 +462,40 @@ fn floor_divide(a: f64, b: f64) -> f64 {
     }
 }
 
+/// The random numbers for every chunk of a work.
+pub type Streams<'a> = dyn Fn(u64) -> Rng + Sync + 'a;
+
 /// Does the work; false if the labels are used up.
-#[inline(always)]
-fn between(work: &Between, globals: &mut [Vec<f64>], tables: &[Table], population: &mut Option<Population>, rng: impl Fn() -> Rng) -> bool {
+fn between(work: &Between, globals: &mut [Vec<f64>], population: &mut Option<Population>, team: &Team, rng: &Streams) -> bool {
     if work.code >= 4 {
-        return with_cells(work, globals, population.as_mut().expect("a table of cells"), &mut rng());
+        return with_cells(work, globals, population.as_mut().expect("a table of cells"), team, rng);
     }
-    let entries = if work.table == 0 || work.code == 0 { usize::MAX } else { population.as_ref().map_or(0, |p| p.len(work.table)) };
-    let (input, output) = pair(globals, work.inputs[0], work.outputs[0]);
+    let entries = if work.table == 0 { usize::MAX } else { population.as_ref().map_or(0, |p| p.len(work.table)) };
+    let input = &globals[work.inputs[0]];
     let input = &input[..entries.min(input.len())];
-    match work.code {
-        0 => {
-            output.fill(0.0);
-            for (runs, &weight) in tables[work.table].directions.iter().zip(&work.weights) {
-                if weight == 0.0 {
-                    continue;
-                }
-                for run in runs {
-                    let source = &input[run.from..run.from + run.len];
-                    for (a, &b) in output[run.to..run.to + run.len].iter_mut().zip(source) {
-                        *a += weight * b;
-                    }
-                }
-            }
-        }
-        1 => output[0] = input.iter().sum(),
-        2 => output[0] = input.iter().cloned().fold(f64::NEG_INFINITY, largest),
-        _ => output[0] = input.iter().cloned().fold(f64::INFINITY, smallest),
-    }
+    let (start, fold): (f64, fn(f64, f64) -> f64) = match work.code {
+        1 => (0.0, |a, b| a + b),
+        2 => (f64::NEG_INFINITY, largest),
+        _ => (f64::INFINITY, smallest),
+    };
+    let mut parts = vec![start; input.len().div_ceil(CHUNK)];
+    let own = Parts::of(&mut parts);
+    team.each(own.len(), &|_, chunk| {
+        let values = input[chunk * CHUNK..].iter().take(CHUNK).copied();
+        // written out, so that the compiler knows the function
+        let part = match work.code {
+            1 => values.fold(start, |a, b| a + b),
+            2 => values.fold(start, largest),
+            _ => values.fold(start, smallest),
+        };
+        unsafe { own.write(chunk, 1)[0] = part };
+    });
+    globals[work.outputs[0]][0] = parts.into_iter().fold(start, fold);
     true
 }
 
 /// What a step does with the cells of every node together; false if there are no labels left for daughters.
-#[inline(always)]
-fn with_cells(work: &Between, globals: &mut [Vec<f64>], population: &mut Population, rng: &mut Rng) -> bool {
+fn with_cells(work: &Between, globals: &mut [Vec<f64>], population: &mut Population, team: &Team, rng: &Streams) -> bool {
     let (version, cells) = (work.table, population.len(work.table));
     let mut out: Vec<Vec<f64>> = work.outputs.iter().map(|&at| if at == NOWHERE { vec![] } else { std::mem::take(&mut globals[at]) }).collect();
     let input = |k: usize| &globals[work.inputs[k]][..];
@@ -394,16 +503,16 @@ fn with_cells(work: &Between, globals: &mut [Vec<f64>], population: &mut Populat
         out.iter_mut().for_each(|o| o.resize(cells, 0.0));
     }
     match work.code {
-        4 => population.count(version, &input(0)[..cells], &input(1)[..cells], &mut out),
-        5 => population.tally(version, &input(0)[..cells], &mut out[0]),
-        6 => population.choose(version, &input(0)[..cells], input(1), &mut out[0], rng),
+        4 => population.count(version, &input(0)[..cells], &input(1)[..cells], &mut out, team),
+        5 => population.tally(version, &input(0)[..cells], &mut out[0], team),
+        6 => population.choose(version, &input(0)[..cells], input(1), &mut out[0], team, rng),
         7 => {
             let (won, channel) = out.split_at_mut(1);
-            population.place(version, &input(0)[..cells], input(1), &mut won[0], &mut channel[0], rng)
+            population.place(version, &input(0)[..cells], input(1), &mut won[0], &mut channel[0], team, rng)
         }
         8 => {
             let scores: Vec<&[f64]> = (1..work.inputs.len()).map(|k| &input(k)[..cells]).collect();
-            population.arrange(version, &input(0)[..cells], &scores, work.weights[0] as usize, &mut out[0], rng)
+            population.arrange(version, &input(0)[..cells], &scores, work.weights[0] as usize, &mut out[0], team, rng)
         }
         9 => return population.divide(version, &input(0)[..cells]),
         _ => population.found(&input(0)[..cells], &input(1)[..cells], &mut out[0]),
@@ -427,18 +536,75 @@ struct Scratch {
     weights: Vec<[f64; LANE]>,
 }
 
+/// The cells after the stages.
+enum Next {
+    One(Parts<u8>),
+    Many(Parts<i32>),
+}
+
+/// What all blocks of a stage have in common. Each writes the parts of `globals` and `next` for its own entries only;
+/// from the globals that the stage writes, it reads nothing else (`check` in lib.rs).
+struct Pass<'a> {
+    nodes: usize,
+    channels: usize,
+    step: f64,
+    cells: &'a Cells,
+    next: Next,
+    globals: &'a [Parts<f64>],
+    tables: &'a [Table],
+    sums: &'a [Sum],
+    population: Option<&'a Population>,
+    version: usize,
+    fixed: usize, // the registers from this one on hold one number each
+}
+
+impl Pass<'_> {
+    /// Whether all channels of these nodes are empty, or all full.
+    #[inline(always)]
+    fn kind(&self, start: usize, width: usize) -> u8 {
+        let channels = (0..self.channels).map(|channel| channel * self.nodes + start);
+        match self.cells {
+            Cells::One(cells) => {
+                let first = cells.get(start).copied().unwrap_or(0);
+                for from in channels {
+                    if cells[from..from + width].iter().fold(0, |other, &c| other | (c ^ first)) != 0 {
+                        return MIXED;
+                    }
+                }
+                if first == 0 { EMPTY } else { FULL }
+            }
+            Cells::Many(cells) => {
+                for from in channels {
+                    if cells[from..from + width].iter().fold(0, |any, &c| any | c) != 0 {
+                        return MIXED;
+                    }
+                }
+                EMPTY
+            }
+        }
+    }
+}
+
 struct Block<'a> {
+    pass: &'a Pass<'a>,
     registers: *mut f64,
     start: usize,
     width: usize,
-    nodes: usize,
-    step: f64,
-    cells: &'a Cells,
-    next: &'a mut Cells,
-    globals: &'a mut [Vec<f64>],
     scratch: &'a mut Scratch,
-    population: Option<&'a Population>,
-    version: usize,
+}
+
+/// The result of an operation without random numbers on these numbers.
+pub fn evaluate(operation: i32, operands: &[f64]) -> f64 {
+    let mut registers: Vec<f64> = std::iter::once(0.0).chain(operands.iter().copied()).flat_map(|value| [value; LANE]).collect();
+    let mut code = vec![operation, 1, operands.len() as i32, 0];
+    code.extend(1..=operands.len() as i32);
+    let pass = Pass {
+        nodes: 0, channels: 0, step: 0.0, cells: &Cells::One(vec![]), next: Next::One(Parts::of(&mut [])), globals: &[], tables: &[], sums: &[],
+        population: None, version: 0, fixed: usize::MAX,
+    };
+    let mut block = Block { pass: &pass, registers: registers.as_mut_ptr(), start: 0, width: LANE, scratch: &mut Scratch::default() };
+    block.execute(&code, &mut Rng::new(0, 0, 0, 0));
+    registers[0]
 }
 
 impl Block<'_> {
@@ -491,34 +657,39 @@ impl Block<'_> {
                 // ---- cells and globals; the index stands among the inputs
                 0 => {
                     let lane = self.set(out[0]);
-                    let first = input[0] as usize * self.nodes + self.start;
-                    match self.cells {
+                    let first = input[0] as usize * self.pass.nodes + self.start;
+                    match self.pass.cells {
                         Cells::One(c) => for (o, &c) in lane.iter_mut().zip(&c[first..first + self.width]) { *o = c as f64 },
                         Cells::Many(c) => for (o, &c) in lane.iter_mut().zip(&c[first..first + self.width]) { *o = c as f64 },
                     }
                 }
                 1 => {
-                    let values = &self.globals[input[0] as usize];
+                    let values = &self.pass.globals[input[0] as usize];
                     if values.len() == 1 {
-                        self.set(out[0]).fill(values[0]);
+                        self.set(out[0]).fill(unsafe { values.read(0, 1) }[0]);
                     } else {
-                        self.set(out[0])[..self.width].copy_from_slice(&values[self.start..self.start + self.width]);
+                        self.set(out[0])[..self.width].copy_from_slice(unsafe { values.read(self.start, self.width) });
                     }
                 }
                 2 => {
                     let lane = self.get(input[1]);
-                    self.globals[input[0] as usize][self.start..self.start + self.width].copy_from_slice(&lane[..self.width]);
+                    let values = unsafe { self.pass.globals[input[0] as usize].write(self.start, self.width) };
+                    values.copy_from_slice(&lane[..self.width]);
                 }
                 3 => {
                     let lane = self.get(input[1]);
-                    let first = input[0] as usize * self.nodes + self.start;
-                    match self.next {
-                        Cells::One(c) => for (c, &v) in c[first..first + self.width].iter_mut().zip(lane) { *c = whole(v) as u8 },
-                        Cells::Many(c) => {
+                    let first = input[0] as usize * self.pass.nodes + self.start;
+                    let fixed = input[1] as usize >= self.pass.fixed;
+                    match &self.pass.next {
+                        Next::One(cells) => {
+                            let cells = unsafe { cells.write(first, self.width) };
+                            if fixed { cells.fill(whole(lane[0]) as u8) } else { for (c, &v) in cells.iter_mut().zip(lane) { *c = whole(v) as u8 } }
+                        }
+                        Next::Many(cells) => {
                             if lane[..self.width].iter().any(|&v| v > MOST) {
                                 return Some(TOO_MANY);
                             }
-                            for (c, &v) in c[first..first + self.width].iter_mut().zip(lane) { *c = whole(v) as i32 }
+                            for (c, &v) in unsafe { cells.write(first, self.width) }.iter_mut().zip(lane) { *c = whole(v) as i32 }
                         }
                     }
                 }
@@ -528,7 +699,7 @@ impl Block<'_> {
                         return Some(input[0]);
                     }
                 }
-                5 => self.set(out[0]).fill(self.step),
+                5 => self.set(out[0]).fill(self.pass.step),
                 6..=9 => self.of_cells(operation, out[0], input[0]),
                 // ---- one operand
                 10 => self.one(out[0], input[0], |a| -a),
@@ -592,6 +763,7 @@ impl Block<'_> {
                         o[i] = self.get(input[1 + k])[i];
                     }
                 }
+                96 => self.neighbours(out[0], input[0], &self.pass.sums[input[1] as usize]),
                 // ---- draws
                 80 => rng.fill(self.set(out[0])),
                 81 => {
@@ -661,27 +833,50 @@ impl Block<'_> {
         None
     }
 
+    /// A weighted sum over the neighbours.
+    #[inline(always)]
+    fn neighbours(&self, out: i32, source: i32, sum: &Sum) {
+        let (o, table, block) = (self.set(out), &self.pass.tables[sum.table], self.start / LANE);
+        let source = unsafe { self.pass.globals[source as usize].read(0, self.pass.nodes) };
+        o.fill(0.0);
+        for ((runs, first), &weight) in table.directions.iter().zip(&table.first).zip(&sum.weights) {
+            if weight == 0.0 {
+                continue;
+            }
+            for run in &runs[first[block] as usize..] {
+                if run.to >= self.start + self.width {
+                    break;
+                }
+                let (at, from, len) = run.within(self.start, self.width);
+                for (o, &v) in o[at..at + len].iter_mut().zip(&source[from..from + len]) {
+                    *o += weight * v;
+                }
+            }
+        }
+    }
+
     /// What the table of cells holds: 6 its columns, 7 a trait; 8 the value of the node, 9 that of the row before a division.
     #[inline(always)]
     fn of_cells(&self, operation: i32, out: i32, index: i32) {
-        let (lane, population) = (&mut self.set(out)[..self.width], self.population.expect("a table of cells"));
+        let (lane, population) = (&mut self.set(out)[..self.width], self.pass.population.expect("a table of cells"));
         let rows = self.start..self.start + self.width;
         match (operation, index) {
             (6, 0) => for (o, &c) in lane.iter_mut().zip(&population.channel[rows]) { *o = c as f64 },
             (6, 1) => for (o, &l) in lane.iter_mut().zip(&population.label[rows]) { *o = l as f64 },
             (6, 2) => for (o, &n) in lane.iter_mut().zip(&population.node[rows]) { *o = n as f64 },
-            (6, _) => for (o, row) in lane.iter_mut().zip(rows) { *o = population.is_new(row, self.version) as u8 as f64 },
+            (6, _) => for (o, row) in lane.iter_mut().zip(rows) { *o = population.is_new(row, self.pass.version) as u8 as f64 },
             (7, _) => lane.copy_from_slice(&population.traits[index as usize].rows[rows]),
             (8, _) => {
-                let values = &self.globals[index as usize];
+                let values = unsafe { self.pass.globals[index as usize].read(0, self.pass.nodes) };
                 for (o, &n) in lane.iter_mut().zip(&population.node[rows]) {
                     *o = values[n as usize];
                 }
             }
             _ => {
-                let values = &self.globals[index as usize];
+                let values = &self.pass.globals[index as usize];
+                let values = unsafe { values.read(0, values.len()) };
                 for (o, row) in lane.iter_mut().zip(rows) {
-                    *o = values[population.origin(row, self.version)];
+                    *o = values[population.origin(row, self.pass.version)];
                 }
             }
         }
@@ -968,9 +1163,9 @@ mod tests {
     fn cells_that_meet_in_a_channel_add_up() {
         let mut m = Machine::new(2, 1, false);
         m.cells = Cells::Many(vec![3, 4]);
-        m.moves = vec![vec![(0, Run { to: 1, from: 0, len: 1 }), (0, Run { to: 1, from: 1, len: 1 })]];
-        m.programs.push(Program { stages: vec![], constants: vec![], registers: 0, commits: vec![], finish: None, moves: false });
-        assert!(m.step(0, 1, 1, true).is_none());
+        m.moves = vec![Move::new(vec![(0, Run { to: 1, from: 0, len: 1 }), (0, Run { to: 1, from: 1, len: 1 })], 2)];
+        m.programs.push(Program { stages: vec![], constants: vec![], registers: 0, known: vec![], sums: vec![], commits: vec![], finish: None, moves: false });
+        assert!(m.step(0, 1, 1, true, &Team::alone()).is_none());
         assert!(matches!(&m.cells, Cells::Many(cells) if cells == &[0, 7]));
     }
 }

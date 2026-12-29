@@ -21,7 +21,7 @@ from .. import switching
 from ..operator_base import read_only
 from .outside import Outside
 from .program import assemble
-from .record import DRAWS, LATTICE, Recorder, Traced, TraceError, _cast, _values
+from .record import DRAWS, ELSEWHERE, LATTICE, Recorder, Traced, TraceError, _cast, _values
 from .state import recording
 
 try:
@@ -221,7 +221,7 @@ class FieldGroup:
             name, results, _, _ = instruction
             if needed.isdisjoint(results) or moving.isdisjoint(results):
                 continue
-            if name in LATTICE or name in DRAWS:
+            if name in LATTICE or name in ELSEWHERE or name in DRAWS:
                 raise TraceError("a reaction in which the field acts on other nodes, or by chance")
             add(instruction)
         program = assemble(part, [], {("made",): made, ("lost",): lost})

@@ -105,6 +105,9 @@ def _build_parser() -> argparse.ArgumentParser:
                           "biolgca-core; the same seed gives another run of the same model) or auto (fast if it is "
                           "installed); the model.resolved.json of an earlier run runs with the one of that run, "
                           "which metadata.json next to it names, so that the run is repeated")
+    run.add_argument("--threads", type=int, default=None, metavar="N",
+                     help="processor cores that may share a step of the compiled core; the result does not depend on "
+                          "it (default: all, up to 8)")
     run.add_argument("--plugins", action="append", default=[], metavar="MODULE", help=plugins_help)
     run.set_defaults(handler=_run)
 
@@ -250,6 +253,7 @@ def _run(args) -> int:
             resource_base=resource_base,
             trusted_paths=args.trusted_paths,
             backend=backend,
+            threads=args.threads,
         )
         _check_recorders(compiled)
         # Record the seed actually used, including one drawn for an unseeded model.
