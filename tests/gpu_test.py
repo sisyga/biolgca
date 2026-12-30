@@ -5,6 +5,8 @@ Runs on any WebGPU adapter, also one in software (Mesa's llvmpipe); skipped with
 
 import itertools
 import math
+import re
+import time
 from dataclasses import replace
 
 import numpy as np
@@ -18,6 +20,7 @@ import fast_fields_test as own  # noqa: E402
 
 from lgca.fields import PDESpec, reaction  # noqa: E402
 from lgca.gpu import card as card_module  # noqa: E402
+from lgca.gpu import engine  # noqa: E402
 from lgca.gpu.card import CardLostError, card  # noqa: E402
 from lgca.gpu.core import GpuCore  # noqa: E402
 from lgca.gpu.translate import UnsupportedError  # noqa: E402
@@ -34,15 +37,21 @@ NODES = 2 ** 17
 
 def draws(operation, given, outs=1, seed=1):
     """``outs`` arrays: what an operation of the recorded programs gives on every node for constant arguments."""
+    first = len(given)
+    return results([(operation, range(first, first + outs), range(first))], given, range(first, first + outs), seed)
+
+
+def results(operations, constants, wanted, seed=1):
+    """The registers ``wanted`` after ``operations``, each (number, registers for the results, registers it reads)."""
     core = GpuCore(NODES, 1, False)
     core.set_moves(np.zeros((1, 1, 1), dtype=int), np.zeros((1, 1, 1), dtype=int), np.zeros(NODES, dtype=int))
-    places = [core.add_global(NODES) for _ in range(outs)]
-    constants = [float(value) for value in given]
-    first = len(constants)
-    code = [operation, outs, len(given), *range(first, first + outs), *range(len(given))]
-    for k, place in enumerate(places):
-        code += [2, 0, 2, place, first + k]
-    program = core.add_program([([], np.array(code, dtype=np.int32), None)], constants, first + outs, [], [])
+    places, code = [core.add_global(NODES) for _ in wanted], []
+    for operation, out, given in operations:
+        code += [operation, len(out), len(given), *out, *given]
+    for place, register in zip(places, wanted):
+        code += [2, 0, 2, place, register]
+    registers = 1 + max([len(constants), *(k for _, out, _ in operations for k in out)])
+    program = core.add_program([([], np.array(code, dtype=np.int32), None)], [float(value) for value in constants], registers, [], [])
     assert core.run_program(program, seed, 1, 1, False) == (1, -1)
     return np.array([core.global_values(place) for place in places])
 
@@ -133,6 +142,58 @@ def test_configurations_alike(n):
         assert (found == (2 ** size - 1 if n else 0)).all()
     else:
         fits(found, configurations(size, n, np.zeros(size)))
+
+
+def test_many_draws_of_a_kind_that_need_each_other():
+    """They go in loops: here two rounds of them, with arguments that all of them have and others that differ."""
+    numbers, constants = [3, 20, 45, 0, 200], [0.4, 0.7, 1.0, 0.0, 2.0]
+    many, first = len(numbers), len(constants)
+    drawn, kept, real, spread = (range(first + many * k, first + many * (k + 1)) for k in range(1, 5))
+    operations = [(82, [own], [first + k, 0]) for k, own in enumerate(drawn)]  # binomial
+    operations += [(82, [own], [before, 1]) for own, before in zip(kept, drawn)]
+    operations += [(95, [own], [4, 2 if k % 2 else 3]) for k, own in enumerate(real)]  # gamma, only where the last one is not 0
+    end = spread[-1] + 1
+    operations += [(87, [end + 2 * k, end + 2 * k + 1], [before, 0, 1]) for k, before in enumerate(kept)]  # multinomial
+    left = results(operations, constants + numbers, [*drawn, *kept, *real, *range(end, end + 2 * many)])
+    drawn, kept, real, spread = left[:many], left[many:2 * many], left[2 * many:3 * many], left[3 * many:]
+    for k, n in enumerate(numbers):
+        assert (kept[k] <= drawn[k]).all() and (spread[2 * k] + spread[2 * k + 1] == kept[k]).all()
+        if n:
+            for own, p in ((drawn[k], 0.4), (kept[k], 0.28), (spread[2 * k], 0.28 * 4 / 11)):
+                fits(own, stats.binom.pmf(np.arange(n + 1), n, p))
+        assert stats.kstest(real[k], stats.gamma(2).cdf).pvalue > 1e-5 if k % 2 else not real[k].any()
+    for a, b in ((drawn[1], drawn[2]), (drawn[2], drawn[4]), (real[1], real[3]), (spread[2], spread[4])):
+        assert abs(np.corrcoef(a, b)[0, 1]) < 5 / math.sqrt(NODES)
+
+
+def test_shaders_stay_short_where_a_rule_draws_for_every_channel(monkeypatch):
+    """The compilers of the graphics cards copy a function to every place that calls it: with 83 of them, the card needed
+    minutes for the first step of this model, in which nothing happened."""
+    from lgca.examples.tumour_spheroid import build_spec
+
+    texts, pipelines = [], card().pipelines
+    monkeypatch.setattr(card(), "pipelines", lambda codes, *limit: texts.extend(codes) or pipelines(codes, *limit))
+    spec = build_spec("moore", (14, 14, 14), radius=45.0)
+    stir, *others = spec.dynamics.operators
+    model = build_model(replace(spec, dynamics=replace(spec.dynamics, operators=others)), backend="gpu")
+    model.advance(2)
+    assert model.backend.on_card
+    bodies = [text.partition("fn main(")[2] for text in texts]
+    assert any("multinomial27(" in body for body in bodies)
+    assert max(len(re.findall(r"(?:binomial|multinomial\d+|poisson|gamma|choose|boltzmann\d+)\(", body)) for body in bodies) < 15
+
+
+def test_no_shader_is_made_for_a_rule_that_needs_numpy_in_the_end(monkeypatch):
+    """The first rule of this model asks whether there are cells; only without any could the card run it."""
+    from lgca.examples.tumour_spheroid import build_spec
+
+    def pipelines(*_):
+        raise AssertionError("a shader is translated")
+
+    monkeypatch.setattr(card(), "pipelines", pipelines)
+    model = build_model(build_spec("hex", (30, 30)), backend="gpu")
+    model.advance(2)
+    assert model._step == 2 and not model.backend.on_card and "reads from the state" in model.backend.refusal
 
 
 def test_other_seeds_and_steps_give_other_numbers():
@@ -349,6 +410,34 @@ def test_studio_on_the_card(name):
     finally:
         for page in pages:
             page.session.close()
+
+
+def test_studio_does_not_wait_long_for_the_driver(monkeypatch):
+    from studio_test import Browser, make_spec
+
+    monkeypatch.setattr(engine, "_PATIENCE", 0.2)
+    monkeypatch.setattr(card(), "known", {})
+    create = card().device.create_shader_module
+
+    class Slow:
+        def __getattr__(self, name):
+            return getattr(device, name)
+
+        def create_shader_module(self, code):
+            time.sleep(0.15)
+            return create(code=code)
+
+    device = card().device
+    monkeypatch.setattr(card(), "device", Slow())
+    page = Browser(make_spec("nove", "hex"))
+    try:
+        page.document["studio"] = {**page.document.get("studio", {}), "backend": "gpu"}
+        page.ask("sync", document=page.document)
+        assert page.ask("step", n=3)["step"] == 3
+        gpu = page.ask("sync", document=page.document)["info"]["backend"]["gpu"]
+        assert not gpu["runs"] and "to translate the rules" in gpu["reason"]
+    finally:
+        page.session.close()
 
 
 def test_studio_says_why_a_model_does_not_run_on_the_card():

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import copy
+import math
 import warnings
+import weakref
 
 import numpy as np
 
-from ..fast.engine import _BRANCHES, FastBackend
+from ..fast.engine import _BRANCHES, FastBackend, PDEOperator, _flat
 from .card import CardLostError, card
 from .core import MOST, TOO_MANY, GpuCore, Part, Snapshot
 from .fields import GpuFieldGroup
@@ -15,6 +18,13 @@ from .table import GpuCellTable
 from .translate import NOWHERE, UnsupportedError
 
 __all__ = ["GpuBackend"]
+
+_PATIENCE = 15  # seconds that Studio waits for the shaders of a model; then the compiled core runs it
+_COPIED = 2 ** 23  # channels of a lattice that is copied to try a step
+
+
+class _OtherBranchesError(Exception):
+    """The rules take other branches than those that were recorded."""
 
 
 class GpuBackend(FastBackend):
@@ -30,7 +40,8 @@ class GpuBackend(FastBackend):
         super().__init__(threads)
         self.refusal = None
         self.lost = []  # steps whose equations the card did not solve
-        self.kept, self.patient = 0, True  # the step whose state Python has too; whether to go back there by itself, see advance
+        self.kept, self.patient = 0, True  # the step whose state Python has too; False: Studio, see advance
+        self.model, self.tried = None, None  # what runs, for _try_a_copy; the plan that was tried
         self.watched = False  # whether sums are kept after every step, see watch
 
     def __reduce__(self):
@@ -68,10 +79,12 @@ class GpuBackend(FastBackend):
         """As ``FastBackend.advance``; where the card has no shader for something, the compiled core takes over.
 
         If the card breaks off, its state is lost, and the compiled core repeats the steps since the last one that Python knows.
-        Without ``patient``, ``CardLostError`` leaves that to the caller, see :meth:`abandon`."""
+        Without ``patient``, ``CardLostError`` leaves that to the caller, see :meth:`abandon`, and the compiled core also takes
+        over if the shaders are not ready in time."""
         before = model._step
         if not self.ahead:
             self.kept = before
+        self.model = weakref.ref(model)
         while True:
             try:
                 return super().advance(model, steps - (model._step - before), sync)
@@ -143,8 +156,14 @@ class GpuBackend(FastBackend):
                 parts.append((segment, Part(entry.index, segment.seed, segment.propagate)))
             if self.plan is not plan:
                 continue
+            self.core.patience = math.inf if self.patient else _PATIENCE
             self.core.watch({key: self._places[key] for key in self._names()} if self.watched else None, self._traits())
-            done, failed, guard = self.core.run([part for _, part in parts], step + total, wanted)
+            asks = self.tried is not plan and not self.ahead and any(segment.choices for segment in plan)
+            self.core.doubt = self._try_a_copy if asks and self.lgca.nodes.size <= _COPIED else None
+            try:
+                done, failed, guard = self.core.run([part for _, part in parts], step + total, wanted)
+            except _OtherBranchesError:
+                continue
             total += done
             if done:
                 self.ahead, attempts = True, 0
@@ -165,6 +184,28 @@ class GpuBackend(FastBackend):
             else:  # the other branch
                 segment.choices = segment.choices[:guard] + (not segment.choices[guard],)
         return total
+
+    def _try_a_copy(self):
+        """Let the compiled core run the next step of a copy of the model, which takes less time than long shaders that turn out
+        to be useless: because a rule needs NumPy after all, or because it takes other branches than those recorded."""
+        self.tried = self.plan
+        try:
+            model = copy.deepcopy(self.model())
+            model.use_backend("fast", self.threads)
+            model.advance(1)
+            other = model.backend
+        except Exception:  # noqa: BLE001 - the step itself will show what is wrong
+            return
+        for segment in other.plan or ():
+            if not segment.compiled and not any(isinstance(own, PDEOperator) for own in _flat(segment.operators)):
+                raise UnsupportedError(other.refused.get(id(segment.operators[0]), "a rule that NumPy runs"))
+        changed = False
+        if [len(own.operators) for own in other.plan or ()] == [len(own.operators) for own in self.plan]:
+            for own, tried in zip(self.plan, other.plan):
+                if own.fields is None and own.choices != tried.choices:
+                    own.choices, changed = tried.choices, True
+        if changed:
+            raise _OtherBranchesError
 
     def _not_solved(self, fields, step):
         """``PDEOperator`` repeats the step; if this happens again and again, the compiled core takes over."""
