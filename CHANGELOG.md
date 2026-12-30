@@ -28,7 +28,7 @@ except for one example (see Changed).
     same statistics. `benchmarks/backend_agreement.py` checks this for all examples and built-in rules.
   - See [Run models faster](docs/source/how_to/running_faster.rst).
 - The graphics card, for large lattices: `pip install "biolgca[gpu]"` and `backend="gpu"`. It runs most built-in rules, rules
-  made of blocks and field equations, on cards of any maker, also in models with individual cells: traits, mutations and
+  made of blocks and field equations, also with nonlinear reactions, on cards of any maker, also in models with individual cells: traits, mutations and
   families. What it cannot run goes on in the compiled core, and `model.backend.refusal` says why.
   biolgca Studio, also as a web page in browsers with WebGPU, uses the card by itself where it can, else the compiled core,
   else NumPy; *Rules run on* below the speed changes that. If the card fails, the compiled core goes on.
