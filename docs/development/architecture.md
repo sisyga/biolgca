@@ -105,6 +105,14 @@ compiled core takes over and `model.backend.refusal` says why. A small lattice i
 state back takes some milliseconds. If the card fails during a run (`CardLostError`), the engine gives it up and the compiled core
 repeats the steps since the last state that was read back.
 
+The driver translates a shader before its first run, and nothing moves in the meantime. Direct3D's compiler copies a function to
+wherever it is called and writes out loops of known length that contain others, which took minutes for a rule that draws for
+every species and channel in 3D. So draws of a kind go in one loop (`_in_loops` in `translate.py`), whose length is
+multiplied by a 1 that the compiler does not know (`_ONCE`). If a rule asks a question about the whole lattice, the compiled core
+first tries a step in a copy of the model, which shows whether a rule needs NumPy after all and which branches it takes. Studio
+gives the driver 15 seconds, then the compiled core takes over. After a change to the shaders, try the examples on a
+Windows computer too, also on `moore` lattices: software cards and Vulkan translate much faster.
+
 Individual cells lie in a second buffer, a list with one row per cell, sorted by node (`lgca.gpu.cells.CellList`). Rules
 that work on cells run over the rows, not the nodes, so that the time depends on the number of cells; rules that work on
 nodes find their cells through the start of each node in the list, a prefix sum. Daughters go to the end in the order of
