@@ -17,6 +17,7 @@ import gc
 import json
 import math
 import re
+import sys
 import threading
 import time
 from array import array
@@ -27,8 +28,10 @@ from copy import deepcopy
 import numpy as np
 
 from ..fast import available
+from ..fields import PDEOperator
 from ..gpu import reason_against as no_card
 from ..model import CompiledModel, ModelContext, _compile_running, build_model
+from ..pipeline import BoltzmannReorientationOperator
 from . import documents, python_rules
 from .frames import (
     Look,
@@ -52,7 +55,7 @@ FASTEST = 30             # frames per second of a run "as fast as possible": eac
 LONGEST_BATCH = 1.0      # seconds between two frames, also where the steps of one frame take longer
 UNWATCHED = 120.0        # seconds that a run goes on after its browser went away
 MAX_SNAPSHOTS = 20
-MAX_SNAPSHOT_BYTES = 1e9  # of these 20; the newest one stays, however large it is
+MAX_SNAPSHOT_BYTES = 4e8 if sys.platform == "emscripten" else 1e9  # of these 20; the newest one stays, however large it is
 MAX_KEPT = 20  # states that the user keeps on purpose, in addition
 MAX_CHANNELS = 60_000_000
 MAX_LOG = 5000           # changes of a run that a script can repeat
@@ -546,13 +549,15 @@ class Session:
                 raise StudioError(f"{MAX_KEPT} states are kept already; remove one that you do not need any more")
             self.snapshot_number += 1
             name = f"s{self.snapshot_number}"
-            self.snapshots[name] = {"step": self.step_number, "copy": _copy_model(self.model), "document": self.document,
+            copy, sizes = _copy_and_sizes(self.model)
+            sizes[None] = 8 * len(self.history) * (len(self.history.values) + 1)
+            self.snapshots[name] = {"step": self.step_number, "copy": copy, "document": self.document,
                                     "shape": self._shape(self.model), "history": self.history.copy(), "changes": list(self.changes),
                                     "start": dict(self.start), "log": list(self.log),
-                                    "keep": keep, "bytes": _bytes_of(self.model, self.history)}
+                                    "keep": keep, "sizes": sizes}
             passing = [one for one, item in self.snapshots.items() if not item["keep"]]
             while len(passing) > MAX_SNAPSHOTS or len(passing) > 1 and (
-                    sum(self.snapshots[one]["bytes"] for one in passing) > MAX_SNAPSHOT_BYTES):
+                    _together(self.snapshots[one]["sizes"] for one in passing) > MAX_SNAPSHOT_BYTES):
                 del self.snapshots[passing.pop(0)]
             return {"snapshot": name, "step": self.step_number, "snapshots": self._snapshot_list()}
 
@@ -1081,23 +1086,57 @@ def _line(text) -> str:
 
 def _copy_model(model: CompiledModel) -> CompiledModel:
     """A copy that goes on exactly as the model itself would."""
+    return _copy_and_sizes(model)[0]
+
+
+def _lasting(model) -> tuple[list, list]:
+    """Of a large model: what never changes, so that copies share it, and what every step computes anew before it uses it."""
+    lattice, operators, lasting, passing = model.lgca, list(model.pipeline.operators), [], []
+    lasting += [getattr(lattice, name, None) for name in ("coord_pairs", "nonborder", "xcoords", "ycoords", "zcoords")]
+    while operators:
+        operator = operators.pop()
+        operators += getattr(operator, "operators", ())
+        if isinstance(operator, PDEOperator):  # new ones are made where the flow of a field changes
+            lasting += [getattr(operator, name, None) for name in ("laplacian", "_laplacian_source", "_A", "_b", "_base", "_steady_base")]
+        if isinstance(operator, BoltzmannReorientationOperator):
+            passing += [value for term in operator.terms for value in (term.field, term.weights)
+                        if value is not None and not any(value is own for own in vars(lattice).values())]
+    return [value for value in lasting if value is not None], passing
+
+
+def _size(value) -> int:
+    if isinstance(value, np.ndarray):
+        return value.nbytes
+    if isinstance(value, tuple):
+        return sum(map(_size, value))
+    if isinstance(value, list):
+        return 110 * len(value)
+    return sum(map(_size, (value.data, value.indices, value.indptr))) if hasattr(value, "indptr") else 0
+
+
+def _together(sizes) -> int:
+    """The memory of several copies: what they share counts once."""
+    return sum({key: size for own in sizes for key, size in own.items()}.values())
+
+
+def _copy_and_sizes(model: CompiledModel) -> tuple[CompiledModel, dict]:
+    """A copy, and the bytes of its large parts by their identity."""
+    lasting, passing = _lasting(model)
+    memo = {id(model._transaction): None, **{id(value): value for value in lasting}, **{id(value): None for value in passing}}
+    sizes = {id(value): _size(value) for value in lasting}
     try:
-        nodes = getattr(model.lgca, "coord_pairs", None)  # the list of all nodes: never changes, slow to copy
-        return deepcopy(model, {id(model._transaction): None, id(nodes): nodes})
+        copy = deepcopy(model, memo)
+        sizes.update((id(value), value.nbytes) for value in memo.values() if isinstance(value, np.ndarray) and value.base is None)
+        return copy, sizes
     except TypeError:  # a rule holds something that cannot be copied: its rules are compiled anew from the spec
-        lattice, metadata = deepcopy(model.lgca, {id(model): None}), deepcopy(model.metadata)
+        lattice, metadata = deepcopy(model.lgca, {id(model): None, **{id(value): value for value in lasting}}), deepcopy(model.metadata)
         context = ModelContext(lgca=lattice, spec=model.spec, fields=dict(model.context.fields), metadata=metadata,
                                first_step=model._step + 1)
         copy = CompiledModel(lgca=lattice, spec=model.spec, context=context, metadata=metadata, _step=model._step,
                              pipeline=_compile_running(context, model._step))
         lattice._compiled_model = copy
-        return copy
-
-
-def _bytes_of(model, history) -> int:
-    """About the memory that a copy of a model and its measurements takes: the arrays."""
-    arrays = [value for value in vars(model.lgca).values() if isinstance(value, np.ndarray)]
-    return sum(array.nbytes for array in arrays) + 8 * len(history) * (len(history.values) + 1)
+        sizes.update((id(value), value.nbytes) for value in vars(lattice).values() if isinstance(value, np.ndarray))
+        return copy, sizes
 
 
 def _bare(value):
