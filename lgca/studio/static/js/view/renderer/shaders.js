@@ -35,7 +35,6 @@ vec4 colourOf(vec4 v) {        // straight colour and opacity
     float size = length(v.xyz), t = clamp(size / max(u_range.y, 1e-30), 0.0, 1.0);
     if (size < 1e-6) return size > 0.0 ? vec4(u_paper ? vec3(0.8, 0.83, 0.85) : vec3(0.17, 0.215, 0.245), 1.0) : vec4(0.0);   // cells, but no net movement
     vec3 hue = texture(u_cyclic, vec2(atan(v.y, v.x) / TAU, 0.5)).rgb;
-    if (u_dims.z > 1) hue = mix(hue, v.z > 0.0 ? vec3(0.97) : vec3(0.24, 0.29, 0.37), 0.75 * pow(abs(v.z) / size, 2.0));
     return u_paper ? vec4(hue * 0.86, 0.25 + 0.75 * t) : vec4(hue * (0.3 + 0.7 * pow(t, 0.7)), 1.0);
   }
   return v;
@@ -160,11 +159,30 @@ uniform sampler2D u_slots;        // row 0: place and radius of a cell in the sl
 uniform int u_S, u_K, u_V; uniform mat4 u_matrix; uniform vec2 u_viewport; uniform float u_scale, u_radius;
 `;
 
+// Where a cell still is on its way from the node it came from, as seen from its place there.
+const GLIDE = `
+uniform float u_glide; uniform vec3 u_periodic;
+vec3 behind(vec3 home, int k, inout float seen) {
+  if (k >= u_V || u_glide <= 0.0) return vec3(0.0);
+  vec3 c = texelFetch(u_slots, ivec2(k, 2), 0).xyz, from = home - c; float way = u_glide;
+  int row = int(floor(from.y / (u_geometry == 2 ? DY : 1.0) + 0.5));
+  vec3 at = vec3(from.x - rowShift(row), float(row), from.z), last = vec3(u_dims - 1);
+  bvec3 low = lessThan(at, vec3(-0.25)), high = greaterThan(at, last + 0.25);
+  if (any(low) || any(high)) {             // it came through the boundary
+    bool wraps = !((low.x || high.x) && u_periodic.x < 0.5) && !((low.y || high.y) && u_periodic.y < 0.5) && !((low.z || high.z) && u_periodic.z < 0.5);
+    if (wraps) seen *= 1.0 - smoothstep(0.35, 0.75, way);   // enters from outside: appears at the edge
+    else way = min(way, 0.5 - abs(way - 0.5));              // thrown back by the wall: out and in again
+  }
+  return c * way;
+}
+`;
+
 /** Every occupied channel as a luminous particle; a sprite of two triangles per instance. */
 export const cells = {
-  vertex: `${COMMON}${COLOUR}${SLOTS}
+  vertex: `${COMMON}${COLOUR}${SLOTS}${GLIDE}
 uniform usampler2D u_list;        // pairs (occupied channel, number of cells)
-uniform float u_glide, u_minimum, u_halo, u_fixedRadius; uniform vec3 u_periodic; uniform int u_colouring; uniform vec4 u_cut; uniform bool u_cutting; uniform vec2 u_depth; uniform float u_jitter;   // u_jitter, 3D: places within a node vary, or rows of nodes make a moire
+uniform float u_minimum, u_halo, u_fixedRadius; uniform int u_colouring; uniform bool u_resting;   // u_resting: without those that move, which are arrows
+uniform vec4 u_cut; uniform bool u_cutting; uniform vec2 u_depth; uniform float u_jitter;   // u_jitter, 3D: places within a node vary, or rows of nodes make a moire
 flat out vec3 v_colour; flat out float v_core, v_strength, v_crowd, v_fog, v_light; flat out vec2 v_way; out vec2 v_at;
 void main() {
   uvec2 item = texelFetch(u_list, texel(gl_VertexID / 4), 0).xy;
@@ -174,18 +192,7 @@ void main() {
   if (u_dims.z > 1) { v_light = float(item.y >> 24) / 255.0; if (u_cutting) v_light = 0.45 + 0.55 * v_light; position += u_jitter * (fract(sin(vec3(cell, cell + 7, cell + 13) * vec3(0.7919, 0.4871, 0.6131)) * 43758.5453) - 0.5); }
   float seen = 1.0; v_way = k < u_V ? normalize(texelFetch(u_slots, ivec2(k, 2), 0).xy + vec2(0.0, 1e-9)) : vec2(0.0);
   if (u_cutting && dot(home, u_cut.xyz) > u_cut.w + 0.5) seen = 0.0;
-  if (k < u_V && u_glide > 0.0) {
-    vec3 c = texelFetch(u_slots, ivec2(k, 2), 0).xyz, from = home - c; float way = u_glide;
-    int row = int(floor(from.y / (u_geometry == 2 ? DY : 1.0) + 0.5));
-    vec3 at = vec3(from.x - rowShift(row), float(row), from.z), last = vec3(u_dims - 1);
-    bvec3 low = lessThan(at, vec3(-0.25)), high = greaterThan(at, last + 0.25);
-    if (any(low) || any(high)) {             // it came through the boundary
-      bool wraps = !((low.x || high.x) && u_periodic.x < 0.5) && !((low.y || high.y) && u_periodic.y < 0.5) && !((low.z || high.z) && u_periodic.z < 0.5);
-      if (wraps) seen *= 1.0 - smoothstep(0.35, 0.75, way);   // enters from outside: appears at the edge
-      else way = min(way, 0.5 - abs(way - 0.5));              // thrown back by the wall: out and in again
-    }
-    position -= c * way;
-  }
+  position -= behind(home, k, seen);
   gl_Position = u_matrix * vec4(position, 1.0);
   float radius = u_fixedRadius > 0.0 ? u_fixedRadius : u_radius * place.w * u_scale / gl_Position.w;
   radius *= min(1.8, 1.0 + 0.2 * log2(n)); v_strength = seen; v_crowd = min(1.9, 1.0 + 0.2 * log2(n));
@@ -198,7 +205,7 @@ void main() {
   gl_Position.xy += corner * size * 2.0 / u_viewport * gl_Position.w;
   if (u_colouring == 1) { vec4 c = colourOf(texelFetch(u_values, texel(node), 0)); v_colour = c.a > 0.0 ? c.rgb : vec3(0.5); }
   else v_colour = texelFetch(u_slots, ivec2(slot, 1), 0).rgb;
-  if (seen <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  if (seen <= 0.0 || (u_resting && k < u_V)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`,
   fragment: `#version 300 es
 precision highp float;
@@ -288,6 +295,58 @@ void main() {
 precision highp float; flat in vec4 v_ink; out vec4 result; void main() { result = vec4(v_ink.rgb * v_ink.a, v_ink.a); }`,
 };
 
+// An arrow in space, a solid of SIDES faces around: 15 vertices for each, of the shaft, the head, its back and the end of the shaft.
+const ARROW = `
+flat out vec3 v_colour; flat out float v_fog, v_light; out vec3 v_normal;
+void arrow(int vertex, vec3 middle, vec3 way, float size) {
+  int side = vertex / 15, corner = vertex % 15; float neck = 0.04 * size, half_ = 0.5 * size, thin = 0.09 * size, wide = 0.25 * size;
+  vec3 u = normalize(cross(way, abs(way.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0))), w = cross(way, u);
+  float from = TAU * float(side) / float(SIDES), to = TAU * float(side + 1) / float(SIDES);
+  vec3 a = cos(from) * u + sin(from) * w, b = cos(to) * u + sin(to) * w, p;
+  if (corner < 6) { v_normal = corner == 1 || corner > 3 ? b : a; p = v_normal * thin + way * (corner == 2 || corner == 3 || corner == 5 ? neck : -half_); }
+  else if (corner < 9) { vec3 o = corner == 6 ? a : corner == 7 ? b : normalize(a + b); p = corner == 8 ? way * half_ : way * neck + o * wide; v_normal = normalize(o * (half_ - neck) + way * wide); }
+  else { bool head = corner < 12; int k = corner % 3; v_normal = -way; p = way * (head ? neck : -half_) + (k == 2 ? vec3(0.0) : (k == 0 ? a : b) * (head ? wide : thin)); }
+  gl_Position = u_matrix * vec4(middle + p, 1.0); v_fog = clamp((gl_Position.w - u_depth.x) / (u_depth.y - u_depth.x), 0.0, 1.0);
+}
+`;
+const SOLID = `#version 300 es
+precision highp float; flat in vec3 v_colour; flat in float v_fog, v_light; in vec3 v_normal; uniform bool u_paper; uniform vec3 u_stage, u_lamp, u_eye; out vec4 result;
+void main() {
+  vec3 normal = normalize(v_normal); float diffuse = max(0.0, dot(normal, u_lamp)), shine = pow(max(0.0, dot(reflect(-u_lamp, normal), u_eye)), 24.0);
+  vec3 lit = v_colour * (u_paper ? 0.55 + 0.55 * diffuse : 0.46 + 0.85 * diffuse) * mix(u_paper ? 0.7 : 0.55, 1.0, v_light) + vec3(0.15) * shine * v_light;
+  result = vec4(mix(lit, u_stage, (u_paper ? 0.62 : 0.72) * v_fog * v_fog), 1.0);
+}`;
+
+/** Net movement in 3D: arrows, longer and in a stronger colour the more cells move the same way (`movesInSpace` in derive.js). */
+export const moves = {
+  vertex: `${COMMON}${COLOUR}
+uniform sampler2D u_moves; uniform mat4 u_matrix; uniform vec2 u_depth; uniform float u_block;
+${ARROW}
+void main() {
+  int one = gl_VertexID / (15 * SIDES); vec4 at = texelFetch(u_moves, texel(2 * one), 0), way = texelFetch(u_moves, texel(2 * one + 1), 0);
+  float size = length(way.xyz), t = clamp((size - u_range.x) / max(u_range.y - u_range.x, 1e-30), 0.0, 1.0);
+  v_colour = colourOf(vec4(size)).rgb; v_light = at.w;
+  arrow(gl_VertexID % (15 * SIDES), at.xyz, way.xyz / size, u_block * mix(0.75, 1.2, pow(t, 0.8)));
+}`,
+  fragment: SOLID,
+};
+
+/** Cells of a 3D lattice that move, as arrows in their channels; `u_list` as for `cells`. */
+export const movers = {
+  vertex: `${COMMON}${SLOTS}${GLIDE}
+uniform usampler2D u_list; uniform vec4 u_cut; uniform bool u_cutting; uniform vec2 u_depth;
+${ARROW}
+void main() {
+  uvec2 item = texelFetch(u_list, texel(gl_VertexID / (15 * SIDES)), 0).xy; int cell = int(item.x), slots = u_S * u_K, node = cell / slots, slot = cell % slots, k = slot % u_K;
+  vec3 home = nodePosition(node); vec4 place = texelFetch(u_slots, ivec2(slot, 0), 0); float seen = 1.0;
+  if (k >= u_V || (u_cutting && dot(home, u_cut.xyz) > u_cut.w + 0.5)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec3 middle = home + place.xyz - behind(home, k, seen); if (seen <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  v_colour = texelFetch(u_slots, ivec2(slot, 1), 0).rgb; v_light = float(item.y >> 24) / 255.0;
+  arrow(gl_VertexID % (15 * SIDES), middle, normalize(texelFetch(u_slots, ivec2(k, 2), 0).xyz), min(0.85, 3.8 * place.w * u_radius * min(1.5, 1.0 + 0.15 * log2(float(item.y & 0xffffffu)))) * seen);
+}`,
+  fragment: SOLID,
+};
+
 /** Nodes of a 3D lattice: lit spheres, or translucent points for a field. */
 export const spheres = {
   vertex: `${COMMON}${COLOUR}${SLOTS}
@@ -321,6 +380,21 @@ void main() {
   vec3 lit = v_colour.rgb * (u_paper ? 0.55 + 0.55 * diffuse : 0.46 + 0.85 * diffuse) * mix(u_paper ? 0.62 : 0.5, 1.0, v_light) + vec3(0.22) * shine * v_light;
   result = vec4(mix(lit, u_stage, (u_paper ? 0.62 : 0.72) * v_fog * v_fog), a);
 }`,
+};
+
+/** Where cells of a 3D lattice rest or are balanced: grey balls between the arrows, larger with more cells. */
+export const balls = {
+  vertex: `${COMMON}
+uniform sampler2D u_moves; uniform int u_first; uniform float u_most, u_block, u_scale; uniform mat4 u_matrix; uniform vec2 u_viewport, u_depth; uniform vec3 u_grey;
+flat out vec4 v_colour; flat out float v_fog, v_size, v_light; out vec2 v_at;
+void main() {
+  int one = u_first + gl_VertexID / 4; vec4 at = texelFetch(u_moves, texel(2 * one), 0); float n = texelFetch(u_moves, texel(2 * one + 1), 0).w;
+  v_colour = vec4(u_grey, 1.0); v_light = at.w; gl_Position = u_matrix * vec4(at.xyz, 1.0);
+  v_size = max(u_block * (0.08 + 0.24 * pow(clamp(n / u_most, 0.0, 1.0), 0.45)) * u_scale / gl_Position.w, 0.9);
+  v_fog = clamp((gl_Position.w - u_depth.x) / (u_depth.y - u_depth.x), 0.0, 1.0);
+  vec2 corner = cornerOf(gl_VertexID); v_at = corner * (1.0 + 1.0 / v_size); gl_Position.xy += corner * (v_size + 1.0) * 2.0 / u_viewport * gl_Position.w;
+}`,
+  fragment: spheres.fragment,
 };
 
 /** A plane through a 3D lattice, coloured like the mode. */

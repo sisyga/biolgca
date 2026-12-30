@@ -18,6 +18,9 @@ export function drawWheel(ctx, x, y, radius, paper) {
 /** 'oxygen: a line every 0.1, from 0 to 1' */
 export const linesLabel = ({ type, axis, key, range, every }) => (type === 'arrows' ? `${axis ? 'lines' : 'arrows'}: direction of ${scaleLabel(key)}` : `${scaleLabel(key)}: a line every ${formatNumber(every, 3)}, from ${formatNumber(range[0], 3)} to ${formatNumber(range[1], 3)}`);
 
+/** 'net flux, mean of 2 × 2 × 2 nodes' */
+const barLabel = ({ key, block }) => `${scaleLabel(key)}${block > 1 ? `, mean of ${block} × ${block} × ${block} nodes` : ''}`;
+
 const keysOf = (legend) => speciesList.value.filter((_, i) => legend.only === undefined || legend.only === null || legend.only === i);
 /** How the parts of a legend share the width: `[{part, height, items}]`, the types of cells in as many lines as they need. */
 export function legendRows(ctx, parts, width, font) {
@@ -43,7 +46,7 @@ export function drawLegend(ctx, legend, row, { x, y, width, paper, strong, weak,
     ctx.fillStyle = gradient; ctx.fillRect(x, y, width, 10); ctx.strokeStyle = paper ? 'rgba(40,60,75,.5)' : 'rgba(170,200,215,.35)'; ctx.lineWidth = 0.75; ctx.strokeRect(x, y, width, 10);
     const [low, high] = legend.range.map((v) => formatNumber(v, 3)), free = width - ctx.measureText(low).width - ctx.measureText(high).width - 16;
     ctx.fillStyle = strong; ctx.fillText(low, x, y + 21); ctx.textAlign = 'right'; ctx.fillText(high, x + width, y + 21);
-    ctx.fillStyle = weak; ctx.textAlign = 'center'; ctx.fillText(scaleLabel(legend.key), x + width / 2, y + 21, Math.max(40, free)); ctx.textAlign = 'left';
+    ctx.fillStyle = weak; ctx.textAlign = 'center'; ctx.fillText(barLabel(legend), x + width / 2, y + 21, Math.max(40, free)); ctx.textAlign = 'left';
   } else if (legend.type === 'lines' || legend.type === 'arrows') ctx.fillText(linesLabel(legend), x, y + 7);
   else if (legend.type === 'wheel') {
     drawWheel(ctx, x + 15, y + 13, 15, paper); ctx.fillStyle = weak; ctx.fillText('colour: direction of movement', x + 40, legend.range ? y + 5 : y + 13);

@@ -38,14 +38,13 @@ function Key({ shown }) {
     return html`<div class="legend species">${speciesList.value.map((s, i) => (now.species === null || now.species === i) && html`<span class="key" key=${i}><i style=${{ background: paper.value ? toHex(onPaper(parseColour(s.color))) : s.color }}></i>${s.name}</span>`)}</div>`;
   }
   if (shown.type === 'wheel') {
-    const up = now.d === 3 ? ' Up is lighter, down is darker.' : '';
     const tip = shown.range ? `${paper.value ? 'Stronger' : 'Brighter'}: more cells move the same way (up to ${formatNumber(shown.range[1], 3)}).` : 'Light grey: resting cells.';
-    return html`<div class="legend" data-tip=${tip + up}>
+    return html`<div class="legend" data-tip=${tip}>
       <${Wheel} /><span class="words">${shown.range ? 'direction' : 'direction'}</span>
       ${shown.range && html`<span class="key"><i style=${{ background: paper.value ? '#ccd4d9' : '#2b373e' }}></i>balanced</span>`}</div>`;
   }
-  const { key, colours, range } = shown, fixed = !!view.value.ranges?.[key];
-  return html`<${Popover} align="end" button=${({ open, toggle }) => html`<button type="button" class="legend bar" aria-expanded=${open} onClick=${toggle} data-tip=${open ? null : 'Set the range'}>
+  const { key, colours, range, block, grey } = shown, fixed = !!view.value.ranges?.[key];
+  return html`${grey && html`<span class="legend" data-tip="Cells that rest, or move as much one way as the other"><span class="key"><i style=${{ background: toHex(grey) }}></i>balanced</span></span>`}<${Popover} align="end" button=${({ open, toggle }) => html`<button type="button" class="legend bar" aria-expanded=${open} onClick=${toggle} data-tip=${open ? null : block > 1 ? `Mean of ${block} × ${block} × ${block} nodes. Set the range` : 'Set the range'}>
       <span class="words">${scaleLabel(key)}${fixed && html` <em>fixed</em>`}</span>
       <span class="num low">${formatNumber(range[0], 3)}</span><span class="ramp" style=${{ background: cssGradient(colours) }}></span><span class="num high">${formatNumber(range[1], 3)}</span></button>`}>
     ${(close) => html`<${RangeEditor} shown=${shown} close=${close} />`}<//>`;

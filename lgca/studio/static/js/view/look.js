@@ -9,7 +9,7 @@ import { themeOf } from '../app/themes.js';
 /** The modes with their names, as the plots of the package; `when(info)` tells whether a model has something to show. */
 export const MODES = [
   { value: 'density', label: 'Density', tip: 'Cells per node', when: () => true },
-  { value: 'flux', label: 'Flux', tip: 'Net movement: colour is direction', when: () => true },
+  { value: 'flux', label: 'Flux', tip: 'Net movement of the cells', when: () => true },
   { value: 'flow', label: 'Flow', tip: 'Net movement as arrows', when: (i) => DIMENSIONS[i.geometry] === 2 },
   { value: 'cells', label: 'Configuration', tip: 'Every cell in its channel', when: () => true },
   { value: 'species', label: 'Types', tip: 'Cell types, mixed by number', when: (i) => i.n_species > 1 },
@@ -47,7 +47,7 @@ export function fittingView(settings, model) {
 /** The colormap of a mode: the user's choice, or one that suits it. */
 export function colormapOf(settings, mode, { d = 2, species = null, S = 1, paper = false } = {}) {
   const chosen = settings.colormaps?.[mode] ?? null;
-  if (chosen && COLORMAPS[chosen] && COLORMAPS[chosen].kind !== 'cyclic') return chosen;
+  if (chosen && COLORMAPS[chosen] && COLORMAPS[chosen].kind !== 'cyclic' && !(chosen === 'sides' && d > 1)) return chosen;
   if (mode === 'flux' && d === 1) return 'sides';
   if (mode === 'density') return S === 1 || species !== null ? 'glow' : 'magma';
   if (mode === 'flow' && (S === 1 || species !== null)) return 'glow';
