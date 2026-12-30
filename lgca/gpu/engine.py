@@ -102,7 +102,7 @@ class GpuBackend(FastBackend):
                 parts.append((segment, Part(entry.index, segment.seed, segment.propagate)))
             if self.plan is not plan:
                 continue
-            self.core.watch({key: self._places[key] for key in self._names()} if self.watched else None)
+            self.core.watch({key: self._places[key] for key in self._names()} if self.watched else None, self._traits())
             done, failed, guard = self.core.run([part for _, part in parts], step + total, wanted)
             total += done
             if done:
@@ -150,25 +150,35 @@ class GpuBackend(FastBackend):
         """The fields that the rules change, component by component, as the core knows them."""
         return [key for key in self._places if key[0] == "field" and key[1] in self.written]
 
+    def _traits(self):
+        """The traits of individual cells and their numbers in the core."""
+        return {} if self.table is None else {name: self.table.number(name) for name in self.lgca.props}
+
     def sums(self):
         """For the steps since the last call: ``(first step, cells per species and channel, nodes with cells, sums of the
-        fields)``, arrays with one row per step. Of a field with several components, only the first."""
+        fields, traits)``, arrays with one row per step. Of a field with several components, only the first. The traits of
+        individual cells: name -> mean and standard deviation, and for ``family`` the number of families."""
         if not self.on_card:
             return []
         rows, self.core.rows = self.core.rows, []
         return [(first, own[0].reshape(-1, self.n_species, self.K), own[1],
-                 {name: own[2][:, k] for k, (_, name, component) in enumerate(names) if component == 0})
+                 {name: own[2][:, k] for k, (_, name, component) in enumerate(names) if component == 0}, own[3])
                 for first, names, own in rows if own is not None]
 
-    def picture(self, fields):
-        """The present state without :meth:`export`: the cells, whether a number holds all channels of a node, and those of
-        the ``fields`` that the rules change."""
-        keys = [key for key in self._names() if key[1] in fields]
-        cells, whole, values = self.core.picture(self.dims, [self._places[key] for key in keys])
+    def picture(self, fields, traits=()):
+        """The present state without :meth:`export`: the cells, whether a number holds all channels of a node, those of the
+        ``fields`` that the rules change, and the means of the ``traits`` at the nodes."""
+        keys, known = [key for key in self._names() if key[1] in fields], self._traits()
+        cells, whole, values = self.core.picture(self.dims, [self._places[key] for key in keys], [known[name] for name in traits])
         shown = {name: [own for key, own in zip(keys, values) if key[1] == name] for name in dict.fromkeys(key[1] for key in keys)}
         shape = self.dims if whole else (*self.dims, self.n_species, self.K)
         return cells.reshape(shape), whole, {
-            name: np.stack(own, axis=-1).reshape(self._field(name).shape) for name, own in shown.items()}
+            name: np.stack(own, axis=-1).reshape(self._field(name).shape) for name, own in shown.items()}, {
+            name: own.reshape(self.dims) for name, own in zip(traits, values[len(keys):])}
+
+    def trait(self, name):
+        """The present values of a trait for all cells, without :meth:`export`."""
+        return self.core.list.trait(self.table.number(name))
 
     def _core_step(self, model):
         return False if self.on_card else super()._core_step(model)  # see _together

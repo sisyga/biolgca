@@ -54,9 +54,9 @@ class Look:
 
     def traits(self) -> list[str]:
         """The numeric traits of the cells; ``family`` counts lineages and is measured by itself."""
-        if self.cells is None:
-            return []
-        return [name for name in self.cells.traits if name != "family" and self.trait(name).dtype != object]
+        from ..cells import trait_array
+
+        return [name for name in getattr(self.lgca, "props", ()) if name != "family" and trait_array(self.lgca, name).dtype != object]
 
     def trait(self, name) -> np.ndarray:
         """The trait of every cell, in the order of the cell table."""
@@ -141,12 +141,15 @@ def frame_arrays(lgca, fields=(), traits=(), trait_values=None, look=None) -> di
     return arrays
 
 
-def card_arrays(lgca, backend, fields=()) -> dict[str, np.ndarray]:
+def card_arrays(lgca, backend, fields=(), traits=(), trait_values=None) -> dict[str, np.ndarray]:
     """The same from the graphics card (:meth:`lgca.gpu.GpuBackend.picture`), which packs the cells: ``bits`` has one number
     per node, with a bit for every channel of every species."""
     look, fields = Look(lgca), [name for name in fields if isinstance(getattr(lgca, name, None), np.ndarray)]
-    cells, whole, values = backend.picture(fields)
-    arrays = {"bits" if whole else "counts": cells}
+    known = look.traits() if traits or trait_values else []
+    cells, whole, values, means = backend.picture(fields, [name for name in traits if name in known])
+    arrays = {"bits" if whole else "counts": cells} | {f"trait:{name}": own for name, own in means.items()}
+    if trait_values in known:
+        arrays[f"trait_values:{trait_values}"] = backend.trait(trait_values)
     return arrays | {f"field:{name}": values[name] if name in values else look.field(name).astype(np.float32) for name in fields}
 
 

@@ -698,11 +698,13 @@ class Session:
     def _measure_many(self, found) -> None:
         """The measurements of steps on the graphics card, see :meth:`lgca.gpu.GpuBackend.sums`."""
         lgca, nodes, look = self.model.lgca, math.prod(self.model.lgca.dims), Look(self.model.lgca)
-        for first, cells, occupied, fields in found:
+        for first, cells, occupied, fields, traits in found:
             values = measure_cells(lgca, cells, occupied)
             for name in self.model.spec.state.fields:
                 if not look.is_vector(name):
                     values[f"field:{name}"] = fields[name] / nodes if name in fields else np.full(len(cells), look.field(name).mean())
+            for name, (mean, spread) in traits.items():
+                values |= {"families": mean} if name == "family" else {f"trait:{name}": mean, f"trait_sd:{name}": spread}
             self.history.extend(first, values)
 
     def _advance(self, most=1) -> int:
@@ -874,7 +876,7 @@ class Session:
                   "series": self.history.news()}
         if getattr(self.model.backend, "running", False):  # only the picture leaves the graphics card
             header["channels"] = [self.model.spec.state.n_species, int(self.model.lgca.K)]
-            arrays = card_arrays(self.model.lgca, self.model.backend, self.subscribed["fields"])
+            arrays = card_arrays(self.model.lgca, self.model.backend, **self.subscribed)
         else:
             arrays = frame_arrays(self.model.lgca, look=self._look(), **self.subscribed)
         self._send(pack(header, arrays))

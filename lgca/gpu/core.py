@@ -230,24 +230,29 @@ class GpuCore:
 
     # ------------------------------------------------------------------------------------- to look at
 
-    def watch(self, fields):
-        """From now on, keep the sums over the lattice after every step in ``rows``, also of these globals (name -> index);
-        None: no more."""
-        if (None if fields is None else tuple(fields)) != (None if self.tally is None else self.tally.names):
-            self.tally, self.steps = None if fields is None else Tally(self, fields), {}
+    def watch(self, fields, traits=None):
+        """From now on, keep the sums over the lattice after every step in ``rows``, also of these globals and traits of the
+        cells (name -> index); None: no more."""
+        if self.list is not None and traits and "family" in traits and self.list.unseen():
+            self.steps = {}
+        now = None if self.tally is None else (self.tally.names, self.tally.traits)
+        if (None if fields is None else (tuple(fields), dict(traits or {}))) != now:
+            self.tally, self.steps = None if fields is None else Tally(self, fields, traits), {}
 
-    def picture(self, dims, fields=()):
-        """The cells and some globals of the present state, node after node in the order of NumPy, as in
+    def picture(self, dims, fields=(), traits=()):
+        """The cells, some globals and means of traits of the present state, node after node in the order of NumPy, as in
         :func:`lgca.gpu.views.picture`: the cells, whether a number holds all channels of a node, and the fields."""
         whole = self.exclusion and self.channels <= 32
         layout, places = self._nodes_only(self.place_cells), tuple(self.places[index] for index in fields)
+        many = len(places) + len(traits)
         while True:
             size = min(size for size in (8, 16, 32) if size >= self.channels) if whole else self.size
-            if (size, places) not in self.pictures:
-                most = self.nodes * (1 + len(places)) if whole else -(-self.nodes * self.channels * size // 32) + self.nodes * len(places)
+            key = size, places, tuple(traits)
+            if key not in self.pictures:
+                most = self.nodes * (1 + many) if whole else -(-self.nodes * self.channels * size // 32) + self.nodes * many
                 to = self.memory.take(most)
-                self.pictures[size, places] = (to, *picture(layout, dims, to, size, places))
-            to, passes, words = self.pictures[size, places]
+                self.pictures[key] = (to, *picture(layout, dims, to, size, places, traits, self.list))
+            to, passes, words = self.pictures[key]
             self._upload()
             if self.params is None:
                 self.params = self.card.buffer(256)
@@ -262,8 +267,8 @@ class GpuCore:
                     self.size *= 2
                     continue
             count = self.nodes if whole else self.nodes * self.channels
-            cells = own[:words - len(places) * self.nodes].view(f"u{size // 8}")[:count]
-            values = own[words - len(places) * self.nodes:].view(np.float32).reshape(len(places), self.nodes)
+            cells = own[:words - many * self.nodes].view(f"u{size // 8}")[:count]
+            values = own[words - many * self.nodes:].view(np.float32).reshape(many, self.nodes)
             return cells, whole, values
 
     # ------------------------------------------------------------------------------------- steps

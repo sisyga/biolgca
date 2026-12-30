@@ -51,8 +51,8 @@ class CellList:
     """The list of cells of a :class:`~lgca.gpu.core.GpuCore`, and what changes it in a step."""
 
     def __init__(self, core):
-        if core.channels > _MOST_CHANNELS:
-            raise UnsupportedError(f"individual cells on more than {_MOST_CHANNELS} channels")
+        if core.exclusion and core.channels > _MOST_CHANNELS:
+            raise UnsupportedError(f"individual cells with volume exclusion on more than {_MOST_CHANNELS} channels")
         self.core, self.nodes, self.channels = core, core.nodes, core.channels
         self.columns = 0
         self.node, self.channel, self.label = (self._pair() for _ in range(3))
@@ -63,7 +63,7 @@ class CellList:
         self.first = take(2 * self.stride)  # starts of the nodes, for both sides
         self.starts = {}  # (version, piece) -> starts of the nodes there
         self.goal = take(n * self.channels)  # where the cells of a channel go
-        self.log = None
+        self.log, self.seen = None, None
         self.length, self.buffer = 0, None
         self.head = np.zeros(HEAD, dtype=np.uint32)
         self.fresh = False  # whether ``head`` is that of the card
@@ -292,7 +292,8 @@ class CellList:
                 while k < len(work) and work[k][:2] == (code, version) and len(also) < 6:
                     also.append((work[k][2][0], work[k][3][0]))
                     k += 1
-                passes += self._tally(layout, version, also) if code == 5 else self._sums(layout, code, version, also)
+                passes += self._tally(layout, version, also) if code == 5 else self._sums(code, version, [
+                    (self._value(layout, source), f"{layout.globals[to]}u") for source, to in also])
             elif code == 4:
                 passes.append(self._count(layout, version, sources, targets))
             elif code == 6:
@@ -307,31 +308,30 @@ class CellList:
                 passes += self._found(layout, version, sources, targets[0])
         return passes
 
-    def _sums(self, layout, code, version, also):
-        """Sums, or the largest or smallest values, over all rows."""
+    def _sums(self, code, version, also, before=()):
+        """Sums, or the largest or smallest values, over all rows; ``also``: values of a row ``r``, and their places."""
         begin, combine = {1: ("0.0", "{0} + {1}"), 2: ("-3.4028234e38", "max({0}, {1})"), 3: ("3.4028234e38", "min({0}, {1})")}[code]
         many, scratch = len(also), _column(self.scratch)
         kept = range(many)
-        lines = [f"var a{k} = {begin};" for k in kept] + [f"let end = min({_rows(version)}, (i + 1u) * {GROUP}u);",
-                 f"for (var n = i * {GROUP}u; n < end; n += 16u) {{", *(f"var p{k} = {begin};" for k in kept),
-                 "for (var r = n; r < min(n + 16u, end); r++) {"]
-        lines += [f"p{k} = {combine.format(f'p{k}', self._value(layout, source))};" for k, (source, _) in enumerate(also)]
-        lines += ["}", *(f"a{k} = {combine.format(f'a{k}', f'p{k}')};" for k in kept), "}"]
-        lines += [f"table[{scratch} + i * {many}u + {k}u] = bitcast<u32>(a{k});" for k in kept]
-        passes = [self.shader(lines, ("rows", GROUP), label="sums over the cells")]
-
-        def again(source, blocks, store):
-            return [*(f"var a{k} = {begin};" for k in kept), f"for (var r = i * {GROUP}u; r < min({blocks}, (i + 1u) * {GROUP}u); r++) {{",
-                    *(f"a{k} = {combine.format(f'a{k}', f'bitcast<f32>(table[{source} + r * {many}u + {k}u])')};" for k in kept), "}", *store]
-
+        start = [f"var a{k} = {begin};" for k in kept]
         above = f"({scratch} + (C / {GROUP}u + 1u) * {many}u)"
-        passes.append(self.shader(again(scratch, f"({_rows(version)} + {GROUP - 1}u) / {GROUP}u",
-                                        [f"table[{above} + i * {many}u + {k}u] = bitcast<u32>(a{k});" for k in kept]),
-                                  ("rows", GROUP ** 2), label="sums over the cells"))
-        passes.append(self.shader(again(above, f"(C + {GROUP ** 2 - 1}u) / {GROUP ** 2}u",
-                                        [f"data[{layout.globals[to]}u] = bitcast<u32>(a{k});" for k, (_, to) in enumerate(also)]),
-                                  1, label="sums over the cells"))
-        return passes
+
+        def again(source, blocks):
+            return [*start, f"for (var r = i * {GROUP}u; r < min({blocks}, (i + 1u) * {GROUP}u); r++) {{",
+                    *(f"a{k} = {combine.format(f'a{k}', f'bitcast<f32>(table[{source} + r * {many}u + {k}u])')};" for k in kept), "}"]
+
+        first = [*before, *start, f"let end = min({_rows(version)}, (i + 1u) * {GROUP}u);",
+                 f"for (var n = i * {GROUP}u; n < end; n += 16u) {{", *(f"var p{k} = {begin};" for k in kept),  # sums of sums lose fewer digits
+                 "for (var r = n; r < min(n + 16u, end); r++) {",
+                 *(f"p{k} = {combine.format(f'p{k}', value)};" for k, (value, _) in enumerate(also)),
+                 "}", *(f"a{k} = {combine.format(f'a{k}', f'p{k}')};" for k in kept), "}",
+                 *(f"table[{scratch} + i * {many}u + {k}u] = bitcast<u32>(a{k});" for k in kept)]
+        second = [*again(scratch, f"({_rows(version)} + {GROUP - 1}u) / {GROUP}u"),
+                  *(f"table[{above} + i * {many}u + {k}u] = bitcast<u32>(a{k});" for k in kept)]
+        third = [*again(above, f"(C + {GROUP ** 2 - 1}u) / {GROUP ** 2}u"),
+                 *(f"data[{to}] = bitcast<u32>(a{k});" for k, (_, to) in enumerate(also))]
+        return [self.shader(lines, entries, label="sums over the cells")
+                for lines, entries in ((first, ("rows", GROUP)), (second, ("rows", GROUP ** 2)), (third, 1))]
 
     def _tally(self, layout, version, also):
         lines = [f"var a{k} = 0.0;" for k in range(len(also))]
@@ -489,6 +489,45 @@ class CellList:
     def _lossy(self, moves, propagate):
         return propagate and self.core.lossy
 
+    # -------- to look at
+
+    def watch(self, traits, families, at) -> list[Pass]:
+        """After a step: for every trait a value, and the sum and the sum of the squares of the differences to it, which
+        keep their digits in single precision; and how many families there are. ``at``: where they go."""
+        passes, also, before = [], [], []
+        if traits:
+            place = [f"data[{at} + {3 * k}u] = table[{_state(self.traits[index])}];" for k, index in enumerate(traits)]
+            passes.append(self.shader(place, 1, label="traits"))
+        for k, index in enumerate(traits):
+            column = _state(self.traits[index])
+            before.append(f"let o{k} = bitcast<f32>(table[{column}]);")
+            value = f"(bitcast<f32>(table[{column} + r]) - o{k})"
+            also += [(value, f"{at} + {3 * k + 1}u"), (f"{value} * {value}", f"{at} + {3 * k + 2}u")]
+        if families is not None:  # one cell of every family counts: the last one that has written its number
+            self.unseen()
+            seen, size = self.seen
+            family = f"u32(bitcast<f32>(table[{_state(self.traits[families])} + {{}}]))"
+            passes.append(self.cells(f"data[{seen}u + min({family.format('i')}, {size - 1}u)] = i;", 1, label="families"))
+            also.append((f"select(0.0, 1.0, data[{seen}u + min({family.format('r')}, {size - 1}u)] == r)", f"{at} + {3 * len(traits)}u"))
+        return [*passes, *(self._sums(1, 1, also, before) if also else ())]
+
+    def unseen(self) -> bool:
+        """Makes room for the numbers of all families that there can be before the computer fetches their ancestors."""
+        needed = int(self.head[_FAMILIES]) + 2 * _LOG + 2
+        if self.seen is not None and self.seen[1] >= needed:
+            return False
+        size = 2 ** int(np.ceil(np.log2(needed)))
+        self.seen = self.core.memory.take(size), size
+        return True
+
+    def mean(self, index, to, order) -> Pass:
+        """The mean of a trait at every node, node after node in the order of NumPy; NaN without cells."""
+        starts, column = f"({self.first}u + side * {self.stride}u + node)", _state(self.traits[index])
+        return self.shader(["let node = node_of(i); var a = 0.0;", f"let from_ = data[{starts}]; let end = data[{starts} + 1u];",
+                            f"for (var r = from_; r < end; r++) {{ a += bitcast<f32>(table[{column} + r]); }}",
+                            f"data[{to}u + i] = select(0x7fc00000u, bitcast<u32>(a / f32(end - from_)), end > from_);"],
+                           self.nodes, before=order, label="mean of a trait")
+
     # -------- a copy of the state, for steps of several parts
 
     def keep(self, back=False) -> list[Pass]:
@@ -584,19 +623,19 @@ fn arrange{size}(count: u32) {{
     for (var k = 0u; k < {size}u; k++) {{ score[c * {size}u + k] = max(score[c * {size}u + k] - top, -1e30); }}
   }}
   ways[0] = 0.0;
-  for (var set = 1u; set < {2 ** size}u; set++) {{
-    let c = countOneBits(set); if (c > count) {{ continue; }}
+  for (var held = 1u; held < {2 ** size}u; held++) {{
+    let c = countOneBits(held); if (c > count) {{ continue; }}
     var top = -3.4e38;
-    for (var k = 0u; k < {size}u; k++) {{ if (((set >> k) & 1u) == 1u) {{ top = max(top, ways[set ^ (1u << k)] + score[(c - 1u) * {size}u + k]); }} }}
+    for (var k = 0u; k < {size}u; k++) {{ if (((held >> k) & 1u) == 1u) {{ top = max(top, ways[held ^ (1u << k)] + score[(c - 1u) * {size}u + k]); }} }}
     var sum = 0.0;
-    for (var k = 0u; k < {size}u; k++) {{ if (((set >> k) & 1u) == 1u) {{ sum += exp(ways[set ^ (1u << k)] + score[(c - 1u) * {size}u + k] - top); }} }}
-    ways[set] = top + log(sum);
+    for (var k = 0u; k < {size}u; k++) {{ if (((held >> k) & 1u) == 1u) {{ sum += exp(ways[held ^ (1u << k)] + score[(c - 1u) * {size}u + k] - top); }} }}
+    ways[held] = top + log(sum);
   }}
   var top = -3.4e38; var sum = 0.0; var taken = 0u;
-  for (var set = 1u; set < {2 ** size}u; set++) {{ if (countOneBits(set) == count) {{ top = max(top, ways[set]); }} }}
-  for (var set = 1u; set < {2 ** size}u; set++) {{ if (countOneBits(set) == count) {{
-    let here = exp(ways[set] - top); sum += here;
-    if (uniform_() * sum < here) {{ taken = set; }}
+  for (var held = 1u; held < {2 ** size}u; held++) {{ if (countOneBits(held) == count) {{ top = max(top, ways[held]); }} }}
+  for (var held = 1u; held < {2 ** size}u; held++) {{ if (countOneBits(held) == count) {{
+    let here = exp(ways[held] - top); sum += here;
+    if (uniform_() * sum < here) {{ taken = held; }}
   }} }}
   for (var c = count; c > 0u; c--) {{
     var best = -3.4e38; var chosen = countTrailingZeros(taken); sum = 0.0;
