@@ -15,6 +15,7 @@ constants in ``params``, from ``P`` on. The first shader of such a step keeps a 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from importlib import resources
 from itertools import groupby
@@ -174,6 +175,75 @@ class Layout:
         self.words = -(-self.channels // 32) if self.exclusion else self.channels
 
 
+@dataclass
+class _Draw:
+    """A random draw ``name = call``, where ``call`` has the places {0}, {1}, ... for ``given``."""
+
+    name: str
+    call: str
+    given: list
+    kind: str = "f32"
+    mask: str = ""  # draw only where it is not 0
+
+    def __str__(self):
+        call = self.call.format(*self.given)
+        if self.mask:
+            return f"var {self.name} = {self.kind}(); if ({self.mask} != 0.0) {{ {self.name} = {call}; }}"
+        return f"let {self.name} = {call};"
+
+
+_ALIKE = 4  # as many draws of the same kind go in a loop
+_OWN = re.compile(r"\b[vm]\d+\b")
+
+
+def _in_loops(lines) -> list:
+    """Puts draws of the same kind, e.g. one per channel, in a loop, so that the shader has their code once.
+
+    The compilers of the graphics cards copy a function to wherever it is called: a rule with a hundred draws would take
+    them minutes. ``lines`` define every name once; a draw waits until all that it needs is there.
+    """
+    draws = [line for line in lines if isinstance(line, _Draw)]
+    if len(draws) < _ALIKE or any(line.startswith("for (") for line in lines if isinstance(line, str)):
+        return lines
+    rounds, late, made_in = {}, [], {}  # round -> lines, draws; lines without a value; name -> round
+    for line in lines:
+        needed = " ".join([*line.given, line.mask]) if isinstance(line, _Draw) else line.partition("=")[2]
+        number = max((made_in[name] for name in _OWN.findall(needed)), default=0)
+        if isinstance(line, _Draw):
+            rounds.setdefault(number, ([], []))[1].append(line)
+            made_in[line.name] = number + 1
+        elif line.startswith(("let ", "var ")):
+            rounds.setdefault(number, ([], []))[0].append(line)
+            made_in[re.split(r"[ :]", line, maxsplit=2)[1]] = number
+        else:
+            late.append(line)
+    out = []
+    for number in sorted(rounds):
+        plain, draws = rounds[number]
+        out += plain
+        kinds = {}
+        for own in draws:
+            kinds.setdefault((own.call, own.kind, bool(own.mask)), []).append(own)
+        for alike in kinds.values():
+            out += _loop_of(alike) if len(alike) >= _ALIKE else alike
+    return out + late
+
+
+def _loop_of(draws) -> list:
+    name, many, first = draws[0].name, len(draws), draws[0]
+    lines, places = [], []
+    for k, own in enumerate(zip(*([*draw.given, draw.mask] for draw in draws))):
+        if len(set(own)) == 1:
+            places.append(own[0])
+        else:
+            lines.append(f"var {name}_{k} = array<f32, {many}>({', '.join(own)});")
+            places.append(f"{name}_{k}[k]")
+    draw = f"{name}_all[k] = {first.call.format(*places[:-1])};"
+    draw = f"if ({places[-1]} != 0.0) {{ {draw} }}" if first.mask else draw
+    return [*lines, f"var {name}_all: array<{first.kind}, {many}>;", f"for (var k = 0; k < {many}; k++) {{ {draw} }}",
+            *(f"let {own.name} = {name}_all[{k}];" for k, own in enumerate(draws))]
+
+
 class _Stage:
     """Writes the shader of one stage. Registers are used again and again; every value gets a name of its own."""
 
@@ -205,6 +275,7 @@ class _Stage:
     def write(self, code) -> str:
         for _, operation, out, given in _instructions(code):
             self.operation(operation, out, given)
+        self.lines = [str(line) for line in _in_loops(self.lines)]
         lines, own = [], self.layout
         used = sorted({k for k in range(len(self.constants)) if any(f"c{k}" in line for line in self.lines)})
         text = "\n".join(self.lines)
@@ -261,7 +332,7 @@ class _Stage:
         elif operation == 61:
             self.new(out[0], " + ".join(value(k) for k in given))
         elif operation == 62:
-            table = f"t{self.count}"
+            table = f"m{self.count}"
             self.lines.append(f"var {table} = array<f32, {len(given) - 1}>({', '.join(value(k) for k in given[1:])});")
             self.new(out[0], f"{table}[u32(clamp({value(given[0])}, 0.0, {len(given) - 2}.0))]")
         elif operation == 91:
@@ -298,64 +369,51 @@ class _Stage:
                        f"if ({pending} == 0.0) {{ break; }}", "}"]
         self.loop = None
 
-    def flags_of(self, out, mask):
+    def drawn(self, call, given, kind="f32", mask="") -> str:
+        """The name of a draw; ``call`` has the places {0}, {1}, ... for ``given``."""
+        self.lines.append(_Draw(f"m{self.count}", call, given, kind, mask))
+        return self.lines[-1].name
+
+    def flags_of(self, out, name):
         """One result per channel from the bits of a number."""
-        name = f"m{self.count}"
-        self.lines.append(f"{'let' if self.loop is None else 'let'} {name} = {mask};")
         for k, register in enumerate(out):
             self.new(register, f"f32(({name} >> {k}u) & 1u)")
 
     def draw(self, operation, out, given):
-        size = len(out)
+        size, places = len(out), [f"{{{k}}}" for k in range(len(given))]
+        every = f"array<f32, {len(given) - 1}>({', '.join(places[1:])})"
         if operation == 80:
             self.new(out[0], "uniform_()")
         elif operation in (81, 94):
-            call = "normal()" if operation == 81 else "exponential()"
-            self.new(out[0], call) if not given else self.where(out[0], given[0], call)
+            self.new(out[0], self.drawn("normal()" if operation == 81 else "exponential()", [], mask=given[0] if given else ""))
         elif operation == 95:
-            call = f"gamma({given[0]})"
-            self.new(out[0], call) if len(given) == 1 else self.where(out[0], given[1], call)
-        elif operation == 82:
-            self.new(out[0], f"binomial({given[0]}, {given[1]})")
-        elif operation == 83:
-            self.new(out[0], f"poisson({given[0]})")
-        elif operation == 90:
-            self.new(out[0], f"hypergeometric({given[0]}, {given[1]}, {given[2]})")
+            self.new(out[0], self.drawn("gamma({0})", given[:1], mask=given[1] if len(given) > 1 else ""))
+        elif operation in (82, 83, 90):
+            name = {82: "binomial", 83: "poisson", 90: "hypergeometric"}[operation]
+            self.new(out[0], self.drawn(f"{name}({', '.join(places)})", given))
+        elif operation in (84, 85, 88) and size > 32:
+            raise UnsupportedError("a draw among more than 32 channels")
         elif operation in (84, 85):
-            if size > 32:
-                raise UnsupportedError("a draw among more than 32 channels")
-            every = f"{2 ** size - 1}u"
-            if operation == 85:
-                every = " | ".join(f"(u32({value}) << {k}u)" for k, value in enumerate(given[1:]))
-            self.flags_of(out, f"choose({given[0]}, {every})")
+            every = f"{2 ** size - 1}u" if operation == 84 else " | ".join(f"(u32({at}) << {k}u)" for k, at in enumerate(places[1:]))
+            self.flags_of(out, self.drawn(f"choose({{0}}, {every})", given, "u32"))
         elif operation == 88:
-            if size > 32:
-                raise UnsupportedError("a draw among more than 32 channels")
             self.functions["boltzmann", size] = _boltzmann(size)
-            self.flags_of(out, f"boltzmann{size}({given[0]}, array<f32, {size}>({', '.join(given[1:])}))")
+            self.flags_of(out, self.drawn(f"boltzmann{size}({{0}}, {every})", given, "u32"))
         elif operation == 93:
             many = len(given) - 1
             self.functions["categorical", many] = _categorical(many)
-            self.where(out[0], given[0], f"categorical{many}(array<f32, {many}>({', '.join(given[1:])}))")
+            every = f"array<f32, {many}>({', '.join(places[:-1])})"
+            self.new(out[0], self.drawn(f"categorical{many}({every})", given[1:], mask=given[0]))
         elif operation in (86, 87, 89):
-            name = f"m{self.count}"
-            if operation == 86:
-                weights = ", ".join([f"{1 / size!r}"] * size)
-            else:
-                weights = ", ".join(given[1:])
             self.functions["multinomial", size] = _multinomial(size)
+            if operation == 86:
+                every = f"array<f32, {size}>({', '.join([f'{1 / size!r}'] * size)})"
             kind = "softmax" if operation == 89 else "multinomial"
-            self.lines.append(f"var {name} = {kind}{size}({given[0]}, array<f32, {size}>({weights}));")
+            name = self.drawn(f"{kind}{size}({{0}}, {every})", given, f"array<f32, {size}>")
             for k, register in enumerate(out):
                 self.new(register, f"{name}[{k}]")
         else:
             raise UnsupportedError(f"operation {operation}")
-
-    def where(self, register, mask, call):
-        """A draw only where the mask is not 0."""
-        name = f"d{self.count}"
-        self.lines += [f"var {name} = 0.0;", f"if ({mask} != 0.0) {{ {name} = {call}; }}"]
-        self.new(register, name)
 
 
 def _categorical(size) -> str:

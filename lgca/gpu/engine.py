@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import warnings
 
 import numpy as np
@@ -15,6 +16,8 @@ from .table import GpuCellTable
 from .translate import NOWHERE, UnsupportedError
 
 __all__ = ["GpuBackend"]
+
+_PATIENCE = 15  # seconds that Studio waits for the shaders of a model; then the compiled core runs it
 
 
 class GpuBackend(FastBackend):
@@ -30,7 +33,7 @@ class GpuBackend(FastBackend):
         super().__init__(threads)
         self.refusal = None
         self.lost = []  # steps whose equations the card did not solve
-        self.kept, self.patient = 0, True  # the step whose state Python has too; whether to go back there by itself, see advance
+        self.kept, self.patient = 0, True  # the step whose state Python has too; False: Studio, see advance
         self.watched = False  # whether sums are kept after every step, see watch
 
     def __reduce__(self):
@@ -68,7 +71,8 @@ class GpuBackend(FastBackend):
         """As ``FastBackend.advance``; where the card has no shader for something, the compiled core takes over.
 
         If the card breaks off, its state is lost, and the compiled core repeats the steps since the last one that Python knows.
-        Without ``patient``, ``CardLostError`` leaves that to the caller, see :meth:`abandon`."""
+        Without ``patient``, ``CardLostError`` leaves that to the caller, see :meth:`abandon`, and the compiled core also takes
+        over if the shaders are not ready in time."""
         before = model._step
         if not self.ahead:
             self.kept = before
@@ -143,6 +147,7 @@ class GpuBackend(FastBackend):
                 parts.append((segment, Part(entry.index, segment.seed, segment.propagate)))
             if self.plan is not plan:
                 continue
+            self.core.patience = math.inf if self.patient else _PATIENCE
             self.core.watch({key: self._places[key] for key in self._names()} if self.watched else None, self._traits())
             done, failed, guard = self.core.run([part for _, part in parts], step + total, wanted)
             total += done

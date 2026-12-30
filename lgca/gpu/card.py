@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import math
 import sys
+import time
 
 import numpy as np
 
@@ -30,6 +32,10 @@ class CardLostError(RuntimeError):
 
 def _no_room(size):
     return UnsupportedError(f"a model that needs {size / 1e9:.1f} GB in one piece, more than it has free")
+
+
+def _too_slow(limit):
+    return UnsupportedError(f"its driver takes more than {limit:g} seconds to translate the rules of this model")
 
 
 def card():
@@ -89,6 +95,7 @@ class _Wgpu:
         self.group = self.device.create_bind_group_layout(entries=[
             {"binding": k, "visibility": _COMPUTE, "buffer": {"type": kind}} for k, kind in enumerate(_KINDS)])
         self.layout = self.device.create_pipeline_layout(bind_group_layouts=[self.group])
+        self.known = {}  # text of a shader -> pipeline
 
     def buffer(self, size):
         try:
@@ -118,9 +125,21 @@ class _Wgpu:
             encoder.copy_buffer_to_buffer(source, at, target, to, size)
         self.device.queue.submit([encoder.finish()])
 
-    def pipeline(self, code):
-        module = self.device.create_shader_module(code=code)
-        return self.device.create_compute_pipeline(layout=self.layout, compute={"module": module, "entry_point": "main"})
+    def pipelines(self, codes, limit=math.inf):
+        """The shaders of these texts, ready to run. ``UnsupportedError`` if that takes more than ``limit`` seconds."""
+        end = time.monotonic() + limit
+        for code in codes:
+            if code not in self.known:
+                if time.monotonic() > end:
+                    raise _too_slow(limit)
+                module = self.device.create_shader_module(code=code)
+                self.known[code] = self.device.create_compute_pipeline(
+                    layout=self.layout, compute={"module": module, "entry_point": "main"})
+        made = [self.known.pop(code) for code in codes]
+        self.known.update(zip(codes, made))  # the last ones asked for are kept
+        for code in list(self.known)[:max(0, len(self.known) - 1000)]:
+            del self.known[code]
+        return made
 
     def bind(self, *buffers):
         return self.device.create_bind_group(layout=self.group, entries=[
@@ -143,6 +162,7 @@ _SCRIPT = """
 (device, kinds) => {
   const group = device.createBindGroupLayout({entries: kinds.map((type, binding) => ({binding, visibility: 4, buffer: {type}}))});
   const layout = device.createPipelineLayout({bindGroupLayouts: [group]});
+  const known = new Map();   // code -> when it was asked for, promise of the pipeline
   return {
     device,
     async buffer(size, usage, large) {
@@ -171,9 +191,27 @@ _SCRIPT = """
       for (let k = 0; k < pieces.length; k += 3) encoder.copyBufferToBuffer(source, pieces[k], target, pieces[k + 1], pieces[k + 2]);
       device.queue.submit([encoder.finish()]);
     },
-    async pipeline(text) {
-      const bytes = text.getBuffer(), code = new TextDecoder().decode(bytes.data.slice());
-      bytes.release();
+    async pipelines(limit, ...texts) {   // all at once; null if one of them is not ready `limit` ms after it was first asked for
+      const codes = texts.map((text) => {
+        const bytes = text.getBuffer(), code = new TextDecoder().decode(bytes.data.slice());
+        bytes.release();
+        return code;
+      });
+      const now = performance.now();
+      for (const code of codes) {
+        const own = known.get(code) ?? {since: now, made: this.translate(code)};
+        own.made.then(() => { own.since = Infinity; }, () => known.delete(code));
+        known.delete(code); known.set(code, own);   // the last ones asked for are kept
+      }
+      const asked = codes.map((code) => known.get(code)), since = Math.min(...asked.map((own) => own.since));
+      while (known.size > 1000) known.delete(known.keys().next().value);
+      const all = Promise.all(asked.map((own) => own.made));
+      if (limit === Infinity || since === Infinity) return all;
+      let clock;
+      const late = new Promise((resolve) => { clock = setTimeout(resolve, Math.max(since + limit - now, 100), null); });
+      return Promise.race([all, late]).finally(() => clearTimeout(clock));
+    },
+    async translate(code) {
       const module = device.createShaderModule({code});
       try {
         return await device.createComputePipelineAsync({layout, compute: {module, entryPoint: "main"}});
@@ -254,8 +292,11 @@ class _Browser:
     def copy(self, source, target, *pieces):
         self.own.copy(source, target, *(part for own in pieces for part in own))
 
-    def pipeline(self, code):
-        return self.wait(self.own.pipeline(code.encode()))  # views only, see browser/worker.js
+    def pipelines(self, codes, limit=math.inf):
+        made = self.wait(self.own.pipelines(1000 * limit, *(code.encode() for code in codes)))  # views only, see browser/worker.js
+        if not made:
+            raise _too_slow(limit)
+        return list(made)
 
     def bind(self, *buffers):
         return self.own.bind(*buffers)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 
@@ -60,6 +61,7 @@ class GpuCore:
         self.waiting = {}  # place -> words that the card does not have yet
         self.steps, self.copies = {}, {}  # shaders of a step; place -> place of its copy
         self.buffer, self.built = None, {}  # text of a shader -> pipeline
+        self.patience = math.inf  # seconds that the driver may take for new shaders
         self.per_step = max(1e-3, 2e-8 * nodes)  # seconds, measured while it runs; too few would keep the card busy for so
         # long at first that the system takes it for broken
         self.tally, self.rows = None, []  # sums after every step, see watch
@@ -267,9 +269,9 @@ class GpuCore:
     # ------------------------------------------------------------------------------------- steps
 
     def _pipelines(self, shaders):
-        for own in shaders:
-            if own.code not in self.built:
-                self.built[own.code] = self.card.pipeline(own.code)
+        new = list(dict.fromkeys(own.code for own in shaders if own.code not in self.built))
+        if new:
+            self.built.update(zip(new, self.card.pipelines(new, self.patience)))
         return [(self.built[own.code], *groups_of(-(-self.list.length // own.entries[1]) if isinstance(own.entries, tuple) else own.entries))
                 for own in shaders]
 
