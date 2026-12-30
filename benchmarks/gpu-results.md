@@ -1,6 +1,6 @@
 # biolgca on the graphics card: what runs and how fast
 
-State of branch `claude/project-thread-pfshcp`, 2026-12-29. Nothing is merged. Use: `model.use_backend("gpu")` or
+State of 2026-12-30. Models without individual cells are in `develop`; individual cells are on branch `claude/project-thread-pfshcp`. Use: `model.use_backend("gpu")` or
 `build_model(spec, backend="gpu")`, with `pip install wgpu`.
 
 Milliseconds per step on lattices of about a million nodes (the start of each example is repeated to fill the lattice),
@@ -41,29 +41,36 @@ earlier test with the alignment model it took 91 ms on one core.
 | zoo:excitable_media | 0.45 | 477 | 1060 |
 | zoo:jamming | 0.81 | 204 | 250 |
 
-30 of 41 examples run on the card.
+## Models with individual cells
 
-## Examples that go to the compiled core
+The same computer and page, about 500,000 nodes. Both columns are measured on the same grown population: the card makes
+the steps until then, then both make a few.
 
-| Example | Why |
-|---|---|
-| start:evolution | individual cells with their own traits |
-| example:identity_go_and_grow | individual cells with their own traits |
-| example:evolutionary_go_and_grow | individual cells with their own traits |
-| example:evolutionary_go_or_grow | individual cells (its own lattice is also too small to gain anything) |
-| example:identity_tumor_growth | individual cells with their own traits |
-| example:tumour_spheroid | a rule that only NumPy can run (it needs a number from the whole lattice), and a reaction that depends on its field |
-| zoo:evolving_front | individual cells with their own traits |
-| zoo:phenotypic_plasticity | individual cells with their own traits |
-| zoo:clonal_go_or_grow | individual cells with their own traits |
-| zoo:evolution_modes | individual cells with their own traits |
-| zoo:mutational_meltdown | individual cells (its own lattice is also too small to gain anything) |
+| Example | Cells | GPU | CPU (browser) | Factor |
+|---|---|---|---|---|
+| start:evolution | 2,270,000 | 2.2 | 180 | 80 |
+| example:identity_go_and_grow | 1,060,000 | 1.9 | 93 | 49 |
+| example:evolutionary_go_and_grow | 1,310,000 | 1.8 | 108 | 61 |
+| example:evolutionary_go_or_grow | 1,780,000 | 3.4 | 229 | 68 |
+| example:identity_tumor_growth | 190,000 | 1.2 | 17 | 13 |
+| zoo:evolving_front | 2,420,000 | 2.8 | 210 | 76 |
+| zoo:phenotypic_plasticity | 980,000 | 2.5 | 107 | 43 |
+| zoo:clonal_go_or_grow | 1,020,000 | 2.6 | 130 | 49 |
+| zoo:evolution_modes | 6,420,000 | 12 | 492 | 41 |
+| zoo:mutational_meltdown | 2,080,000 | 3.2 | 217 | 68 |
+
+The time grows with the number of cells: start:evolution with 6.6 million cells on a million nodes takes 9 ms per step.
+
+40 of 41 examples run on the card. The other one, example:tumour_spheroid, has a rule that only NumPy can run (it needs a number
+from the whole lattice) and a reaction that depends on its field. The original lattices of example:evolutionary_go_or_grow and
+zoo:mutational_meltdown are also too small for the card.
 
 ## What goes to the compiled core in models of your own
 
 `model.backend.refusal` gives the reason. The model then runs as a whole on the CPU.
 
-- cells with labels and traits (identity-based models)
+- individual cells with volume exclusion on more than 24 channels (3D Moore), rules that read the labels of cells, and more
+  than four rules with divisions, one after the other, in a step
 - reactions that depend on the field they change; fields with `solver="explicit"`; steady fields that only the cells or
   the edges remove; equations that need more than 3000 iterations per step
 - rules that already run in NumPy with the compiled core

@@ -193,9 +193,10 @@ Then ``backend="gpu"`` in ``build_model`` or ``run_model`` gives the steps to th
 card. ``model.backend.refusal`` is ``None`` if it runs the model, and else says
 what it cannot run.
 
-The card takes a model as a whole or not at all. Models with individual cells,
-fields with ``solver="explicit"`` and rules that NumPy runs go on in the compiled
-core. Reading the cells back takes time, so use ``advance`` with many steps, and
+The card also runs models with individual cells, with their traits, mutations and
+families. It takes a model as a whole or not at all: models with fields with
+``solver="explicit"``, with rules that NumPy runs, or with individual cells and
+volume exclusion on a 3D Moore lattice go on in the compiled core. Reading the cells back takes time, so use ``advance`` with many steps, and
 the core for small lattices. The card calculates in single precision: fields
 agree with the other backends to about 1 part in 100,000.
 

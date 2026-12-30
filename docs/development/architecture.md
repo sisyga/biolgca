@@ -93,14 +93,21 @@ uses. Everything lies in one buffer in single precision, with volume exclusion o
 card at once, about 50 ms of them; it stops by itself where a guard fails. `lgca.gpu.fields` solves implicit and steady
 field equations by an iteration without sums over the lattice, whose number of rounds follows from the matrix.
 
-A model runs on the card as a whole or not at all: where something has no shader (cells with labels and traits, reactions
-that depend on their field, `solver="explicit"`, rules that NumPy runs), the compiled core takes over and
-`model.backend.refusal` says why. A small lattice is slower on the card than in the core, because reading the
+A model runs on the card as a whole or not at all: where something has no shader (individual cells on more than 24
+channels with volume exclusion, reactions that depend on their field, `solver="explicit"`, rules that NumPy runs), the
+compiled core takes over and `model.backend.refusal` says why. A small lattice is slower on the card than in the core, because reading the
 state back takes some milliseconds.
 
+Individual cells lie in a second buffer, a list with one row per cell, sorted by node (`lgca.gpu.cells.CellList`). Rules
+that work on cells run over the rows, not the nodes, so that the time depends on the number of cells; rules that work on
+nodes find their cells through the start of each node in the list, a prefix sum. Daughters go to the end in the order of
+their mothers. The propagation sorts all rows by their new node, into the other half of each pair of columns. A list that
+is full doubles, and the step is repeated. Labels and ancestors are numbered on the card; `lgca.gpu.table` brings them back as the table that the
+other backends use, with traits that never changed in double precision.
+
 `lgca.gpu.views` is for a program that watches the run, such as Studio: `backend.watch()` lets the card sum the cells and
-fields after every step, `backend.sums()` gives these numbers, and `backend.picture(fields)` the state in a compact form. Both
-come without `model.lgca` being filled.
+fields after every step, `backend.sums()` gives these numbers, also of traits and families, and
+`backend.picture(fields, traits)` the state in a compact form. Both come without `model.lgca` being filled.
 
 `tests/gpu_test.py` compares every draw with its exact distribution, on any adapter, also Mesa's in software
 (`apt install mesa-vulkan-drivers`). Cards round differently: `browser/tests/gpu_page.js` and `gpu_tests.py` run the same

@@ -15,7 +15,7 @@ class _Mark:
     def parametrize(self, names, values):
         def mark(function):
             function.__dict__.setdefault("rows", []).append((
-                [name.strip() for name in names.split(",")], [getattr(value, "values", value) for value in values]))
+                [name.strip() for name in (names.split(",") if isinstance(names, str) else names)], [getattr(value, "values", value) for value in values]))
             return function
         return mark
 
@@ -38,7 +38,8 @@ sys.modules["pytest"] = types.SimpleNamespace(
 
 
 def main(only=""):
-    from tests import gpu_test
+    sys.path.insert(0, "tests")
+    import gpu_test
 
     passed, failed, start = 0, 0, time.perf_counter()
     for name, function in list(vars(gpu_test).items()):
