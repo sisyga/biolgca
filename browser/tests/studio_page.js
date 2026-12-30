@@ -1,6 +1,6 @@
 // For the public page of biolgca Studio: puts the files of another commit on top and starts it again, to try a branch on the
 // graphics card of a computer where nothing is installed. Its compiled core is a stand-in, so that only models on the card run.
-// await studioOf(commit, files)   files: what `git diff --name-only COMMIT_OF_THE_PAGE COMMIT` lists
+// await studioOf(commit, files); then it runs in the frame `studio`.   files: what `git diff --name-only COMMIT_OF_THE_PAGE COMMIT` lists
 globalThis.studioOf = async (commit, files) => {
   const base = new URL('.', location.href).href, raw = `https://raw.githubusercontent.com/sisyga/biolgca/${commit}/`, scripts = 'lgca/studio/static/';
   const text = async (url) => { const answer = await fetch(url); if (!answer.ok) throw new Error(`${url} ${answer.status}`); return answer.text(); };
@@ -20,6 +20,8 @@ globalThis.studioOf = async (commit, files) => {
   const html = page.replace('<head>', `<head><base href="${base}">`).replace(/<script src="\.\/bridge\.js"><\/script>/, () => `<script>${bridge}</script>`)
     .replace(/"wheels": \[("[^"]*biolgca-[^"]*").*?\]/, '"wheels": [$1]')
     .replace('{"imports": {', () => `{"imports": {${Object.entries(own).map(([from, to]) => `${JSON.stringify(from)}: ${JSON.stringify(to)},`).join('\n')}`);
-  document.open(); document.write(html); document.close();
+  // a frame, because this window goes on with the modules that it has loaded
+  document.body.replaceChildren(Object.assign(document.createElement('iframe'), { id: 'studio', style: 'position: fixed; inset: 0; width: 100%; height: 100%; border: 0' }));
+  const inner = document.getElementById('studio').contentDocument; inner.open(); inner.write(html); inner.close();
   return Object.keys(own).length;
 };
