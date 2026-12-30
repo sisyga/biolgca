@@ -46,6 +46,44 @@ export function flux(counts, { N, S, K, V, c, d }, species, out, width = 2) {
   return Math.sqrt(max);
 }
 
+/** The part of a mean over several nodes that counts as a direction: less is left over from random movement. */
+const FAINTEST = 0.03;
+/**
+ * Net movement in a 3D lattice: 8 numbers for every node with cells, or for every block of `block` nodes along each axis:
+ * x, y, z, light (0 to 1), the mean flux and the mean number of cells per node. First come those that move, for arrows, then
+ * those that rest or are balanced, for balls. `vector`: 4 numbers per node (`flux`), `cells`: numbers per node, `light`:
+ * `lightFromAbove`. `cut`: `{axis, at, side}`: what lies on its `side` is left out; the layer that is cut has its own blocks.
+ * `data` is used again if it is large enough. Returns `{data, moving, still, most}`; `most`: the largest flux, also of what is left out.
+ */
+export function movesInSpace(vector, cells, light, { lx, ly, lz }, block, cut, data = new Float32Array(16384)) {
+  const axis = cut?.axis ?? 0; let end = 0, most = 0;
+  const [bx, by, bz] = [lx, ly, lz].map((n, k) => {        // where the blocks begin, and the end of the last
+    const from = new Set([n]); for (let i = 0; i < n; i += block) from.add(i);
+    if (cut && k === axis) from.add(cut.at).add(Math.min(n, cut.at + 1));
+    return [...from].sort((p, q) => p - q);
+  });
+  for (let i = 0; i + 1 < bx.length; i += 1) for (let j = 0; j + 1 < by.length; j += 1) for (let k = 0; k + 1 < bz.length; k += 1) {
+    const x0 = bx[i], x1 = bx[i + 1], y0 = by[j], y1 = by[j + 1], z0 = bz[k], z1 = bz[k + 1]; let u = 0, v = 0, w = 0, n = 0, lit = 0, filled = 0;
+    for (let x = x0; x < x1; x += 1) for (let y = y0; y < y1; y += 1) for (let z = z0; z < z1; z += 1) {
+      const node = (x * ly + y) * lz + z, here = cells[node]; if (!here) continue;
+      n += here; filled += 1; lit += light[node]; u += vector[4 * node]; v += vector[4 * node + 1]; w += vector[4 * node + 2];
+    }
+    if (!n) continue;
+    const nodes = (x1 - x0) * (y1 - y0) * (z1 - z0); most = Math.max(most, Math.hypot(u, v, w) / nodes);
+    if (cut && ((axis === 0 ? x0 : axis === 1 ? y0 : z0) - cut.at) * cut.side > 0) continue;
+    if (end + 8 > data.length) { const larger = new Float32Array(2 * data.length); larger.set(data); data = larger; }
+    data[end] = (x0 + x1 - 1) / 2; data[end + 1] = (y0 + y1 - 1) / 2; data[end + 2] = (z0 + z1 - 1) / 2; data[end + 3] = lit / filled / 255;
+    data[end + 4] = u / nodes; data[end + 5] = v / nodes; data[end + 6] = w / nodes; data[end + 7] = n / nodes; end += 8;
+  }
+  const least = block > 1 ? Math.max(1e-6, FAINTEST * most) : 1e-6, one = new Float32Array(8); let moving = 0;
+  for (let at = 0; at < end; at += 8) {
+    if (Math.hypot(data[at + 4], data[at + 5], data[at + 6]) < least) continue;
+    if (at !== moving) { one.set(data.subarray(at, at + 8)); data.copyWithin(at, moving, moving + 8); data.set(one, moving); }
+    moving += 8;
+  }
+  return { data, moving: moving / 8, still: (end - moving) / 8, most };
+}
+
 /** The colours of the species, mixed by their number and scaled by the total number: RGBA bytes per node.
  *  `palette`: [r, g, b] (0..255) per species; `floor`: strength of a single cell, 0 to 1. On paper few cells are white, on the dark field black. */
 export function speciesColours(counts, { N, S, K }, palette, top, out, paper = false, floor = 0.42) {

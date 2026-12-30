@@ -23,7 +23,7 @@ function Choice({ now, model }) {
   if (now.mode === 'cells') {
     const value = now.colouring === 'trait' ? `trait:${now.trait}` : now.colouring;
     return html`<${Select} class="quiet" aria-label="Colour of the cells" value=${value}
-      options=${[{ value: 'species', label: model.n_species > 1 ? 'By type' : 'One colour' }, { value: 'direction', label: 'By direction' }, ...model.traits.map((t) => ({ value: `trait:${t}`, label: `By ${t}` }))]}
+      options=${[{ value: 'species', label: model.n_species > 1 ? 'By type' : 'One colour' }, { value: 'direction', label: now.d === 3 ? 'Arrows' : 'By direction' }, ...model.traits.map((t) => ({ value: `trait:${t}`, label: `By ${t}` }))]}
       onChange=${(v) => { const [kind, name] = v.split(/:(.*)/s); setView(kind === 'trait' ? { colouring: 'trait', trait: name } : { colouring: kind }); }} />`;
   }
   if (['density', 'flux', 'flow'].includes(now.mode) && model.n_species > 1) {
@@ -45,10 +45,10 @@ function Overlay({ now, model }) {
 
 function Colormaps({ now, model }) {
   const mode = now.mode === 'cells' ? (now.colouring === 'trait' ? 'trait' : now.overlay === 'field' ? 'field' : null) : now.mode;
-  if (!mode || mode === 'species' || (mode === 'flux' && now.d > 1)) return null;
+  if (!mode || mode === 'species' || (mode === 'flux' && now.d === 2)) return null;
   const light = paper.value, current = colormapOf(view.value, mode, { d: now.d, species: now.species, S: model.n_species, paper: light });
   const tint = look.value.palette[now.species ?? 0] ?? parseColour('#3ddc84');
-  const names = SEQUENTIAL.filter((name) => (name === 'glow' ? ['density', 'flow'].includes(mode) && (model.n_species === 1 || now.species !== null) : name === 'sides' ? mode === 'flux' : name === 'fluorescence' ? !['density', 'flow'].includes(mode) || model.n_species > 1 || now.species !== null : true));
+  const names = SEQUENTIAL.filter((name) => (name === 'glow' ? ['density', 'flow'].includes(mode) && (model.n_species === 1 || now.species !== null) : name === 'sides' ? mode === 'flux' && now.d === 1 : name === 'fluorescence' ? !['density', 'flow'].includes(mode) || model.n_species > 1 || now.species !== null : true));
   return html`<div class="group"><div class="label">Colours</div><div class="maps" role="radiogroup" aria-label="Colours">${names.map((name) => html`
     <button type="button" role="radio" key=${name} aria-checked=${name === current} data-tip=${COLORMAPS[name].help} onClick=${() => setView({ colormaps: { ...view.value.colormaps, [mode]: name } })}>
       <i style=${{ background: cssGradient(stops(name, { tint, paper: light })) }}></i>${COLORMAPS[name].label}</button>`)}</div></div>`;

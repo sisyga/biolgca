@@ -66,7 +66,7 @@ export function begin(scene, { width = 960, height = null, factor = 1, legend = 
   const limit = Math.min(1, MOST / width); factor *= limit; width = Math.round(width * limit); if (height) height = Math.round(height * limit);
   const lattice = document.createElement('canvas'), renderer = new Renderer(lattice, { sharp });
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: !sharp });
-  renderer.setLayout(layout); renderer.steady = true; renderer.setLook({ ...main.look, paper: bright });
+  renderer.setLayout(layout); renderer.steady = true; renderer.block = main.block; renderer.side = main.side; renderer.setLook({ ...main.look, paper: bright });
   if (main.history) renderer.history = main.history;
   for (const [key, range] of main.ranges) renderer.ranges.set(key, Object.assign(Object.create(Object.getPrototypeOf(range)), range, { patience: Infinity }));   // the scales as on the stage
   const inner = width / factor - 2 * PAD, head = title ? HEAD : 0;

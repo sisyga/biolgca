@@ -126,7 +126,8 @@ D) changes in each of them what it shows, and *Erase* (key E) takes it away:
      - the number of cells at each node
      - sets this number
    * - Flux
-     - the direction in which the cells of a node move, as colour
+     - the direction in which the cells of a node move: as colour, in 3D as
+       arrows whose colour is the strength
      - places cells that move in the direction you pick
    * - Flow
      - the same as arrows, coloured by density (2D)
@@ -145,6 +146,11 @@ D) changes in each of them what it shows, and *Erase* (key E) takes it away:
    :alt: The view Flow with a curved stream of cells drawn by hand
 
    Drawn in the view *Flow*: the cells move the way the stroke went.
+
+In 3D, grey balls in *Flux* are nodes whose cells rest or move in opposite
+directions. Where nodes are small on the screen, or the lattice is full, one
+arrow shows the mean of several nodes; zoom in or cut the lattice open to see
+single nodes. *Arrows* in *Configuration* shows every moving cell as an arrow.
 
 A drawing changes the present run. To draw the start of the model, press *Draw*
 in *Setup*, *Starting cells*: it empties the lattice, while *Draw on this* keeps

@@ -17,6 +17,9 @@ except for one example (see Changed).
     without a change, on every lattice, with and without volume exclusion: 3 to 11 times faster with 100,000 to
     250,000 cells, 8 to 23 times with 1,000 to 3,500.
   - Identity-based models run in it too: traits, mutations, inheritance, families, and movement that depends on a trait.
+  - Several processor cores share a step on lattices with 8192 nodes or more (`threads` in `build_model` and `run_model`,
+    `--threads` for `biolgca run`; by default all, up to 8). The result does not depend on their number.
+  - Regions of the lattice that are empty, or full with volume exclusion, take little time.
   - It solves the field equations (`pde`): implicit, steady, and the explicit solvers RK45 and RK23, with reactions,
     uptake and flow.
   - What it cannot take over, NumPy runs in the same model; `model.backend.report()` and `biolgca validate` say which
@@ -46,6 +49,9 @@ except for one example (see Changed).
   lattice, and dense starts filled a 1D lattice completely. Now a seed stays a seed and a front a front, the channels are
   as full as before, drawn cells and fields become simple shapes in the same places, and the first lattice brings back the
   first start. Strips and fronts get a long lattice.
+- biolgca Studio: in 3D, arrows show directions, in *Flux* and as "Arrows" in *Configuration*; colour is the strength of the
+  net flux, and nodes whose cells rest or balance are grey balls. Before, colours stood for directions next to a flat
+  colour wheel, which had no place for up and down, and a weak flux looked like one that points down. 2D is as before.
 - `sweep(workers="processes")` or `"threads"` says what the runs share the work with; `backend`, which said this before, now
   names what computes the model. The old values still work and warn.
 - The example `custom_rest_or_align` shows how rules are written now: a cue of its own (`@reorientation_term`) next to the
