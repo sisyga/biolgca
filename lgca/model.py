@@ -2370,11 +2370,14 @@ def _attach_traits(lgca, traits: Mapping[str, Any]) -> dict[str, Any]:
 
     if not traits:
         return {}
-    interior = lgca.nodes[lgca.nonborder]
-    if interior.dtype == object:
-        labels = np.fromiter((label for channel in interior.flat for label in channel), dtype=np.int64)
+    if vars(lgca).get("_store") is not None:  # no need for lists of labels
+        labels = lgca._labels()
     else:
-        labels = interior[interior > 0].astype(np.int64)
+        interior = lgca.nodes[lgca.nonborder]
+        if interior.dtype == object:
+            labels = np.fromiter((label for channel in interior.flat for label in channel), dtype=np.int64)
+        else:
+            labels = interior[interior > 0].astype(np.int64)
     labels = np.sort(labels)
     rows = int(lgca.maxlabel) + 1
     attached = {}

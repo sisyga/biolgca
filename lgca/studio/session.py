@@ -30,6 +30,7 @@ import numpy as np
 from ..cells import forget_the_dead
 from ..fast import available
 from ..fields import PDEOperator
+from ..gpu import CardLostError, reason_not_to
 from ..gpu import reason_against as no_card
 from ..model import CompiledModel, ModelContext, _compile_running, _try_step, build_model
 from ..pipeline import BoltzmannReorientationOperator
@@ -48,6 +49,7 @@ from .frames import (
     smallest,
 )
 from .messages import collect_warnings, explain, explain_warnings
+from .patterns import MAX_CHANNELS, MAX_NODES
 from .replay import core_version, engine
 
 ANY = 10 ** 9            # steps: as many as the graphics card makes in the time of a picture
@@ -59,7 +61,6 @@ UNWATCHED = 120.0        # seconds that a run goes on after its browser went awa
 MAX_SNAPSHOTS = 20
 MAX_SNAPSHOT_BYTES = 4e8 if sys.platform == "emscripten" else 1e9  # of these 20; the newest one stays, however large it is
 MAX_KEPT = 20  # states that the user keeps on purpose, in addition
-MAX_CHANNELS = 60_000_000
 MOST_DEAD = 200_000      # cells whose traits are kept in any case
 MAX_LOG = 5000           # changes of a run that a script can repeat
 MAX_POINTS_SENT = 4000   # of the measurements, when a browser gets those of the whole run at once
@@ -216,6 +217,7 @@ class Session:
         self.noticed: set = set()
         self.tried: set = set()             # the code of rules in Python that made a step
         self.look: Look | None = None
+        self.tidied = 0.0
         self._start()
 
     def _start(self) -> None:
@@ -296,7 +298,7 @@ class Session:
                         self._show()
 
     def _sync(self, document, restart):
-        ids, found = [], []
+        ids, found, before = [], [], None if self.model is None else self.model.spec
         try:
             with collect_warnings() as found:
                 keep = self.model is not None and not restart and self._same_start(document)
@@ -316,7 +318,15 @@ class Session:
                     if fresh:
                         self._replace(model, document, same_run=keep)
                     elif changed:
-                        self._reconfigure(spec, document)
+                        try:
+                            self._reconfigure(spec, document)
+                        except MemoryError:
+                            again = True
+                        else:
+                            again = False
+                        if again:  # not above: the error still holds what did not fit
+                            self._make_room()
+                            self._reconfigure(spec, document)
                         self._note_changes(self.document, document)
                     self.document, self.ids = document, ids
                     self.look = None
@@ -326,9 +336,15 @@ class Session:
                         self._show()
         except Exception as exc:
             exc._studio_ids = ids  # its rules are those of the document that failed
+            if isinstance(exc, MemoryError):
+                self._make_room()
+            if before is not None and self.model is None:
+                self.wanted = _wanted(self.document)
+                self._bring_back(before)
             raise
         self._tell_engine((document.get("studio") or {}).get("ran"))
         names = [operator.name for operator in self.model.pipeline.operators]
+        self._tidy()
         return {"info": self.info(), "restarted": not keep, "changed": changed, "warnings": explain_warnings(found, ids, names)}
 
     def _try_code(self, spec, model) -> None:
@@ -345,6 +361,11 @@ class Session:
             if python_rules.line_of(error):
                 raise
         self.tried |= code
+
+    @property
+    def _undecided(self) -> bool:
+        """Whether nobody chose what runs the rules."""
+        return ((self.document or {}).get("studio") or {}).get("backend") is None
 
     @property
     def _large(self) -> bool:
@@ -554,7 +575,7 @@ class Session:
             name = f"s{self.snapshot_number}"
             copy, sizes = _copy_and_sizes(self.model)
             sizes[None] = 8 * len(self.history) * (len(self.history.values) + 1)
-            self.snapshots[name] = {"step": self.step_number, "copy": copy, "document": self.document,
+            self.snapshots[name] = {"step": self.step_number, "run": self.run_number, "copy": copy, "document": self.document,
                                     "shape": self._shape(self.model), "history": self.history.copy(), "changes": list(self.changes),
                                     "start": dict(self.start), "log": list(self.log),
                                     "keep": keep, "sizes": sizes}
@@ -639,13 +660,27 @@ class Session:
     def _built(self, spec) -> CompiledModel:
         state, dims = spec.state, np.atleast_1d(np.asarray(spec.space.dims if spec.space.dims is not None else 1, dtype=float))
         channels = float(np.prod(dims)) * (int(state.restchannels or 0) + 6) * int(state.n_species or 1)
-        if channels > MAX_CHANNELS:
+        if channels > MAX_CHANNELS or np.prod(dims) > MAX_NODES:
             raise StudioError(f"this lattice is too large to watch ({np.prod(dims):,.0f} nodes); choose a smaller one here and "
                               "run the large one with 'biolgca run'")
         with contextlib.suppress(MemoryError):
             return _new_model(spec, self.wanted)
         self._make_room()
-        return _new_model(spec, self.wanted)
+        if self.model is None:
+            return _new_model(spec, self.wanted)
+        with contextlib.suppress(MemoryError):
+            return _new_model(spec, self.wanted)
+        with self.lock:  # two large models do not fit side by side: the one that runs goes first
+            self.model = self.look = None
+            self._make_room()
+            return _new_model(spec, self.wanted)
+
+    def _bring_back(self, spec) -> None:
+        """The model from before at its start, if it had to go for a new one that could not be built."""
+        with self.lock:
+            self._make_room()
+            self._replace(_new_model(spec, self.wanted), self.document, same_run=True)
+            self._show()
 
     def _make_room(self) -> None:
         """The memory is full: the states that nobody asked to keep go, and what an attempt that failed left behind."""
@@ -653,10 +688,41 @@ class Session:
             self.snapshots = {name: item for name, item in self.snapshots.items() if item["keep"]}
         gc.collect()
 
+    def _tidy(self) -> None:
+        """What a change leaves behind refers to itself; of a large lattice that soon fills the memory of a page."""
+        now = time.monotonic()
+        if self._large and now - self.tidied > 2:
+            self.tidied = now
+            gc.collect()
+
     def _export(self) -> None:
         """The compiled core and the graphics card keep the cells to themselves while the model runs."""
         if self.model is not None and self.model.backend is not None:
-            self.model.backend.export()
+            try:
+                self.model.backend.export()
+            except CardLostError as error:
+                self._recover(error)
+
+    def _recover(self, error) -> None:
+        """The graphics card broke off, and the present state with it: the compiled core goes on from the last one that is known."""
+        model = self.model
+        model.backend.abandon(model, error)
+        known = [item for item in self.snapshots.values() if item["run"] == self.run_number and item["step"] > self.step_number
+                 and _rules(item["document"]) == _rules(self.document)]
+        if known:
+            last = max(known, key=lambda item: item["step"])
+            self.model, self.history = _copy_model(last["copy"]), last["history"].copy()
+            self.start, self.log, self.changes = dict(last["start"]), list(last["log"]), list(last["changes"])
+        else:
+            self.history.cut(self.step_number + 1)
+            self.history.sent = 0
+            self.log = [entry for entry in self.log if entry[0] <= self.step_number]
+        self.wanted = "fast"
+        self._switch("fast")
+        self.run_number += 1  # for the page it is another run: its pictures of later steps are of no use
+        self.look = None
+        self._forget_recording()
+        self._notice("warning", f"The graphics card stopped working. The compiled core goes on from step {self.step_number}.")
 
     @contextlib.contextmanager
     def _for_a_copy(self):
@@ -673,7 +739,7 @@ class Session:
 
     def _replace(self, model, document, same_run=False) -> None:
         self.model = model
-        if model.lgca.nodes.size > 1e6:
+        if np.prod(model.lgca.dims) * model.lgca.K > 1e6:
             gc.collect()  # the model of before refers to itself, and a page in the browser has little memory
         self.run_number += not same_run
         self.look, self.history, self.changes = None, History(), []
@@ -742,10 +808,19 @@ class Session:
             most = min(most, backend.at_once(1 / FASTEST))
             backend.watch()
         with collect_warnings() as found:
-            if on_card and most > 1:
-                self.model._in_core(most, False)
+            try:
+                if on_card and most > 1:
+                    self.model._in_core(most, False)
+                else:
+                    self.model.step(export=False)
+            except CardLostError as error:
+                lost = error
             else:
-                self.model.step(export=False)
+                lost = None
+        if lost is not None:
+            self._recover(lost)
+            self._show()
+            return most  # whoever asked for these steps shall see first where the model is now
         self.look = None
         if on_card:
             self._measure_many(backend.sums())
@@ -850,7 +925,8 @@ class Session:
                                  for identifier, operator in zip(self.ids, operators)],
                    "backend": {"available": available(), "fast": self.fast, "gpu": {
                                    "wanted": self.wanted == "gpu", "runs": getattr(backend, "on_card", False), "missing": no_card(),
-                                   "reason": getattr(backend, "refusal", None)},
+                                   "reason": getattr(backend, "refusal", None),
+                                   "against": reason_not_to() if self.wanted == "fast" and self._undecided else None},
                                "reason": backend.unsupported if backend is not None else None}}
         changed, self.engines = engines != self.engines, engines
         return engines if always or changed else {}
@@ -910,7 +986,11 @@ class Session:
                   "series": self.history.news()}
         if getattr(self.model.backend, "running", False):  # only the picture leaves the graphics card
             header["channels"] = [self.model.spec.state.n_species, int(self.model.lgca.K)]
-            arrays = card_arrays(self.model.lgca, self.model.backend, **self.subscribed)
+            try:
+                arrays = card_arrays(self.model.lgca, self.model.backend, **self.subscribed)
+            except CardLostError as error:
+                self._recover(error)
+                return self._show()
         else:
             arrays = frame_arrays(self.model.lgca, look=self._look(), **self.subscribed)
         self._send(pack(header, arrays))
@@ -1082,11 +1162,13 @@ class Session:
 
 
 def _wanted(document) -> str:
-    """What the document says shall run the rules, as far as it is here."""
+    """What shall run the rules: what the document says, as far as it is here; else the graphics card if there is a real one,
+    then the compiled core, then NumPy."""
     wanted = (document.get("studio") or {}).get("backend")
     if not available() or wanted == "numpy":
         return "numpy"
-    return "gpu" if wanted == "gpu" and no_card() is None else "fast"
+    reason = no_card() if wanted == "gpu" else reason_not_to() if wanted is None else "somebody chose the compiled core"
+    return "fast" if reason else "gpu"
 
 
 def _dynamics(spec) -> dict:
@@ -1106,6 +1188,7 @@ def _prepare(model) -> None:
     if hasattr(lattice, "_cell_table") and lattice._cell_table() is not None:  # a list for every channel takes much memory
         lattice._set_cell_table(*lattice._cell_table())
     if model.backend is not None:
+        model.backend.patient = False  # Session._recover may know a later state than the model
         model.backend.prepare(model)
 
 

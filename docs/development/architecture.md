@@ -96,7 +96,8 @@ field equations by an iteration without sums over the lattice, whose number of r
 A model runs on the card as a whole or not at all: where something has no shader (individual cells on more than 24
 channels with volume exclusion, reactions that depend on their field, `solver="explicit"`, rules that NumPy runs), the
 compiled core takes over and `model.backend.refusal` says why. A small lattice is slower on the card than in the core, because reading the
-state back takes some milliseconds.
+state back takes some milliseconds. If the card fails during a run (`CardLostError`), the engine gives it up and the compiled core
+repeats the steps since the last state that was read back.
 
 Individual cells lie in a second buffer, a list with one row per cell, sorted by node (`lgca.gpu.cells.CellList`). Rules
 that work on cells run over the rows, not the nodes, so that the time depends on the number of cells; rules that work on

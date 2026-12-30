@@ -69,3 +69,15 @@ export function occupied(frame, layout, out, species = null) {
   for (let node = 0, at = 0; node < bits.length; node += 1, at += size) for (let v = (bits[node] & shown) >>> 0; v; v = (v & (v - 1)) >>> 0) { out[n] = at + 31 - Math.clz32(v & -v); out[n + 1] = 1; n += 2; }
   return n / 2;
 }
+
+/** The occupied channels of the columns i0 to i1 and rows j0 to j1, for large lattices: writes every one, or one in `every`, as
+ *  pairs (flat index of the channel, number of cells) to `out` and returns how many; without `out` it only counts them. */
+export function within(frame, { ly, lz, S, K }, species, { i0, i1, j0, j1 }, out = null, every = 1) {
+  const { bits } = frame, counts = bits ? null : frame.counts, size = S * K, from = species === null ? 0 : species * K, to = species === null ? size : from + K;
+  const shown = species === null ? 0xffffffff : ((K < 32 ? 2 ** K - 1 : 0xffffffff) << from) >>> 0; let n = 0, seen = 0;
+  for (let i = i0; i < i1; i += 1) for (let node = (i * ly + j0) * lz, end = (i * ly + j1) * lz; node < end; node += 1) {
+    if (bits) for (let v = (bits[node] & shown) >>> 0; v; v = (v & (v - 1)) >>> 0, seen += 1) { if (out && seen % every === 0) { out[2 * n] = node * size + 31 - Math.clz32(v & -v); out[2 * n + 1] = 1; n += 1; } }
+    else for (let slot = node * size + from, last = node * size + to; slot < last; slot += 1) if (counts[slot]) { if (out && seen % every === 0) { out[2 * n] = slot; out[2 * n + 1] = counts[slot]; n += 1; } seen += 1; }
+  }
+  return out ? n : seen;
+}

@@ -17,7 +17,8 @@ pytest.importorskip("lgca_core")
 import fast_fields_test as own  # noqa: E402
 
 from lgca.fields import PDESpec  # noqa: E402
-from lgca.gpu.card import card  # noqa: E402
+from lgca.gpu import card as card_module  # noqa: E402
+from lgca.gpu.card import CardLostError, card  # noqa: E402
 from lgca.gpu.core import GpuCore  # noqa: E402
 from lgca.gpu.translate import UnsupportedError  # noqa: E402
 from lgca.lattice_state import LatticeState  # noqa: E402
@@ -272,7 +273,7 @@ def test_studio_on_the_card(name):
             pages.append(page)
             page.session.assets = assets
             info = page.ask("sync", document=document, restart=True)["info"]
-            assert info["backend"]["gpu"] == {"wanted": True, "runs": True, "missing": None, "reason": None}
+            assert info["backend"]["gpu"] == {"wanted": True, "runs": True, "missing": None, "reason": None, "against": None}
             for n in sizes:
                 page.ask("step", n=n)
         batches, single = pages
@@ -319,6 +320,102 @@ def test_studio_says_why_a_model_does_not_run_on_the_card():
         assert "counts" in page.frames[-1]["data"]
     finally:
         page.session.close()
+
+
+@pytest.fixture
+def breaks(monkeypatch):
+    """``breaks(n)``: the card does not answer any more after ``n`` more questions; it is there again in the next test."""
+    own, left = card(), [math.inf]
+    monkeypatch.setattr(card_module, "_CARDS", [own])
+    monkeypatch.setattr(card_module, "_MISSING", [])
+    read = own.read
+
+    def answer(*place):
+        left[0] -= 1
+        if left[0] < 0:
+            raise CardLostError(RuntimeError("Device lost"))
+        return read(*place)
+
+    monkeypatch.setattr(own, "read", answer)
+    return lambda n: left.__setitem__(0, n)
+
+
+@pytest.mark.parametrize("name", ["start:slime_mould", "start:evolution"])
+def test_the_compiled_core_goes_on_where_the_card_breaks_off(name, breaks):
+    from lgca.studio.documents import spec_from_document
+
+    model = build_model(spec_from_document(*example(name))[0], backend="gpu")
+    model.advance(7)
+    cells = LatticeState(model.lgca).counts.sum()
+    breaks(3)
+    with pytest.warns(RuntimeWarning, match="goes on from step 7"):
+        model.advance(40)
+    assert model._step == 47 and not model.backend.on_card and "stopped working" in model.backend.refusal
+    assert name == "start:evolution" or LatticeState(model.lgca).counts.sum() == cells
+    assert "stopped working" in card_module.reason_not_to()
+
+
+@pytest.mark.parametrize("keeps", [True, False])
+@pytest.mark.parametrize("asks", ["step", "picture", "restart", "slider"])
+def test_studio_goes_on_where_the_card_breaks_off(keeps, asks, breaks):
+    from studio_test import Browser
+
+    document, assets = example("start:evolution")
+    document["studio"] = {**document.get("studio", {}), "backend": "gpu"}
+    page = Browser()
+    try:
+        page.session.assets = assets
+        page.ask("sync", document=document, restart=True)
+        page.ask("step", n=10)
+        if keeps:
+            page.ask("snapshot")
+        page.ask("step", n=10)
+        breaks(0)
+        known = 10 if keeps else 0
+        if asks == "step":
+            assert page.ask("step", n=5)["step"] == known
+        elif asks == "picture":
+            page.session._show()
+        elif asks == "slider":
+            page.session._export()
+        else:
+            page.ask("sync", document=document, restart=True)
+            assert page.ask("step", n=5)["step"] == (known := 0)
+        assert page.session.step_number == known and page.session.history.steps[-1] == known
+        assert any("stopped working" in one.get("message", "") for one in page.messages)
+        assert page.ask("step", n=5)["step"] == known + 5
+        assert page.session._backend() == "fast" and page.frames[-1]["step"] == known + 5
+    finally:
+        page.session.close()
+
+
+def test_a_card_without_room_leaves_the_model_to_the_core(monkeypatch):
+    create = card().device.create_buffer
+    monkeypatch.setattr(card_module, "_LARGE", 2 ** 10)
+
+    class Full:
+        def __getattr__(self, name):
+            return getattr(device, name)
+
+        def create_buffer(self, size, usage):
+            if size > 2 ** 16:
+                raise RuntimeError("Not enough memory left")
+            return create(size=size, usage=usage)
+
+    device = card().device
+    monkeypatch.setattr(card(), "device", Full())
+    model = build_model(many("classical", (100, 100)), backend="gpu")
+    model.advance(3)
+    assert "more than it has free" in model.backend.refusal and model._step == 3
+
+
+def test_studio_takes_a_real_card_without_being_asked(monkeypatch):
+    from lgca.studio.session import _wanted
+
+    for emulated, automatic in ((True, "fast"), (False, "gpu")):
+        monkeypatch.setattr(card(), "emulated", emulated)
+        assert ("emulated" in (card_module.reason_not_to() or "")) == emulated
+        assert [_wanted({"studio": {"backend": name}}) for name in (None, "gpu", "fast", "numpy")] == [automatic, "gpu", "fast", "numpy"]
 
 
 # ------------------------------------------------------------------------------------- individual cells

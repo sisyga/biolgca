@@ -127,8 +127,9 @@ from that one, and going back restores it.
 A **project file** (`*.biolgca.json`) is the document with its arrays added under `"arrays"`. A **model
 file** is the plain `ModelSpec` JSON (patterns filled in, muted rules left out). Both can be opened.
 
-`studio.backend` (`"fast"`, `"gpu"` or `"numpy"`) is the user's choice of what runs the rules; without it, the compiled core
-does if it is installed. A project file also has `studio.ran`: `{backend, lgca_core or numpy (the version), biolgca,
+`studio.backend` (`"fast"`, `"gpu"` or `"numpy"`) is the user's choice of what runs the rules. Without it, Studio takes the
+graphics card if there is one that can run the model (`lgca.gpu.reason_not_to`; cards that are only emulated do not count),
+else the compiled core, else NumPy (`Session._wanted`). A project file also has `studio.ran`: `{backend, lgca_core or numpy (the version), biolgca,
 seed, steps, changes}` of the run in the window. If another core is installed where the project is opened, a notice
 says that the same seed may give another run. A model file has no place for this, so that it is the last line of the
 details, which goes away when Studio opens the file.
@@ -274,8 +275,8 @@ velocitychannels, restchannels, volume_exclusion, identity_based, family` (`clas
 `nove_ib`), `capacity, c` (velocity vectors, one `[x, y, ...]` per velocity channel), `fields: [{name,
 vector}]`, `traits: [names]`, `measures: [{name, label}]`, `operators: [{id, name, kind, compiled,
 reason}]` (`reason`: why a rule runs in NumPy), `backend: {available, fast, reason, gpu}` (`reason`: why the whole model does;
-`gpu: {wanted, runs, missing, reason}`: whether the user chose the graphics card and it runs the model, why there is none here,
-and what in the model it cannot take).
+`gpu: {wanted, runs, missing, reason, against}`: whether the graphics card is asked to run the model and does, why there is none here,
+what in the model it cannot take, and the same where the choice was left to Studio).
 
 Lattice geometry in the plane (y points up): square `(x, y)`; hex `(x + 0.5 * (y % 2 == 0), y * sqrt(3)/2)`;
 1D `x`. After a step, a cell in velocity channel `i` at node `r` came from `r - c_i`: views may let it
@@ -299,6 +300,16 @@ parameter works as before. Sweeps run in the compiled core, whose processes do n
 
 States for undo and for the way back (`snapshot`) share with the model what never changes, such as the coordinates and
 the matrices of field equations. Without that, a few of them fill the memory of a page at a million nodes.
+
+If the card fails (`CardLostError`: lost, or without room), the session gives it up, goes back to the newest state of the same run
+that it has, and the compiled core goes on from there (`Session._recover`).
+
+**Memory.** `patterns.MAX_NODES` and `MAX_CHANNELS` limit the lattice. They are chosen so that models with one type of cells and a
+field fit into the 4 GB of a page; whether another one does shows when it is built. After a `MemoryError` the session drops
+its automatic states and tries again, then lets the running model go and builds the new one alone. If that fails too, the
+old model is built again and the message says that the memory is full. Rules that are changed are tried on a piece of a large lattice
+(`lgca.regular.piece`), not on a second copy of it, and the traits of dead cells are dropped now and then
+(`lgca.cells.forget_the_dead`).
 
 ## Rules written in Python
 

@@ -200,7 +200,14 @@ volume exclusion on a 3D Moore lattice go on in the compiled core. Reading the c
 the core for small lattices. The card calculates in single precision: fields
 agree with the other backends to about 1 part in 100,000.
 
-In biolgca Studio, choose *GPU* under *Rules run on* below the speed.
+If the card stops working during a run, for instance because its memory is full
+or its driver starts again, the compiled core repeats the steps since the last
+state that was read back and goes on from there, with a warning.
+
+biolgca Studio uses the graphics card by itself if there is one that can run the
+model, else the compiled core, else NumPy. You can choose another one under
+*Rules run on* below the speed. Python scripts use NumPy unless you ask for a
+backend.
 
 See what the core runs
 ----------------------

@@ -9,15 +9,33 @@ import numpy as np
 
 from .translate import UnsupportedError
 
-__all__ = ["card", "reason_against"]
+__all__ = ["CardLostError", "card", "reason_against", "reason_not_to"]
 
 _STORAGE, _COPY_FROM, _COPY_TO, _COMPUTE = 0x80, 0x4, 0x8, 0x4  # flags of WebGPU
 _KINDS = ("storage", "storage", "read-only-storage", "storage", "storage")  # data, clock, params, failed, table
-_CARDS = []
+_LARGE = 2 ** 24  # bytes of a buffer for which there may be no room
+_CARDS, _MISSING = [], []  # the card, or why there is none
+
+
+class CardLostError(RuntimeError):
+    """The graphics card does not answer any more: what it held is gone."""
+
+    refusal = "it stopped working; start again to try it once more"
+
+    def __init__(self, error):
+        super().__init__(f"the graphics card stopped working ({str(error).splitlines()[0] if str(error) else type(error).__name__})")
+        _MISSING[:] = [self.refusal]
+        _CARDS.clear()
+
+
+def _no_room(size):
+    return UnsupportedError(f"a model that needs {size / 1e9:.1f} GB in one piece, more than it has free")
 
 
 def card():
     """The graphics card, the same one for all models; raises ``UnsupportedError`` without one."""
+    if _MISSING:
+        raise UnsupportedError(_MISSING[0])
     if not _CARDS:
         _CARDS.append(_Browser() if sys.platform == "emscripten" else _Wgpu())
     return _CARDS[0]
@@ -33,6 +51,21 @@ def reason_against() -> str | None:
         return "this browser does not give access to the graphics card"
     # what run_sync needs; it also has to be called from a task, or from code that JavaScript waits for
     return None if hasattr(js.WebAssembly, "Suspending") else "this browser cannot make Python wait for the graphics card"
+
+
+def reason_not_to() -> str | None:
+    """Why nobody would take the graphics card without being asked to: there is none, or the processor plays its part. Asks for
+    the card, unlike :func:`reason_against`."""
+    if (reason := reason_against()) is None and not _CARDS and not _MISSING:
+        try:
+            card()
+        except UnsupportedError as error:
+            _MISSING[:] = [str(error)]
+        except Exception as error:  # noqa: BLE001 - whatever a driver raises
+            _MISSING[:] = [f"no graphics card answers ({type(error).__name__})"]
+    if reason or _MISSING:
+        return reason or _MISSING[0]
+    return "the graphics card is only emulated by the processor" if _CARDS[0].emulated else None
 
 
 class _Wgpu:
@@ -52,19 +85,27 @@ class _Wgpu:
         names = ("max-buffer-size", "max-storage-buffer-binding-size")
         self.device = adapter.request_device_sync(required_limits={name: adapter.limits[name] for name in names})
         self.largest = min(self.device.limits[name] for name in names)  # bytes of one buffer
-        self.name = adapter.info["device"]
+        self.name, self.emulated = adapter.info["device"], adapter.info["adapter_type"] == "CPU"
         self.group = self.device.create_bind_group_layout(entries=[
             {"binding": k, "visibility": _COMPUTE, "buffer": {"type": kind}} for k, kind in enumerate(_KINDS)])
         self.layout = self.device.create_pipeline_layout(bind_group_layouts=[self.group])
 
     def buffer(self, size):
-        return self.device.create_buffer(size=size, usage=_STORAGE | _COPY_FROM | _COPY_TO)
+        try:
+            return self.device.create_buffer(size=size, usage=_STORAGE | _COPY_FROM | _COPY_TO)
+        except Exception as error:
+            if size < _LARGE:
+                raise CardLostError(error) from error
+            raise _no_room(size) from None
 
     def write(self, buffer, at, words):
         self.device.queue.write_buffer(buffer, at, words)
 
     def read(self, buffer, at, size):
-        return np.frombuffer(self.device.queue.read_buffer(buffer, at, size), dtype=np.uint32)
+        try:
+            return np.frombuffer(self.device.queue.read_buffer(buffer, at, size), dtype=np.uint32)
+        except Exception as error:
+            raise CardLostError(error) from error
 
     def read_all(self, *ranges):
         """Several (buffer, place, size) at once."""
@@ -103,7 +144,15 @@ _SCRIPT = """
   const group = device.createBindGroupLayout({entries: kinds.map((type, binding) => ({binding, visibility: 4, buffer: {type}}))});
   const layout = device.createPipelineLayout({bindGroupLayouts: [group]});
   return {
-    buffer: (size, usage) => device.createBuffer({size, usage}),
+    device,
+    async buffer(size, usage, large) {
+      if (size < large) return device.createBuffer({size, usage});
+      device.pushErrorScope("out-of-memory");
+      let made; try { made = device.createBuffer({size, usage}); } catch { made = null; }
+      const full = await device.popErrorScope();
+      if (full) made?.destroy();
+      return full ? null : made;
+    },
     write: (buffer, at, words) => { const view = words.getBuffer(); device.queue.writeBuffer(buffer, at, view.data); view.release(); },
     async read(words, ...ranges) {   // buffer, at, size, buffer, at, size, ...
       let size = 0; for (let k = 2; k < ranges.length; k += 3) size += ranges[k];
@@ -170,6 +219,9 @@ class _Browser:
         device = run_sync(adapter.requestDevice(self._object(requiredLimits=limits)))
         self.largest = min(limits.values())
         self.name = adapter.info.description or f"{adapter.info.vendor} {adapter.info.architecture}".strip() or "graphics card"
+        kinds = f"{self.name} {getattr(adapter.info, 'device', '')}".lower()
+        self.emulated = any(getattr(place, "isFallbackAdapter", False) for place in (adapter, adapter.info)) or any(
+            word in kinds for word in ("swiftshader", "llvmpipe", "lavapipe", "basic render"))
         self.own = run_js(_SCRIPT)(device, to_js(_KINDS))
 
     def _object(self, **values):
@@ -178,7 +230,10 @@ class _Browser:
         return self.to_js(values, dict_converter=js.Object.fromEntries)
 
     def buffer(self, size):
-        return self.own.buffer(size, _STORAGE | _COPY_FROM | _COPY_TO)
+        made = self.wait(self.own.buffer(size, _STORAGE | _COPY_FROM | _COPY_TO, _LARGE))
+        if not made:
+            raise _no_room(size)
+        return made
 
     def write(self, buffer, at, words):
         self.own.write(buffer, at, np.ascontiguousarray(words).view(np.uint8).ravel())
@@ -190,7 +245,10 @@ class _Browser:
         """Several (buffer, place, size) at once, which takes one round trip."""
         ends = np.cumsum([size for _, _, size in ranges])
         words = np.empty(int(ends[-1]), dtype=np.uint8)
-        self.wait(self.own.read(words, *(part for own in ranges for part in own)))
+        try:
+            self.wait(self.own.read(words, *(part for own in ranges for part in own)))
+        except Exception as error:
+            raise CardLostError(error) from error
         return [own.view(np.uint32) for own in np.split(words, ends[:-1])]
 
     def copy(self, source, target, *pieces):

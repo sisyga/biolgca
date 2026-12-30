@@ -22,7 +22,8 @@ VELOCITY_CHANNELS = {"lin": 2, "square": 4, "hex": 6, "cubic": 6, "moore": 26}
 DEFAULT_DIMS = {"lin": (100,), "square": (50, 50), "hex": (50, 50), "cubic": (10, 10, 10), "moore": (10, 10, 10)}
 SCALAR = ("constant", "gradient", "spot", "area", "noise", "stripes")
 VECTOR = ("direction", "radial", "vortex")
-MAX_CHANNELS = 60_000_000  # nodes x cell types x channels: beyond it the arrays of one state fill gigabytes
+MAX_NODES = 2 ** 24 - 1     # their numbers are exact in the single precision of a graphics card
+MAX_CHANNELS = 600_000_000  # nodes x cell types x channels: beyond it one state alone fills most of a page's memory
 
 
 class DocumentError(ValueError):
@@ -91,8 +92,8 @@ def lattice_of(model: Mapping, studio: Mapping | None = None, seed=None) -> Latt
                                                        "state.restchannels")
     n_species = 1 if identity else _whole(state.get("n_species") or 1, "The number of cell types", 1, "state.n_species")
     channels = VELOCITY_CHANNELS[geometry] + rest
-    if math.prod(dims) * n_species * channels > MAX_CHANNELS:  # told before any array is made
-        most = MAX_CHANNELS // (n_species * channels)
+    most = min(MAX_NODES, MAX_CHANNELS // (n_species * channels))
+    if math.prod(dims) > most:  # told before any array is made
         if most < 100:
             raise DocumentError(f"{n_species:,} cell types and {rest:,} rest channels are too many. Lower these numbers.",
                                 "state.restchannels" if rest > n_species else "state.n_species")

@@ -680,6 +680,31 @@ def test_full_memory_costs_the_states_that_nobody_asked_to_keep(browser, monkeyp
 
 
 @pytest.mark.needs_threads
+@pytest.mark.parametrize("fits", [True, False])
+def test_two_large_models_need_not_fit_side_by_side(browser, monkeypatch, fits):
+    """The one that runs goes for the new one, and comes back if that does not fit even alone."""
+    page = browser(make_spec())
+    page.ask("step", n=3)
+    larger, build = copy.deepcopy(page.document), session_module._new_model
+    larger["model"]["space"]["dims"] = [40, 40]
+
+    def one_at_a_time(spec, backend):
+        if tuple(spec.space.dims) == (40, 40) and (page.session.model is not None or not fits):
+            raise MemoryError("Unable to allocate 97.7 MiB for an array")
+        return build(spec, backend)
+
+    monkeypatch.setattr(session_module, "_new_model", one_at_a_time)
+    answer = page.session.answer({"id": 1, "type": "sync", "document": larger})
+    assert answer["ok"] == fits
+    assert page.session.model.lgca.dims == ((40, 40) if fits else tuple(page.document["model"]["space"]["dims"]))
+    if not fits:
+        assert "memory is full" in answer["error"]["message"] and answer["error"]["path"] == "space.dims"
+        same_state(page.session.model, build(page.session.model.spec, page.session.wanted))
+    page.ask("step", n=2)
+    assert page.session.step_number == 2
+
+
+@pytest.mark.needs_threads
 @pytest.mark.parametrize("family", FAMILIES)
 @pytest.mark.parametrize("geometry", DIMS)
 def test_watching_a_model_does_not_change_its_course(browser, family, geometry):

@@ -147,14 +147,7 @@ class NoVE_IBLGCA_Cubic(NoVE_IBLGCA_base, LGCA_Cubic):
         """
         Initialize the lattice nodes for NoVE_IBLGCA.
         """
-        self.nodes = get_arr_of_empty_lists(
-            (
-                self.lx + 2 * self.r_int,
-                self.ly + 2 * self.r_int,
-                self.lz + 2 * self.r_int,
-                self.K,
-            )
-        )
+        self._empty()
         if nodes is None:
             self.random_reset(density)
         elif nodes.dtype == object:
@@ -162,8 +155,7 @@ class NoVE_IBLGCA_Cubic(NoVE_IBLGCA_base, LGCA_Cubic):
             self.nodes[self.nonborder] = _copy_arr_of_lists(nodes)
         else:
             self._warn_nodes_shape(nodes)
-            occ = nodes.astype(int)
-            self.nodes[self.nonborder] = self.convert_int_to_ib(occ)
+            self._fill(nodes)
         self.calc_max_label()
 
     def propagation(self):

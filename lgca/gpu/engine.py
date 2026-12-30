@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import warnings
 
 import numpy as np
 
 from ..fast.engine import _BRANCHES, FastBackend
-from .card import card
+from .card import CardLostError, card
 from .core import MOST, TOO_MANY, GpuCore, Part, Snapshot
 from .fields import GpuFieldGroup
 from .table import GpuCellTable
@@ -29,6 +30,7 @@ class GpuBackend(FastBackend):
         super().__init__(threads)
         self.refusal = None
         self.lost = []  # steps whose equations the card did not solve
+        self.kept, self.patient = 0, True  # the step whose state Python has too; whether to go back there by itself, see advance
         self.watched = False  # whether sums are kept after every step, see watch
 
     def __reduce__(self):
@@ -63,13 +65,38 @@ class GpuBackend(FastBackend):
         return GpuCellTable(self) if self.on_card else super()._new_table()
 
     def advance(self, model, steps=1, sync=True):
-        """As ``FastBackend.advance``; where the card has no shader for something, the compiled core takes over."""
+        """As ``FastBackend.advance``; where the card has no shader for something, the compiled core takes over.
+
+        If the card breaks off, its state is lost, and the compiled core repeats the steps since the last one that Python knows.
+        Without ``patient``, ``CardLostError`` leaves that to the caller, see :meth:`abandon`."""
         before = model._step
+        if not self.ahead:
+            self.kept = before
         while True:
             try:
                 return super().advance(model, steps - (model._step - before), sync)
             except UnsupportedError as error:
-                self._fall_back(str(error))
+                reason = str(error)
+            except CardLostError as error:
+                if not self.patient:
+                    raise
+                self._repeat(model, error)
+                continue
+            try:
+                self._fall_back(reason)
+            except CardLostError as error:
+                if not self.patient:
+                    raise
+                self._repeat(model, error)
+
+    def _repeat(self, model, error):
+        warnings.warn(f"{error}; the compiled core goes on from step {self.kept}", RuntimeWarning, stacklevel=4)
+        self.abandon(model, error)
+
+    def abandon(self, model, error):
+        """After the card broke off: back to the last state that Python knows, with the compiled core."""
+        model._step, self.ahead = self.kept, False
+        self._fall_back(error.refusal)
 
     def prepare(self, model):
         try:

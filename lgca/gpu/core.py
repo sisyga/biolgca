@@ -11,7 +11,6 @@ from .card import card
 from .cells import FULL, LOG_FULL, CellList
 from .translate import (
     LARGEST_NODES,
-    NOWHERE,
     PARAMETERS,
     Layout,
     Memory,
@@ -61,7 +60,8 @@ class GpuCore:
         self.waiting = {}  # place -> words that the card does not have yet
         self.steps, self.copies = {}, {}  # shaders of a step; place -> place of its copy
         self.buffer, self.built = None, {}  # text of a shader -> pipeline
-        self.per_step = 1e-3  # seconds, measured while it runs
+        self.per_step = max(1e-3, 2e-8 * nodes)  # seconds, measured while it runs; too few would keep the card busy for so
+        # long at first that the system takes it for broken
         self.tally, self.rows = None, []  # sums after every step, see watch
         self.pictures, self.size = {}, 8  # shaders of pictures; bits of a number in the last one
         self.most, self.columns, self.lossy, self.nothing = MOST, {}, False, None
@@ -83,7 +83,7 @@ class GpuCore:
         size = 4 * self.memory.size
         if self.buffer is None or self.buffer.size < size:
             if size > self.card.largest:
-                raise UnsupportedError("the lattice needs more memory in one piece than the graphics card gives")
+                raise UnsupportedError(f"a model that needs {size / 1e9:.1f} GB in one piece; it gives {self.card.largest / 1e9:.1f} GB")
             old, self.buffer, self.bound = self.buffer, self.card.buffer(size), None
             if old is not None:
                 self.card.copy(old, self.buffer, (0, 0, old.size))

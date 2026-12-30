@@ -1,6 +1,6 @@
 // Setup: the lattice - geometry, size and what happens at the edges.
 import { html, useState } from '../lib.js';
-import { catalogue } from '../store.js';
+import { catalogue, info } from '../store.js';
 import { Section, Field, NumberField, Button, Note } from '../ui.js';
 import { Icon } from '../icons.js';
 import { Choices } from './controls.js';
@@ -21,7 +21,7 @@ export function LatticeSection({ model }) {
   const { space } = model, dims = dimsOf(space), geometry = GEOMETRIES[space.geometry];
   const [linked, setLinked] = useState(() => dims.every((n) => n === dims[0]));
   const nodes = nodesOf(space), channels = nodes * channelCount(model) * model.state.n_species;
-  const slow = channels > (model.state.identity_based ? 250000 : 500000);
+  const slow = channels > (info.value?.backend?.gpu.runs ? (model.state.identity_based ? 3.5e7 : Infinity) : model.state.identity_based ? 250000 : 500000);
   const resize = (axis, size) => change('Lattice size', ({ model: next }) => {
     next.space.dims = dims.map((n, i) => (i === axis ? size : linked ? Math.max(1, Math.min(geometry.max, Math.round((n * size) / dims[axis]))) : n));
   });

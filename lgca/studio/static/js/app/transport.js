@@ -61,10 +61,10 @@ function Engine() {
   if (!backend) return null;
   if (!backend.available) return html`<p class="hint engine-panel">NumPy runs the rules. With the compiled core they run faster; <code>pip install "biolgca[fast]"</code> installs it.</p>`;
   const { gpu } = backend, titles = new Map(rules.value.map((rule) => [rule._id, ruleTitle(rule)])), slow = backend.fast && !backend.reason ? operators.filter((item) => !item.compiled) : [];
-  return html`<div class="engine-panel"><${Field} label="Rules run on" help="The same rules everywhere, but a seed gives other random numbers, so another run. The graphics card pays off on large lattices.">
+  return html`<div class="engine-panel"><${Field} label="Rules run on" help="The same rules everywhere, but a seed gives other random numbers, so another run. The graphics card is by far the fastest on large lattices.">
       <${Segmented} label="Rules run on" value=${gpu.wanted ? 'gpu' : backend.fast ? 'fast' : 'numpy'} onChange=${setEngine} options=${[{ value: 'numpy', label: 'NumPy' }, { value: 'fast', label: 'Compiled' },
         { value: 'gpu', label: 'GPU', disabled: !!gpu.missing, tip: gpu.missing ? `Not here: ${gpu.missing}` : null }]} /><//>
-    ${gpu.wanted && !gpu.runs && gpu.reason && html`<p class="hint">The compiled core runs this model. The graphics card cannot take ${gpu.reason}.</p>`}
+    ${!gpu.runs && !backend.reason && (gpu.against || (gpu.wanted && gpu.reason)) && html`<p class="hint">The compiled core runs this model, not the graphics card: ${gpu.against || gpu.reason}.</p>`}
     ${backend.fast && backend.reason && html`<p class="hint">NumPy runs this model: ${backend.reason}.</p>`}
     ${slow.map((item) => html`<p class="hint" key=${item.id}>NumPy runs “${titles.get(item.id) || item.name}”: ${item.reason}.</p>`)}</div>`;
 }

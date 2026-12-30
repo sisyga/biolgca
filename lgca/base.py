@@ -274,6 +274,11 @@ def _validate_vector_field_shape(field, expected_shape, name):
 
 def channel_sum(nodes):
     """``nodes.sum(-1)``, for booleans and signed integers as a matrix product (two to four times faster)."""
+    if nodes.size > 2 ** 24 and nodes.ndim > 2 and nodes.dtype != object:  # the product makes int64 of all channels
+        total = np.empty(nodes.shape[:-1], dtype=np.int64)
+        for part in np.array_split(np.arange(len(nodes)), min(len(nodes), nodes.size // 2 ** 22)):
+            total[part[0]:part[-1] + 1] = channel_sum(nodes[part[0]:part[-1] + 1])
+        return total
     if nodes.dtype == bool:
         return nodes.view(np.uint8) @ np.ones(nodes.shape[-1], dtype=np.int64)
     if nodes.dtype == np.int64:

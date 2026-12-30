@@ -3,7 +3,7 @@
 import { Program, DataTexture } from './gl.js';
 import * as SHADERS from './shaders.js';
 import { movesInSpace, speciesColours as speciesColoursOf, extent, lightFromAbove, AutoRange } from './derive.js';
-import { density, flux, speciesColours, occupied } from './packed.js';
+import { density, flux, speciesColours, occupied, within } from './packed.js';
 import { frameFits, visibleNodes, nodePosition } from './geometry.js';
 import { History1D } from './history1d.js';
 import { stops, dimmed, lookupTable, onPaper, mix, sample, directionColour, COLORMAPS } from '../colormaps.js';
@@ -12,7 +12,9 @@ const { NOTHING } = SHADERS;
 const GEOMETRIES = { lin: 0, square: 1, hex: 2, cubic: 3, moore: 3 };
 const unit = (rgb) => rgb.map((v) => v / 255);
 const smoothstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const TEXTURE_WIDTH = 2048;
+const TEXTURE_WIDTH = 2048, QUADS = 2 ** 20;
+/** Lattices with more channels than this list only the cells in view, or in space at most `CELLS` of them. */
+const MANY = 4e6, CELLS = 12e6;
 /** Height of the lanes with the present cells above a kymograph, and where the kymograph starts, CSS pixels. */
 export const LANES = 92, STRIP = 112;
 /** Room for an arrow in 3D, CSS pixels: where nodes are closer together, several share one. */
@@ -67,15 +69,17 @@ export class Renderer {
     if (!this.programs.has(key)) this.programs.set(key, new Program(this.gl, SHADERS[name], name, defines));
     return this.programs.get(key);
   }
-  drawQuads(count) {
-    const { gl } = this; if (!count) return;
+  /** Two triangles for each of `count` sprites of `program`, a million at a time: the list of their corners stays small. */
+  drawQuads(program, count) {
+    const { gl } = this, some = Math.min(count, QUADS); if (!count) return;
     gl.bindVertexArray(this.quads);
-    if (count > this.quadRoom) {
-      this.quadRoom = Math.max(1024, Math.ceil(1.5 * count)); const indices = new Uint32Array(6 * this.quadRoom);
+    if (some > this.quadRoom) {
+      this.quadRoom = Math.min(QUADS, Math.max(1024, Math.ceil(1.5 * some))); const indices = new Uint32Array(6 * this.quadRoom);
       for (let i = 0, at = 0, v = 0; i < this.quadRoom; i += 1, v += 4) { indices[at++] = v; indices[at++] = v + 1; indices[at++] = v + 2; indices[at++] = v + 2; indices[at++] = v + 1; indices[at++] = v + 3; }
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     }
-    gl.drawElements(gl.TRIANGLES, 6 * count, gl.UNSIGNED_INT, 0); gl.bindVertexArray(this.plain);
+    for (let from = 0; from < count; from += QUADS) { program.set({ u_from: from }); gl.drawElements(gl.TRIANGLES, 6 * Math.min(QUADS, count - from), gl.UNSIGNED_INT, 0); }
+    gl.bindVertexArray(this.plain);
   }
   /** Give the memory of the graphics card back; the renderer is of no use afterwards. */
   end() { this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
@@ -92,7 +96,7 @@ export class Renderer {
     this.layout = layout; this.frame = null; this.ranges.clear(); this.stale();
     this.rows = Math.ceil(layout.N / TEXTURE_WIDTH); this.room = this.rows * TEXTURE_WIDTH;
     this.scalar = new Float32Array(this.room); this.scalar2 = new Float32Array(this.room);
-    this.arrows = null; this.block = 1; this.moves = undefined; this.lights = null; this.vector = null; this.bytes = null; this.pairs = null;
+    this.arrows = null; this.part = null; this.block = 1; this.moves = undefined; this.lights = null; this.vector = null; this.bytes = null; this.pairs = null;
     this.history = layout.d === 1 ? new History1D(layout) : null;
     this.uploadBox();
     if (this.look) this.uploadSlots();
@@ -240,10 +244,10 @@ export class Renderer {
     });
   }
   /** Sends pairs of numbers, one per sprite, to the texture `list`; returns how many. */
-  instancesOf(key, write) {
+  instancesOf(key, most, write) {
     return this.once(`instances:${key}`, () => {
-      const { layout, textures } = this, room = Math.ceil((layout.N * layout.S * layout.K) / TEXTURE_WIDTH);
-      this.pairs ??= new Uint32Array(2 * TEXTURE_WIDTH * room);
+      const { textures } = this, room = Math.ceil(most() / TEXTURE_WIDTH);
+      if (!(this.pairs?.length >= 2 * TEXTURE_WIDTH * room)) this.pairs = new Uint32Array(2 * TEXTURE_WIDTH * room);
       const count = write(this.pairs), rows = Math.ceil(count / TEXTURE_WIDTH), had = textures.list.key ? textures.list.height : 0;
       textures.list.allocate('pairs', TEXTURE_WIDTH, Math.max(rows > had ? Math.min(room, Math.ceil(1.3 * rows) + 1) : had, 1));
       if (rows) textures.list.write(0, rows, this.pairs);
@@ -252,9 +256,11 @@ export class Renderer {
     });
   }
   cellInstances() {
-    return this.instancesOf(`cells:${this.look.species}`, (out) => {
-      const { layout } = this, count = occupied(this.frame, layout, out, this.look.species);
-      if (layout.d === 3) { const light = this.light(), slots = layout.S * layout.K; for (let i = 0; i < 2 * count; i += 2) out[i + 1] = (Math.min(out[i + 1], 0xffffff) | (light[Math.floor(out[i] / slots)] << 24)) >>> 0; }
+    const { frame, layout, look } = this, slots = layout.N * layout.S * layout.K, part = slots > MANY ? this.part : null, all = { i0: 0, i1: layout.lx, j0: 0, j1: layout.ly };
+    const found = () => (slots > MANY ? this.once(`found:${look.species}:${part ? Object.values(part) : ''}`, () => within(frame, layout, look.species, part ?? all)) : slots);
+    return this.instancesOf(`cells:${look.species}:${part ? Object.values(part) : ''}`, () => Math.min(found(), slots > MANY ? CELLS : slots), (out) => {
+      const count = slots > MANY ? within(frame, layout, look.species, part ?? all, out, Math.ceil(found() / CELLS)) : occupied(frame, layout, out, look.species);
+      if (layout.d === 3) { const light = this.light(), each = layout.S * layout.K; for (let i = 0; i < 2 * count; i += 2) out[i + 1] = (Math.min(out[i + 1], 0xffffff) | (light[Math.floor(out[i] / each)] << 24)) >>> 0; }
       return count;
     });
   }
@@ -266,7 +272,7 @@ export class Renderer {
     });
   }
   nodeInstances(all) {
-    return this.instancesOf(all ? 'all' : `nodes:${this.look.species}`, (out) => {
+    return this.instancesOf(all ? 'all' : `nodes:${this.look.species}`, () => this.layout.N, (out) => {
       const { N } = this.layout; let n = 0;
       if (all) { for (; n < N; n += 1) { out[2 * n] = n; out[2 * n + 1] = 1; } return N; }
       const light = this.layout.d === 3 ? this.light() : null, most = density(this.frame, this.layout, this.look.species, this.scalar2); this.mostCells = Math.max(1, most);
@@ -316,10 +322,11 @@ export class Renderer {
     if (cells && look.channels && layout.K <= 64) {
       const strength = smoothstep(26, 54, camera.scale);
       if (strength > 0 && visible[2] * visible[3]) {
-        this.shared('sockets', { u_scale: scale, u_visible: visible,  u_ink: [...unit(light), strength * 0.42], u_tips: smoothstep(44, 80, camera.scale) });
-        this.drawQuads(visible[2] * visible[3] * layout.K);
+        const program = this.shared('sockets', { u_scale: scale, u_visible: visible,  u_ink: [...unit(light), strength * 0.42], u_tips: smoothstep(44, 80, camera.scale) });
+        this.drawQuads(program, visible[2] * visible[3] * layout.K);
       }
     }
+    this.part = near > 0 ? wider(seen, layout) : null;
     if (near > 0) this.drawCells(scale, glide, near);
     if (look.mode === 'flow') this.drawArrows(camera, visible, { above: this.fluxAbove(), tint: shown.range });
     else if (look.overlay === 'arrows' || (look.mode === 'flux' && camera.scale > 17)) this.drawArrows(camera, visible, { above: this.fluxAbove(), whenNear: look.overlay !== 'arrows' });
@@ -329,10 +336,10 @@ export class Renderer {
     const { gl, look, layout } = this, count = this.cellInstances(), byTrait = look.colouring === 'trait' && look.trait;
     if (!count) return;
     const trait = byTrait ? this.values('trait') : null;
-    this.shared('cells', { u_scale: scale, u_glide: glide, u_minimum: 0.8 * this.dpr, u_nose: layout.d === 2 ? smoothstep(20, 36, scale / this.dpr) : 0, u_halo: look.paper ? (layout.d === 2 ? 2.1 : 1.4) : count > 60000 || this.software ? 2.4 : 3.2, u_glow: strength, u_periodic: layout.periodic.map(Number), u_colouring: trait?.kind ? 1 : 0, u_kind: trait?.kind ?? 0, u_range: trait?.range ?? [0, 1],
+    const program = this.shared('cells', { u_scale: scale, u_glide: glide, u_minimum: 0.8 * this.dpr, u_nose: layout.d === 2 ? smoothstep(20, 36, scale / this.dpr) : 0, u_halo: look.paper ? (layout.d === 2 ? 2.1 : 1.4) : count > 60000 || this.software ? 2.4 : 3.2, u_glow: strength, u_periodic: layout.periodic.map(Number), u_colouring: trait?.kind ? 1 : 0, u_kind: trait?.kind ?? 0, u_range: trait?.range ?? [0, 1],
       u_blankZero: false, u_jitter: 0, u_cut: [0, 0, 0, 0], u_cutting: false, u_solid: false, u_aura: false, u_resting: false, u_fixedRadius: 0, ...options });
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuads(count);
+    this.drawQuads(program, count);
   }
 
   drawArrows(camera, visible, { above, whenNear = false, axis = false, tint = null, ink = this.look.paper ? [0.08, 0.14, 0.18] : [0.96, 0.99, 1], strength: most = 1 }) {
@@ -373,13 +380,13 @@ export class Renderer {
       const { moving, still, cells: most, range } = this.spaceMoves(side), common = { u_moves: textures.moves.handle, u_block: this.block, u_depth: depth };
       this.drawArrowsInSpace('moves', moving, { ...solid, ...common, u_kind: 1, u_range: range, u_blankZero: false });
       gl.disable(gl.BLEND); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-      this.shared('balls', { ...common, u_first: moving, u_most: Math.max(1, most), u_scale: scale, u_grey: unit(look.paper ? GREY.paper : GREY.dark), u_mist: false, u_hard: !gl.getParameter(gl.SAMPLES) }); this.drawQuads(still); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      const balls = this.shared('balls', { ...common, u_first: moving, u_most: Math.max(1, most), u_scale: scale, u_grey: unit(look.paper ? GREY.paper : GREY.dark), u_mist: false, u_hard: !gl.getParameter(gl.SAMPLES) }); this.drawQuads(balls, still); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     } else if (field) {
       const count = this.nodeInstances(true); gl.enable(gl.BLEND); gl.depthMask(false);
-      this.shared('spheres', { ...nodes, u_blankZero: look.mode === 'density', u_mist: true, u_most: 1 }); this.drawQuads(count); gl.depthMask(true);
+      const spheres = this.shared('spheres', { ...nodes, u_blankZero: look.mode === 'density', u_mist: true, u_most: 1 }); this.drawQuads(spheres, count); gl.depthMask(true);
     } else if (shown.kind) {
       const count = this.nodeInstances(false); gl.disable(gl.BLEND); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-      this.shared('spheres', { ...nodes, u_mist: false, u_most: this.mostCells, u_hard: !gl.getParameter(gl.SAMPLES) }); this.drawQuads(count); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      const spheres = this.shared('spheres', { ...nodes, u_mist: false, u_most: this.mostCells, u_hard: !gl.getParameter(gl.SAMPLES) }); this.drawQuads(spheres, count); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
     gl.bindVertexArray(null); gl.disable(gl.DEPTH_TEST);
   }
@@ -475,6 +482,9 @@ export class Renderer {
     return { type: 'bar', key: mode === 'density' || mode === 'flow' ? (look.species === null ? 'density' : `density:${look.species}`) : mode === 'flux' ? 'flux' : `${mode}:${look[mode]}`, colours: this.colours, range: shown.range, whole: mode === 'density' || mode === 'flow' };
   }
 }
+
+/** A part of the lattice that stays the same while the view moves a little. */
+const wider = ({ i0, i1, j0, j1 }, { lx, ly }) => ({ i0: Math.floor(i0 / 32) * 32, i1: Math.min(lx, Math.ceil(i1 / 32) * 32), j0: Math.floor(j0 / 32) * 32, j1: Math.min(ly, Math.ceil(j1 / 32) * 32) });
 
 /** Colour of a velocity channel in the plane; in space arrows show directions. */
 export const channelColour = ([x, y = 0], paper = false) => directionColour(Math.atan2(y, x), paper);

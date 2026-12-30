@@ -7,6 +7,7 @@ such as ``dynamics.operators[1].parameters.beta``. The interface shows them at t
 from __future__ import annotations
 
 import re
+import sys
 import threading
 import warnings
 
@@ -115,6 +116,10 @@ def _operator_index(exc) -> int | None:
     return None
 
 
+_FULL = "The memory is full. Choose a smaller lattice" + (
+    "; a page in the browser can use 4 GB, Studio on your computer has no such limit" if sys.platform == "emscripten" else "")
+
+
 def explain(exc: BaseException, ids=()) -> dict:
     """``{"message", "operator", "path"}`` of an error; ``ids`` are the ids of the rules that run, in order.
 
@@ -131,7 +136,9 @@ def explain(exc: BaseException, ids=()) -> dict:
     if state and path is None:
         path = state[1]
     message = plain(text)
-    if not isinstance(exc, (ValueError, KeyError, RuntimeError, NotImplementedError, OSError)) or not message:
+    if isinstance(exc, MemoryError):
+        path, message = path or "space.dims", _FULL
+    elif not isinstance(exc, (ValueError, KeyError, RuntimeError, NotImplementedError, OSError)) or not message:
         message = f"{type(exc).__name__}: {message}".rstrip(": ")  # a bug, perhaps in a rule of the user
     line = line_of(exc)
     if line is not None:  # in a rule that the user wrote in Python

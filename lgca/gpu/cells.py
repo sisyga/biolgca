@@ -102,7 +102,7 @@ class CellList:
     def _resize(self, length, size):
         card = self.core.card
         if size > card.largest or length > 2 ** 24:
-            raise UnsupportedError("the cells need more memory in one piece than the graphics card gives")
+            raise UnsupportedError(f"cells that need {size / 1e9:.1f} GB in one piece" if size > card.largest else "so many cells")
         old, before = self.buffer, self.length
         self.buffer, self.length, self.core.bound = card.buffer(size), length, None
         if old is not None:
