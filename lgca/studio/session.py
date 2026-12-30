@@ -640,9 +640,16 @@ class Session:
         if channels > MAX_CHANNELS:
             raise StudioError(f"this lattice is too large to watch ({np.prod(dims):,.0f} nodes); choose a smaller one here and "
                               "run the large one with 'biolgca run'")
-        model = build_model(spec, backend=self.wanted)
-        _prepare(model)
-        return model
+        with contextlib.suppress(MemoryError):
+            return _new_model(spec, self.wanted)
+        self._make_room()
+        return _new_model(spec, self.wanted)
+
+    def _make_room(self) -> None:
+        """The memory is full: the states that nobody asked to keep go, and what an attempt that failed left behind."""
+        with self.lock:
+            self.snapshots = {name: item for name, item in self.snapshots.items() if item["keep"]}
+        gc.collect()
 
     def _export(self) -> None:
         """The compiled core and the graphics card keep the cells to themselves while the model runs."""
@@ -761,6 +768,8 @@ class Session:
         """Pause, tell the browser which rule failed, and give the error of a command that ran the step."""
         self.playing = False
         self.look = None
+        if isinstance(exc, MemoryError):
+            self._make_room()
         error = explain(exc, self.ids)
         step = self.step_number + 1
         self._send({"type": "failed", **error, "step": step})
@@ -1074,6 +1083,12 @@ def _dynamics(spec) -> dict:
     """The parts of a model that may change while it runs."""
     return {"dynamics.operators": spec.dynamics.operators, "dynamics.propagation": spec.dynamics.propagation,
             "dynamics.field_updates": spec.dynamics.field_updates}
+
+
+def _new_model(spec, backend) -> CompiledModel:
+    model = build_model(spec, backend=backend)
+    _prepare(model)
+    return model
 
 
 def _prepare(model) -> None:

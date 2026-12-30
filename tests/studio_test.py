@@ -24,6 +24,7 @@ from lgca.model import (
 )
 from lgca.pipeline import InteractionPipelineSpec
 from lgca.studio import catalogue, course, documents, export, frames, gallery
+from lgca.studio import session as session_module
 from lgca.studio.documents import (
     AssetStore,
     DocumentError,
@@ -77,6 +78,23 @@ def end_of(spec, steps=10):
 def same_run(first, second, steps=10):
     first, second = end_of(first, steps), end_of(second, steps)
     return np.array_equal(channel_counts(first), channel_counts(second))
+
+
+def test_full_memory_costs_the_states_that_nobody_asked_to_keep(monkeypatch):
+    page = Browser(make_spec())
+    asked, _ = page.ask("snapshot", keep=True)["snapshot"], page.ask("snapshot")
+    build, tries = session_module._new_model, []
+
+    def full_once(*args):
+        tries.append(len(page.session.snapshots))
+        if len(tries) == 1:
+            raise MemoryError
+        return build(*args)
+
+    monkeypatch.setattr(session_module, "_new_model", full_once)
+    page.ask("sync", document=page.document, restart=True)
+    assert tries == [2, 1] and list(page.session.snapshots) == [asked]
+    page.session.close()
 
 
 def test_a_model_and_its_document_are_the_same_run():
