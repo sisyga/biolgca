@@ -1,0 +1,326 @@
+"""The cells and fields of a lattice on the graphics card, with the methods of ``lgca_core.Core`` that the engine uses."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from .card import card
+from .translate import (
+    LARGEST_NODES,
+    NOWHERE,
+    PARAMETERS,
+    Layout,
+    Memory,
+    UnsupportedError,
+    check,
+    classes,
+    commits_of,
+    groups_of,
+    keep,
+    stages_of,
+)
+from .views import ROWS, Tally, picture
+
+__all__ = ["MOST", "TOO_MANY", "GpuCore", "Part", "Snapshot"]
+
+MOST = 2.0 ** 16  # cells that a channel may hold, so that sums over a node and its neighbours stay exact
+TOO_MANY = 2 ** 31 - 1  # as in the compiled core
+_RUNNING = 0xffffffff
+_BATCH = 0.05  # seconds of steps that the card gets at once
+
+
+@dataclass
+class Part:
+    """What a step does, one after the other: a recorded program, or the solver of equations."""
+
+    program: int = -1
+    seed: int = 0
+    propagate: bool = False
+    solver: object = None
+
+
+class GpuCore:
+    """See ``rust/src/lib.rs``. Arrays are kept here until a program runs, then they are on the card."""
+
+    def __init__(self, nodes, channels, exclusion, identity=False):
+        if identity:
+            raise UnsupportedError("cells with labels and traits")
+        if nodes >= LARGEST_NODES:
+            raise UnsupportedError("a lattice of more than 16 million nodes")
+        self.card = card()
+        self.nodes, self.channels, self.exclusion = nodes, channels, exclusion
+        self.tables, self.sizes, self.moves, self.programs = [], [], None, []
+        self.memory = Memory()
+        words = -(-channels // 32) if exclusion else channels
+        self.words = words
+        self.place_cells, self.place_next = self.memory.take(words * nodes), self.memory.take(words * nodes)
+        self.scratch = self.memory.take(nodes // 128 + 256)
+        self.places = []  # of the globals
+        self.waiting = {}  # place -> words that the card does not have yet
+        self.steps, self.copies = {}, {}  # shaders of a step; place -> place of its copy
+        self.buffer, self.built = None, {}  # text of a shader -> pipeline
+        self.per_step = 1e-3  # seconds, measured while it runs
+        self.tally, self.rows = None, []  # sums after every step, see watch
+        self.pictures, self.size = {}, 8  # shaders of pictures; bits of a number in the last one
+
+    # ------------------------------------------------------------------------------------- arrays
+
+    def _put(self, place, words):
+        self.waiting[place] = np.ascontiguousarray(words)
+
+    def __del__(self):
+        for name in ("buffer", "clock", "failed", "params"):
+            if (own := getattr(self, name, None)) is not None:
+                own.destroy()  # the memory of the card, without waiting until JavaScript or wgpu clean up
+
+    def _upload(self):
+        """The buffer in its present size, with everything that is waiting."""
+        size = 4 * self.memory.size
+        if self.buffer is None or self.buffer.size < size:
+            if size > self.card.largest:
+                raise UnsupportedError("the lattice needs more memory in one piece than the graphics card gives")
+            old, self.buffer, self.bound = self.buffer, self.card.buffer(size), None
+            if old is not None:
+                self.card.copy(old, self.buffer, old.size)
+                old.destroy()
+            else:
+                self.clock, self.failed, self.params = self.card.buffer(12), self.card.buffer(4), None
+        for place, words in self.waiting.items():
+            self.card.write(self.buffer, 4 * place, words)
+        self.waiting.clear()
+
+    def _read(self, place, words, dtype):
+        own = self.waiting.get(place)
+        if own is not None:
+            return own.view(dtype)[:words]
+        if self.buffer is None:
+            return np.zeros(words, dtype=dtype)
+        return self.card.read(self.buffer, 4 * place, 4 * words).view(dtype)
+
+    def set_flags(self, cells):
+        cells = cells.reshape(self.channels, self.nodes)
+        words = np.zeros((self.words, self.nodes), dtype=np.uint32)
+        for channel in range(self.channels):
+            words[channel // 32] |= cells[channel].astype(np.uint32) << np.uint32(channel % 32)
+        self._put(self.place_cells, words.ravel())
+
+    def set_cells(self, cells):
+        if self.exclusion:
+            return self.set_flags(np.asarray(cells))
+        return self._put(self.place_cells, np.asarray(cells).astype(np.uint32))
+
+    def cells(self):
+        words = self._read(self.place_cells, self.words * self.nodes, np.uint32)
+        if not self.exclusion:
+            return words.astype(np.int32)
+        words = words.reshape(self.words, self.nodes)
+        return np.concatenate([(words[k // 32] >> np.uint32(k % 32) & np.uint32(1)).astype(np.uint8) for k in range(self.channels)])
+
+    def measure(self):
+        cells = self.cells().reshape(self.channels, self.nodes)
+        return cells.sum(axis=1).astype(float), int(np.count_nonzero(cells.any(axis=0)))
+
+    def add_global(self, size):
+        if size == 0:
+            raise UnsupportedError("cells with labels and traits")
+        self.sizes.append(size)
+        self.places.append(self.memory.take(size))
+        return len(self.sizes) - 1
+
+    def set_global(self, index, values):
+        self._put(self.places[index], np.asarray(values).astype(np.float32))
+
+    def global_values(self, index):
+        return self._read(self.places[index], self.sizes[index], np.float32).astype(float)
+
+    # ------------------------------------------------------------------------------------- the lattice
+
+    def _classes(self, rows):
+        table, number = classes(rows)
+        place, class_at = self.memory.take(table.size), self.memory.take(self.nodes)
+        self._put(place, np.ascontiguousarray(table.T).ravel().astype(np.uint32))
+        self._put(class_at, number.astype(np.uint32))
+        return place, class_at, len(rows)
+
+    def add_table(self, directions, runs):
+        rows = np.full((directions, self.nodes), NOWHERE, dtype=np.uint32)
+        for direction, to, start, length in runs:
+            rows[direction, to:to + length] = (start - to) % 2 ** 32
+        self.tables.append(self._classes(rows))
+        return len(self.tables) - 1
+
+    def set_moves(self, runs):
+        """An entry is the channel of origin (127: none) and, 7 bits further, how far away its node is."""
+        many = 1
+        filled = np.zeros((self.channels, self.nodes), dtype=np.int8)
+        rows = np.full((self.channels, 2, self.nodes), 127, dtype=np.uint32)
+        for channel, to, origin, start, length in runs:
+            part = slice(to, to + length)
+            nth = int(filled[channel, part].max(initial=0))
+            many = max(many, nth + 1)
+            rows[channel, nth, part] = (origin + (start - to) * 128) % 2 ** 32
+            filled[channel, part] += 1
+        if self.channels >= 127:
+            raise UnsupportedError("more than 126 channels")
+        rows = rows[:, :many].reshape(self.channels * many, self.nodes)
+        self.moves = (*self._classes(rows)[:2], many)
+
+    # ------------------------------------------------------------------------------------- programs
+
+    def add_program(self, stages, constants, registers, commits, sums, instead_of=None, finish=None):
+        """Only notes the program: its shaders depend on where it runs."""
+        program = {"stages": stages, "constants": constants, "commits": commits, "sums": sums}
+        if instead_of is not None:
+            self.programs[instead_of] = program
+            self.steps = {key: own for key, own in self.steps.items() if all(part[0] != instead_of for part in key)}
+            return instead_of
+        self.programs.append(program)
+        return len(self.programs) - 1
+
+    def _step(self, parts):
+        """The shaders of a step of these parts, and the places of the copy that it keeps of the state."""
+        layout = Layout(self.nodes, self.channels, self.exclusion, self.place_cells, self.place_next, self.places, self.sizes,
+                        MOST, TOO_MANY)
+        passes, block, whole = [], 0, []
+        for number, part in enumerate(parts):
+            if part.solver is not None:
+                (own, after), constants = part.solver.passes(layout, self.scratch, block), ()
+                changed = part.solver.changed
+            else:
+                program = self.programs[part.program]
+                constants, stages, commits = program["constants"], program["stages"], program["commits"]
+                own = stages_of(layout, self.tables, self.scratch, stages, constants, program["sums"], block)
+                after = commits_of(layout, self.moves, stages, commits, part.propagate)
+                changed = [to for at, to in commits if at != to and self.sizes[to] > 1]
+            noted = check(own, number, number == len(parts) - 1)
+            passes += [*own, *([noted] if noted else ()), *after]
+            block += PARAMETERS + len(constants)
+            whole += changed
+        copies = []
+        if len(parts) > 1:  # a later part may fail after an earlier one has changed the state
+            places = [self.place_cells + word * self.nodes for word in range(self.words)]
+            places += [self.places[index] for index in dict.fromkeys(whole)]
+            for place in places:
+                if place not in self.copies:
+                    self.copies[place] = self.memory.take(self.nodes)
+            copies = [(place, self.copies[place]) for place in places]
+            passes.insert(0, keep(layout, copies))
+        if self.tally is not None:
+            passes += self.tally.passes(layout)
+        return passes, copies
+
+    # ------------------------------------------------------------------------------------- to look at
+
+    def watch(self, fields):
+        """From now on, keep the sums over the lattice after every step in ``rows``, also of these globals (name -> index);
+        None: no more."""
+        if (None if fields is None else tuple(fields)) != (None if self.tally is None else self.tally.names):
+            self.tally, self.steps = None if fields is None else Tally(self, fields), {}
+
+    def picture(self, dims, fields=()):
+        """The cells and some globals of the present state, node after node in the order of NumPy, as in
+        :func:`lgca.gpu.views.picture`: the cells, whether a number holds all channels of a node, and the fields."""
+        whole = self.exclusion and self.channels <= 32
+        layout, places = self._nodes_only(self.place_cells), tuple(self.places[index] for index in fields)
+        while True:
+            size = min(size for size in (8, 16, 32) if size >= self.channels) if whole else self.size
+            if (size, places) not in self.pictures:
+                most = self.nodes * (1 + len(places)) if whole else -(-self.nodes * self.channels * size // 32) + self.nodes * len(places)
+                to = self.memory.take(most)
+                self.pictures[size, places] = (to, *picture(layout, dims, to, size, places))
+            to, passes, words = self.pictures[size, places]
+            self._upload()
+            if self.params is None:
+                self.params = self.card.buffer(256)
+            self._start_clock()
+            if self.bound is None:
+                self.bound = self.card.bind(self.buffer, self.clock, self.params, self.failed)
+            self.card.run(self._pipelines(passes), self.bound, 1)
+            if whole or self.exclusion or size == 32:
+                own = self.card.read(self.buffer, 4 * to, 4 * words)
+            else:
+                own, failed = self.card.read_all((self.buffer, 4 * to, 4 * words), (self.failed, 0, 4))
+                if failed[0] != _RUNNING:
+                    self.size *= 2
+                    continue
+            count = self.nodes if whole else self.nodes * self.channels
+            cells = own[:words - len(places) * self.nodes].view(f"u{size // 8}")[:count]
+            values = own[words - len(places) * self.nodes:].view(np.float32).reshape(len(places), self.nodes)
+            return cells, whole, values
+
+    # ------------------------------------------------------------------------------------- steps
+
+    def _pipelines(self, shaders):
+        for own in shaders:
+            if own.code not in self.built:
+                self.built[own.code] = self.card.pipeline(own.code)
+        return [(self.built[own.code], *groups_of(own.entries)) for own in shaders]
+
+    def _parameters(self, parts, first):
+        blocks = []
+        for part in parts:
+            seed = int(part.seed)
+            blocks.append(np.array([0x7f800000, seed & 0xffffffff, seed >> 32, first & 0xffffffff], dtype=np.uint32))
+            if part.solver is None:
+                blocks.append(np.array(self.programs[part.program]["constants"], dtype=np.float32).view(np.uint32))
+        words = np.concatenate(blocks)
+        if self.params is None or self.params.size < words.nbytes:
+            self.params, self.bound = self.card.buffer(max(words.nbytes, 256)), None
+        self.card.write(self.params, 0, words)
+        self._start_clock()
+        if self.bound is None:
+            self.bound = self.card.bind(self.buffer, self.clock, self.params, self.failed)
+
+    def _start_clock(self):
+        self.card.write(self.clock, 0, np.array([_RUNNING, 0, 0], dtype=np.uint32))
+        self.card.write(self.failed, 0, np.array([_RUNNING], dtype=np.uint32))
+
+    def run(self, parts, first, steps):
+        """Up to ``steps`` time steps: how many were made, and the part and guard that stopped the run, or -1, -1."""
+        key = tuple((part.program, part.propagate, id(part.solver)) for part in parts)
+        if key not in self.steps:
+            self.steps[key] = self._step(parts)
+        passes, copies = self.steps[key]
+        self._upload()
+        pipelines = self._pipelines(passes)
+        self._parameters(parts, int(first))
+        steps = min(steps, max(1, int(_BATCH / self.per_step)), ROWS if self.tally is not None else steps)
+        started = time.perf_counter()
+        self.card.run(pipelines, self.bound, steps)
+        if self.tally is None:
+            clock = self.card.read(self.clock, 0, 12)
+        else:
+            clock, rows = self.card.read_all((self.clock, 0, 12), (self.buffer, 4 * self.tally.at, 4 * steps * self.tally.width))
+            self.rows.append((int(first), self.tally.names, self.tally.read(rows[:int(clock[1]) * self.tally.width], self.channels)))
+        guard, done, part = clock.tolist()
+        self.per_step = min(4 * self.per_step, max((time.perf_counter() - started) / steps, self.per_step / 4, 1e-6))
+        if guard == _RUNNING:
+            return done, -1, -1
+        if copies:
+            self._start_clock()
+            self.card.run(self._pipelines([keep(self._nodes_only(), copies, back=True)]), self.bound, 1)
+        return done, part, guard
+
+    def _nodes_only(self, cells=0):
+        return Layout(self.nodes, self.channels, self.exclusion, cells, 0, [], [], MOST, TOO_MANY)
+
+    def run_program(self, index, seed, first, steps, propagate, threads=1):
+        """As in the compiled core: how many steps were made, and the guard that stopped the run or -1."""
+        done, _, guard = self.run([Part(index, seed, propagate)], first, steps)
+        return done, guard
+
+
+class Snapshot:
+    """A copy of the cells and of some globals, in the memory of the computer."""
+
+    def take(self, core, places):
+        size = core.words * core.nodes
+        self.kept = [(core.place_cells, core._read(core.place_cells, size, np.uint32).copy())]
+        self.kept += [(core.places[k], core._read(core.places[k], core.sizes[k], np.uint32).copy()) for k in places]
+
+    def restore(self, core):
+        for place, words in self.kept:
+            core._put(place, words)

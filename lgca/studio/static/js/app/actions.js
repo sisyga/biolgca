@@ -126,8 +126,8 @@ export function setSeed(seed) {
   const before = dirty.value;
   batch(() => { edit(`Seed ${seed}`, (draft) => { draft.model.time.seed = seed; }, { restart: true, merge: 'seed' }); dirty.value = before; });
 }
-/** Run the rules in the compiled core, or in NumPy; the model goes on from where it is. */
-export const setFast = (fast) => edit(fast ? 'Compiled core' : 'NumPy', (draft) => { draft.studio = { ...draft.studio, backend: fast ? 'fast' : 'numpy' }; });
+/** Run the rules with 'numpy', 'fast' (the compiled core) or 'gpu'; the model goes on from where it is. */
+export const setEngine = (backend) => edit({ numpy: 'NumPy', fast: 'Compiled core', gpu: 'Graphics card' }[backend], (draft) => { draft.studio = { ...draft.studio, backend }; });
 export const newSeed = () => setSeed(1 + Math.floor(Math.random() * 99999));
 
 // ------------------------------------------------------------ jump to a rule

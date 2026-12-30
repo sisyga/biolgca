@@ -141,6 +141,15 @@ def frame_arrays(lgca, fields=(), traits=(), trait_values=None, look=None) -> di
     return arrays
 
 
+def card_arrays(lgca, backend, fields=()) -> dict[str, np.ndarray]:
+    """The same from the graphics card (:meth:`lgca.gpu.GpuBackend.picture`), which packs the cells: ``bits`` has one number
+    per node, with a bit for every channel of every species."""
+    look, fields = Look(lgca), [name for name in fields if isinstance(getattr(lgca, name, None), np.ndarray)]
+    cells, whole, values = backend.picture(fields)
+    arrays = {"bits" if whole else "counts": cells}
+    return arrays | {f"field:{name}": values[name] if name in values else look.field(name).astype(np.float32) for name in fields}
+
+
 # --------------------------------------------------------------- measurements
 
 def _directions(lgca) -> np.ndarray:
@@ -157,7 +166,6 @@ def measure(lgca, fields=(), look=None, totals=None) -> dict[str, float]:
     occupied nodes, if they are known already.
     """
     look = look or Look(lgca)
-    velocitychannels = int(lgca.velocitychannels)
     if totals is None:
         # one sum over the nodes gives every measurement of the whole lattice
         counts = look.counts
@@ -166,20 +174,8 @@ def measure(lgca, fields=(), look=None, totals=None) -> dict[str, float]:
         occupied = np.count_nonzero(flat.any(axis=1))
     else:
         per_channel, occupied = totals
-    n_species, K = per_channel.shape
-    number = int(per_channel.sum())
-    values = {"cells": number}
-    if n_species > 1:
-        values.update({f"cells:{index}": int(cells) for index, cells in enumerate(per_channel.sum(axis=1))})
-    moving = per_channel[:, :velocitychannels].sum(axis=0)
-    values["occupied"] = float(occupied / math.prod(look.dims))
-    if K > velocitychannels:
-        values["moving"] = float(moving.sum() / number) if number else math.nan
-    if moving.any():
-        order = float(np.linalg.norm(moving @ _directions(lgca)) / moving.sum())
-        values["alignment"] = order if order > 1e-12 else 0.0  # rounding errors of directions that cancel
-    else:
-        values["alignment"] = math.nan
+    values = {name: column[0].item() for name, column in measure_cells(lgca, per_channel[None], np.array([occupied])).items()}
+    number = values["cells"]
     for name in fields:
         if not look.is_vector(name):
             values[f"field:{name}"] = float(look.field(name).mean())
@@ -190,6 +186,25 @@ def measure(lgca, fields=(), look=None, totals=None) -> dict[str, float]:
             values[f"trait_sd:{name}"] = float(trait.std()) if number else math.nan
         if "family" in lgca.props:
             values["families"] = len(np.unique(look.cells["family"]))
+    return values
+
+
+def measure_cells(lgca, per_channel, occupied) -> dict[str, np.ndarray]:
+    """What the cells alone give, for several steps: one value per step from the cells per step, species and channel and
+    from the numbers of occupied nodes."""
+    velocitychannels, (_, n_species, K) = int(lgca.velocitychannels), per_channel.shape
+    per_channel = per_channel.astype(np.int64) if per_channel.dtype.kind in "biu" else np.rint(per_channel).astype(np.int64)
+    number = per_channel.sum(axis=(1, 2))
+    values = {"cells": number}
+    if n_species > 1:
+        values.update({f"cells:{index}": cells for index, cells in enumerate(per_channel.sum(axis=2).T)})
+    moving = per_channel[:, :, :velocitychannels].sum(axis=1)
+    values["occupied"] = occupied / math.prod(int(size) for size in lgca.dims)
+    with np.errstate(invalid="ignore", divide="ignore"):  # NaN without cells
+        if K > velocitychannels:
+            values["moving"] = moving.sum(axis=1) / number
+        order = np.linalg.norm(moving @ _directions(lgca), axis=1) / moving.sum(axis=1)
+    values["alignment"] = np.where(order <= 1e-12, 0.0, order)  # rounding errors of directions that cancel
     return values
 
 

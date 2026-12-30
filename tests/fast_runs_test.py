@@ -171,6 +171,28 @@ def test_a_seed_gives_the_same_cells_on_every_computer(volume_exclusion, cells, 
     assert sha256(found)[:16] == expected
 
 
+@pytest.mark.needs_threads
+@pytest.mark.parametrize("identity", [False, True])
+@pytest.mark.parametrize("volume_exclusion", [True, False])
+def test_the_number_of_threads_does_not_change_the_cells(volume_exclusion, identity):
+    """On a lattice with empty and with full regions, where the threads have different amounts of work."""
+    dims, birth = (180, 100), "r_b" if identity else 0.3
+    nodes = np.random.default_rng(1).random((*dims, 7)) < 0.4
+    nodes[:, :40], nodes[:, 70:] = False, True
+    rules = [{"name": "birth_death", "parameters": {"birth_rate": birth, "death_rate": 0.05, **(
+                 {"mutation": {"r_b": {"distribution": "normal", "scale": 0.05, "bounds": [0, 1]}}} if identity else {})}},
+             ReorientationSpec(terms=[ReorientationTermSpec("polar_alignment", beta=1.5)])]
+    state = {"identity_based": True, "traits": {"r_b": 0.3}} if identity else {}
+    spec = model(*rules, dims=dims, steps=9, density=None, nodes=nodes if volume_exclusion else nodes.astype(int),
+                 volume_exclusion=volume_exclusion, **state)
+    results = [run_model(spec, showprogress=False, backend="fast", threads=threads).lgca for threads in (1, 2, 4)]
+    for other in results[1:]:
+        same = np.array_equal if other.nodes.dtype != object else lambda a, b: a.tolist() == b.tolist()
+        assert same(results[0].nodes, other.nodes)
+        if identity:
+            np.testing.assert_array_equal(np.asarray(results[0].props["r_b"]), np.asarray(other.props["r_b"]))
+
+
 def test_the_backend_can_change_while_the_model_runs():
     first, second = (build_model(model(), backend=backend) for backend in ("fast", "auto"))
     for compiled in (first, second):

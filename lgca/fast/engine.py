@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import multiprocessing
+import os
 import pickle
 import types
 from collections.abc import Mapping
@@ -20,9 +22,9 @@ from ..operator_base import read_only
 from ..pipeline import BoltzmannReorientationOperator, _apply_operators, _field_groups
 from ..rules import CellWeights, FunctionInteractionOperator, StackOperator
 from .cells import NeedsFamiliesError, Population
-from .fields import FieldGroup, reason_against
+from .fields import FieldGroup
 from .outside import Outside
-from .program import assemble
+from .program import EXACT, assemble
 from .record import MOST, Recorder, Traced, TraceError
 from .rules import recordable
 from .state import RecordedCellState, RecordedState, _table, recording
@@ -33,17 +35,33 @@ try:
 except ImportError:  # the core is a package of its own, which not every platform has
     lgca_core = None
 
-__all__ = ["FastBackend", "available"]
+__all__ = ["FastBackend", "automatic_threads", "available"]
 
 _FIRST_STEP = "NumPy makes the first step, in which the type of a field or trait changes"
 _BRANCHES = 16  # recorded in a row before a step is left to NumPy
 _FEWEST_NODES = 32  # smaller lattices gain nothing, and their shapes look like those of channels and species
-INTERFACE = 2  # of the core that this module works with, ``INTERFACE`` in rust/src/lib.rs
+_NODES_PER_THREAD = 4096  # with fewer, a thread takes longer to wake up than it saves
+_MOST_THREADS = 8  # unless the user asks for more: it may be a computer that others use, too
+INTERFACE = 3  # of the core that this module works with, ``INTERFACE`` in rust/src/lib.rs
 
 
 def available() -> bool:
     """Whether the compiled core is installed, in a version that fits."""
     return _problem() is None
+
+
+def automatic_threads() -> int:
+    """How many threads a step may use if nobody says: one per processor core, up to 8, or ``OMP_NUM_THREADS``.
+
+    One in a process that another Python process started: that one probably has as many of them as there are cores.
+    """
+    try:
+        return max(1, int(os.environ.get("OMP_NUM_THREADS", "").split(",")[0]))
+    except ValueError:
+        pass
+    if lgca_core is None or multiprocessing.parent_process() is not None:
+        return 1
+    return min(lgca_core.cores(), _MOST_THREADS)
 
 
 def _problem() -> str | None:
@@ -113,10 +131,15 @@ class FastBackend:
 
     ``advance(model, steps)`` runs steps. The model's own arrays (``model.lgca.nodes``, fields, ``cell_density``) are
     brought up to date after every call, or, with ``sync=False``, by :meth:`export`. Changes that Python makes to
-    them between two calls are noticed.
+    them between two calls are noticed. ``threads``: how many may share the work of a step, None for
+    :func:`automatic_threads`; small lattices use fewer. The result does not depend on it.
     """
 
-    def __init__(self):
+    name, field_group = "fast", FieldGroup
+    most, exact = MOST, EXACT  # cells per channel, and whole numbers, that the core holds exactly
+
+    def __init__(self, threads=None):
+        self.threads = threads
         self.lgca, self.unsupported = None, None
         self.ahead = False  # of the arrays of the model
         self.stale = False  # the traits of the cells have changed: record the rules again
@@ -126,7 +149,7 @@ class FastBackend:
         self.refused = {}  # id of an operator -> why NumPy runs it
 
     def __reduce__(self):  # copies, too; they find their lattice when they run
-        return FastBackend, ()
+        return FastBackend, (self.threads,)
 
     # --------------------------------------------------------------- running
 
@@ -138,22 +161,23 @@ class FastBackend:
                 model._numpy_step()
             return
         self._import()
+        self.team = min(self.threads or automatic_threads(), max(1, self.nodes // _NODES_PER_THREAD))
         while steps > 0:
             if self.unsupported:  # since the last step, see _give_up
                 self.export()
-                model._numpy_step()
+                self._without_core(model)
                 steps -= 1
                 continue
             if self.stale:
                 self._plan_anew()
-            if len(self.plan) == 1 and self.plan[0].compiled:
+            if self._whole(self.plan):
                 model.lgca._validate_evolution()
-                done = self._run(self.plan[0], model._step + 1, steps)
+                done = self._together(model._step + 1, steps)
                 model._step += done
                 steps -= done
                 if not steps:
                     break
-                if self.unsupported or not (len(self.plan) == 1 and self.plan[0].compiled):
+                if self.unsupported or not self._whole(self.plan):
                     continue  # the model or a rule turned out to need NumPy
             if not (all(segment.compiled for segment in self.plan) and self._core_step(model)):
                 self._mixed_step(model)
@@ -181,6 +205,15 @@ class FastBackend:
                     self._record(segment, model._step + 1)
                 if self.plan is not plan:  # a rule turned out to need NumPy
                     break
+
+    @staticmethod
+    def _whole(plan) -> bool:
+        """Whether many steps can run at once."""
+        return len(plan) == 1 and plan[0].compiled
+
+    def _together(self, step, count) -> int:
+        """Up to ``count`` steps at once; fewer if the next one needs NumPy."""
+        return self._run(self.plan[0], step, count)
 
     def _core_step(self, model) -> bool:
         """One step in which everything runs in the core; false, and nothing has changed, if NumPy has to take part."""
@@ -214,7 +247,7 @@ class FastBackend:
         try:
             segment.fields.prepare()
         except Exception as error:  # noqa: BLE001 - whatever a reaction raises while it is recorded
-            reason = str(error) if isinstance(error, TraceError) else f"{type(error).__name__}: {error}"
+            reason = str(error) if isinstance(error, (TraceError, NotImplementedError)) else f"{type(error).__name__}: {error}"
             self.refused.update({id(operator): reason for operator in segment.fields.operators})
             self.plan = self._planned()
             return False
@@ -284,7 +317,7 @@ class FastBackend:
                     break
             segment.choices = entry.choices
             wanted = count - total if entry.step is None else 1
-            done, guard = self.core.run_program(entry.index, segment.seed, step + total, wanted, segment.propagate)
+            done, guard = self.core.run_program(entry.index, segment.seed, step + total, wanted, segment.propagate, self.team)
             total += done
             self.ahead = self.ahead or done > 0
             if guard == lgca_core.TOO_MANY:
@@ -293,6 +326,14 @@ class FastBackend:
                 attempts = 0 if done else attempts + 1
                 segment.choices = entry.choices[:guard] + (not entry.choices[guard],)
         return total
+
+    def _without_core(self, model):
+        """A step of a model that the core can no longer hold."""
+        model._numpy_step()
+
+    def _new_core(self, nodes, channels, exclusion, identity):
+        """The core, and what takes and restores a copy of its cells and fields."""
+        return lgca_core.Core(nodes, channels, exclusion, identity), lgca_core.Snapshot()
 
     def _give_up(self):
         """From here on, NumPy runs the model: it has numbers that the core cannot hold."""
@@ -377,11 +418,10 @@ class FastBackend:
             self.exclusion = lgca.nodes.dtype == bool
             self.species_axis = lgca.nodes.ndim == len(self.dims) + 2
             self.n_species = lgca.nodes.shape[-2] if self.species_axis else 1
-        self.core = lgca_core.Core(self.nodes, self.n_species * self.K, bool(self.exclusion), identity)
+        self.core, self.snapshot = self._new_core(self.nodes, self.n_species * self.K, bool(self.exclusion), identity)
         # without a seed, the generator of the model gives one, which it does not notice
         self.seed = int(copy.deepcopy(lgca.rng).integers(2 ** 63)) if seed is None else int(seed)
         self.changed, self.ahead, self.last, self.fields, self._places = True, False, None, {}, {}
-        self.snapshot = lgca_core.Snapshot()
         self.written = set()
         self._tables = {}
         # the order in which neighbours are added: that of lgca.gradient of the hexagonal lattice, where equal ones cancel
@@ -409,7 +449,7 @@ class FastBackend:
             operator = group[0]
             reason, equations = self.refused.get(id(operator)), isinstance(operator, PDEOperator)
             if reason is None and equations:
-                reason = reason_against(group, [other for other in _flat(self.pipeline.operators) if isinstance(other, PDEOperator)])
+                reason = self.field_group.reason_against(group, [other for other in _flat(self.pipeline.operators) if isinstance(other, PDEOperator)])
                 if reason is not None:
                     self.refused.update({id(member): reason for member in group})
             elif reason is None and not isinstance(operator, (FunctionInteractionOperator, BlocksOperator,
@@ -437,11 +477,15 @@ class FastBackend:
         """The solver of these ``pde`` operators, the same one after the rules are planned again."""
         own = next((segment.fields for segment in self.plan or () if segment.fields is not None
                     and segment.fields.operators == operators and segment.fields.core is self.core), None)
-        return FieldGroup(self, operators) if own is None else own
+        return self.field_group(self, operators) if own is None else own
 
     def _give_seeds(self, plan):
         for index, segment in enumerate(plan):  # streams of random numbers of their own
             segment.seed = int(np.random.SeedSequence([abs(self.seed), index]).generate_state(1, np.uint64)[0])
+
+    def details(self) -> dict:
+        """What else the metadata of a run says about the backend."""
+        return {}
 
     def report(self, operators=None) -> list[dict]:
         """For every rule of the pipeline, or of ``operators``, whether the core runs it, and if not, why."""
@@ -486,10 +530,10 @@ class FastBackend:
         kinds = {} if self.table is None else recorder.population.kinds
         if any(self._field(key[1]).dtype != float for key in fields) or any(kind != self.kinds[name] for name, kind in kinds.items()):
             return None  # e.g. whole numbers to which the rules add others: they are floats from the next step on
-        arguments, finish = assemble(recorder, cells, fields).placed(lambda key: self._place(key, recorder))
+        arguments, finish = assemble(recorder, cells, fields, self.exact).placed(lambda key: self._place(key, recorder))
         self.written |= {key[1] for key in fields}
-        stages, constants, _, commits = arguments
-        content = (tuple(constants), tuple(commits), repr(finish),
+        stages, constants, _, commits, sums = arguments
+        content = (tuple(constants), tuple(commits), repr(finish), repr(sums),
                    tuple((repr(before), code.tobytes(), over) for before, code, over in stages))
         index = segment.by_content.get(content)
         if index is None:
@@ -567,7 +611,7 @@ class FastBackend:
             recorder.population = Population(recorder, self.kinds, self.K, int(self.lgca.velocitychannels), self.exclusion,
                                              hasattr(self.lgca, "family_props"))
             return None
-        ids = [recorder.source("cell", channel, (0.0, 1.0 if self.exclusion else MOST), True, bool(self.exclusion))
+        ids = [recorder.source("cell", channel, (0.0, 1.0 if self.exclusion else self.most), True, bool(self.exclusion))
                for channel in range(self.n_species * self.K)]
         return Traced(recorder, np.reshape(ids, (self.n_species, self.K)), "i")
 
@@ -740,7 +784,7 @@ class FastBackend:
             cells = nodes[self.interior].reshape(self.dims + (self.n_species, self.K))
             cells = np.moveaxis(cells, (-2, -1), (0, 1))
             cells = cells.transpose((0, 1, *range(cells.ndim - 1, 1, -1)))
-            if not self.exclusion and cells.max(initial=0) > MOST:
+            if not self.exclusion and cells.max(initial=0) > self.most:
                 return self._give_up()
             if self.exclusion:
                 self.core.set_flags(np.ascontiguousarray(cells).view(np.uint8).ravel())
@@ -798,34 +842,46 @@ class FastBackend:
     def _moves(self):
         """Where the cells of every channel come from in the propagation, as runs; None if that is not a table."""
         shape = self.dims + (self.n_species, self.K)
-        size = int(np.prod(shape))
-        numbers = np.arange(1, size + 1).reshape(shape)
-        sources, first, second = (self._propagated(values) for values in (np.ones(shape, dtype=np.int64), numbers, numbers ** 2))
+        size, slots = int(np.prod(shape)), self.n_species * self.K
+        small = np.int32 if 2 * size < 2 ** 31 else np.int64  # a large lattice has ten million channels
+        sources = self._propagated(np.ones(shape, dtype=np.int32))
+        numbers = np.arange(1, size + 1, dtype=small).reshape(shape)
+        first = self._propagated(numbers)  # the number of the channel that the cells come from, or the sum of two
         if sources.max() > 2:
             return None
-        root = np.sqrt(np.maximum(2 * second - first ** 2, 0).astype(float))  # x + y and x² + y² are known
-        large = np.rint(np.where(sources == 2, (first + root) / 2, first)).astype(np.int64)
+        both = np.flatnonzero(sources == 2)
+        del sources
+        other = np.zeros(size, dtype=small)
+        if len(both):  # x + y and x² + y² are known
+            total = first.ravel()[both].astype(np.int64)
+            squares = self._propagated(numbers.astype(np.int64) ** 2).ravel()[both]
+            large = np.rint((total + np.sqrt(np.maximum(2 * squares - total ** 2, 0).astype(float))) / 2).astype(np.int64)
+            first.reshape(-1)[both], other[both] = large, total - large
+        del numbers
         rows = []
-        place = self._flat(np.arange(size).reshape(shape))  # C order of the arrays -> channel, node
-        back = np.empty(size, dtype=np.int64)
-        back[place.ravel()] = np.arange(size)
-        for origin in (large, np.where(sources == 2, first - large, 0)):
-            origin = self._flat(origin)
-            for channel in range(self.n_species * self.K):
-                to = np.flatnonzero(origin[channel])
+        for origins in (first, other.reshape(shape)) if len(both) else (first,):
+            for channel in range(slots):
+                origin = origins[..., channel // self.K, channel % self.K].ravel(order="F")
+                to = np.flatnonzero(origin)
                 if len(to):
-                    source = back[origin[channel][to] - 1]
+                    number, slot = np.divmod(origin[to].astype(np.int64) - 1, slots)
+                    source = slot * self.nodes + np.ravel_multi_index(np.unravel_index(number, self.dims), self.dims, order="F")
                     for start, begin, length in _runs(to, source, self.nodes):
                         rows.append((channel, start, begin // self.nodes, begin % self.nodes, length))
+        del first, other, origins
         moves = np.array(rows, dtype=np.int64).reshape(-1, 5)
         rng = np.random.default_rng(0)
         for _ in range(2):  # does the table do what the model does?
-            cells = rng.random(shape) < 0.4 if self.exclusion else rng.integers(0, 4, shape)
-            before, after = self._flat(cells.astype(np.int64)), np.zeros((self.n_species * self.K, self.nodes), dtype=np.int64)
-            for channel, to, origin, start, length in moves:
-                after[channel, to:to + length] += before[origin, start:start + length]
-            if not np.array_equal(after, self._flat(self._propagated(cells.astype(self.lgca.nodes.dtype)).astype(np.int64))):
-                return None
+            cells = rng.integers(0, 10, shape, dtype=np.uint8)
+            cells = cells < 4 if self.exclusion else cells % 4
+            before = self._flat(cells)
+            wanted = self._flat(self._propagated(cells.astype(self.lgca.nodes.dtype)))
+            for channel in range(slots):
+                after = np.zeros(self.nodes, dtype=np.int32)
+                for _, to, origin, start, length in moves[moves[:, 0] == channel]:
+                    after[to:to + length] += before[origin, start:start + length]
+                if not np.array_equal(after, wanted[channel]):
+                    return None
         return moves
 
     def _flat(self, values):
@@ -853,17 +909,20 @@ class FastBackend:
         weight = lambda values: self.lgca.channel_weight(pad(values))[self.interior]
         zeros, numbers = np.zeros(self.dims), np.arange(1.0, self.nodes + 1).reshape(self.dims, order="F")
         fixed = weight(zeros)
-        origin, present = np.rint(weight(numbers) - fixed).astype(np.int64), weight(np.ones(self.dims)) - fixed
+        if not np.all(np.isin(weight(np.ones(self.dims)) - fixed, (0, 1))):
+            raise TraceError("the neighbours of this lattice")
+        origin = np.rint(weight(numbers) - fixed).astype(np.int32 if self.nodes < 2 ** 31 else np.int64)
         directions = origin.shape[-1]
         rows = []
         for place, direction in enumerate(self.order):
-            source = origin[..., direction].ravel(order="F")
+            source = origin[..., direction].ravel(order="F").astype(np.int64)
             to = np.flatnonzero(source)
             rows += [(place, start, begin, length) for start, begin, length in _runs(to, source[to] - 1, self.nodes)]
         trial = np.random.default_rng(1).random(self.dims)
-        expected = np.where(origin > 0, np.append(0.0, trial.ravel(order="F"))[origin], 0.0) + fixed
-        if not np.allclose(weight(trial), expected, rtol=0, atol=1e-12) or not np.all(np.isin(present, (0, 1))):
+        found, values = weight(trial), np.append(0.0, trial.ravel(order="F"))
+        if not all(np.allclose(found[..., k], values[origin[..., k]] + fixed[..., k], rtol=0, atol=1e-12) for k in range(directions)):
             raise TraceError("the neighbours of this lattice")
+        del found, values
         table = self.core.add_table(directions, np.array(rows, dtype=np.int64).reshape(-1, 4))
         found = self._tables["table", key] = (table, directions, fixed if np.any(fixed) else None)
         return found

@@ -65,13 +65,15 @@ OPS = {"cell": 0, "global": 1, "store": 2, "put": 3, "guard": 4, "step": 5, "tab
        "ceil": 19, "rint": 20, "sin": 21, "cos": 22, "not": 23, "isfinite": 24, "isnan": 25, "sign": 26, "trunc": 27,
        "bool": 28, "add": 40, "sub": 41, "mul": 42, "div": 43, "min": 44, "max": 45, "pow": 46, "lt": 47, "le": 48,
        "eq": 49, "ne": 50, "and": 51, "or": 52, "floordiv": 53, "mod": 54, "logaddexp": 55, "atan2": 56,
-       "where": 60, "sum": 61, "lookup": 62,
+       "where": 60, "sum": 61, "lookup": 62, "neighbours": 96,
        "uniform": 80, "normal": 81, "binomial": 82, "poisson": 83, "occupy": 84, "pick": 85,
        "spread": 86, "multinomial": 87, "boltzmann": 88, "softmax": 89, "hypergeometric": 90, "repeat": 91, "until": 92,
        "categorical": 93, "exponential": 94, "gamma": 95}
-DRAWS = {name for name, code in OPS.items() if 80 <= code} - {"repeat", "until"} | {"redraw"}
-# need the values of other nodes or cells, or change the table of cells: done between two passes over the lattice
-LATTICE = {"neighbours", "lattice_sum", "lattice_max", "lattice_min", "count", "tally", "choose", "place", "arrange",
+DRAWS = {name for name, code in OPS.items() if 80 <= code} - {"repeat", "until", "neighbours"} | {"redraw"}
+# need the values of other nodes or cells, which an earlier pass over the lattice has stored
+ELSEWHERE = {"neighbours", "gather", "carry"}
+# need the values of all of them, or change the table of cells: done between two passes over the lattice
+LATTICE = {"lattice_sum", "lattice_max", "lattice_min", "count", "tally", "choose", "place", "arrange",
            "divide", "found"}
 MOST = float((2 ** 31 - 1) // 256)  # cells per channel that the machine accepts
 _ENTRIES = 64  # of a table that is read at an index that depends on the state
@@ -624,7 +626,7 @@ class Recorder:
         if value not in own:
             return value
         body = [instruction for instruction in body if not own.isdisjoint(instruction[1])]
-        if any(name in LATTICE or name in ("gather", "carry", "redraw") for name, *_ in body):
+        if any(name in LATTICE or name in ELSEWHERE or name == "redraw" for name, *_ in body):
             raise TraceError("a random effect between bounds that depends on more than the cell")
         del self.guards[guards:]  # a value that is not finite is drawn again, and at last refused
         self.instructions = [instruction for instruction in self.instructions[:start]

@@ -17,6 +17,9 @@ except for one example (see Changed).
     without a change, on every lattice, with and without volume exclusion: 3 to 11 times faster with 100,000 to
     250,000 cells, 8 to 23 times with 1,000 to 3,500.
   - Identity-based models run in it too: traits, mutations, inheritance, families, and movement that depends on a trait.
+  - Several processor cores share a step on lattices with 8192 nodes or more (`threads` in `build_model` and `run_model`,
+    `--threads` for `biolgca run`; by default all, up to 8). The result does not depend on their number.
+  - Regions of the lattice that are empty, or full with volume exclusion, take little time.
   - It solves the field equations (`pde`): implicit, steady, and the explicit solvers RK45 and RK23, with reactions,
     uptake and flow.
   - What it cannot take over, NumPy runs in the same model; `model.backend.report()` and `biolgca validate` say which
@@ -24,6 +27,10 @@ except for one example (see Changed).
   - A seed repeats a run on each backend, but the two draw different random numbers: the same seed gives two runs with the
     same statistics. `benchmarks/backend_agreement.py` checks this for all examples and built-in rules.
   - See [Run models faster](docs/source/how_to/running_faster.rst).
+- The graphics card, for large lattices: `pip install "biolgca[gpu]"` and `backend="gpu"`. It runs most built-in rules, rules
+  made of blocks and field equations, on cards of any maker. Models with individual cells go on in the compiled core;
+  `model.backend.refusal` says why. In biolgca Studio, *Rules run on* below the speed has *GPU* as a choice, also in the web
+  version in browsers with WebGPU.
 - `CompiledModel.advance(steps)` makes many steps and brings the arrays of the model up to date once.
 - The provenance of a run names the backend, the version of the core and what ran each rule. `biolgca run` on the model
   file in a run directory repeats that run with the same backend.

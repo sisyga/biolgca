@@ -54,14 +54,19 @@ def test_rules_without_chance_give_the_same_cells_and_fields(geometry, boundary,
 
 
 @pytest.mark.parametrize("volume_exclusion", [True, False])
-def test_rules_with_chance_have_the_same_statistics(volume_exclusion):
-    """Cells, crowding and alignment after three steps: means over seeds agree within their standard errors."""
+@pytest.mark.parametrize("regions", [False, True])
+def test_rules_with_chance_have_the_same_statistics(volume_exclusion, regions):
+    """Cells, crowding and alignment after three steps: means over seeds agree within their standard errors.
+
+    ``regions``: also where the lattice has empty and full regions, for which the core has shorter programs."""
     @reorientation_term(coupling="flux")
     def follow(state):
         return state.neighbor_sum(state.flux)
 
     operators = [ReorientationSpec(terms=[follow(beta=0.4)]), {"name": "birth_death", "parameters": {"birth_rate": 0.3, "death_rate": 0.1}}]
     state = {"volume_exclusion": volume_exclusion, "restchannels": 1, "capacity": 7}
+    if regions:
+        state |= {"density": None, "nodes": np.repeat([0, 1], [8, 8])[None, :, None] * np.ones((20, 1, 7), dtype=int)}
     results = []
     for backend in ("numpy", "fast"):
         rows = []

@@ -116,6 +116,91 @@ command line it is an option:
 The backend is not part of the model file, which describes the model and not
 the way it is computed.
 
+Processor cores
+---------------
+
+On a lattice with 8192 nodes or more, several processor cores share a step: one
+for every 4096 nodes, up to all that the computer has, but no more than 8. The
+number does not change the result: a seed gives the same run on one core as on
+eight. ``threads`` sets another limit:
+
+.. code-block:: python
+
+   result = run_model(spec, backend="fast", threads=2, showprogress=False)
+
+:func:`~lgca.model.build_model` and ``model.use_backend("fast", threads=2)``
+take it, too, and so does ``biolgca run`` as ``--threads 2``. The environment
+variable ``OMP_NUM_THREADS``, which also limits the libraries behind NumPy, sets
+it for a whole script, e.g. on a cluster. In a sweep, the runs that go at the
+same time share the cores. In processes that you start yourself, e.g. with
+:mod:`multiprocessing`, a run uses one core unless you say otherwise.
+
+.. list-table:: Milliseconds per step on one, two and four cores (Intel Xeon, 2.8 GHz), the best of several measurements
+   :header-rows: 1
+   :widths: 55 15 15 15
+
+   * - Model, on a hexagonal lattice
+     - 1 core
+     - 2 cores
+     - 4 cores
+   * - Growth and random walk, 200 x 200 nodes
+     - 2.8
+     - 1.5
+     - 0.9
+   * - Alignment, 200 x 200
+     - 6.2
+     - 3.2
+     - 1.7
+   * - Alignment, 1000 x 1000
+     - 164
+     - 92
+     - 42
+   * - Go or grow, no volume exclusion, 200 x 200
+     - 6.1
+     - 3.2
+     - 1.8
+   * - Chemotaxis to a signal that the cells secrete, 200 x 200
+     - 8.4
+     - 5.2
+     - 4.1
+   * - Individual cells: evolution of the birth rate, 200 x 200
+     - 22
+     - 16
+     - 11
+   * - Individual cells: alignment by a trait, 200 x 200
+     - 26
+     - 14
+     - 8.3
+
+The equations of fields are solved on one core, so models with fields gain less.
+In the browser, everything runs on one core.
+
+Regions of the lattice in which all nodes are empty, or all are full with volume
+exclusion, take much less time than the others.
+
+Graphics card
+-------------
+
+On lattices with 100,000 nodes and more, a graphics card is much faster than the
+processor. It takes the extra ``gpu`` in addition to the core, and no toolkit of
+the card's maker:
+
+.. code-block:: bash
+
+   pip install "biolgca[fast,gpu]"
+
+Then ``backend="gpu"`` in ``build_model`` or ``run_model`` gives the steps to the
+card. ``model.backend.refusal`` is ``None`` if it runs the model, and else says
+what it cannot run.
+
+The card takes a model as a whole or not at all. Models with individual cells,
+fields with ``solver="explicit"`` and rules that NumPy runs go on in the compiled
+core. Reading the cells back takes time, so use ``advance`` with many steps, and
+the core for small lattices. The card calculates in single precision: fields
+agree with the other backends to about 1 part in 100,000.
+
+In biolgca Studio, choose *GPU* under *Rules run on* below the speed.
+
 See what the core runs
 ----------------------
 
@@ -265,7 +350,7 @@ For all others, ``benchmarks/backend_agreement.py`` runs every example of
 biolgca Studio and the built-in rules on every lattice, with and without
 identities and volume exclusion, 100 times with each backend. It compares
 numbers of cells, their crowding, polarization and correlations, fields,
-traits and families: 13,888 comparisons in 381 models. No model differed, and
+traits and families: 14,928 comparisons in 411 models. No model differed, and
 the differences of all means together are as large as chance makes them. The
 standard error of such a difference is typically 2 % of the mean. An error of
 less than 5 to 10 % that only one number of one model has could therefore
@@ -295,8 +380,8 @@ single runs. Use one backend for all runs of a study.
        print(backend, table["population"].mean(), table["population"].sem())
 
 On the core, a run depends on the model, the seed and the versions of biolgca
-and ``biolgca-core``. It does not depend on the number of worker processes, on
-the observers, or on whether the steps are made one by one.
+and ``biolgca-core``. It does not depend on the number of worker processes or
+threads, on the observers, or on whether the steps are made one by one.
 
 The metadata of a run contain the backend, the version of the core and the
 report:
@@ -320,9 +405,10 @@ Runs and sweeps
   ``model.lgca`` as before, which costs a copy of the cells per recorded step.
 - ``model.step()`` brings ``model.lgca`` up to date after each step.
   ``model.advance(100)`` makes 100 steps and does so once.
-- In a sweep, ``n_jobs=4`` runs the core in four worker processes, or in four
-  threads with ``workers="threads"``. Both take about the same time, if the core
-  runs all rules; threads also take rules that are defined in a notebook.
+- In a sweep with many runs, ``n_jobs`` uses the processor cores better than
+  several threads per run. ``n_jobs=4`` runs the core in four worker processes,
+  or in four threads with ``workers="threads"``. Both take about the same time,
+  if the core runs all rules; threads also take rules that are defined in a notebook.
 - Every run records its rules anew, which takes some milliseconds. On small
   lattices with few steps this can outweigh the gain; ``backend="numpy"`` may
   then be as fast.

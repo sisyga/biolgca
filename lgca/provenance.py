@@ -67,7 +67,7 @@ def backend_record(backend) -> dict[str, Any]:
         return {"name": "numpy"}
     import lgca_core
 
-    return {"name": "fast", "lgca_core": lgca_core.__version__, "rules": backend.report()}
+    return {"name": backend.name, "lgca_core": lgca_core.__version__, **backend.details(), "rules": backend.report()}
 
 
 def vcs_commit() -> dict[str, Any] | None:

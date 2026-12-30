@@ -6,10 +6,12 @@ import contextvars
 import functools
 import importlib.metadata
 import importlib.resources
+import importlib.util
 import difflib
 import json
 import re
 import signal
+import sys
 import threading
 import time
 from ._warnings import warn_user
@@ -43,7 +45,7 @@ ARRAY_FILE_SUFFIX = ".arrays.npz"
 MODEL_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml"})
 DEFAULT_MAX_INLINE_ARRAY = 100  # arrays with more elements go to the array file of save_model_spec
 MODEL_SPEC_INITIALIZER_NAMES = frozenset({"region", "from_npz"})
-BACKENDS = ("numpy", "fast", "auto")  # what runs the time steps, see _resolve_backend
+BACKENDS = ("numpy", "fast", "gpu", "auto")  # what runs the time steps, see _resolve_backend
 _AT_ONCE_SECONDS = 0.1  # the compiled core answers Ctrl-C and moves the progress bar about this often
 
 __all__ = [
@@ -1351,25 +1353,33 @@ class ModelContext:
 
 
 def _resolve_backend(name: str) -> str:
-    """What the argument ``backend`` of a run stands for on this computer: ``"numpy"`` or ``"fast"``.
+    """What the argument ``backend`` of a run stands for on this computer: ``"numpy"``, ``"fast"`` or ``"gpu"``.
 
     ``"numpy"`` runs the time steps with NumPy, ``"fast"`` with the compiled core (:mod:`lgca.fast`; an
-    :class:`ImportError` says how to install it), and ``"auto"`` with the compiled core if it is installed, else
+    :class:`ImportError` says how to install it), ``"gpu"`` on the graphics card (:mod:`lgca.gpu`), and ``"auto"`` with the compiled core if it is installed, else
     with NumPy.
     """
     if name not in BACKENDS:
-        raise ValueError(f"backend must be 'numpy', 'fast' or 'auto', got {name!r}")
+        raise ValueError(f"backend must be 'numpy', 'fast', 'gpu' or 'auto', got {name!r}")
     if name == "numpy":
         return name
     from .fast import available
 
+    if name == "gpu" and sys.platform != "emscripten" and importlib.util.find_spec("wgpu") is None:
+        raise ImportError("backend='gpu' needs the package wgpu: install it with pip install \"biolgca[gpu]\"")
     if available():
-        return "fast"
+        return "gpu" if name == "gpu" else "fast"
     if name == "auto":
         return "numpy"
-    raise ImportError("backend='fast' needs the compiled core, the package biolgca-core: install it with "
+    raise ImportError(f"backend={name!r} needs the compiled core, the package biolgca-core: install it with "
                       "pip install \"biolgca[fast]\", or use backend='auto', which runs with NumPy where it is "
                       "missing")
+
+
+def _checked_threads(threads: int | None) -> int | None:
+    if threads is not None and (not _is_whole_number(threads) or threads < 1):
+        raise ValueError(f"threads must be a positive integer or None, got {threads!r}")
+    return threads if threads is None else int(threads)
 
 
 class _InterruptLater:
@@ -1429,28 +1439,40 @@ class CompiledModel:
     backend: Any = field(default=None, repr=False, compare=False)  # lgca.fast.FastBackend, or None for NumPy
     _at_once: int = field(default=1, repr=False, compare=False)  # steps of the compiled core that take about 0.1 s
 
-    def use_backend(self, name: str) -> None:
-        """Run the next steps with NumPy (``"numpy"``), with the compiled core (``"fast"``, see :mod:`lgca.fast`), or
-        with the compiled core if it is installed (``"auto"``).
+    def use_backend(self, name: str, threads: int | None = None) -> None:
+        """Run the next steps with NumPy (``"numpy"``), with the compiled core (``"fast"``, see :mod:`lgca.fast`), on the
+        graphics card (``"gpu"``, see :mod:`lgca.gpu`), or with the compiled core if it is installed (``"auto"``).
 
         The compiled core draws other random numbers than NumPy: the same seed then gives another run of the
         same model, with the same statistics. Rules that it cannot run, and models it does not support, run
-        with NumPy; ``model.backend.report()`` names them after the first step.
+        with NumPy; ``model.backend.report()`` names them after the first step. A model that the graphics card cannot run
+        goes to the compiled core as a whole; ``model.backend.refusal`` then says why.
+
+        ``threads`` is the number of processor cores that may share a step in the compiled core. The result does not
+        depend on it. Default: all cores, up to 8, or the environment variable ``OMP_NUM_THREADS``; one in a process
+        that Python started for parallel work. Lattices with fewer than 4096 nodes per thread use fewer.
 
         ``metadata["provenance"]["backend"]`` says what runs the model. A change after the first step is also
         recorded in ``metadata["reconfigurations"]``, under ``"backend"``.
         """
         name = _resolve_backend(name)
-        old = "numpy" if self.backend is None else "fast"
+        threads = _checked_threads(threads)
+        old = "numpy" if self.backend is None else self.backend.name
         if name == old:
+            if self.backend is not None:
+                self.backend.threads = threads
             return
-        if name == "numpy":
+        if self.backend is not None:
             self.backend.release()
             self.backend = None
-        else:
+        if name == "fast":
             from .fast import FastBackend
 
-            self.backend = FastBackend()
+            self.backend = FastBackend(threads)
+        elif name == "gpu":
+            from .gpu import GpuBackend
+
+            self.backend = GpuBackend(threads)
         self._record_backend()
         if self._step:
             self.metadata["reconfigurations"] = [*self.metadata.get("reconfigurations", []), {
@@ -1698,6 +1720,7 @@ def build_model(
     resource_base: str | Path | None = None,
     trusted_paths: bool = False,
     backend: str = "numpy",
+    threads: int | None = None,
 ) -> CompiledModel:
     """Build an LGCA instance and compile its interaction pipeline.
 
@@ -1730,15 +1753,17 @@ def build_model(
     someone else reads no other files, unless ``trusted_paths=True``.
 
     ``backend`` selects what runs the time steps: ``"numpy"``; ``"fast"``, the compiled core, which is faster and
-    draws other random numbers; or ``"auto"``, the compiled core if it is installed, else NumPy (see
+    draws other random numbers; ``"gpu"``, the graphics card, for large lattices; or ``"auto"``, the compiled core if it is installed, else NumPy (see
     :meth:`CompiledModel.use_backend`). It is not part of ``spec``: a model file describes the model, and
-    ``metadata["provenance"]["backend"]`` records what ran it.
+    ``metadata["provenance"]["backend"]`` records what ran it. ``threads`` is the number of processor cores that may
+    share a step in the compiled core, by default all, up to 8; the result does not depend on it.
     """
 
+    threads = _checked_threads(threads)
     backend = _resolve_backend(backend)  # a wrong name or a missing core shows before the model is built
     model = _build_owned_model(_owned_spec(_normalize_and_validate_spec(spec)), resource_base=resource_base,
                                trusted_paths=trusted_paths)
-    model.use_backend(backend)
+    model.use_backend(backend, threads)
     return model
 
 
@@ -1910,17 +1935,18 @@ def run_model(
     resource_base: str | Path | None = None,
     trusted_paths: bool = False,
     backend: str = "numpy",
+    threads: int | None = None,
 ) -> ModelRunResult:
     """Build and run a declarative LGCA model.
 
     The model runs its own copy of ``spec`` (see :func:`build_model`, also for the arguments); the
     result's ``spec`` and ``pipeline`` are that copy and the operators that ran. ``backend="fast"`` or ``"auto"``
-    runs the time steps with the compiled core; ``result.metadata["provenance"]["backend"]`` says which rules it
-    ran.
+    runs the time steps with the compiled core, on ``threads`` processor cores (default: all, up to 8);
+    ``result.metadata["provenance"]["backend"]`` says which rules it ran.
     """
 
     compiled = build_model(
-        spec, resource_base=resource_base, trusted_paths=trusted_paths, backend=backend
+        spec, resource_base=resource_base, trusted_paths=trusted_paths, backend=backend, threads=threads
     )
     return compiled.run(showprogress=showprogress)
 

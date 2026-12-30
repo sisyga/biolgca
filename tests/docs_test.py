@@ -62,7 +62,7 @@ def _python_blocks(path):
 
 @pytest.mark.parametrize("page, blocks", [("how_to/custom_interactions.rst", 7), ("how_to/research_models.rst", 5),
                                         ("how_to/fields.rst", 6), ("how_to/exploring.rst", 4),
-                                        ("how_to/running_faster.rst", 6)])
+                                        ("how_to/running_faster.rst", 7)])
 def test_page_code_runs(page, blocks):
     if page == "how_to/running_faster.rst":
         pytest.importorskip("lgca_core")

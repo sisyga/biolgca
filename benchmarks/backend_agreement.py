@@ -9,6 +9,7 @@ distributions with a Kolmogorov-Smirnov test.
     uv run python benchmarks/backend_agreement.py --output agreement.json --report agreement.md
     uv run python benchmarks/backend_agreement.py gallery --runs 100        # one group of models
     uv run python benchmarks/backend_agreement.py rules -k hex -k birth     # names that contain all of these
+    uv run python benchmarks/backend_agreement.py --backend gpu             # the graphics card in place of the core
 
 A model fails if a p-value, multiplied by the number of tests of the model, is below ``--alpha`` divided by the number
 of models, in the first runs and again in four times as many with other seeds. Rules that the core leaves to NumPy are
@@ -51,15 +52,22 @@ def cases() -> dict:
                 boundary += 1  # every rule and every geometry meets all of them
                 name = f"rules {rule}, {geometry}, {family}, {BOUNDARIES[boundary % 3]}"
                 found[name] = lambda a=(geometry, family, BOUNDARIES[boundary % 3], operators, options): _spec(*a)
+            if not FAMILIES[family][1]:  # for blocks of empty or full nodes, the core has shorter programs
+                found[f"regions {rule}, {family}"] = lambda a=("hex", family, "reflect", operators, options): _spec(*a, regions=True)
     return found
 
 
-def _spec(geometry, family, boundary, operators, options):
+def _spec(geometry, family, boundary, operators, options, regions=False):
     from lgca.model import ModelSpec, SpaceSpec, StateSpec
     from lgca.pipeline import InteractionPipelineSpec
 
     exclusion, identity = FAMILIES[family]
     dims, state = DIMS[geometry], {"density": 2.5, "restchannels": 2 if exclusion else 1, **options}
+    if regions:
+        dims, species = (24, 36), state.get("n_species", 1)
+        y = np.arange(36)[:, None, None]  # from empty nodes over mixed ones to full ones
+        nodes = np.random.default_rng(1).random((*dims, species, 6 + state["restchannels"])) < np.where(y < 12, 0, np.where(y < 24, 0.4, 1))
+        state |= {"density": None, "nodes": (nodes if species > 1 else nodes[:, :, 0]).astype(int)}
     traits = state.pop("traits", {})
     fields = {name: _field(kind, dims) for name, kind in state.pop("fields", {}).items()}
     drawn = {name: own for name, own in traits.items() if callable(own)}
@@ -199,7 +207,7 @@ def measure(model) -> dict[str, float]:
     return {name: float(value) for name, value in found.items()}
 
 
-def runs(name, seeds, steps):
+def runs(name, seeds, steps, other="fast"):
     """The measurements of runs with both backends, ``{backend: {observable: values}}``, times and what NumPy ran."""
     from lgca.model import TimeSpec, build_model
 
@@ -208,8 +216,8 @@ def runs(name, seeds, steps):
     times = sorted({max(1, steps // 3), steps})
     values, seconds = {"numpy": {}, "fast": {}}, {"numpy": 0.0, "fast": 0.0}
     for seed in seeds:
-        for backend, own in values.items():
-            model = build_model(replace(spec, time=TimeSpec(steps=steps, seed=int(seed))), backend=backend)
+        for backend, own in values.items():  # "fast" stands for the other backend, also if that is the graphics card
+            model = build_model(replace(spec, time=TimeSpec(steps=steps, seed=int(seed))), backend=other if backend == "fast" else backend)
             for trait, draw in traits.items():
                 values_of_cells = model.lgca.props[trait]
                 values_of_cells[:] = draw(np.random.default_rng(seed), len(values_of_cells))
@@ -224,10 +232,12 @@ def runs(name, seeds, steps):
             seconds[backend] += time.perf_counter() - start
             if backend == "fast":
                 left.update({row["name"]: row["reason"] for row in model.backend.report() if not row["compiled"]})
+                if other == "gpu" and model.backend.refusal:
+                    left["not on the graphics card"] = model.backend.refusal
     return values, seconds, left
 
 
-def compare(values) -> dict:
+def compare(values, rounding=1e-9) -> dict:
     """p-values of all observables; the differences in standard errors and relative to the mean."""
     from scipy import stats
 
@@ -241,7 +251,7 @@ def compare(values) -> dict:
         difference = fast - slow
         error = difference.std(ddof=1) / math.sqrt(len(slow))
         scale = max(abs(slow.mean()), slow.std(), 1e-300)
-        if np.allclose(slow, fast, rtol=1e-9, atol=1e-9):
+        if np.allclose(slow, fast, rtol=rounding, atol=rounding):
             p, z = 1.0, 0.0
         elif error == 0:
             p, z = 0.0, math.inf
@@ -253,11 +263,11 @@ def compare(values) -> dict:
     return rows
 
 
-def check(pool, name, number, steps, first_seed, chunks=4) -> dict:
+def check(pool, name, number, steps, first_seed, chunks=4, other="fast") -> dict:
     """Run a model and compare the backends."""
     seeds = np.arange(first_seed, first_seed + number)
-    parts = [pool.submit(runs, name, own.tolist(), steps) for own in np.array_split(seeds, chunks)]
-    return {"parts": parts, "name": name, "runs": number, "steps": steps}
+    parts = [pool.submit(runs, name, own.tolist(), steps, other) for own in np.array_split(seeds, chunks)]
+    return {"parts": parts, "name": name, "runs": number, "steps": steps, "rounding": 3e-6 if other == "gpu" else 1e-9}
 
 
 def result(job) -> dict:
@@ -274,7 +284,7 @@ def result(job) -> dict:
             seconds[backend] += spent[backend]
             for observable, more in own[backend].items():
                 found.setdefault(observable, []).extend(more)
-    rows = compare(values)
+    rows = compare(values, job["rounding"])
     worst = min(rows, key=lambda key: rows[key]["p"])
     precision = [row["error"] for row in rows.values() if math.isfinite(row["error"])]
     return {"name": job["name"], "runs": job["runs"], "steps": job["steps"], "tests": len(rows),
@@ -329,6 +339,7 @@ def main(arguments=None) -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--alpha", type=float, default=0.01)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--backend", choices=("fast", "gpu"), default="fast", help="what is compared with NumPy")
     parser.add_argument("--output", help="JSON file with all comparisons")
     parser.add_argument("--report", help="Markdown file")
     options = parser.parse_args(arguments)
@@ -336,12 +347,12 @@ def main(arguments=None) -> int:
              and all(word in name for word in options.k)]
     limit, results = options.alpha / max(len(names), 1), []
     with ProcessPoolExecutor(options.workers) as pool:
-        jobs = [check(pool, name, options.runs, options.steps, options.seed) for name in names]
+        jobs = [check(pool, name, options.runs, options.steps, options.seed, other=options.backend) for name in names]
         for job in jobs:
             row = result(job)
             row["failed"] = row["p"] < limit
             if row["failed"] and "error" not in row:  # again, with other seeds: rare events make p-values too small now and then
-                again = result(check(pool, row["name"], 4 * options.runs, options.steps, options.seed + 10 ** 6, options.workers))
+                again = result(check(pool, row["name"], 4 * options.runs, options.steps, options.seed + 10 ** 6, options.workers, options.backend))
                 again["failed"] = again["p"] < limit
                 row = again
             results.append(row)

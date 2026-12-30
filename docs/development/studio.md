@@ -127,7 +127,7 @@ from that one, and going back restores it.
 A **project file** (`*.biolgca.json`) is the document with its arrays added under `"arrays"`. A **model
 file** is the plain `ModelSpec` JSON (patterns filled in, muted rules left out). Both can be opened.
 
-`studio.backend` (`"fast"` or `"numpy"`) is the user's choice of what runs the rules; without it, the compiled core
+`studio.backend` (`"fast"`, `"gpu"` or `"numpy"`) is the user's choice of what runs the rules; without it, the compiled core
 does if it is installed. A project file also has `studio.ran`: `{backend, lgca_core or numpy (the version), biolgca,
 seed, steps, changes}` of the run in the window. If another core is installed where the project is opened, a notice
 says that the same seed may give another run. A model file has no place for this, so that it is the last line of the
@@ -226,6 +226,10 @@ arrays, each starting at a multiple of 8.
             "trait_values:kappa": {"dtype": "f4", "shape": [1234], "offset": 54000}}}
 ```
 
+A model that runs on the graphics card sends the cells as the card packs them. If all channels of a node fit into 32
+bits, `bits` (shape `dims`, `u1`, `u2` or `u4`) is there instead of `counts`, with a bit for each channel, the first one lowest;
+the header then has `channels: [n_species, K]`. A million nodes with six channels are 1 MB.
+
 `counts` is `dims + (n_species, K)` in C order, also with one species and for identity-based models
 (`u1`, `u2` or `u4`). Fields with one value per node have the shape `dims`, vector fields `dims + (d,)`;
 a mean trait is NaN where a node is empty. `series` holds the measurements of every step since the last
@@ -269,7 +273,9 @@ frame. `run` grows by one whenever the model is built again: clear histories whe
 velocitychannels, restchannels, volume_exclusion, identity_based, family` (`classical`, `nove`, `ib`,
 `nove_ib`), `capacity, c` (velocity vectors, one `[x, y, ...]` per velocity channel), `fields: [{name,
 vector}]`, `traits: [names]`, `measures: [{name, label}]`, `operators: [{id, name, kind, compiled,
-reason}]` (`reason`: why a rule runs in NumPy), `backend: {available, fast, reason}` (`reason`: why the whole model does).
+reason}]` (`reason`: why a rule runs in NumPy), `backend: {available, fast, reason, gpu}` (`reason`: why the whole model does;
+`gpu: {wanted, runs, missing, reason}`: whether the user chose the graphics card and it runs the model, why there is none here,
+and what in the model it cannot take).
 
 Lattice geometry in the plane (y points up): square `(x, y)`; hex `(x + 0.5 * (y % 2 == 0), y * sqrt(3)/2)`;
 1D `x`. After a step, a cell in velocity channel `i` at node `r` came from `r - c_i`: views may let it
@@ -284,6 +290,15 @@ down runs in NumPy as before: rules that loop over cells or nodes, and the inflo
 A seed gives other random numbers in the core than in NumPy, so another run of the same model: files say which of them
 ran it. The session measures in the core and copies the cells to
 Python only for a frame (`model.step(export=False)`).
+
+On the graphics card (`lgca/gpu/`, `architecture.md`) a session makes many steps at once, as many as fit between two
+pictures. The card adds up the cells per channel, the occupied nodes and the fields after every one of them, so that the
+measurements stay complete, and packs the picture. Python passes both on without looking at single nodes. The arrays of the
+model are filled only when something else reads them: a click on a node, a file, a bookmark. Every change of a rule or a
+parameter works as before. Sweeps run in the compiled core, whose processes do not share a card.
+
+States for undo and for the way back (`snapshot`) share with the model what never changes, such as the coordinates and
+the matrices of field equations. Without that, a few of them fill the memory of a page at a million nodes.
 
 ## Rules written in Python
 
@@ -313,7 +328,7 @@ same seeds, so that they can be compared run by run.
 The answer, and that of `GET /api/sweep/<id>`, is `{id, state, done, total, paths, steps, measures, rows, failed,
 error, seconds}` with `state` one of `running`, `done`, `failed`, `cancelled`, and a row `{values: [one per path],
 seed, result, results: {measure: value}, backend, error}`: `result` is the first measure at the end, null if the run
-failed; `backend` is what ran it, e.g. `lgca_core 0.1.0`. The table has one row per run, with numbers in full. The page
+failed; `backend` is what ran it, e.g. `lgca_core 0.2.0`. The table has one row per run, with numbers in full. The page
 calculates means, standard errors and 95% intervals (t distribution) from the rows, and the picture says which it shows.
 `DELETE` stops the runs; the rows so far stay, also for the `.csv`. One sweep runs at a time (otherwise 409), in at
 most eight processes and half of the processors that the server may use (`taskset` limits them).
@@ -705,7 +720,8 @@ does not fit the model falls back, without being changed); `follow.js` shows wha
 model gains (cell types, a field), unless the user has chosen a view: then the button of the mode gets a dot;
 `stage.js` connects frames, pointer and clock;
 `renderer/` draws: `geometry.js` (positions, channels within a node), `derive.js` (density, flux, colour
-ranges, light from above for 3D cells), `camera.js`,
+ranges, light from above for 3D cells), `packed.js` (the same from `bits`, looked up in tables that `derive.js` fills),
+`camera.js`,
 `history1d.js` (rows of a kymograph), `shaders.js`, `renderer.js`; `overlay.js` draws
 axes, scale bar and outlines on a 2D canvas above. `geometry.js`, `derive.js`, `camera.js` and `colormaps.js`
 use no DOM, so they also load in Node (from a folder whose `package.json` says `"type": "module"`). A

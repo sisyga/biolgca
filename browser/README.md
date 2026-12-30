@@ -22,11 +22,17 @@ into files that it does serve, without the modules that no example uses.
 | `worker.js` | loads Python and calls `browser.py` |
 | `bridge.js` | in the page: replaces `fetch('/api/…')`, `WebSocket` and downloads |
 | `modules.mjs` | runs all examples in Node and lists the modules that they use, for `--artifact` |
-| `tests/` | checks in real browsers |
+| `tests/` | checks in real browsers; `studio_page.js` puts the files of a branch on top of the published page, to try them on another computer |
 
 A comparison of parameter values runs in a second worker, so that the model on the stage goes on at its speed. It takes
 about 300 MB, and is closed after a minute without work. Phones and tablets do without it: there the model and the
 comparison take turns.
+
+The graphics card runs a model if the browser has WebGPU and can make Python wait for it (WebAssembly's stack switching).
+While Python waits, other messages come in: everything that uses a model holds the lock `models` in `browser.py`.
+
+Everything longer than a word goes between Python and JavaScript as a view of memory (`taken` and `given` in `worker.js`,
+`lgca/gpu/card.py`). Pyodide's own conversions of `bytes` and `str` fail for what lies above 2 GB, which large lattices reach.
 
 ## The published page
 

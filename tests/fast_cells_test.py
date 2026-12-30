@@ -376,7 +376,7 @@ def test_the_core_refuses_programs_that_do_not_fit():
 
     def add(*stages, registers=8, version=1):
         stages = [(before, np.array(code, dtype=np.int32), over) for before, code, over in stages]
-        return core.add_program(stages, [1.0], registers, [], None, None if version is None else (version, None, None, []))
+        return core.add_program(stages, [1.0], registers, [], [], None, None if version is None else (version, None, None, []))
 
     copy_one, fill, read = [61, 1, 1, 1, 0], [2, 0, 2, cell, 0], [1, 1, 1, 1, cell]
     divide = [(9, 1, [cell], [], [])]
@@ -390,7 +390,8 @@ def test_the_core_refuses_programs_that_do_not_fit():
             ([([], read, 1)], {}),  # never written
             ([([], fill, 1), (divide, read, 2)], {"version": 2}),  # written for the cells before the division
             ([([], [1, 1, 1, 1, nodes], 1)], {}),  # nodes read as cells
-            ([([(0, 0, [nodes], [None], [1.0])], [], 0)], {})]:
+            ([([(1, 0, [nodes], [None], [])], [], 0)], {}),  # a sum that goes nowhere
+            ([([], [96, 1, 2, 1, nodes, 0], 0)], {})]:  # a sum over neighbours that nobody has described
         with pytest.raises(ValueError):
             add(*stages, **options)
     with pytest.raises((ValueError, OverflowError)):

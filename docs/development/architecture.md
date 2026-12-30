@@ -59,14 +59,20 @@ without a second version of any rule:
    guard: where it turns out otherwise, the step stops, is taken back, and the other branch is recorded. What cannot be
    recorded raises `TraceError`, and NumPy runs the rule; its text is the reason in `report()`. `lgca.fast.outside` looks
    for what a function uses besides the state, so that rules with a memory are not recorded.
-2. **Plan.** `lgca.fast.program` sorts the operations of all rules in a row into stages: within a stage every node can be
-   computed on its own; sums over neighbours, over the lattice or over the cells of a node come between stages. It drops
-   what nobody reads and numbers the registers. `lgca.fast.fields` does the same for reactions and calls the solvers of
-   the core.
-3. **Run.** `rust/src/machine.rs` runs a stage in blocks of nodes or cells, operation by operation. The cells of
-   identity-based models are a table (`population.rs`); a division appends rows and makes a new version of the table, for
-   which the sums over the cells are computed again. The random numbers of a block depend on the seed, the step, the stage
-   and the block. `lgca.fast.table` moves the cells and traits between the table and the model.
+2. **Plan.** `lgca.fast.program` sorts the operations of all rules in a row into stages: within a stage every node can
+   be computed on its own, from what earlier stages have stored for it and its neighbours; sums over the lattice or over
+   the cells of a node come between stages. It drops what nobody reads and numbers the registers. `lgca.fast.fields`
+   does the same for reactions and calls the solvers of the core.
+3. **Run.** `rust/src/machine.rs` runs a stage in blocks of 128 nodes or cells, operation by operation. For blocks where
+   all channels are empty, or all full, `shortcut.rs` makes a shorter program when a program is added: it follows what
+   is then known (no cells, no births, a single arrangement) and leaves out the operations on which nothing unknown
+   depends. The cells of identity-based models are a table (`population.rs`); a division appends rows and makes a new
+   version of the table, for which the sums over the cells are computed again. The random numbers of a block depend on
+   the seed, the step, the stage and the block. Several threads share the blocks, 16 at a time (`team.rs`); they start
+   with each call from Python and end with it. Nothing that is computed may depend on the thread: random numbers belong
+   to blocks, or to chunks of 2048 nodes for the draws among the cells of a node, and sums over the lattice are added up
+   by chunks. The field solvers use one thread, and so does WebAssembly. `lgca.fast.table` moves the cells and traits
+   between the table and the model.
 
 The arrays of the model are brought up to date after `step()` and `advance()`, or when somebody asks
 (`backend.export()`); changes that Python makes in between are noticed by comparison. A step that fails is taken back with a
@@ -77,6 +83,29 @@ What to keep in mind when changing rules or the state: a new method of `LatticeS
 `report()` no reason (`tests/fast_test.py` checks the examples); the interface between Python and Rust has a number
 (`INTERFACE`), which rises with every change that an older core would misunderstand. After a change of how anything is
 drawn, run `benchmarks/backend_agreement.py`.
+
+## Graphics card
+
+`model.use_backend("gpu")` gives the steps to `lgca.gpu.engine.GpuBackend`. It records the rules as above, and
+`lgca.gpu.translate` writes the programs as shaders in WGSL, one per stage, which run through WebGPU: the package `wgpu`,
+or the browser in Pyodide (`lgca.gpu.card`). `lgca.gpu.core.GpuCore` has the methods of `lgca_core.Core` that the engine
+uses. Everything lies in one buffer in single precision, with volume exclusion one bit per channel. Many steps go to the
+card at once, about 50 ms of them; it stops by itself where a guard fails. `lgca.gpu.fields` solves implicit and steady
+field equations by an iteration without sums over the lattice, whose number of rounds follows from the matrix.
+
+A model runs on the card as a whole or not at all: where something has no shader (cells with labels and traits, reactions
+that depend on their field, `solver="explicit"`, rules that NumPy runs), the compiled core takes over and
+`model.backend.refusal` says why. A small lattice is slower on the card than in the core, because reading the
+state back takes some milliseconds.
+
+`lgca.gpu.views` is for a program that watches the run, such as Studio: `backend.watch()` lets the card sum the cells and
+fields after every step, `backend.sums()` gives these numbers, and `backend.picture(fields)` the state in a compact form. Both
+come without `model.lgca` being filled.
+
+`tests/gpu_test.py` compares every draw with its exact distribution, on any adapter, also Mesa's in software
+(`apt install mesa-vulkan-drivers`). Cards round differently: `browser/tests/gpu_page.js` and `gpu_tests.py` run the same
+tests in the page of Studio on a real one, and `benchmarks/backend_agreement.py --backend gpu` compares whole models
+with NumPy.
 
 ## The get_lgca front door
 

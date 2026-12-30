@@ -2,6 +2,7 @@
 import { signal, effect, batch } from './lib.js';
 import { catalogue, doc, info, status, problems, frame, series, speed, view, onDocumentChange } from './store.js';
 import { toast } from './ui.js';
+import { withCounts } from './view/renderer/packed.js';
 
 const newSession = () => {
   const id = [...crypto.getRandomValues(new Uint8Array(9))].map((byte) => byte.toString(36)).join('');
@@ -105,7 +106,7 @@ function onFrame(buffer) {
     const size = meta.shape.reduce((product, n) => product * n, 1);
     const array = { data: new TYPES[meta.dtype](buffer, 4 + length + meta.offset, size), shape: meta.shape, min: meta.min, max: meta.max };
     const [kind, label] = name.split(/:(.*)/s);
-    if (kind === 'counts') { next.counts = array.data; next.shape = meta.shape; } else if (kind === 'field') next.fields[label] = array;
+    if (kind === 'bits') withCounts(Object.assign(next, { bits: array.data, channels: header.channels, shape: [...meta.shape, ...header.channels] })); else if (kind === 'counts') { next.counts = array.data; next.shape = meta.shape; } else if (kind === 'field') next.fields[label] = array;
     else if (kind === 'trait') next.traits[label] = array; else if (kind === 'trait_values') next.traitValues[label] = array;
   }
   socket.send(JSON.stringify({ type: 'ack', frame: header.frame }));

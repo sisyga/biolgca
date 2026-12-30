@@ -2,8 +2,8 @@
 
 The machine goes through the lattice in blocks of nodes, or through the table of cells in blocks of cells. Values of
 neighbours, of the whole lattice, or of all cells at a node need a pass over all of them first, so the operations are
-sorted into *stages*: everything that can be computed before the first such pass, then between the first and the
-second, and so on. A stage is one for nodes or one for the cells of one version of the table (:mod:`lgca.fast.cells`).
+sorted into *stages*: everything that can be computed before anybody asks for such values, then what needs them, and
+so on. A stage is one for nodes or one for the cells of one version of the table (:mod:`lgca.fast.cells`).
 Values that a later stage needs are kept in arrays ("globals"); all others live in registers, one per value that is
 needed at the same time. Values that are the same everywhere are computed again wherever they are needed.
 """
@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .record import LATTICE, OPS
+from .record import ELSEWHERE, LATTICE, OPS
 
 __all__ = ["EXACT", "Program", "assemble"]
 
@@ -22,7 +22,7 @@ EXACT = 2 ** 53  # the machine calculates with floats, which hold smaller intege
 _TOO_LARGE = 2 ** 31 - 1  # the guard TOO_MANY of rust/src/machine.rs
 
 _READS = ("cell", "global", "step", "table")  # cheap to read again in every stage
-_PASSES = {"neighbours": 0, "lattice_sum": 1, "lattice_max": 2, "lattice_min": 3, "count": 4, "tally": 5, "choose": 6,
+_PASSES = {"lattice_sum": 1, "lattice_max": 2, "lattice_min": 3, "count": 4, "tally": 5, "choose": 6,
            "place": 7, "arrange": 8, "divide": 9, "found": 10}
 
 
@@ -42,12 +42,13 @@ class Program:
     constants: list = field(default_factory=list)
     registers: int = 0
     commits: list = field(default_factory=list)
+    sums: list = field(default_factory=list)  # over neighbours: (number of the table in the core, weights)
     globals: list = field(default_factory=list)
 
     def placed(self, place):
         """What ``add_program`` takes: ``place`` gives the number in the core for the name of a global.
 
-        Returns ``(stages, constants, registers, commits)`` and what the program leaves in the table of cells.
+        Returns ``(stages, constants, registers, commits, sums)`` and what the program leaves in the table of cells.
         """
         places = [place(key) for key in self.globals]
 
@@ -60,18 +61,20 @@ class Program:
         if self.table is not None:
             version, alive, channel, traits = self.table
             finish = version, *numbers((alive, channel)), [tuple(numbers(own)) for own in traits]
-        return (stages, self.constants, self.registers, [tuple(numbers(own)) for own in self.commits]), finish
+        return (stages, self.constants, self.registers, [tuple(numbers(own)) for own in self.commits],
+                self.sums), finish
 
 
-def assemble(recorder, cells, fields) -> Program:
+def assemble(recorder, cells, fields, exact=EXACT) -> Program:
     """The program that computes the values ``cells`` (one per channel) and ``fields`` (key of a global -> value).
 
-    ``cells`` is None for identity-based models, whose cells ``recorder.population`` holds.
+    ``cells`` is None for identity-based models, whose cells ``recorder.population`` holds. ``exact``: smaller integers
+    are held without rounding.
     """
     made_by, constants, domain, population = recorder.made_by, recorder.constants, recorder.domain, recorder.population
     # first, because they record operations: how daughters get traits that were set before the division, and checks
     outputs = _outputs(population)
-    inexact = _inexact(recorder, [*fields.values(), *outputs.values()])
+    inexact = _inexact(recorder, [*fields.values(), *outputs.values()], exact)
     kinds = 1 if population is None else 1 + population.version
 
     def align(stage, own):
@@ -89,7 +92,7 @@ def assemble(recorder, cells, fields) -> Program:
             stage = 0
         elif name in LATTICE:
             stage = before + 1
-        elif name in ("gather", "carry"):  # the first operand is read from an array
+        elif name in ELSEWHERE:  # the first operand is read from an array
             stored = stage_of[operands[0]] + (made_by[operands[0]][0] not in (*LATTICE, "global"))
             stage = align(max([stored, *(stage_of[value] for value in operands[1:])]), own)
         else:
@@ -145,8 +148,8 @@ def assemble(recorder, cells, fields) -> Program:
         if name in LATTICE:
             passes.setdefault(stage_of[value], []).append(made_by[value])
         if name not in _READS and (domain[value] is not None or name in LATTICE):
-            for operand in operands[:1] if name in ("gather", "carry") else operands:
-                cross(operand, stage_of[value], name in LATTICE or name in ("gather", "carry"))
+            for operand in operands[:1] if name in ELSEWHERE else operands:
+                cross(operand, stage_of[value], name in LATTICE or name in ELSEWHERE)
     for stage, _, value, _ in sinks + ends:
         cross(value, stage)
 
@@ -190,10 +193,8 @@ def assemble(recorder, cells, fields) -> Program:
                 places[result] = work(kind)
                 released.setdefault(crossing.get(result, stage), []).append((kind, places[result]))
                 targets.append(places[result])
-            table, weights = extra if name == "neighbours" else (domain[operands[0]] or 0, ())
-            if name == "arrange":
-                weights = (extra,)
-            before.append((_PASSES[name], table, sources, targets, [float(w) for w in weights]))
+            weights = [float(extra)] if name == "arrange" else []
+            before.append((_PASSES[name], domain[operands[0]] or 0, sources, targets, weights))
         for kind, own in released.pop(stage - 1, ()):  # read by the passes above for the last time
             free[kind].append(own)
         goals = [("guard", value, number) for at, _, value, number in sinks if at == stage]
@@ -216,7 +217,7 @@ def assemble(recorder, cells, fields) -> Program:
                 goals.append(("store", value, own))
             else:
                 goals.append(("put", value, target))
-        code = writers.write(goals, stage, recorder, stage_of, places, place)
+        code = writers.write(goals, stage, recorder, stage_of, places, place, program.sums)
         program.stages.append((before, code, stage % kinds if len(code) else 0))
     if population is not None:
         program.table = (population.version, kept.get(("table", "alive")), kept.get(("table", "channel")),
@@ -250,14 +251,14 @@ def _outputs(population) -> dict:
     return outputs
 
 
-def _inexact(recorder, outputs) -> list:
+def _inexact(recorder, outputs, exact) -> list:
     """Values that are not 0 where an integer has grown so large that floats round it, in products, e.g. of a hash, and in
     what the step leaves behind, e.g. codes of lineages. NumPy then has to go on."""
     constants, bounds, whole = recorder.constants, recorder.bounds, recorder.whole
     large = [value for name, (value, *_), _, _ in recorder.instructions if name in ("mul", "pow") and value in whole]
     large += [value for value in outputs if value in whole]
-    limits = {value: max(map(abs, bounds.get(value, (EXACT,)))) for value in dict.fromkeys(large) if value not in constants}
-    return [recorder.do("le", recorder.constant(EXACT), recorder.do("abs", value)) for value, limit in limits.items() if limit >= EXACT]
+    limits = {value: max(map(abs, bounds.get(value, (exact,)))) for value in dict.fromkeys(large) if value not in constants}
+    return [recorder.do("le", recorder.constant(exact), recorder.do("abs", value)) for value, limit in limits.items() if limit >= exact]
 
 
 def _operands(needed, made_by, goals):
@@ -274,7 +275,7 @@ class _Writer:
         self.constants = constants  # value -> register
         self.registers = len(constants)
 
-    def write(self, goals, stage, recorder, stage_of, places, place):
+    def write(self, goals, stage, recorder, stage_of, places, place, sums):
         made_by, domain = recorder.made_by, recorder.domain
         steps, seen = [], set()  # instructions in an order in which operands come first
 
@@ -289,10 +290,19 @@ class _Writer:
                 if elsewhere:
                     seen.add(value)
                     steps.append(("global", (value,), (), places[value]))
-                elif name in ("table", "gather", "carry"):
+                elif name == "table":
                     seen.add(value)
-                    steps.append((name, results, (), extra if name == "table" else (
-                        place(made_by[operands[0]][3]) if made_by[operands[0]][0] == "global" else places[operands[0]])))
+                    steps.append((name, results, (), extra))
+                elif name in ELSEWHERE:
+                    seen.add(value)
+                    own = made_by[operands[0]]
+                    source = place(own[3]) if own[0] == "global" else places[operands[0]]
+                    if name == "neighbours":
+                        own = extra[0], [float(w) for w in extra[1]]
+                        if own not in sums:
+                            sums.append(own)
+                        source = source, sums.index(own)
+                    steps.append((name, results, (), source))
                 elif ready or not operands:
                     if value not in seen:
                         seen.update(results)
@@ -321,7 +331,7 @@ class _Writer:
                     free.append(self.registers)
                     self.registers += 1
                 registers[value] = free.pop()
-            named = [extra] if name in _NAMED else []
+            named = list(extra) if name == "neighbours" else [extra] if name in _NAMED else []
             read = operands
             if name == "until":
                 named, read = [len(code) - start], operands[:5]
@@ -336,7 +346,7 @@ class _Writer:
         return np.asarray(code, dtype=np.int32)
 
 
-_PLACED = tuple(OPS[name] for name in ("global", "store", "trait", "gather", "carry"))
+_PLACED = tuple(OPS[name] for name in ("global", "store", "trait", *sorted(ELSEWHERE)))
 _NAMED = ("cell", "global", "store", "put", "guard", "table", "trait", "gather", "carry")  # an index among the operands
 
 

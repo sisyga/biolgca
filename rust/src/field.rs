@@ -12,6 +12,7 @@ use crate::machine::Machine;
 use crate::multigrid::Multigrid;
 use crate::runge_kutta::{self, Stages, RK23, RK45};
 use crate::solver::{self, Chain, Chebyshev, Space};
+use crate::team::Team;
 use crate::stencil::{dot, largest, total, usable, widest, Stencil};
 use crate::{wrong, Core};
 
@@ -64,7 +65,7 @@ impl Reaction<'_> {
     /// Leaves production and loss rate in the machine; false if they are not finite or negative.
     fn evaluate(&mut self, c: &[f64]) -> bool {
         self.machine.globals[self.field].copy_from_slice(c);
-        self.machine.step(self.program, 0, self.step, false).is_none()
+        self.machine.step(self.program, 0, self.step, false, &Team::alone()).is_none()
             && usable(&self.machine.globals[self.made]) && usable(&self.machine.globals[self.lost])
     }
 }

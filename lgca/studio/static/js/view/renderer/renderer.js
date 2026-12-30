@@ -2,7 +2,8 @@
 // lattice (`setLayout`), the look (`setLook`), a frame (`setFrame`) and a camera.
 import { Program, DataTexture } from './gl.js';
 import * as SHADERS from './shaders.js';
-import { density, flux, movesInSpace, speciesColours, occupied, extent, lightFromAbove, AutoRange } from './derive.js';
+import { movesInSpace, speciesColours as speciesColoursOf, extent, lightFromAbove, AutoRange } from './derive.js';
+import { density, flux, speciesColours, occupied } from './packed.js';
 import { frameFits, visibleNodes, nodePosition } from './geometry.js';
 import { History1D } from './history1d.js';
 import { stops, dimmed, lookupTable, onPaper, mix, sample, directionColour, COLORMAPS } from '../colormaps.js';
@@ -170,13 +171,13 @@ export class Renderer {
     return this.once(`values:${mode}`, () => {
       const { frame, layout, look, textures } = this;
       if (mode === 'density' || mode === 'flow') {
-        const max = density(frame.counts, layout, look.species, this.scalar);
+        const max = density(frame, layout, look.species, this.scalar);
         textures.values.fill('r', TEXTURE_WIDTH, this.rows, this.scalar);
         return { kind: mode === 'flow' ? 0 : 1, range: this.range(look.species === null ? 'density' : `density:${look.species}`, 0, max, { whole: true }) };
       }
       if (mode === 'flux') {
         this.vector ??= new Float32Array(2 * this.room);
-        const max = flux(frame.counts, layout, look.species, this.vector);
+        const max = flux(frame, layout, look.species, this.vector);
         textures.values.fill('rg', TEXTURE_WIDTH, this.rows, this.vector);
         return { kind: 2, range: this.range('flux', 0, max, {}) };
       }
@@ -189,8 +190,8 @@ export class Renderer {
   spaceMoves(side = this.side ?? 1) {
     const { look, layout, textures, block } = this, cut = look.cut && { axis: 'xyz'.indexOf(look.cut.axis), at: look.cut.at, side }; this.side = side;
     return this.once(`moves:${block}:${cut ? [cut.axis, cut.at, side] : ''}`, () => {
-      this.vector ??= new Float32Array(4 * this.room); flux(this.frame.counts, layout, look.species, this.vector, 4);
-      const light = this.light(), cells = density(this.frame.counts, layout, look.species, this.scalar2), found = movesInSpace(this.vector, this.scalar2, light, layout, block, cut, this.moves), count = found.moving + found.still;
+      this.vector ??= new Float32Array(4 * this.room); flux(this.frame, layout, look.species, this.vector, 4);
+      const light = this.light(), cells = density(this.frame, layout, look.species, this.scalar2), found = movesInSpace(this.vector, this.scalar2, light, layout, block, cut, this.moves), count = found.moving + found.still;
       this.moves = found.data;
       const rows = Math.ceil((2 * count) / TEXTURE_WIDTH), had = textures.moves.key ? textures.moves.height : 0;
       textures.moves.allocate('rgbaf', TEXTURE_WIDTH, Math.max(1, had, rows)); if (rows) textures.moves.write(0, rows, this.moves.length >= 4 * TEXTURE_WIDTH * rows ? this.moves : (this.moves = grown(this.moves, 4 * TEXTURE_WIDTH * rows)));
@@ -201,13 +202,13 @@ export class Renderer {
   /** Nodes along each axis that share an arrow: more where nodes are small on the screen or the lattice is so full that arrows hide each other. */
   blockFor(size) {
     const { layout, look, block } = this, far = Math.max(1, Math.min(16, Math.ceil(ROOM / size - (block > 1 ? 0 : 0.1)))); if (look.cut) return far;
-    const full = this.once(`full:${look.species}`, () => { density(this.frame.counts, layout, look.species, this.scalar2); let n = 0; for (let i = 0; i < layout.N; i += 1) if (this.scalar2[i]) n += 1; return n / layout.N; });
+    const full = this.once(`full:${look.species}`, () => { density(this.frame, layout, look.species, this.scalar2); let n = 0; for (let i = 0; i < layout.N; i += 1) if (this.scalar2[i]) n += 1; return n / layout.N; });
     return Math.max(far, full > (block > 1 ? 0.25 : 0.35) ? 2 : 1);
   }
   mixture(texture, far = false) {
     const { frame, layout } = this; this.bytes ??= new Uint8Array(4 * this.room);
-    const top = this.once('top', () => density(frame.counts, layout, null, this.scalar2)), range = this.range('species', 0, top, { whole: true });
-    speciesColours(frame.counts, layout, this.palette, far ? Math.min(4, range[1]) : range[1], this.bytes, this.look.paper, far ? 0.62 : undefined);
+    const top = this.once('top', () => density(frame, layout, null, this.scalar2)), range = this.range('species', 0, top, { whole: true });
+    speciesColours(frame, layout, this.palette, far ? Math.min(4, range[1]) : range[1], this.bytes, this.look.paper, far ? 0.62 : undefined);
     texture.fill('rgba', TEXTURE_WIDTH, this.rows, this.bytes);
     return { kind: 3, range };
   }
@@ -223,7 +224,7 @@ export class Renderer {
     return this.once('flux', () => {
       if (this.look.mode === 'flux') return { ...this.values('flux'), texture: this.textures.values };
       const { layout } = this; this.vector ??= new Float32Array(2 * this.room);
-      const max = flux(this.frame.counts, layout, this.look.species, this.vector, 2);
+      const max = flux(this.frame, layout, this.look.species, this.vector, 2);
       this.textures.flux.fill('rg', TEXTURE_WIDTH, this.rows, this.vector);
       return { range: this.range('flux', 0, max, {}), texture: this.textures.flux };
     });
@@ -252,7 +253,7 @@ export class Renderer {
   }
   cellInstances() {
     return this.instancesOf(`cells:${this.look.species}`, (out) => {
-      const { layout } = this, count = occupied(this.frame.counts, layout, out, this.look.species);
+      const { layout } = this, count = occupied(this.frame, layout, out, this.look.species);
       if (layout.d === 3) { const light = this.light(), slots = layout.S * layout.K; for (let i = 0; i < 2 * count; i += 2) out[i + 1] = (Math.min(out[i + 1], 0xffffff) | (light[Math.floor(out[i] / slots)] << 24)) >>> 0; }
       return count;
     });
@@ -260,7 +261,7 @@ export class Renderer {
   /** 3D: the light at every node (derive.js), in the upper byte of the lists of sprites. */
   light() {
     return this.once('light', () => {
-      const { layout } = this, top = density(this.frame.counts, layout, this.look.species, this.scalar2);
+      const { layout } = this, top = density(this.frame, layout, this.look.species, this.scalar2);
       this.lights ??= new Uint8Array(layout.N); return lightFromAbove(this.scalar2, layout, this.lights, 0.9 / Math.max(2, Math.min(top, layout.K)));
     });
   }
@@ -268,7 +269,7 @@ export class Renderer {
     return this.instancesOf(all ? 'all' : `nodes:${this.look.species}`, (out) => {
       const { N } = this.layout; let n = 0;
       if (all) { for (; n < N; n += 1) { out[2 * n] = n; out[2 * n + 1] = 1; } return N; }
-      const light = this.layout.d === 3 ? this.light() : null, most = density(this.frame.counts, this.layout, this.look.species, this.scalar2); this.mostCells = Math.max(1, most);
+      const light = this.layout.d === 3 ? this.light() : null, most = density(this.frame, this.layout, this.look.species, this.scalar2); this.mostCells = Math.max(1, most);
       for (let i = 0; i < N; i += 1) if (this.scalar2[i]) { out[2 * n] = i; out[2 * n + 1] = light ? (this.scalar2[i] | (light[i] << 24)) >>> 0 : this.scalar2[i]; n += 1; }
       return n;
     });
@@ -427,7 +428,7 @@ export class Renderer {
       const buffer = this.rowBuffer;
       for (let row = start; row < history.count; row += 1) {
         const base = (row % H) * lx;
-        if (mode === 'species') speciesColours(history.species.subarray(base * S, (base + lx) * S), { N: lx, S, K: 1 }, this.palette, range[1], buffer, look.paper);
+        if (mode === 'species') speciesColoursOf(history.species.subarray(base * S, (base + lx) * S), { N: lx, S, K: 1 }, this.palette, range[1], buffer, look.paper);
         else for (let x = 0; x < lx; x += 1) { if (source === history.species) { let v = 0; for (let s = 0; s < S; s += 1) if (look.species === null || s === look.species) v += source[(base + x) * S + s]; buffer[x] = v; } else buffer[x] = source[base + x]; }
         textures.history.write(row % H, 1, buffer);
       }
@@ -438,7 +439,7 @@ export class Renderer {
 
   /** Channels with more than one cell near enough to be read: `[x, y, count]` in world units. */
   crowds(view, limit = 1500) {
-    const { layout, look, frame } = this, found = []; if (!frame || look.mode !== 'cells' || layout.d !== 2) return found;
+    const { layout, look, frame } = this, found = []; if (!frame || frame.bits || look.mode !== 'cells' || layout.d !== 2) return found;
     const { i0, i1, j0, j1 } = visibleNodes(layout, view), slots = layout.S * layout.K; if ((i1 - i0) * (j1 - j0) * slots > 40000) return found;
     for (let i = i0; i < i1; i += 1) for (let j = j0; j < j1; j += 1) {
       const node = i * layout.ly + j; let home = null;

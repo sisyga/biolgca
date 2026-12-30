@@ -59,7 +59,12 @@ gui = [
 # The compiled core for backend="fast" (lgca.fast), a package of its own with wheels for every platform. In this
 # repository `uv sync --extra fast` builds it from rust/, which needs Rust (see tool.uv.sources).
 fast = [
-    "biolgca-core>=0.1,<0.2",
+    "biolgca-core>=0.2,<0.3",
+]
+# The graphics card for backend="gpu" (lgca.gpu); rules that it cannot run go to the compiled core.
+gpu = [
+    "biolgca-core>=0.2,<0.3",
+    "wgpu>=0.33",
 ]
 plot3d = [
     "mayavi>=4.9",
@@ -103,10 +108,11 @@ biolgca = "lgca.cli:main"
 biolgca-core = { path = "rust" }
 
 [tool.setuptools]
-packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.fast", "lgca.schemas", "lgca.studio", "lgca.zoo"]
+packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.fast", "lgca.gpu", "lgca.schemas", "lgca.studio", "lgca.zoo"]
 
 [tool.setuptools.package-data]
 "lgca.schemas" = ["*.json"]
+"lgca.gpu" = ["*.wgsl"]
 # the page with its scripts, styles, bundled JavaScript libraries and fonts; the examples and the lessons
 "lgca.studio" = ["static/**/*", "examples/*.json", "lessons/*.json"]
 
