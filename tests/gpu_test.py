@@ -3,6 +3,7 @@
 Runs on any WebGPU adapter, also one in software (Mesa's llvmpipe); skipped without one.
 """
 
+import itertools
 import math
 from dataclasses import replace
 
@@ -16,9 +17,11 @@ pytest.importorskip("lgca_core")
 import fast_fields_test as own  # noqa: E402
 
 from lgca.fields import PDESpec  # noqa: E402
-from lgca.gpu.card import card  # noqa: E402
+from lgca.gpu import card as card_module  # noqa: E402
+from lgca.gpu.card import CardLostError, card  # noqa: E402
 from lgca.gpu.core import GpuCore  # noqa: E402
 from lgca.gpu.translate import UnsupportedError  # noqa: E402
+from lgca.lattice_state import LatticeState  # noqa: E402
 from lgca.model import build_model  # noqa: E402
 
 try:
@@ -32,7 +35,7 @@ NODES = 2 ** 17
 def draws(operation, given, outs=1, seed=1):
     """``outs`` arrays: what an operation of the recorded programs gives on every node for constant arguments."""
     core = GpuCore(NODES, 1, False)
-    core.set_moves([(0, 0, 0, 0, NODES)])
+    core.set_moves(np.zeros((1, 1, 1), dtype=int), np.zeros((1, 1, 1), dtype=int), np.zeros(NODES, dtype=int))
     places = [core.add_global(NODES) for _ in range(outs)]
     constants = [float(value) for value in given]
     first = len(constants)
@@ -205,7 +208,8 @@ def test_a_model_that_the_card_cannot_run_goes_on_in_the_core(terms, reason):
 
 # ------------------------------------------------------------------------------------- what Studio takes from the card
 
-EXAMPLES = ["start:flocking", "start:slime_mould", "start:cell_sorting", "start:spirals", "start:tumour_3d"]
+EXAMPLES = ["start:flocking", "start:slime_mould", "start:cell_sorting", "start:spirals", "start:tumour_3d", "start:evolution",
+            "zoo:clonal_go_or_grow"]
 
 
 def example(name):
@@ -219,7 +223,7 @@ def example(name):
 def test_sums_and_pictures_of_the_card_are_those_of_the_state(name):
     """All steps of a batch, measured on the card, and the packed picture after it."""
     from lgca.studio.documents import spec_from_document
-    from lgca.studio.frames import Look
+    from lgca.studio.frames import Look, measure
 
     spec, _ = spec_from_document(*example(name))
     batch, single = (build_model(spec, backend="gpu") for _ in range(2))
@@ -227,7 +231,8 @@ def test_sums_and_pictures_of_the_card_are_those_of_the_state(name):
     batch.backend.prepare(batch)
     batch._in_core(7, False)
     fields = list(spec.state.fields)
-    pieces, (cells, whole, values) = batch.backend.sums(), batch.backend.picture(fields)
+    traits = [trait for trait in batch.backend._traits() if trait != "family"]
+    pieces, (cells, whole, values, means) = batch.backend.sums(), batch.backend.picture(fields, traits)
     channels = np.concatenate([piece[1] for piece in pieces])
     occupied = np.concatenate([piece[2] for piece in pieces])
     assert len(channels) == 7
@@ -237,6 +242,16 @@ def test_sums_and_pictures_of_the_card_are_those_of_the_state(name):
         counts = look.counts.reshape(-1, *look.counts.shape[-2:])
         np.testing.assert_array_equal(channels[step], counts.sum(axis=0))
         assert occupied[step] == counts.any(axis=(1, 2)).sum()
+    if spec.state.identity_based:
+        found = measure(single.lgca, (), look)
+        for trait, (mean, spread) in pieces[-1][4].items():
+            if trait == "family":
+                assert mean[-1] == found["families"]
+            else:
+                np.testing.assert_allclose((mean[-1], spread[-1]), (found[f"trait:{trait}"], found[f"trait_sd:{trait}"]), rtol=1e-5, atol=1e-9)
+        for trait in traits:
+            np.testing.assert_allclose(means[trait], look.mean_trait(trait), rtol=1e-5, atol=1e-6)
+            np.testing.assert_allclose(np.sort(batch.backend.trait(trait)), np.sort(look.trait(trait)), rtol=1e-6)
     if whole:
         cells = (cells.ravel()[:, None].astype(np.uint32) >> np.arange(counts[0].size, dtype=np.uint32)) & 1
     np.testing.assert_array_equal(cells.reshape(counts.shape), counts)
@@ -244,7 +259,7 @@ def test_sums_and_pictures_of_the_card_are_those_of_the_state(name):
         np.testing.assert_array_equal(values[field], look.field(field).astype(np.float32))
 
 
-@pytest.mark.parametrize("name", ["start:flocking", "start:cell_sorting"])
+@pytest.mark.parametrize("name", ["start:flocking", "start:cell_sorting", "start:evolution", "zoo:clonal_go_or_grow"])
 def test_studio_on_the_card(name):
     """Playing in batches, other settings on the way, back to a state, and other engines: the same run as step by step."""
     from studio_test import Browser
@@ -258,7 +273,7 @@ def test_studio_on_the_card(name):
             pages.append(page)
             page.session.assets = assets
             info = page.ask("sync", document=document, restart=True)["info"]
-            assert info["backend"]["gpu"] == {"wanted": True, "runs": True, "missing": None, "reason": None}
+            assert info["backend"]["gpu"] == {"wanted": True, "runs": True, "missing": None, "reason": None, "against": None}
             for n in sizes:
                 page.ask("step", n=n)
         batches, single = pages
@@ -267,9 +282,11 @@ def test_studio_on_the_card(name):
             np.testing.assert_allclose(batches.session.history.values[key], values, rtol=1e-6, equal_nan=True)
         frame = batches.frames[-1]
         species, channels = frame["channels"]
-        bits = frame["data"]["bits"].astype(np.uint32)
-        counts = bits[..., None] >> np.arange(species * channels, dtype=np.uint32) & 1
-        np.testing.assert_array_equal(counts.reshape(*bits.shape, species, channels), batches.session._look().counts)
+        now = batches.session._look().counts
+        if (counts := frame["data"].get("counts")) is None:
+            bits = frame["data"]["bits"].astype(np.uint32)
+            counts = bits[..., None] >> np.arange(species * channels, dtype=np.uint32) & 1
+        np.testing.assert_array_equal(counts.reshape(now.shape), now)
 
         kept = batches.ask("snapshot")["snapshot"]
         batches.ask("step", n=5)
@@ -282,7 +299,9 @@ def test_studio_on_the_card(name):
             batches.ask("sync", document=document)
             batches.ask("step", n=2)
             assert batches.session._backend() == engine
-        assert batches.session.step_number == 51 and batches.session._look().counts.sum() == after.sum()
+        assert batches.session.step_number == 51
+        if not document["model"]["state"].get("identity_based"):  # nobody is born
+            assert batches.session._look().counts.sum() == after.sum()
     finally:
         for page in pages:
             page.session.close()
@@ -291,8 +310,7 @@ def test_studio_on_the_card(name):
 def test_studio_says_why_a_model_does_not_run_on_the_card():
     from studio_test import Browser, make_spec
 
-    spec = make_spec("ib")
-    page = Browser(replace(spec, space=replace(spec.space, dims=(40, 40))))
+    page = Browser(make_spec("ib", "moore"))
     try:
         page.document["studio"] = {**page.document.get("studio", {}), "backend": "gpu"}
         page.ask("sync", document=page.document)
@@ -302,3 +320,259 @@ def test_studio_says_why_a_model_does_not_run_on_the_card():
         assert "counts" in page.frames[-1]["data"]
     finally:
         page.session.close()
+
+
+@pytest.fixture
+def breaks(monkeypatch):
+    """``breaks(n)``: the card does not answer any more after ``n`` more questions; it is there again in the next test."""
+    own, left = card(), [math.inf]
+    monkeypatch.setattr(card_module, "_CARDS", [own])
+    monkeypatch.setattr(card_module, "_MISSING", [])
+    read = own.read
+
+    def answer(*place):
+        left[0] -= 1
+        if left[0] < 0:
+            raise CardLostError(RuntimeError("Device lost"))
+        return read(*place)
+
+    monkeypatch.setattr(own, "read", answer)
+    return lambda n: left.__setitem__(0, n)
+
+
+@pytest.mark.parametrize("name", ["start:slime_mould", "start:evolution"])
+def test_the_compiled_core_goes_on_where_the_card_breaks_off(name, breaks):
+    from lgca.studio.documents import spec_from_document
+
+    model = build_model(spec_from_document(*example(name))[0], backend="gpu")
+    model.advance(7)
+    cells = LatticeState(model.lgca).counts.sum()
+    breaks(3)
+    with pytest.warns(RuntimeWarning, match="goes on from step 7"):
+        model.advance(40)
+    assert model._step == 47 and not model.backend.on_card and "stopped working" in model.backend.refusal
+    assert name == "start:evolution" or LatticeState(model.lgca).counts.sum() == cells
+    assert "stopped working" in card_module.reason_not_to()
+
+
+@pytest.mark.parametrize("keeps", [True, False])
+@pytest.mark.parametrize("asks", ["step", "picture", "restart", "slider"])
+def test_studio_goes_on_where_the_card_breaks_off(keeps, asks, breaks):
+    from studio_test import Browser
+
+    document, assets = example("start:evolution")
+    document["studio"] = {**document.get("studio", {}), "backend": "gpu"}
+    page = Browser()
+    try:
+        page.session.assets = assets
+        page.ask("sync", document=document, restart=True)
+        page.ask("step", n=10)
+        if keeps:
+            page.ask("snapshot")
+        page.ask("step", n=10)
+        breaks(0)
+        known = 10 if keeps else 0
+        if asks == "step":
+            assert page.ask("step", n=5)["step"] == known
+        elif asks == "picture":
+            page.session._show()
+        elif asks == "slider":
+            page.session._export()
+        else:
+            page.ask("sync", document=document, restart=True)
+            assert page.ask("step", n=5)["step"] == (known := 0)
+        assert page.session.step_number == known and page.session.history.steps[-1] == known
+        assert any("stopped working" in one.get("message", "") for one in page.messages)
+        assert page.ask("step", n=5)["step"] == known + 5
+        assert page.session._backend() == "fast" and page.frames[-1]["step"] == known + 5
+    finally:
+        page.session.close()
+
+
+def test_a_card_without_room_leaves_the_model_to_the_core(monkeypatch):
+    create = card().device.create_buffer
+    monkeypatch.setattr(card_module, "_LARGE", 2 ** 10)
+
+    class Full:
+        def __getattr__(self, name):
+            return getattr(device, name)
+
+        def create_buffer(self, size, usage):
+            if size > 2 ** 16:
+                raise RuntimeError("Not enough memory left")
+            return create(size=size, usage=usage)
+
+    device = card().device
+    monkeypatch.setattr(card(), "device", Full())
+    model = build_model(many("classical", (100, 100)), backend="gpu")
+    model.advance(3)
+    assert "more than it has free" in model.backend.refusal and model._step == 3
+
+
+def test_studio_takes_a_real_card_without_being_asked(monkeypatch):
+    from lgca.studio.session import _wanted
+
+    for emulated, automatic in ((True, "fast"), (False, "gpu")):
+        monkeypatch.setattr(card(), "emulated", emulated)
+        assert ("emulated" in (card_module.reason_not_to() or "")) == emulated
+        assert [_wanted({"studio": {"backend": name}}) for name in (None, "gpu", "fast", "numpy")] == [automatic, "gpu", "fast", "numpy"]
+
+
+# ------------------------------------------------------------------------------------- individual cells
+
+def test_states_that_studio_keeps_change_nothing():
+    """Neither the run nor the number of labels, which would fill the memory with the traits of dead cells."""
+    from studio_test import Browser
+
+    document, assets = example("zoo:clonal_go_or_grow")
+    document["studio"] = {**document.get("studio", {}), "backend": "gpu"}
+    pages = [Browser(), Browser()]
+    try:
+        for page, keeps in zip(pages, (True, False)):
+            page.session.assets = assets
+            page.ask("sync", document=document, restart=True)
+            for _ in range(8):
+                page.ask("step", n=10)
+                if keeps:
+                    kept = page.ask("snapshot")["snapshot"]
+                    page.session._show()
+        first, second = (page.session for page in pages)
+        assert int(first.model.lgca.maxlabel) < 200  # those of the start
+        states = [LatticeState(first.snapshots[kept]["copy"].lgca)]
+        for own in (first, second):
+            own._export()
+            states.append(LatticeState(own.model.lgca))
+        kept, one, other = states
+        for state in (kept, one):
+            np.testing.assert_array_equal(state.cells.index, other.cells.index)
+            for name in ("r_b", "kappa", "family"):
+                np.testing.assert_array_equal(state.cells[name], other.cells[name])
+        assert first.model.lgca.maxlabel == len(np.unique(one.cells.label)) + sum(
+            label not in one.cells.label for label in range(int(second.history.values["cells"][0]))) - 1
+    finally:
+        for page in pages:
+            page.session.close()
+
+
+def cells_of(spec, steps, seed=1, **options):
+    """A model after some steps on the card, and its core."""
+    model = build_model(replace(spec, time=replace(spec.time, seed=seed)), backend="gpu", **options)
+    model.advance(steps)
+    assert model.backend.refusal is None
+    return model, getattr(model.backend, "core", None)
+
+
+def many(family, dims=(40, 40), operators=None, **state):
+    from studio_test import make_spec
+
+    spec = make_spec(family, "hex", operators=operators, **state)
+    return replace(spec, space=replace(spec.space, dims=dims))
+
+
+MUTATION = {"r_b": {"distribution": "normal", "scale": 0.02, "bounds": [0, 1]}}
+EVOLUTION = [{"name": "birth_death", "parameters": {"birth_rate": "r_b", "death_rate": 0.1, "mutation": MUTATION}}, {"name": "random_walk"}]
+
+
+@pytest.mark.parametrize("family", ["ib", "nove_ib"])
+def test_cells_keep_their_labels_and_traits(family):
+    """In walks nothing about a cell changes but its place; numbers come back from the card as they were."""
+    spec = many(family, operators=[{"name": "random_walk"}], traits={"r_b": 0.1, "kind": 3})
+    model, _ = cells_of(spec, 0)
+    traits, count = model.lgca.props, int(model.lgca.maxlabel) + 1
+    traits["r_b"][:], traits["kind"][:] = np.arange(count) / 7, np.arange(count)
+    state = LatticeState(model.lgca)
+    before, places = np.sort(state.cells.label), state.cells.index.copy()
+    model.advance(5)
+    cells = LatticeState(model.lgca).cells
+    np.testing.assert_array_equal(np.sort(cells.label), before)
+    np.testing.assert_array_equal(cells["r_b"], cells.label / 7)
+    np.testing.assert_array_equal(cells["kind"], cells.label)
+    assert cells["kind"].dtype.kind == "i" and not np.array_equal(cells.index, places)
+    assert model.backend.core.list.length and int(model.lgca.maxlabel) == count - 1
+
+
+@pytest.mark.parametrize("family", ["ib", "nove_ib"])
+def test_the_list_grows_with_the_cells(family, monkeypatch):
+    """The same run whether the list has room from the start or grows again and again."""
+    from lgca.gpu import cells
+
+    grow = [{"name": "birth_death", "parameters": {"birth_rate": 0.4, "death_rate": 0.0}}, {"name": "random_walk"}]
+    spec, runs, lengths = many(family, operators=grow, density=0.1, capacity=60), [], []
+    for fewest in (256, 2 ** 18):
+        monkeypatch.setattr(cells, "_FEWEST", fewest)
+        model, core = cells_of(spec, 12)
+        found = LatticeState(model.lgca).cells
+        assert len(np.unique(found.label)) == len(found.label)
+        runs.append((found.label, found.index, found.channel))
+        lengths.append(core.list.length)
+    assert lengths[0] < len(runs[0][0]) * 4 < lengths[1]
+    for one, other in zip(*runs):
+        np.testing.assert_array_equal(one, other)
+
+
+@pytest.mark.parametrize("family", ["ib", "nove_ib"])
+def test_batches_and_single_steps_give_the_same_cells(family):
+    spec = many(family, operators=EVOLUTION, traits={"r_b": 0.3})
+    batch, _ = cells_of(spec, 15)
+    single, _ = cells_of(spec, 0)
+    for _ in range(15):
+        single.step()
+    one, other = (LatticeState(model.lgca).cells for model in (batch, single))
+    np.testing.assert_array_equal(one.index, other.index)
+    np.testing.assert_array_equal(one["r_b"], other["r_b"])
+    assert len(np.unique(one["r_b"])) > 100 and one["r_b"].min() >= 0
+
+
+def test_a_large_lattice_loses_no_cell():
+    """More nodes than two rounds of 256 add up, and a list that is shorter than the lattice and grows."""
+    model, core = cells_of(many("nove_ib", (300, 300), EVOLUTION, traits={"r_b": 0.5}, density=0.5), 12)
+    counts, cells = LatticeState(model.lgca).counts, LatticeState(model.lgca).cells
+    np.testing.assert_array_equal(np.bincount(cells.index, minlength=300 * 300), counts.reshape(300 * 300, -1).sum(axis=1))
+    assert len(np.unique(cells.label)) == len(cells.label) == core.list.read_head()[8] > 100_000
+
+
+def test_families_and_their_ancestors(monkeypatch):
+    """New families have numbers without gaps, and the tree knows from which they descend; also if the card cannot note
+    all ancestors of a run at once."""
+    from lgca.gpu import cells
+
+    rules = [{"name": "birth_death", "parameters": {
+        "birth_rate": "r_b", "death_rate": 0.1, "mutation": {"probability": 0.5, "traits": MUTATION}, "new_family": True}}, {"name": "random_walk"}]
+    trees = []
+    for room in (2 ** 20, 700):
+        monkeypatch.setattr(cells, "_LOG", room)
+        model, _ = cells_of(many("nove_ib", operators=rules, traits={"r_b": 0.3}), 10)
+        tree, found = model.lgca.family_props, LatticeState(model.lgca).cells["family"]
+        assert len(tree["ancestor"]) == model.lgca.maxfamily + 1 > 1500 and found.max() <= model.lgca.maxfamily
+        assert all(0 <= parent < family for family, parent in enumerate(tree["ancestor"][2:], 2))
+        trees.append((list(tree["ancestor"]), found))
+    np.testing.assert_array_equal(trees[0][0], trees[1][0])
+    np.testing.assert_array_equal(trees[0][1], trees[1][1])
+
+
+@pytest.mark.parametrize("spread", [0.0, 1.0, 40.0])
+@pytest.mark.parametrize(("size", "count"), [(4, 2), (4, 3), (4, 4), (9, 2)])
+def test_cells_with_scores_of_their_own_share_the_channels(size, count, spread):
+    """All arrangements of cells on different channels, with ``P ~ exp(sum of the scores)``."""
+    nodes = 2 ** 15
+    core = GpuCore(nodes, size, True, True)
+    core.set_destinations(np.arange(size)[:, None], *np.zeros((2, size, 1), dtype=int), np.zeros(nodes, dtype=int))
+    slots = (np.arange(nodes)[:, None] * size + np.arange(count)).ravel()
+    core.set_table(slots, np.arange(1, len(slots) + 1), len(slots) + 1, 0)
+    scores = spread * np.random.default_rng(1).normal(size=(count, size))
+    selected, out, *own = (core.add_global(0) for _ in range(size + 2))
+    registers = size * count
+    constants = [*scores.ravel(), *range(count), 1.0]
+    code = [6, 1, 1, registers + count + 1, 0, 2, 0, 2, selected, registers + count]  # the channel says which cell this is
+    for k, place in enumerate(own):
+        code += [62, 1, count + 1, registers + count + 2, registers + count + 1, *(c * size + k for c in range(count)), 2, 0, 2, place, registers + count + 2]
+    stages = [([], np.array(code, dtype=np.int32), 1), ([(8, 1, [selected, *own], [out], [10.0])], np.zeros(0, dtype=np.int32), 0)]
+    program = core.add_program(stages, constants, registers + count + 3, [], [], None, (1, None, out, []))
+    assert core.run_program(program, 1, 1, 1, False) == (1, -1)
+    where, labels = core.table()
+    channels = (where[np.argsort(labels)] % size).reshape(nodes, count)
+    ways = list(itertools.permutations(range(size), count))
+    weights = np.array([scores[range(count), way].sum() for way in ways])
+    weights = np.exp(weights - weights.max())
+    number = {way: k for k, way in enumerate(ways)}
+    fits(np.array([number[tuple(own)] for own in channels.tolist()]), weights / weights.sum())

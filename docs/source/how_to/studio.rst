@@ -257,11 +257,18 @@ Save and go on
      - your own analysis with NumPy and pandas, ``pd.read_csv(file, comment="#")``
 
 The same seed gives the same cells if the same version of biolgca and the same
-engine run the model. There are two: NumPy and the compiled core, which is much
-faster and draws other random numbers. The word beside the speed says which of
-them runs the rules, and all files say which one ran the model. The script of
+engine run the model. There are three: NumPy, the compiled core and the graphics
+card, and each draws other random numbers. Studio takes the graphics card if
+there is one and it can run the model, else the compiled core, else NumPy. The
+word beside the speed says which of them runs the rules; click on it to choose
+another. All files say which one ran the model. The script of
 *This run* also repeats what you changed or drew on the way. If it needs the
 compiled core and the computer has none, it says so.
+
+A lattice can have up to 16.7 million nodes, for example 4000 × 4000 or
+250 × 250 × 250. Studio in the browser has 4 GB of memory for everything. If a
+model needs more, a message says so and the model you had stays: choose a
+smaller lattice or fewer cells.
 
 A rule from blocks is stored in the model file as data, in the parameters of a
 registered operator (``blocks.birth_death`` and so on, :mod:`lgca.blocks`).

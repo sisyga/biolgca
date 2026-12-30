@@ -19,6 +19,7 @@ import logging
 from abc import ABC, abstractmethod
 from copy import deepcopy
 import difflib
+from functools import cached_property
 from math import comb
 
 
@@ -273,6 +274,11 @@ def _validate_vector_field_shape(field, expected_shape, name):
 
 def channel_sum(nodes):
     """``nodes.sum(-1)``, for booleans and signed integers as a matrix product (two to four times faster)."""
+    if nodes.size > 2 ** 24 and nodes.ndim > 2 and nodes.dtype != object:  # the product makes int64 of all channels
+        total = np.empty(nodes.shape[:-1], dtype=np.int64)
+        for part in np.array_split(np.arange(len(nodes)), min(len(nodes), nodes.size // 2 ** 22)):
+            total[part[0]:part[-1] + 1] = channel_sum(nodes[part[0]:part[-1] + 1])
+        return total
     if nodes.dtype == bool:
         return nodes.view(np.uint8) @ np.ones(nodes.shape[-1], dtype=np.int64)
     if nodes.dtype == np.int64:
@@ -324,6 +330,34 @@ def _generate_permutations(K: int, n: int) -> np.ndarray:
 
 _MAX_PERMUTATION_CANDIDATES = 1_000_000
 _MAX_LAZY_CACHE_BYTES = 64 * 1024 * 1024
+
+
+class Coordinates:
+    """The coordinates of the nodes of lattices with two and more dimensions, made when somebody asks for them: those of a
+    large lattice take more memory than its cells."""
+
+    def _set_nonborder(self, *axes):
+        """The indices of the nodes inside the ghost layers from those along every axis. Read only: every one is stored once."""
+        for name in ("coord_pairs", "xcoords", "ycoords", "zcoords"):
+            vars(self).pop(name, None)
+        self.nonborder = tuple(np.broadcast_to(index, tuple(map(len, axes))) for index in np.ix_(*axes))
+
+    def _coordinates(self, axis):
+        """The logical coordinate along an axis for every node, starting with 0."""
+        shape = [-1 if own == axis else 1 for own in range(len(self.dims))]
+        return np.broadcast_to(np.arange(self.dims[axis], dtype=float).reshape(shape), self.dims).copy()
+
+    @cached_property
+    def coord_pairs(self):
+        return list(zip(*(index.flat for index in self.nonborder)))
+
+    @cached_property
+    def xcoords(self):
+        return self._coordinates(0)
+
+    @cached_property
+    def ycoords(self):
+        return self._coordinates(1)
 
 
 class LGCA_base(ABC):

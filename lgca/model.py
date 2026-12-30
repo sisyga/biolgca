@@ -9,6 +9,7 @@ import importlib.resources
 import importlib.util
 import difflib
 import json
+import math
 import re
 import signal
 import sys
@@ -36,6 +37,7 @@ from .pipeline import (
     ReorientationTermSpec,
     compile_pipeline,
 )
+from .regular import LARGE, piece
 from .rules import StackOperator
 from .simulation import DEFAULT_RECORDING_LIMIT_BYTES, RunData, SimulationRunner
 
@@ -1500,7 +1502,8 @@ class CompiledModel:
         The cells and fields stay as they are; the operators are compiled
         anew from the changed spec, as :func:`build_model` does (a steady
         field is solved again). The change is tried first: the new pipeline
-        runs one step on a copy of the model. If that fails, the error is
+        runs one step on a copy of the model, or of a part of a large one
+        (more than 250,000 nodes). If that fails, the error is
         raised and the model is unchanged.
 
         Some stacks have parameters that give the first cells a trait, e.g.
@@ -1542,12 +1545,14 @@ class CompiledModel:
                 raise ValueError(f"{path!r} is not part of the dynamics: space, state and time are set when "
                                  "the model is built; build a new model, e.g. from "
                                  "vary(model.initial_spec, changes)")
-        if self.backend is not None:  # the change is tried on the present cells, and steady fields follow them
+        if self.backend is not None and math.prod(self.lgca.dims) <= LARGE:  # the change is tried on the present cells
             self.backend.export()
         paths = {path: deepcopy(value) for path, value in paths.items()}  # the model's own, like its spec
         old = {path: deepcopy(_get(self.spec, _tokens(path))) for path in paths}
         spec = _normalize_and_validate_spec(vary(self.spec, paths))
         trial = _try_step(self, spec)
+        if self.backend is not None and (trial is None or any(map(_has_fields, (self.pipeline, trial)))):
+            self.backend.export()  # the operators of fields read them when they are made
         if trial is not None:
             _warn_kept_traits(self.pipeline, trial)
         metadata = deepcopy(self.metadata)
@@ -1875,14 +1880,22 @@ def _try_step(compiled, spec):
     """Run one step of a copy of the model with ``spec``, so that errors show before a change is made.
 
     Some values are checked only when the model steps, e.g. a rate that must be a probability.
+    Of a large lattice, the copy is a piece, unless the rules have parameters with one value per node.
     Returns the pipeline of the trial, or None if the model could not be copied.
     """
     from .pipeline import _copy_failure
 
+    if (small := _small_enough(compiled.lgca, spec.dynamics.operators)) is not compiled.lgca:
+        context = ModelContext(lgca=small, spec=spec, fields={name: getattr(small, name) for name in compiled.context.fields},
+                               metadata=deepcopy(compiled.metadata), first_step=compiled._step + 1, _copies={id(compiled): None})
+        pipeline = _compile_running(context, compiled._step)
+        pipeline.execute_step(context, context.first_step)
+        return pipeline
+
     # the copy leaves out the running model, whose solvers may not be copied; the list of all nodes never changes,
     # and copying its thousands of tuples takes longer than a step
-    nodes = getattr(compiled.lgca, "coord_pairs", None)
-    copies = {id(compiled): None, id(nodes): nodes}
+    lasting = [vars(compiled.lgca)[name] for name in ("coord_pairs", "nonborder") if name in vars(compiled.lgca)]
+    copies = {id(compiled): None, **{id(value): value for value in lasting}}
     try:
         lattice = deepcopy(compiled.lgca, copies)
         metadata = deepcopy(compiled.metadata)
@@ -1899,6 +1912,35 @@ def _try_step(compiled, spec):
     pipeline = _compile_running(context, compiled._step)
     pipeline.execute_step(context, context.first_step)
     return pipeline
+
+
+def _small_enough(lgca, parameters):
+    """The lattice, or a piece of a large one with its cells and fields; ``parameters`` may hold arrays for its nodes."""
+    if math.prod(lgca.dims) <= LARGE or _mentions(parameters, lgca):
+        return lgca
+    try:
+        small = piece(lgca)
+        small.rng = deepcopy(lgca.rng)
+        return small
+    except Exception:  # noqa: BLE001 - lattices of others, whose methods may expect anything
+        return lgca
+
+
+def _mentions(value, lgca) -> bool:
+    """Whether some parameters hold an array as large as a side of the lattice, or objects that nobody can look into."""
+    if isinstance(value, np.ndarray):
+        return bool(set(value.shape) & set(lgca.dims))
+    if isinstance(value, Mapping):
+        return any(_mentions(own, lgca) for own in value.values())
+    if is_dataclass(value) and not isinstance(value, type):
+        return any(_mentions(getattr(value, item.name), lgca) for item in dataclass_fields(value))
+    if isinstance(value, (list, tuple)):
+        return len(value) in lgca.dims or any(_mentions(own, lgca) for own in value)
+    return not (value is None or isinstance(value, (bool, int, float, str, np.generic)))
+
+
+def _has_fields(pipeline) -> bool:
+    return any(operator.operator_kind == "field" or _has_fields(operator) for operator in getattr(pipeline, "operators", ()))
 
 
 def _initial_traits(pipeline) -> dict[str, list]:
@@ -2328,11 +2370,14 @@ def _attach_traits(lgca, traits: Mapping[str, Any]) -> dict[str, Any]:
 
     if not traits:
         return {}
-    interior = lgca.nodes[lgca.nonborder]
-    if interior.dtype == object:
-        labels = np.fromiter((label for channel in interior.flat for label in channel), dtype=np.int64)
+    if vars(lgca).get("_store") is not None:  # no need for lists of labels
+        labels = lgca._labels()
     else:
-        labels = interior[interior > 0].astype(np.int64)
+        interior = lgca.nodes[lgca.nonborder]
+        if interior.dtype == object:
+            labels = np.fromiter((label for channel in interior.flat for label in channel), dtype=np.int64)
+        else:
+            labels = interior[interior > 0].astype(np.int64)
     labels = np.sort(labels)
     rows = int(lgca.maxlabel) + 1
     attached = {}

@@ -70,7 +70,7 @@ export function Timeline({ lines, spread, last, log, whole, unit, onCursor }) {
   return html`<div class="plot-body" ref=${host}></div>`;
 }
 
-const short = (value) => (Math.abs(value) >= 1e4 ? `${formatNumber(value / 1e3, 3)}k` : formatNumber(value, 3));
+const short = (value) => (Math.abs(value) >= 1e6 ? `${formatNumber(value / 1e6, 3)}M` : Math.abs(value) >= 1e4 ? `${formatNumber(value / 1e3, 3)}k` : formatNumber(value, 3));
 
 function limits(low, high, unit) {
   if (low === null || high === null) return [0, 1];

@@ -319,6 +319,12 @@ def test_packed_frames_show_the_same(page, species, channels):
           same(`density ${own}`, () => new Float32Array(N), (out) => packed.density(frame, layout, own, out), (out) => derive.density(counts, layout, own, out));
           same(`flux ${own}`, () => new Float32Array(2 * N), (out) => packed.flux(frame, layout, own, out), (out) => derive.flux(counts, layout, own, out));
           same(`occupied ${own}`, () => new Float32Array(2 * N * size), (out) => packed.occupied(frame, layout, out, own), (out) => derive.occupied(counts, layout, out, own));
+          const whole = { i0: 0, i1: 20, j0: 0, j1: 25 }, part = { i0: 3, i1: 17, j0: 5, j1: 20 }, lattice = { ...layout, ly: 25, lz: 1 }, all = new Uint32Array(2 * N * size), n = derive.occupied(counts, layout, all, own);
+          for (const one of [frame, { counts }]) for (const [here, every] of [[whole, 1], [whole, 3], [part, 1]]) {   // as large lattices list their cells
+            const wanted = Array.from({ length: n }, (_, i) => [all[2 * i], all[2 * i + 1]]).filter(([slot], i) => { const node = Math.floor(slot / size), x = Math.floor(node / lattice.ly), y = node % lattice.ly; return x >= here.i0 && x < here.i1 && y >= here.j0 && y < here.j1 && (here === part || i % every === 0); });
+            const out = new Uint32Array(2 * wanted.length), found = packed.within(one, lattice, own, here, out, every);
+            if (found !== wanted.length || String(out) !== String(wanted.flat()) || packed.within(one, lattice, own, here) !== (every === 1 ? found : n)) differ.push(`within ${own} ${every}`);
+          }
         }
         same('colours', () => new Uint8Array(4 * N), (out) => packed.speciesColours(frame, layout, palette, 4, out), (out) => derive.speciesColours(counts, layout, palette, 4, out));
         return differ;

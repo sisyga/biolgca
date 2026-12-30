@@ -180,12 +180,12 @@ vec3 behind(vec3 home, int k, inout float seen) {
 /** Every occupied channel as a luminous particle; a sprite of two triangles per instance. */
 export const cells = {
   vertex: `${COMMON}${COLOUR}${SLOTS}${GLIDE}
-uniform usampler2D u_list;        // pairs (occupied channel, number of cells)
+uniform usampler2D u_list; uniform int u_from;      // pairs (occupied channel, number of cells), and the first of this draw
 uniform float u_minimum, u_halo, u_fixedRadius; uniform int u_colouring; uniform bool u_resting;   // u_resting: without those that move, which are arrows
 uniform vec4 u_cut; uniform bool u_cutting; uniform vec2 u_depth; uniform float u_jitter;   // u_jitter, 3D: places within a node vary, or rows of nodes make a moire
 flat out vec3 v_colour; flat out float v_core, v_strength, v_crowd, v_fog, v_light; flat out vec2 v_way; out vec2 v_at;
 void main() {
-  uvec2 item = texelFetch(u_list, texel(gl_VertexID / 4), 0).xy;
+  uvec2 item = texelFetch(u_list, texel(u_from + gl_VertexID / 4), 0).xy;
   int cell = int(item.x), slots = u_S * u_K, node = cell / slots, slot = cell % slots, k = slot % u_K;
   float n = float(item.y & 0xffffffu); v_light = 1.0;
   vec3 home = nodePosition(node), position = home; vec4 place = texelFetch(u_slots, ivec2(slot, 0), 0); position += place.xyz;
@@ -196,7 +196,7 @@ void main() {
   gl_Position = u_matrix * vec4(position, 1.0);
   float radius = u_fixedRadius > 0.0 ? u_fixedRadius : u_radius * place.w * u_scale / gl_Position.w;
   radius *= min(1.8, 1.0 + 0.2 * log2(n)); v_strength = seen; v_crowd = min(1.9, 1.0 + 0.2 * log2(n));
-  if (radius < u_minimum) { v_strength *= pow(radius / u_minimum, 1.2); radius = u_minimum; }
+  if (radius < u_minimum) { v_strength *= max(pow(radius / u_minimum, 1.2), u_dims.z > 1 ? 0.5 : 0.0); radius = u_minimum; }     // in space faint cells would not be drawn at all
   v_core = radius;
   v_fog = u_dims.z > 1 ? clamp((gl_Position.w - u_depth.x) / (u_depth.y - u_depth.x), 0.0, 1.0) : 0.0;
   float size = radius * u_halo + 1.0;
@@ -236,10 +236,10 @@ void main() {
 /** The channels of the visible nodes as rings, empty or not, with a tip in the direction of the channel. */
 export const sockets = {
   vertex: `${COMMON}${SLOTS}
-uniform ivec4 u_visible;
+uniform ivec4 u_visible; uniform int u_from;
 flat out float v_core; flat out vec2 v_way; out vec2 v_at;
 void main() {
-  int one = gl_VertexID / 4, which = one / u_K, k = one % u_K; vec4 place = texelFetch(u_slots, ivec2(k, 3), 0);
+  int one = u_from + gl_VertexID / 4, which = one / u_K, k = one % u_K; vec4 place = texelFetch(u_slots, ivec2(k, 3), 0);
   int i = u_visible.x + which / u_visible.w, j = u_visible.y + which % u_visible.w;
   vec3 position = nodePosition(i * u_dims.y + j) + place.xyz;
   gl_Position = u_matrix * vec4(position, 1.0);
@@ -350,11 +350,11 @@ void main() {
 /** Nodes of a 3D lattice: lit spheres, or translucent points for a field. */
 export const spheres = {
   vertex: `${COMMON}${COLOUR}${SLOTS}
-uniform usampler2D u_list;        // pairs (node, number of cells)
+uniform usampler2D u_list; uniform int u_from;      // pairs (node, number of cells), and the first of this draw
 uniform float u_most; uniform bool u_mist; uniform vec4 u_cut; uniform bool u_cutting; uniform vec2 u_depth; uniform vec3 u_stage;
 flat out vec4 v_colour; flat out float v_fog; flat out float v_size, v_light; out vec2 v_at;
 void main() {
-  uvec2 item = texelFetch(u_list, texel(gl_VertexID / 4), 0).xy; int node = int(item.x); vec3 position = nodePosition(node);
+  uvec2 item = texelFetch(u_list, texel(u_from + gl_VertexID / 4), 0).xy; int node = int(item.x); vec3 position = nodePosition(node);
   v_colour = colourOf(texelFetch(u_values, texel(node), 0));
   if (u_kind == 3) v_colour.a = 1.0;
   v_light = float(item.y >> 24) / 255.0;
@@ -385,10 +385,10 @@ void main() {
 /** Where cells of a 3D lattice rest or are balanced: grey balls between the arrows, larger with more cells. */
 export const balls = {
   vertex: `${COMMON}
-uniform sampler2D u_moves; uniform int u_first; uniform float u_most, u_block, u_scale; uniform mat4 u_matrix; uniform vec2 u_viewport, u_depth; uniform vec3 u_grey;
+uniform sampler2D u_moves; uniform int u_first, u_from; uniform float u_most, u_block, u_scale; uniform mat4 u_matrix; uniform vec2 u_viewport, u_depth; uniform vec3 u_grey;
 flat out vec4 v_colour; flat out float v_fog, v_size, v_light; out vec2 v_at;
 void main() {
-  int one = u_first + gl_VertexID / 4; vec4 at = texelFetch(u_moves, texel(2 * one), 0); float n = texelFetch(u_moves, texel(2 * one + 1), 0).w;
+  int one = u_first + u_from + gl_VertexID / 4; vec4 at = texelFetch(u_moves, texel(2 * one), 0); float n = texelFetch(u_moves, texel(2 * one + 1), 0).w;
   v_colour = vec4(u_grey, 1.0); v_light = at.w; gl_Position = u_matrix * vec4(at.xyz, 1.0);
   v_size = max(u_block * (0.08 + 0.24 * pow(clamp(n / u_most, 0.0, 1.0), 0.45)) * u_scale / gl_Position.w, 0.9);
   v_fog = clamp((gl_Position.w - u_depth.x) / (u_depth.y - u_depth.x), 0.0, 1.0);

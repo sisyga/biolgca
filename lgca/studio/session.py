@@ -27,11 +27,14 @@ from copy import deepcopy
 
 import numpy as np
 
+from ..cells import forget_the_dead
 from ..fast import available
 from ..fields import PDEOperator
+from ..gpu import CardLostError, reason_not_to
 from ..gpu import reason_against as no_card
-from ..model import CompiledModel, ModelContext, _compile_running, build_model
+from ..model import CompiledModel, ModelContext, _compile_running, _try_step, build_model
 from ..pipeline import BoltzmannReorientationOperator
+from ..regular import LARGE
 from . import documents, python_rules
 from .frames import (
     Look,
@@ -46,6 +49,7 @@ from .frames import (
     smallest,
 )
 from .messages import collect_warnings, explain, explain_warnings
+from .patterns import MAX_CHANNELS, MAX_NODES
 from .replay import core_version, engine
 
 ANY = 10 ** 9            # steps: as many as the graphics card makes in the time of a picture
@@ -57,7 +61,7 @@ UNWATCHED = 120.0        # seconds that a run goes on after its browser went awa
 MAX_SNAPSHOTS = 20
 MAX_SNAPSHOT_BYTES = 4e8 if sys.platform == "emscripten" else 1e9  # of these 20; the newest one stays, however large it is
 MAX_KEPT = 20  # states that the user keeps on purpose, in addition
-MAX_CHANNELS = 60_000_000
+MOST_DEAD = 200_000      # cells whose traits are kept in any case
 MAX_LOG = 5000           # changes of a run that a script can repeat
 MAX_POINTS_SENT = 4000   # of the measurements, when a browser gets those of the whole run at once
 
@@ -196,6 +200,7 @@ class Session:
         self.ready = False                  # the browser knows the model: from its first sync on
         self.left_at: float | None = None
         self.stopped_alone = False
+        self.frame_time = 0.0  # seconds that the last picture took
         self.last_frame = 0.0
         self.pace: deque = deque()
         self.last_status = 0.0
@@ -213,6 +218,7 @@ class Session:
         self.noticed: set = set()
         self.tried: set = set()             # the code of rules in Python that made a step
         self.look: Look | None = None
+        self.tidied = 0.0
         self._start()
 
     def _start(self) -> None:
@@ -293,7 +299,7 @@ class Session:
                         self._show()
 
     def _sync(self, document, restart):
-        ids, found = [], []
+        ids, found, before = [], [], None if self.model is None else self.model.spec
         try:
             with collect_warnings() as found:
                 keep = self.model is not None and not restart and self._same_start(document)
@@ -307,11 +313,21 @@ class Session:
                 model = self._built(spec) if anew else None
                 if anew or changed:
                     self._try_code(spec, model)
-                with self._touch():
-                    if anew and not (keep and self.step_number):
+                fresh = anew and not (keep and self.step_number)
+                # nobody asks for the cells of a model that goes, and new rules are tried on a piece of a large lattice
+                with self._touch(export=not fresh and not self._large):
+                    if fresh:
                         self._replace(model, document, same_run=keep)
                     elif changed:
-                        self._reconfigure(spec, document)
+                        try:
+                            self._reconfigure(spec, document)
+                        except MemoryError:
+                            again = True
+                        else:
+                            again = False
+                        if again:  # not above: the error still holds what did not fit
+                            self._make_room()
+                            self._reconfigure(spec, document)
                         self._note_changes(self.document, document)
                     self.document, self.ids = document, ids
                     self.look = None
@@ -321,9 +337,15 @@ class Session:
                         self._show()
         except Exception as exc:
             exc._studio_ids = ids  # its rules are those of the document that failed
+            if isinstance(exc, MemoryError):
+                self._make_room()
+            if before is not None and self.model is None:
+                self.wanted = _wanted(self.document)
+                self._bring_back(before)
             raise
         self._tell_engine((document.get("studio") or {}).get("ran"))
         names = [operator.name for operator in self.model.pipeline.operators]
+        self._tidy()
         return {"info": self.info(), "restarted": not keep, "changed": changed, "warnings": explain_warnings(found, ids, names)}
 
     def _try_code(self, spec, model) -> None:
@@ -333,19 +355,22 @@ class Session:
                 if isinstance(rule, Mapping) and rule.get("name") == python_rules.NAME} - self.tried
         if not code:
             return
-        if model is None:
-            with self._touch():
-                copy = _copy_model(self.model)
-            copy.reconfigure(_dynamics(spec))
-        else:
-            copy = _copy_model(model)
-        copy.use_backend("numpy")
         try:
-            copy.step()
+            with self._touch(export=not self._large) if model is None else contextlib.nullcontext():
+                _try_step(model or self.model, spec)
         except Exception as error:
             if python_rules.line_of(error):
                 raise
         self.tried |= code
+
+    @property
+    def _undecided(self) -> bool:
+        """Whether nobody chose what runs the rules."""
+        return ((self.document or {}).get("studio") or {}).get("backend") is None
+
+    @property
+    def _large(self) -> bool:
+        return self.model is not None and math.prod(self.model.lgca.dims) > LARGE
 
     def _same_start(self, document) -> bool:
         """Whether the document gives the lattice and starting cells that the model was built from."""
@@ -539,27 +564,38 @@ class Session:
         States with ``keep`` were asked for by the user: they stay until they are forgotten by name. With
         ``take`` false, names are only forgotten.
         """
-        with self.commands, self._touch():
-            for name in message.get("forget") or ():
-                self.snapshots.pop(name, None)
+        with self.commands, self._touch(export=False), self._for_a_copy():
+            self._forget(message.get("forget") or ())
             if message.get("take") is False:
                 return {"snapshot": None, "step": self.step_number, "snapshots": self._snapshot_list()}
             keep = bool(message.get("keep"))
             if keep and sum(item["keep"] for item in self.snapshots.values()) >= MAX_KEPT:
                 raise StudioError(f"{MAX_KEPT} states are kept already; remove one that you do not need any more")
+            passing = [one for one, item in self.snapshots.items() if not item["keep"]]
+            if passing and 2 * _together([self.snapshots[passing[-1]]["sizes"]]) > MAX_SNAPSHOT_BYTES:
+                self._forget(passing)  # there is no room for two of this size: the old one goes first
             self.snapshot_number += 1
             name = f"s{self.snapshot_number}"
             copy, sizes = _copy_and_sizes(self.model)
             sizes[None] = 8 * len(self.history) * (len(self.history.values) + 1)
-            self.snapshots[name] = {"step": self.step_number, "copy": copy, "document": self.document,
+            self.snapshots[name] = {"step": self.step_number, "run": self.run_number, "copy": copy, "document": self.document,
                                     "shape": self._shape(self.model), "history": self.history.copy(), "changes": list(self.changes),
                                     "start": dict(self.start), "log": list(self.log),
                                     "keep": keep, "sizes": sizes}
             passing = [one for one, item in self.snapshots.items() if not item["keep"]]
-            while len(passing) > MAX_SNAPSHOTS or len(passing) > 1 and (
-                    _together(self.snapshots[one]["sizes"] for one in passing) > MAX_SNAPSHOT_BYTES):
-                del self.snapshots[passing.pop(0)]
+            old = 0
+            while len(passing) - old > MAX_SNAPSHOTS or len(passing) - old > 1 and (
+                    _together(self.snapshots[one]["sizes"] for one in passing[old:]) > MAX_SNAPSHOT_BYTES):
+                old += 1
+            self._forget(passing[:old])
             return {"snapshot": name, "step": self.step_number, "snapshots": self._snapshot_list()}
+
+    def _forget(self, names) -> None:
+        """Drop states. A model refers to itself, so that Python alone would free its arrays much later."""
+        for name in names:
+            self.snapshots.pop(name, None)
+        if names and self._large:
+            gc.collect()
 
     def do_restore(self, message):
         """Back to a snapshot. The rules stay those of the document, also if they were others then."""
@@ -636,21 +672,86 @@ class Session:
     def _built(self, spec) -> CompiledModel:
         state, dims = spec.state, np.atleast_1d(np.asarray(spec.space.dims if spec.space.dims is not None else 1, dtype=float))
         channels = float(np.prod(dims)) * (int(state.restchannels or 0) + 6) * int(state.n_species or 1)
-        if channels > MAX_CHANNELS:
+        if channels > MAX_CHANNELS or np.prod(dims) > MAX_NODES:
             raise StudioError(f"this lattice is too large to watch ({np.prod(dims):,.0f} nodes); choose a smaller one here and "
                               "run the large one with 'biolgca run'")
-        model = build_model(spec, backend=self.wanted)
-        _prepare(model)
-        return model
+        with contextlib.suppress(MemoryError):
+            return _new_model(spec, self.wanted)
+        self._make_room()
+        if self.model is None:
+            return _new_model(spec, self.wanted)
+        with contextlib.suppress(MemoryError):
+            return _new_model(spec, self.wanted)
+        with self.lock:  # two large models do not fit side by side: the one that runs goes first
+            self.model = self.look = None
+            self._make_room()
+            return _new_model(spec, self.wanted)
+
+    def _bring_back(self, spec) -> None:
+        """The model from before at its start, if it had to go for a new one that could not be built."""
+        with self.lock:
+            self._make_room()
+            self._replace(_new_model(spec, self.wanted), self.document, same_run=True)
+            self._show()
+
+    def _make_room(self) -> None:
+        """The memory is full: the states that nobody asked to keep go, and what an attempt that failed left behind."""
+        with self.lock:
+            self.snapshots = {name: item for name, item in self.snapshots.items() if item["keep"]}
+        gc.collect()
+
+    def _tidy(self) -> None:
+        """What a change leaves behind refers to itself; of a large lattice that soon fills the memory of a page."""
+        now = time.monotonic()
+        if self._large and now - self.tidied > 2:
+            self.tidied = now
+            gc.collect()
 
     def _export(self) -> None:
         """The compiled core and the graphics card keep the cells to themselves while the model runs."""
         if self.model is not None and self.model.backend is not None:
-            self.model.backend.export()
+            try:
+                self.model.backend.export()
+            except CardLostError as error:
+                self._recover(error)
+
+    def _recover(self, error) -> None:
+        """The graphics card broke off, and the present state with it: the compiled core goes on from the last one that is known."""
+        model = self.model
+        model.backend.abandon(model, error)
+        known = [item for item in self.snapshots.values() if item["run"] == self.run_number and item["step"] > self.step_number
+                 and _rules(item["document"]) == _rules(self.document)]
+        if known:
+            last = max(known, key=lambda item: item["step"])
+            self.model, self.history = _copy_model(last["copy"]), last["history"].copy()
+            self.start, self.log, self.changes = dict(last["start"]), list(last["log"]), list(last["changes"])
+        else:
+            self.history.cut(self.step_number + 1)
+            self.history.sent = 0
+            self.log = [entry for entry in self.log if entry[0] <= self.step_number]
+        self.wanted = "fast"
+        self._switch("fast")
+        self.run_number += 1  # for the page it is another run: its pictures of later steps are of no use
+        self.look = None
+        self._forget_recording()
+        self._notice("warning", f"The graphics card stopped working. The compiled core goes on from step {self.step_number}.")
+
+    @contextlib.contextmanager
+    def _for_a_copy(self):
+        """The cells from the graphics card for a moment, see :meth:`lgca.gpu.GpuBackend.for_a_copy`."""
+        backend = self.model.backend
+        if not getattr(backend, "on_card", False):
+            self._export()
+            yield
+            return
+        with backend.for_a_copy() as again:
+            yield
+        if again:
+            self.look = None
 
     def _replace(self, model, document, same_run=False) -> None:
         self.model = model
-        if model.lgca.nodes.size > 1e6:
+        if np.prod(model.lgca.dims) * model.lgca.K > 1e6:
             gc.collect()  # the model of before refers to itself, and a page in the browser has little memory
         self.run_number += not same_run
         self.look, self.history, self.changes = None, History(), []
@@ -669,7 +770,8 @@ class Session:
 
     def _record(self):
         """Add the present state to the recording."""
-        self.recording.add(self.step_number, self._look().counts)
+        with self._for_a_copy():
+            self.recording.add(self.step_number, self._look().counts)
         if self.recording.full:
             self.recording.about = self._about_run()
 
@@ -698,27 +800,39 @@ class Session:
     def _measure_many(self, found) -> None:
         """The measurements of steps on the graphics card, see :meth:`lgca.gpu.GpuBackend.sums`."""
         lgca, nodes, look = self.model.lgca, math.prod(self.model.lgca.dims), Look(self.model.lgca)
-        for first, cells, occupied, fields in found:
+        for first, cells, occupied, fields, traits in found:
             values = measure_cells(lgca, cells, occupied)
             for name in self.model.spec.state.fields:
                 if not look.is_vector(name):
                     values[f"field:{name}"] = fields[name] / nodes if name in fields else np.full(len(cells), look.field(name).mean())
+            for name, (mean, spread) in traits.items():
+                values |= {"families": mean} if name == "family" else {f"trait:{name}": mean, f"trait_sd:{name}": spread}
             self.history.extend(first, values)
 
     def _advance(self, most=1) -> int:
         """One step; one that fails is rolled back by the model. On the graphics card up to ``most`` steps at once, as many
         as take about the time of a picture. Returns how many were made."""
         before, backend = self.step_number, self.model.backend
+        self._forget_the_dead()
         if (on_card := getattr(backend, "on_card", False)):
             if self.recording is not None and self.recording.on:
                 most = min(most, self.recording.every - before % self.recording.every)
             most = min(most, backend.at_once(1 / FASTEST))
             backend.watch()
         with collect_warnings() as found:
-            if on_card and most > 1:
-                self.model._in_core(most, False)
+            try:
+                if on_card and most > 1:
+                    self.model._in_core(most, False)
+                else:
+                    self.model.step(export=False)
+            except CardLostError as error:
+                lost = error
             else:
-                self.model.step(export=False)
+                lost = None
+        if lost is not None:
+            self._recover(lost)
+            self._show()
+            return most  # whoever asked for these steps shall see first where the model is now
         self.look = None
         if on_card:
             self._measure_many(backend.sums())
@@ -740,10 +854,19 @@ class Session:
                     self._notice("warning", warning["message"], operator=warning["operator"])
         return self.step_number - before
 
+    def _forget_the_dead(self) -> None:
+        """A model keeps the traits of all cells that ever lived; after many births they would fill the memory."""
+        lgca, backend = self.model.lgca, self.model.backend
+        if self.history.values.get("cells") and getattr(lgca, "maxlabel", 0) > MOST_DEAD + 3 * self.history.values["cells"][-1] and not (
+                backend is not None and backend.ahead):
+            forget_the_dead(lgca)
+
     def _failed(self, exc) -> StudioError:
         """Pause, tell the browser which rule failed, and give the error of a command that ran the step."""
         self.playing = False
         self.look = None
+        if isinstance(exc, MemoryError):
+            self._make_room()
         error = explain(exc, self.ids)
         step = self.step_number + 1
         self._send({"type": "failed", **error, "step": step})
@@ -788,8 +911,8 @@ class Session:
         return [{"snapshot": name, "step": item["step"]} for name, item in self.snapshots.items()]
 
     def info(self) -> dict:
-        with self._touch():  # not the lock alone: a fast run would leave it for moments only
-            model, look = self.model, self._look()
+        with self._touch(export=False):  # not the lock alone: a fast run would leave it for moments only
+            model, look = self.model, Look(self.model.lgca)
             lgca, state = model.lgca, model.spec.state
             family = (("ib" if state.volume_exclusion else "nove_ib") if state.identity_based else
                       "classical" if state.volume_exclusion else "nove")
@@ -814,7 +937,8 @@ class Session:
                                  for identifier, operator in zip(self.ids, operators)],
                    "backend": {"available": available(), "fast": self.fast, "gpu": {
                                    "wanted": self.wanted == "gpu", "runs": getattr(backend, "on_card", False), "missing": no_card(),
-                                   "reason": getattr(backend, "refusal", None)},
+                                   "reason": getattr(backend, "refusal", None),
+                                   "against": reason_not_to() if self.wanted == "fast" and self._undecided else None},
                                "reason": backend.unsupported if backend is not None else None}}
         changed, self.engines = engines != self.engines, engines
         return engines if always or changed else {}
@@ -867,17 +991,40 @@ class Session:
         if not self.ready or self.frame_number - self.acked >= UNDER_WAY:
             self.want_frame = True  # the thread sends it when an acknowledgement comes
             return
-        self.want_frame = False
-        self.frame_number += 1
         self.last_frame = time.monotonic()
-        header = {"frame": self.frame_number, "step": self.step_number, "playing": self.playing, "run": self.run_number,
+        try:
+            try:
+                message = self._packed()
+            except MemoryError as error:
+                error.__traceback__ = None  # it holds what did not fit
+                self._make_room()
+                message = self._packed()
+        except CardLostError as error:
+            self._recover(error)
+            return self._show()
+        # not before: the browser never acknowledges a frame for which there was no memory
+        self.want_frame, self.frame_number = False, self.frame_number + 1
+        self._send(message)
+        self.frame_time = time.monotonic() - self.last_frame
+
+    def _frame_due(self) -> bool:
+        """Of a run as fast as possible: whether it is time for a picture. Those of large lattices take long, and the steps
+        shall have as much time as they."""
+        return time.monotonic() - self.last_frame >= max(1 / FASTEST, 2 * self.frame_time)
+
+    def _packed(self) -> bytes:
+        """The next frame."""
+        sent, card = self.history.sent, getattr(self.model.backend, "running", False)
+        header = {"frame": self.frame_number + 1, "step": self.step_number, "playing": self.playing, "run": self.run_number,
                   "series": self.history.news()}
-        if getattr(self.model.backend, "running", False):  # only the picture leaves the graphics card
-            header["channels"] = [self.model.spec.state.n_species, int(self.model.lgca.K)]
-            arrays = card_arrays(self.model.lgca, self.model.backend, self.subscribed["fields"])
-        else:
-            arrays = frame_arrays(self.model.lgca, look=self._look(), **self.subscribed)
-        self._send(pack(header, arrays))
+        try:
+            if card:  # only the picture leaves the graphics card
+                header["channels"] = [self.model.spec.state.n_species, int(self.model.lgca.K)]
+                return pack(header, card_arrays(self.model.lgca, self.model.backend, **self.subscribed))
+            return pack(header, frame_arrays(self.model.lgca, look=self._look(), **self.subscribed))
+        except BaseException:
+            self.history.sent = sent  # the browser still waits for the measurements
+            raise
 
     def _recorded(self) -> dict:
         recording = self.recording
@@ -940,7 +1087,7 @@ class Session:
                 break
         fps = self.fps
         with self.lock:
-            if self.playing and (fps or time.monotonic() - self.last_frame >= 1 / FASTEST):
+            if self.playing and (fps or self._frame_due()):
                 self._show()
             else:
                 self.want_frame = self.want_frame or not self.playing
@@ -1046,11 +1193,13 @@ class Session:
 
 
 def _wanted(document) -> str:
-    """What the document says shall run the rules, as far as it is here."""
+    """What shall run the rules: what the document says, as far as it is here; else the graphics card if there is a real one,
+    then the compiled core, then NumPy."""
     wanted = (document.get("studio") or {}).get("backend")
     if not available() or wanted == "numpy":
         return "numpy"
-    return "gpu" if wanted == "gpu" and no_card() is None else "fast"
+    reason = no_card() if wanted == "gpu" else reason_not_to() if wanted is None else "somebody chose the compiled core"
+    return "fast" if reason else "gpu"
 
 
 def _dynamics(spec) -> dict:
@@ -1059,8 +1208,18 @@ def _dynamics(spec) -> dict:
             "dynamics.field_updates": spec.dynamics.field_updates}
 
 
+def _new_model(spec, backend) -> CompiledModel:
+    model = build_model(spec, backend=backend)
+    _prepare(model)
+    return model
+
+
 def _prepare(model) -> None:
+    lattice = model.lgca
+    if hasattr(lattice, "_cell_table") and lattice._cell_table() is not None:  # a list for every channel takes much memory
+        lattice._set_cell_table(*lattice._cell_table())
     if model.backend is not None:
+        model.backend.patient = False  # Session._recover may know a later state than the model
         model.backend.prepare(model)
 
 
@@ -1091,13 +1250,13 @@ def _copy_model(model: CompiledModel) -> CompiledModel:
 
 def _lasting(model) -> tuple[list, list]:
     """Of a large model: what never changes, so that copies share it, and what every step computes anew before it uses it."""
-    lattice, operators, lasting, passing = model.lgca, list(model.pipeline.operators), [], []
-    lasting += [getattr(lattice, name, None) for name in ("coord_pairs", "nonborder", "xcoords", "ycoords", "zcoords")]
+    lattice, operators, lasting, passing = model.lgca, list(model.pipeline.operators), [model.spec], []
+    lasting += [vars(lattice).get(name) for name in ("coord_pairs", "nonborder", "xcoords", "ycoords", "zcoords")]
     while operators:
         operator = operators.pop()
         operators += getattr(operator, "operators", ())
         if isinstance(operator, PDEOperator):  # new ones are made where the flow of a field changes
-            lasting += [getattr(operator, name, None) for name in ("laplacian", "_laplacian_source", "_A", "_b", "_base", "_steady_base")]
+            lasting += [vars(operator).get(name) for name in (*PDEOperator._MATRICES, "_base", "_outline")]
         if isinstance(operator, BoltzmannReorientationOperator):
             passing += [value for term in operator.terms for value in (term.field, term.weights)
                         if value is not None and not any(value is own for own in vars(lattice).values())]

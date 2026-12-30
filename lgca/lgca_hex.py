@@ -159,21 +159,13 @@ class LGCA_Hex(LGCA_Square):
         """
         x = np.arange(self.lx) + self.r_int
         y = np.arange(self.ly) + self.r_int
-        xx, yy = np.meshgrid(x, y, indexing='ij')
-        self.coord_pairs = list(zip(xx.flat, yy.flat))
+        self._set_nonborder(x, y)
 
-        # set all coords, including ghost cells
-        self.xcoords, self.ycoords = np.meshgrid(np.arange(self.lx + 2 * self.r_int) - self.r_int,
-                                                 np.arange(self.ly + 2 * self.r_int) - self.r_int, indexing='ij')
-        self.xcoords = self.xcoords.astype(float)
-        self.ycoords = self.ycoords.astype(float)
-
-        # shift coordinate of every other row (x const.) by 0.5 to the right, starting with the first of the lattice
-        self.xcoords[:, self.r_int % 2::2] += 0.5
-        self.ycoords *= self.dy
-        self.xcoords = self.xcoords[self.r_int:-self.r_int, self.r_int:-self.r_int]
-        self.ycoords = self.ycoords[self.r_int:-self.r_int, self.r_int:-self.r_int]
-        self.nonborder = (xx, yy)
+    def _coordinates(self, axis):
+        if axis:
+            return super()._coordinates(axis) * self.dy
+        # every other row (x const.) is shifted by 0.5 to the right, starting with the first of the lattice
+        return super()._coordinates(axis) + 0.5 * (np.arange(self.ly) % 2 == 0)
 
     def _row_pairs(self):
         """Which rows of the padded lattice lie on which: slices ``(rows, rows below them)``.

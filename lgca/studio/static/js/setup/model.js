@@ -8,13 +8,13 @@ import { carryDims, carryField, carryRegions, exactCells, moreRoom, scaled } fro
 export const GEOMETRIES = {
   lin: { label: 'Line', d: 1, v: 2, axes: ['Length'], sizes: [100, 300, 1000], max: 20000, default: [200],
     help: '1D: left or right. Good for fronts and for comparing with equations.' },
-  square: { label: 'Square', d: 2, v: 4, axes: ['Width', 'Height'], sizes: [40, 80, 160], max: 1000, default: [50, 50],
+  square: { label: 'Square', d: 2, v: 4, axes: ['Width', 'Height'], sizes: [40, 80, 160], max: 4000, default: [50, 50],
     help: '2D, four directions. Patterns may line up with the axes.' },
-  hex: { label: 'Hexagonal', d: 2, v: 6, axes: ['Width', 'Rows'], sizes: [40, 80, 160], max: 1000, default: [50, 50],
+  hex: { label: 'Hexagonal', d: 2, v: 6, axes: ['Width', 'Rows'], sizes: [40, 80, 160], max: 4000, default: [50, 50],
     help: '2D, six directions. The usual choice: least bias by the lattice.' },
-  cubic: { label: 'Cubic', d: 3, v: 6, axes: ['x', 'y', 'z'], sizes: [12, 20, 32], max: 120, default: [16, 16, 16],
+  cubic: { label: 'Cubic', d: 3, v: 6, axes: ['x', 'y', 'z'], sizes: [12, 20, 32], max: 250, default: [16, 16, 16],
     help: '3D, six directions along the axes.' },
-  moore: { label: '3D, all', d: 3, v: 26, axes: ['x', 'y', 'z'], sizes: [12, 20, 32], max: 120, default: [16, 16, 16],
+  moore: { label: '3D, all', d: 3, v: 26, axes: ['x', 'y', 'z'], sizes: [12, 20, 32], max: 250, default: [16, 16, 16],
     help: '3D, 26 directions with diagonals (Moore). The most even, and the slowest.' },
 };
 export const BOUNDARIES = {

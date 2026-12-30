@@ -227,6 +227,8 @@ def runs(name, seeds, steps, other="fast"):
                 done = until
                 seconds[backend] += time.perf_counter()  # measuring does not count
                 for observable, value in measure(model).items():
+                    if observable == "labels so far" and other == "gpu":
+                        continue  # cells that are born and die on the card between two looks get none
                     own.setdefault(f"{observable}, step {until}", []).append(value)
                 seconds[backend] -= time.perf_counter()
             seconds[backend] += time.perf_counter() - start

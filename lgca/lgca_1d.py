@@ -920,7 +920,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
             Custom initial state. Integer arrays are interpreted as cell counts
             per channel. Object arrays must contain lists of unique cell labels.
         """
-        self.nodes = get_arr_of_empty_lists(((self.l + 2 * self.r_int, self.K)))
+        self._empty()
         if nodes is None:
             self.random_reset(density)
 
@@ -930,8 +930,7 @@ class NoVE_IBLGCA_1D(NoVE_IBLGCA_base, NoVE_LGCA_1D):
 
         else:
             self._warn_nodes_shape(nodes)
-            occ = nodes.astype(int)
-            self.nodes[self.nonborder] = self.convert_int_to_ib(occ)
+            self._fill(nodes)
 
         self.calc_max_label()
 

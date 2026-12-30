@@ -19,8 +19,9 @@ def anatomy(model, ids=(), titles=()) -> list[dict]:
     A copy of the model takes the step, with the random numbers that the model itself will draw next.
     ``ids`` and ``titles`` belong to the running rules, in order.
     """
-    nodes = getattr(model.lgca, "coord_pairs", None)  # the list of all nodes: never changes, slow to copy
-    lattice = deepcopy(model.lgca, {id(model): None, id(nodes): nodes})
+    own = vars(model.lgca)
+    lasting = [own[name] for name in ("coord_pairs", "nonborder") if name in own]  # never change, slow to copy
+    lattice = deepcopy(model.lgca, {id(model): None, **{id(value): value for value in lasting}})
     context = ModelContext(lgca=lattice, spec=model.spec, fields=dict(model.context.fields), metadata=deepcopy(model.metadata),
                            first_step=model._step + 1)
     pipeline = _compile_running(context, model._step)

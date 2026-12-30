@@ -29,6 +29,7 @@ from .base import (
 
 
 from .ib_base import IBLGCA_base, _NO_FAMILIES
+from .list_utils import get_arr_of_empty_lists
 from .nove_base import NoVE_LGCA_base
 from .plots import lattice_axes
 
@@ -205,9 +206,9 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     def _slot_table(self):
         maps = self.__dict__.get("_slot_maps")
         if maps is None:
-            from .cells import slot_maps
+            from .cells import SlotMaps
 
-            maps = self.__dict__["_slot_maps"] = slot_maps(self)
+            maps = self.__dict__["_slot_maps"] = SlotMaps(self)
         return maps
 
     def _store_move(self, which):
@@ -224,6 +225,14 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         ghosts = maps["source"] >= 0
         counts[ghosts] = counts[maps["source"][ghosts]]
         return counts.reshape(maps["shape"])
+
+    def _node_counts(self, slots):
+        """Cells per padded node; the ghost nodes of a periodic lattice copy whole nodes."""
+        shape = tuple(int(size) + 2 * int(self.r_int) for size in self.dims)
+        counts = np.bincount(slots // self.K, minlength=int(np.prod(shape))).astype(COUNT_DTYPE, copy=False)
+        ghosts = np.flatnonzero(self._slot_table()["source"][::self.K] >= 0)
+        counts[ghosts] = counts[self._slot_table()["source"][ghosts * self.K] // self.K]
+        return counts.reshape(shape)
 
     def _nodes_from_store(self, labels, slots):
         maps = self._slot_table()
@@ -313,10 +322,25 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     def update_dynamic_fields(self):
         store = self.__dict__.get("_store")
         if store is not None:
-            self.channel_pop = self._store_counts(store[1]).astype(COUNT_DTYPE, copy=False)
+            self.__dict__["_channel_pop"] = store  # counted when somebody asks for it
+            self.cell_density = self._node_counts(store[1])
         else:
-            self.channel_pop = self.length_checker(self.nodes)  # population of a channel
-        self.cell_density = self.channel_pop.sum(-1)  # population of a node
+            self.channel_pop = self.length_checker(self.nodes)
+            self.cell_density = self.channel_pop.sum(-1)  # population of a node
+
+    @property
+    def channel_pop(self):
+        """Cells per channel, with ghost nodes, as of the last step."""
+        counts = self.__dict__.get("_channel_pop")
+        if counts is None:
+            raise AttributeError("channel_pop")
+        if isinstance(counts, tuple):
+            counts = self.__dict__["_channel_pop"] = self._store_counts(counts[1]).astype(COUNT_DTYPE, copy=False)
+        return counts
+
+    @channel_pop.setter
+    def channel_pop(self, value):
+        self.__dict__["_channel_pop"] = value
 
     def _channel_populations(self):
         """Cells per channel, from the table if it is the state (reading ``nodes`` would build lists)."""
@@ -351,6 +375,31 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
 
         return tempnodes
 
+    def _empty(self):
+        """A lattice without cells."""
+        if self.bc in _STORE_BOUNDARIES:
+            self._set_cell_table([], [])
+            self.__dict__["_store_read"] = None
+        else:
+            self.nodes = get_arr_of_empty_lists(tuple(size + 2 * self.r_int for size in self.dims) + (self.K,))
+
+    def _fill(self, counts):
+        """Fill the lattice with new cells, labelled from 0 along the lattice; ``counts`` per channel, without ghosts."""
+        if self.bc not in _STORE_BOUNDARIES:
+            self.nodes[self.nonborder] = self.convert_int_to_ib(counts.astype(int))
+            return
+        counts = counts.ravel()
+        # np.intp: np.repeat refuses int64 counts where the index integer is int32 (Pyodide in the browser)
+        used = np.flatnonzero(counts)
+        slots = np.repeat(self._slot_table()["padded"][used], counts[used].astype(np.intp))
+        self._set_cell_table(np.arange(len(slots)), slots)
+        self.__dict__["_store_read"] = None
+
+    def _labels(self):
+        """The labels of all cells; a table with a row for every cell is read as it is, without lists of labels."""
+        store = self.__dict__.get("_store")
+        return _flatten_ids(self.nodes) if store is None else store[0]
+
     def random_reset(self, density):
         """Populate the lattice from a Poisson distribution with mean ``density`` per node.
 
@@ -361,8 +410,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
         self._check_cells_replaceable()
         lam = density / self.K
         numbers = self.rng.poisson(lam=lam, size=self.dims + (self.K,))
-        tempnodes = self.convert_int_to_ib(numbers)
-        self.nodes[self.nonborder] = tempnodes
+        self._fill(numbers)
         self.apply_boundaries()
         self.calc_max_label()
         self._cells_replaced()
@@ -414,7 +462,7 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
             self.props['family'][0] = 1
 
     def calc_max_label(self):
-        cells = _flatten_ids(self.nodes)
+        cells = self._labels()
         self.maxlabel = int(cells.max()) if cells.size else 0
 
     def get_prop(self, nodes=None, props=None, propname=None):

@@ -6,7 +6,6 @@ import copy
 import multiprocessing
 import os
 import pickle
-import types
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -20,6 +19,7 @@ from ..fields import PDEOperator
 from ..lattice_state import UnknownFieldError, _pad_field, channel_mask
 from ..operator_base import read_only
 from ..pipeline import BoltzmannReorientationOperator, _apply_operators, _field_groups
+from ..regular import Regular, bound_copy
 from ..rules import CellWeights, FunctionInteractionOperator, StackOperator
 from .cells import NeedsFamiliesError, Population
 from .fields import FieldGroup
@@ -335,6 +335,10 @@ class FastBackend:
         """The core, and what takes and restores a copy of its cells and fields."""
         return lgca_core.Core(nodes, channels, exclusion, identity), lgca_core.Snapshot()
 
+    def _new_table(self):
+        """What brings individual cells into the core and back."""
+        return CellTable(self)
+
     def _give_up(self):
         """From here on, NumPy runs the model: it has numbers that the core cannot hold."""
         self.unsupported = "more cells in a channel, more labels or larger integers than the core can count"
@@ -408,6 +412,7 @@ class FastBackend:
 
     def _take(self, lgca, seed):
         """Set up the core for the lattice of ``lgca``."""
+        self.regular = Regular(lgca)
         self.dims = tuple(int(size) for size in lgca.dims)
         self.interior = tuple(slice(lgca.r_int, lgca.r_int + size) for size in self.dims)
         self.K, self.nodes = int(lgca.K), int(np.prod(self.dims))
@@ -429,7 +434,7 @@ class FastBackend:
         self.table, self.stale = None, False
         if identity:
             try:
-                self.table = CellTable(self)
+                self.table = self._new_table()
             except TraceError as error:
                 self.unsupported = str(error)
                 return
@@ -440,7 +445,7 @@ class FastBackend:
             self.unsupported = ("new cells flow in at the edge (boundary 'inflow')" if lgca.bc == "inflow" else
                                 "the propagation of this lattice")
         else:
-            self.core.set_moves(moves)
+            self._set_moves(*moves)
 
     def _planned(self):
         """The rules in segments: consecutive ones that can be recorded form one program."""
@@ -840,92 +845,95 @@ class FastBackend:
     # ----------------------------------------------- the lattice, found by trying it out
 
     def _moves(self):
-        """Where the cells of every channel come from in the propagation, as runs; None if that is not a table."""
-        shape = self.dims + (self.n_species, self.K)
+        """Where the cells of every channel come from in the propagation, on the small lattice: the channels, -1 if none, and
+        the nodes, both of shape ``(at most 2, channels, nodes)``; None if that is not a table."""
+        if self.lgca.bc == "inflow":  # new cells at the edge, drawn at random
+            return None
+        few, dims = self.regular.few, self.regular.small
+        shape = dims + (self.n_species, self.K)
         size, slots = int(np.prod(shape)), self.n_species * self.K
-        small = np.int32 if 2 * size < 2 ** 31 else np.int64  # a large lattice has ten million channels
-        sources = self._propagated(np.ones(shape, dtype=np.int32))
-        numbers = np.arange(1, size + 1, dtype=small).reshape(shape)
+        sources = self._propagated(np.ones(shape, dtype=np.int64))
+        numbers = np.arange(1, size + 1, dtype=np.int64).reshape(shape)
         first = self._propagated(numbers)  # the number of the channel that the cells come from, or the sum of two
         if sources.max() > 2:
             return None
         both = np.flatnonzero(sources == 2)
-        del sources
-        other = np.zeros(size, dtype=small)
+        other = np.zeros(size, dtype=np.int64)
         if len(both):  # x + y and x² + y² are known
-            total = first.ravel()[both].astype(np.int64)
-            squares = self._propagated(numbers.astype(np.int64) ** 2).ravel()[both]
+            total = first.ravel()[both]
+            squares = self._propagated(numbers ** 2).ravel()[both]
             large = np.rint((total + np.sqrt(np.maximum(2 * squares - total ** 2, 0).astype(float))) / 2).astype(np.int64)
             first.reshape(-1)[both], other[both] = large, total - large
-        del numbers
-        rows = []
-        for origins in (first, other.reshape(shape)) if len(both) else (first,):
-            for channel in range(slots):
-                origin = origins[..., channel // self.K, channel % self.K].ravel(order="F")
-                to = np.flatnonzero(origin)
-                if len(to):
-                    number, slot = np.divmod(origin[to].astype(np.int64) - 1, slots)
-                    source = slot * self.nodes + np.ravel_multi_index(np.unravel_index(number, self.dims), self.dims, order="F")
-                    for start, begin, length in _runs(to, source, self.nodes):
-                        rows.append((channel, start, begin // self.nodes, begin % self.nodes, length))
-        del first, other, origins
-        moves = np.array(rows, dtype=np.int64).reshape(-1, 5)
+        origins = np.stack([self._flat(own) for own in ((first, other.reshape(shape)) if len(both) else (first,))]) - 1
+        node, slot = np.divmod(np.maximum(origins, 0), slots)
+        slot = np.where(origins < 0, -1, slot)
+        source = np.ravel_multi_index(np.unravel_index(node, dims), dims, order="F")
         rng = np.random.default_rng(0)
         for _ in range(2):  # does the table do what the model does?
             cells = rng.integers(0, 10, shape, dtype=np.uint8)
             cells = cells < 4 if self.exclusion else cells % 4
-            before = self._flat(cells)
             wanted = self._flat(self._propagated(cells.astype(self.lgca.nodes.dtype)))
-            for channel in range(slots):
-                after = np.zeros(self.nodes, dtype=np.int32)
-                for _, to, origin, start, length in moves[moves[:, 0] == channel]:
-                    after[to:to + length] += before[origin, start:start + length]
-                if not np.array_equal(after, wanted[channel]):
-                    return None
-        return moves
+            if not np.array_equal(np.where(slot < 0, 0, self._flat(cells).astype(np.int32)[slot, source]).sum(axis=0), wanted):
+                return None
+        assert slot.shape[-1] == few
+        return slot, source
+
+    def _set_moves(self, slot, source) -> None:
+        """Tell the core what :meth:`_moves` found, for the whole lattice."""
+        number, rows = self.regular.number(), []
+        for own, there in zip(slot, source):
+            for channel in range(len(own)):
+                if (own[channel] < 0).all():
+                    continue
+                to = np.flatnonzero((own[channel] >= 0)[number])
+                kind = number[to]
+                begins = own[channel][kind] * self.nodes + to + self.regular.distance(np.arange(self.regular.few), there[channel])[kind]
+                rows += [(channel, start, begin // self.nodes, begin % self.nodes, length) for start, begin, length in _runs(to, begins, self.nodes)]
+        self.core.set_moves(np.array(rows, dtype=np.int64).reshape(-1, 5))
 
     def _flat(self, values):
         """``dims + (n_species, K)`` as one row per channel, nodes in the order of the core."""
         values = np.moveaxis(values, (-2, -1), (0, 1))
-        return values.transpose((0, 1, *range(values.ndim - 1, 1, -1))).reshape(self.n_species * self.K, self.nodes)
+        return values.transpose((0, 1, *range(values.ndim - 1, 1, -1))).reshape(self.n_species * self.K, -1)
 
     def _propagated(self, cells):
-        probe = copy.copy(self.lgca)
-        for name, value in list(vars(probe).items()):  # e.g. apply_boundaries, a method of the original
-            if isinstance(value, types.MethodType) and value.__self__ is self.lgca:
-                setattr(probe, name, value.__func__.__get__(probe))
-        probe.nodes = np.zeros(self.lgca.nodes.shape, dtype=cells.dtype)
-        probe.nodes[self.interior] = cells.reshape(probe.nodes[self.interior].shape)
+        probe, inside = bound_copy(self.regular.lattice), self.regular.interior
+        padded = tuple(size + 2 * int(probe.r_int) for size in self.regular.small)
+        probe.nodes = np.zeros(padded + self.lgca.nodes.shape[len(self.dims):], dtype=cells.dtype)
+        probe.nodes[inside] = cells.reshape(probe.nodes[inside].shape)
         probe.apply_boundaries()
         probe.propagation()
         probe.apply_boundaries()
-        return probe.nodes[self.interior].reshape(cells.shape)
+        return probe.nodes[inside].reshape(cells.shape)
 
     def _neighbours(self, key, pad):
         """The table of neighbours for values with the ghost nodes of ``pad``, and what the ghosts add."""
         found = self._tables.get(("table", key))
         if found is not None:
             return found
-        weight = lambda values: self.lgca.channel_weight(pad(values))[self.interior]
-        zeros, numbers = np.zeros(self.dims), np.arange(1.0, self.nodes + 1).reshape(self.dims, order="F")
-        fixed = weight(zeros)
-        if not np.all(np.isin(weight(np.ones(self.dims)) - fixed, (0, 1))):
+        dims, few = self.regular.small, self.regular.few
+        weight = lambda values: self.regular.lattice.channel_weight(pad(values))[self.regular.interior]
+        fixed = weight(np.zeros(dims))
+        if not np.all(np.isin(weight(np.ones(dims)) - fixed, (0, 1))):
             raise TraceError("the neighbours of this lattice")
-        origin = np.rint(weight(numbers) - fixed).astype(np.int32 if self.nodes < 2 ** 31 else np.int64)
+        origin = np.rint(weight(np.arange(1.0, few + 1).reshape(dims, order="F")) - fixed).astype(np.int64)
         directions = origin.shape[-1]
-        rows = []
-        for place, direction in enumerate(self.order):
-            source = origin[..., direction].ravel(order="F").astype(np.int64)
-            to = np.flatnonzero(source)
-            rows += [(place, start, begin, length) for start, begin, length in _runs(to, source[to] - 1, self.nodes)]
-        trial = np.random.default_rng(1).random(self.dims)
+        trial = np.random.default_rng(1).random(dims)
         found, values = weight(trial), np.append(0.0, trial.ravel(order="F"))
-        if not all(np.allclose(found[..., k], values[origin[..., k]] + fixed[..., k], rtol=0, atol=1e-12) for k in range(directions)):
+        if not np.allclose(found, values[origin] + fixed, rtol=0, atol=1e-12):
             raise TraceError("the neighbours of this lattice")
-        del found, values
-        table = self.core.add_table(directions, np.array(rows, dtype=np.int64).reshape(-1, 4))
+        table = self._add_table(np.stack([origin[..., direction].ravel(order="F") - 1 for direction in self.order]))
         found = self._tables["table", key] = (table, directions, fixed if np.any(fixed) else None)
         return found
+
+    def _add_table(self, sources) -> int:
+        """Tell the core the neighbours in every direction, on the small lattice; -1: none."""
+        number, rows, own = self.regular.number(), [], np.arange(self.regular.few)
+        for place, source in enumerate(sources):
+            to = np.flatnonzero((source >= 0)[number])
+            there = to + self.regular.distance(own, np.maximum(source, 0))[number[to]]
+            rows += [(place, start, begin, length) for start, begin, length in _runs(to, there, self.nodes)]
+        return self.core.add_table(len(sources), np.array(rows, dtype=np.int64).reshape(-1, 4))
 
     def _pad(self, values):
         width = int(self.lgca.r_int)
@@ -942,9 +950,9 @@ class FastBackend:
     def neighbour_sum(self):
         table, directions = self.neighbour_table()
         if ("sum",) not in self._tables:
-            trial = self._pad(np.random.default_rng(2).random(self.dims))
-            total = self.lgca.nb_sum(trial)[self.interior]
-            if not np.allclose(total, self.lgca.channel_weight(trial)[self.interior].sum(axis=-1)):
+            lattice, inside = self.regular.lattice, self.regular.interior
+            trial = self._pad(np.random.default_rng(2).random(self.regular.small))
+            if not np.allclose(lattice.nb_sum(trial)[inside], lattice.channel_weight(trial)[inside].sum(axis=-1)):
                 raise TraceError("the sum over the neighbours of this lattice")
             self._tables["sum",] = True
         return table, directions
@@ -958,9 +966,10 @@ class FastBackend:
                 where = repr(getattr(self.lgca, "_field_sides", {}).get(name))
                 pad = lambda values: _pad_field(self.lgca, name, values)
             table, directions, fixed = self._neighbours(where, pad)
-            trial = pad(np.random.default_rng(3).random(self.dims))
-            gradient = self.lgca.gradient(trial)[self.interior].reshape(self.nodes, -1)
-            around = self.lgca.channel_weight(trial)[self.interior].reshape(self.nodes, directions)
+            lattice, inside, few = self.regular.lattice, self.regular.interior, self.regular.few
+            trial = pad(np.random.default_rng(3).random(self.regular.small))
+            gradient = lattice.gradient(trial)[inside].reshape(few, -1)
+            around = lattice.channel_weight(trial)[inside].reshape(few, directions)
             velocities = np.asarray(self.lgca.c, dtype=float)
             straight = velocities * (np.abs(velocities).sum(axis=0) == 1)
             for weights, divisor in ((straight, 2.0), (velocities, directions / 2)):  # central differences; hexagonal lattice
@@ -968,7 +977,7 @@ class FastBackend:
                     break
             else:
                 raise TraceError("the gradient of this lattice")
-            offsets = [None if fixed is None else fixed @ row for row in weights]
+            offsets = [None if fixed is None else self.regular.spread(fixed @ row) for row in weights]
             self._tables[key] = (table, weights, offsets, divisor)
         return self._tables[key]
 

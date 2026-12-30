@@ -24,6 +24,7 @@ from lgca.model import (
 )
 from lgca.pipeline import InteractionPipelineSpec
 from lgca.studio import catalogue, course, documents, export, frames, gallery
+from lgca.studio import session as session_module
 from lgca.studio.documents import (
     AssetStore,
     DocumentError,
@@ -659,6 +660,71 @@ def same_state(one, other):
             np.testing.assert_array_equal(first.trait(name)[first.order], second.trait(name)[second.order])
     for name in one.spec.state.fields:
         np.testing.assert_array_equal(first.field(name), second.field(name))
+
+
+@pytest.mark.needs_threads
+def test_full_memory_costs_the_states_that_nobody_asked_to_keep(browser, monkeypatch):
+    page = browser(make_spec())
+    asked, _ = page.ask("snapshot", keep=True)["snapshot"], page.ask("snapshot")
+    build, tries = session_module._new_model, []
+
+    def full_once(*args):
+        tries.append(len(page.session.snapshots))
+        if len(tries) == 1:
+            raise MemoryError
+        return build(*args)
+
+    monkeypatch.setattr(session_module, "_new_model", full_once)
+    page.ask("sync", document=page.document, restart=True)
+    assert tries == [2, 1] and list(page.session.snapshots) == [asked]
+
+
+@pytest.mark.needs_threads
+def test_a_picture_without_memory_is_not_the_last_one(browser, monkeypatch):
+    page = browser(make_spec())
+    pack, room = session_module.pack, []
+
+    def tight(*args):
+        if room and not room.pop(0):
+            raise MemoryError
+        return pack(*args)
+
+    monkeypatch.setattr(session_module, "pack", tight)
+    page.ask("snapshot")
+    page.ask("step")
+    room[:] = [0, 1]
+    page.ask("step")
+    assert page.frames[-1]["step"] == 2 and not page.session.snapshots
+    room[:] = [0, 0] * 3
+    for _ in range(3):  # more often than frames may be under way
+        assert not page.session.answer({"id": 1, "type": "step"})["ok"]
+    page.ask("step")
+    assert page.frames[-1]["step"] == 6 and page.series() == list(range(7))
+
+
+@pytest.mark.needs_threads
+@pytest.mark.parametrize("fits", [True, False])
+def test_two_large_models_need_not_fit_side_by_side(browser, monkeypatch, fits):
+    """The one that runs goes for the new one, and comes back if that does not fit even alone."""
+    page = browser(make_spec())
+    page.ask("step", n=3)
+    larger, build = copy.deepcopy(page.document), session_module._new_model
+    larger["model"]["space"]["dims"] = [40, 40]
+
+    def one_at_a_time(spec, backend):
+        if tuple(spec.space.dims) == (40, 40) and (page.session.model is not None or not fits):
+            raise MemoryError("Unable to allocate 97.7 MiB for an array")
+        return build(spec, backend)
+
+    monkeypatch.setattr(session_module, "_new_model", one_at_a_time)
+    answer = page.session.answer({"id": 1, "type": "sync", "document": larger})
+    assert answer["ok"] == fits
+    assert page.session.model.lgca.dims == ((40, 40) if fits else tuple(page.document["model"]["space"]["dims"]))
+    if not fits:
+        assert "memory is full" in answer["error"]["message"] and answer["error"]["path"] == "space.dims"
+        same_state(page.session.model, build(page.session.model.spec, page.session.wanted))
+    page.ask("step", n=2)
+    assert page.session.step_number == 2
 
 
 @pytest.mark.needs_threads

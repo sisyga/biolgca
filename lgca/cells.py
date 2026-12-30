@@ -131,6 +131,35 @@ class TraitArray:
             self._data = self._data.astype(dtype)
 
 
+def only_traits_of(props, chosen) -> dict:
+    """The traits if the cells with these labels, in ascending order, are the only ones and have the labels 1, 2, ..."""
+    kept, traits = np.concatenate([[0], chosen]).astype(np.int64), {}
+    for name, values in props.items():
+        values = values.values if isinstance(values, TraitArray) else np.asarray(values)
+        traits[name] = TraitArray(values[np.minimum(kept, len(values) - 1)])
+    return traits
+
+
+def forget_the_dead(lgca) -> None:
+    """Number the living cells anew, in their order, and drop the traits of all others, which a model keeps."""
+    lists = lgca._cell_table() if hasattr(lgca, "_cell_table") else None
+    if lists is not None:
+        labels, slots = lists
+        chosen = np.sort(labels)
+        lgca._set_cell_table(np.searchsorted(chosen, labels) + 1, slots)
+    elif hasattr(lgca, "_cell_table"):
+        return
+    else:
+        occupied = lgca.nodes > 0
+        labels = lgca.nodes[occupied]
+        chosen = np.unique(labels)  # periodic ghost nodes repeat some
+        nodes = np.zeros_like(lgca.nodes)
+        nodes[occupied] = np.searchsorted(chosen, labels) + 1
+        lgca.nodes = nodes
+    lgca.props = only_traits_of(lgca.props, chosen)
+    lgca.maxlabel = len(chosen)
+
+
 def _object_array(values):
     array = np.empty(len(values), dtype=object)
     for index, value in enumerate(values):
@@ -503,8 +532,8 @@ def _require_family_tree(lgca):
                          "with the cells on the lattice, call lgca.init_families(mutation=True)")
 
 
-def slot_maps(lgca):
-    """Where cells go under the boundary conditions and propagation, as lookup tables.
+class SlotMaps(dict):
+    """Where cells go under the boundary conditions and propagation, as lookup tables that are made when they are needed.
 
     Slots number the channels of the padded lattice (ghost nodes included),
     ``node * K + channel``. The maps are derived from the classical model
@@ -515,72 +544,95 @@ def slot_maps(lgca):
     tables follow the geometry's own transport code, hexagonal offsets and
     reflection included.
 
-    Returns a dict with ``boundary`` and ``propagation`` (the new slot of a
+    The keys are ``boundary`` and ``propagation`` (the new slot of a
     cell in every slot, -1 if it leaves the lattice; ``propagation`` includes
     the boundary conditions applied before it), ``source`` (for periodic
     boundaries the interior slot a ghost slot copies, else -1), and
     ``interior`` (the interior slot ``node * K + channel`` of every padded
     slot, -1 for ghosts) with its inverse ``padded``.
     """
-    import warnings
 
-    from . import get_lgca
+    def __init__(self, lgca):
+        super().__init__(shape=tuple(int(size) + 2 * int(lgca.r_int) for size in lgca.dims) + (int(lgca.K),))
+        self.given = {name: getattr(lgca, name) for name in ("geometry", "dims", "restchannels", "bc", "r_int")}
+        self.size = int(np.prod(self["shape"]))
+        self.kind = np.int32 if self.size < 2 ** 31 - 1 else np.int64  # they are the largest arrays of some models
 
-    # (the filters are the process's: runs in other threads would restore the ones set here)
-    with _WARNING_FILTERS_LOCK, warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        clone = get_lgca(geometry=lgca.geometry, dims=lgca.dims, restchannels=lgca.restchannels, bc=lgca.bc,
-                         ve=False, density=0, interaction="only_propagation", r_int=lgca.r_int)
-    clone._validate_evolution = lambda: None  # a lattice that cannot evolve is plotted, with the other tables
-    shape = clone.nodes.shape
-    n = int(np.prod(shape))
-    spatial = np.zeros(shape[:-1], dtype=bool)
-    spatial[lgca.nonborder] = True
-    interior = np.broadcast_to(spatial[..., None], shape).ravel()
+    def __missing__(self, key):
+        inside = tuple(slice(self.given["r_int"], self.given["r_int"] + int(size)) for size in self.given["dims"])
+        if key == "padded":
+            made = np.arange(self.size, dtype=self.kind).reshape(self["shape"])[inside].ravel()
+        elif key == "interior":
+            made = np.full(self["shape"], -1, dtype=self.kind)
+            made[inside] = np.arange(made[inside].size, dtype=self.kind).reshape(made[inside].shape)
+            made = made.ravel()
+        elif key == "source":
+            made = self._sources() if self.given["bc"] == "periodic" else np.full(self.size, -1, dtype=self.kind)
+        elif key in ("boundary", "propagation"):
+            made = self._destinations(key == "propagation")
+        else:
+            raise KeyError(key)
+        self[key] = made
+        return made
 
-    def run(ids, *, propagate):
-        clone.nodes = ids.reshape(shape).copy()
-        clone.apply_boundaries()
-        if propagate:
-            clone.propagation()
-        return clone.nodes.ravel()
+    def __deepcopy__(self, memo):
+        return self  # nobody changes the tables
 
-    def lookup(propagate):
-        destination = np.full(n, -1, dtype=np.int64)
+    def _run(self):
+        """Function that moves the numbers in all slots, on the classical model."""
+        import warnings
+
+        from . import get_lgca
+
+        given = {**self.given, "dims": tuple(int(size) for size in self.given["dims"])}
+        # (the filters are the process's: runs in other threads would restore the ones set here)
+        with _WARNING_FILTERS_LOCK, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            clone = get_lgca(**given, ve=False, density=0, interaction="only_propagation")
+        clone._validate_evolution = lambda: None  # a lattice that cannot evolve is plotted, with the other tables
+
+        def run(ids, *, propagate):
+            clone.nodes = ids.reshape(self["shape"]).copy()
+            clone.apply_boundaries()
+            if propagate:
+                clone.propagation()
+            return clone.nodes.ravel()
+
+        return run, clone
+
+    def _sources(self):  # ghost slots copy interior slots
+        (run, clone), interior = self._run(), self["interior"] >= 0
+        source = run(np.where(interior, np.arange(1, self.size + 1, dtype=self.kind), 0), propagate=False) - 1
+        source[interior] = -1
+        vars(clone).clear()  # it refers to itself: its arrays would stay until Python looks for such circles
+        return source
+
+    def _destinations(self, propagate):
+        (run, clone), n, interior = self._run(), self.size, self["interior"] >= 0
+        destination = np.full(n, -1, dtype=self.kind)
         split = np.random.default_rng(0)  # splits colliding IDs; not the model's random numbers
         for sources in (interior, ~interior):
-            unresolved, halves = sources.copy(), np.zeros(n, dtype=np.int64)
+            unresolved, halves = sources.copy(), np.zeros(n, dtype=np.int8)
             while unresolved.any():
                 for half in (0, 1):
                     chosen = unresolved & (halves == half)
                     if not chosen.any():
                         continue
-                    count = run(chosen.astype(np.int64), propagate=propagate)
-                    out = run(np.where(chosen, np.arange(1, n + 1), 0), propagate=propagate)
-                    alone = np.flatnonzero(count == 1)  # slots that received one ID: it can be read
-                    found = out[alone] - 1
+                    count = run(chosen.astype(np.int32), propagate=propagate)
+                    alone, most = count == 1, count.max()  # slots that received one ID: it can be read
+                    del count
+                    out = run(np.where(chosen, np.arange(1, n + 1, dtype=self.kind), 0), propagate=propagate)
                     # prefer interior occurrences: periodic ghost nodes hold copies of interior cells
-                    order = np.argsort(~interior[alone], kind="stable")
-                    alone, found = alone[order], found[order]
-                    first = np.unique(found, return_index=True)[1]
-                    destination[found[first]] = alone[first]
-                    unresolved[found] = False
-                    if count.max() <= 1:  # no two IDs met: the IDs not found left the lattice
+                    for some in (alone & ~interior, alone & interior):
+                        slots = np.flatnonzero(some)[::-1]  # of several, the first
+                        found = out[slots] - 1
+                        destination[found] = slots
+                        unresolved[found] = False
+                    if most <= 1:  # no two IDs met: the IDs not found left the lattice
                         unresolved[chosen] = False
-                halves = split.integers(0, 2, n)  # IDs that met go on in random halves
+                halves = split.integers(0, 2, n).astype(np.int8)  # IDs that met go on in random halves
+        vars(clone).clear()
         return destination
-
-    boundary, propagation = lookup(False), lookup(True)
-    if lgca.bc == "periodic":  # ghost slots copy interior slots
-        source = run(np.where(interior, np.arange(1, n + 1), 0), propagate=False) - 1
-        source[interior] = -1
-    else:
-        source = np.full(n, -1, dtype=np.int64)
-    padded = np.flatnonzero(interior)
-    index = np.full(n, -1, dtype=np.int64)
-    index[padded] = np.arange(len(padded))
-    return {"boundary": boundary, "propagation": propagation, "source": source,
-            "interior": index, "padded": padded, "shape": shape}
 
 
 class CellSnapshot:

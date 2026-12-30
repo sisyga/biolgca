@@ -35,10 +35,10 @@ except ImportError:  # pragma: no cover - handled at runtime
     ) = Circle = FancyArrowPatch = cm = make_axes_locatable = _MissingPlotLib(
         "matplotlib"
     )
-from lgca.base import LGCA_base, normalize_dims
+from lgca.base import Coordinates, LGCA_base, normalize_dims
 
 from .square_plotting import SquarePlotMixin
-class LGCA_Square(SquarePlotMixin, LGCA_base):
+class LGCA_Square(SquarePlotMixin, Coordinates, LGCA_base):
     """
     Classical LGCA with volume exclusion on a 2D square lattice.
 
@@ -240,18 +240,7 @@ class LGCA_Square(SquarePlotMixin, LGCA_base):
         # dimension of logical coordinates in x and y, shifted by the ghost layers to yield programmatical coordinates
         x = np.arange(self.lx) + self.r_int
         y = np.arange(self.ly) + self.r_int
-        # create coordinate matrices from coordinate vectors
-        xx, yy = np.meshgrid(x, y, indexing='ij')
-        # create tuple of coordinate meshes
-        self.nonborder = (xx, yy)
-
-        # create iterable list of coordinate pair tuples
-        self.coord_pairs = list(zip(xx.flat, yy.flat))
-        # create coordinate matrices for logical coordinates including the ghost layers
-        self.xcoords, self.ycoords = np.meshgrid(np.arange(self.lx + 2 * self.r_int) - self.r_int,
-                                                 np.arange(self.ly + 2 * self.r_int) - self.r_int, indexing='ij')
-        self.xcoords = self.xcoords[self.nonborder].astype(float)
-        self.ycoords = self.ycoords[self.nonborder].astype(float)
+        self._set_nonborder(x, y)
 
     def propagation(self):
         """

@@ -885,7 +885,7 @@ def _namespaces(functions):
     """The namespaces of functions and, transitively, of the functions that these call by name."""
     found, waiting = {}, [f for f in functions]
     library = [module.__dict__ for name, module in list(sys.modules.items())
-               if name.startswith("lgca.") and not name.startswith(("lgca.fast", "lgca.gpu")) and "np" in getattr(module, "__dict__", {})]
+               if name.startswith("lgca.") and not name.startswith(("lgca.fast", "lgca.gpu", "lgca.regular")) and "np" in getattr(module, "__dict__", {})]
     for space in library:
         found[id(space)] = space
     while waiting:
