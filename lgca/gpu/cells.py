@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .translate import GROUP, Pass, UnsupportedError, _Stage, shader
+from .translate import GROUP, Pass, UnsupportedError, _Stage, shader, together
 
 __all__ = ["CellList"]
 
@@ -240,42 +240,35 @@ class CellList:
     def _put_value(self, layout, index, value, row="r") -> str:
         return f"table[{_column(layout.columns[index])} + {row}] = bitcast<u32>({value});"
 
-    # -------- sums over all rows before a row
+    # -------- sums, in which every workgroup takes 256 values together
 
-    def _scan(self, start, total, entries=("rows",)) -> list[Pass]:
-        """Sums over blocks of 256 numbers, and then the sum over all blocks before each of them, in ``scratch``.
+    def _together(self, values, codes, inside, after, entries, before=(), scan=False, label="") -> Pass:
+        before = ["let C = table[0];", "let side = table[1];", *before]
+        return Pass(together(values, codes, inside, before, after, entries, scan), entries, label)
 
-        ``start``: the lines that add the numbers of the block ``i`` to ``own``. ``total``: lines with ``all_``, the sum of all.
-        """
-        scratch = _column(self.scratch)
-        sums = f"({scratch} + C / {GROUP}u + 2u)" if entries[0] == "rows" else f"({scratch} + {self.nodes // GROUP + 2}u)"
-        blocks = ("rows", GROUP) if entries[0] == "rows" else self.nodes // GROUP + 1
-        above = ("rows", GROUP ** 2) if entries[0] == "rows" else self.nodes // GROUP ** 2 + 1
-        many = f"C / {GROUP}u" if entries[0] == "rows" else f"{self.nodes // GROUP + 1}u"
-        first = self.shader(["var own = 0u;", *start, f"table[{scratch} + i] = own;"], blocks, label="sums of blocks")
-        second = self.shader([f"let many = {many}; var own = 0u;",
-                              f"for (var k = i * {GROUP}u; k < min(many, (i + 1u) * {GROUP}u); k++) {{ let here = table[{scratch} + k]; table[{scratch} + k] = own; own += here; }}",
-                              f"table[{sums} + i] = own;"], above, label="sums of sums")
-        third = self.shader([f"let many = ({many} + {GROUP - 1}u) / {GROUP}u; var all_ = 0u;",
-                             f"for (var k = 0u; k < many; k++) {{ let here = table[{sums} + k]; table[{sums} + k] = all_; all_ += here; }}",
-                             *total], 1, label="sum of all")
-        return [first, second, third]
+    def _scan(self, value, many, total, body, extra, rows) -> list[Pass]:
+        """For every entry ``i`` the lines ``body`` with ``own``, the sum of all values before it, and ``v0``, its own.
 
-    def _before_block(self, entries="rows") -> str:
-        """The sum over all blocks before the block ``i``."""
-        scratch = _column(self.scratch)
-        sums = f"({scratch} + C / {GROUP}u + 2u)" if entries == "rows" else f"({scratch} + {self.nodes // GROUP + 2}u)"
-        return f"table[{scratch} + i] + table[{sums} + i / {GROUP}u]"
+        ``many``: how many entries count; ``total``: lines with ``all_``, the sum of all; ``extra``: lines in front of the
+        values; ``rows``: whether the entries are rows of the list, or the nodes."""
+        blocks = _column(self.scratch)
+        sums = f"({blocks} + C / {GROUP}u + 2u)" if rows else f"({blocks} + {self.nodes // GROUP + 2}u)"
+        entries = (("rows", 1), ("rows", GROUP)) if rows else (self.nodes + 1, self.nodes // GROUP + 1)
+        first = f"C / {GROUP}u" if rows else f"{entries[1]}u"
+        return [
+            self._together([value], [0], many, [f"table[{blocks} + i / {GROUP}u] = a0;"], entries[0], extra, label="sums of blocks"),
+            self._together([f"table[{blocks} + i]"], [0], f"i < {first}", [
+                f"table[{blocks} + i] = a0;", f"if (l == 0u) {{ table[{sums} + i / {GROUP}u] = all_; }}"], entries[1], scan=True, label="sums of sums"),
+            self._together([f"table[{sums} + i]"], [0], f"i < ({first} + {GROUP - 1}u) / {GROUP}u", [
+                f"table[{sums} + i] = a0;", "if (l == 0u) {", *total, "}"], 1, scan=True, label="sum of all"),
+            self._together([value], [0], many, [f"let own = a0 + table[{blocks} + i / {GROUP}u] + table[{sums} + i / {GROUP ** 2}u];", *body],
+                           entries[0], extra, True, "numbers of cells" if rows else "starts of the nodes")]
 
     def _number(self, layout, version, flag, total, body) -> list[Pass]:
         """Numbers the rows of a version whose ``flag`` is not 0: for each row ``r``, the lines ``body`` with ``own``, how
         many came before it, and ``here``, whether it is one of them."""
-        loop = f"for (var r = i * {GROUP}u; r < min({{}}, (i + 1u) * {GROUP}u); r++) {{{{"
-        value = self._value(layout, flag)
-        return [*self._scan([loop.format(_rows(version)), f"own += select(0u, 1u, {value} != 0.0);", "}"], total),
-                self.shader([f"var own = {self._before_block()};", f"let rows = {_rows(version)};",
-                             loop.format("rows + 1u"), f"let here = r < rows && {value} != 0.0;", *body,
-                             "if (here) { own++; }", "}"], ("rows", GROUP), label="numbers of cells")]
+        return self._scan(f"u32({self._value(layout, flag)} != 0.0)", "r < rows", total, ["let here = v0 == 1u;", *body],
+                          ["let r = i;", f"let rows = {_rows(version)};"], True)
 
     # -------- between the stages
 
@@ -309,29 +302,21 @@ class CellList:
         return passes
 
     def _sums(self, code, version, also, before=()):
-        """Sums, or the largest or smallest values, over all rows; ``also``: values of a row ``r``, and their places."""
-        begin, combine = {1: ("0.0", "{0} + {1}"), 2: ("-3.4028234e38", "max({0}, {1})"), 3: ("3.4028234e38", "min({0}, {1})")}[code]
-        many, scratch = len(also), _column(self.scratch)
-        kept = range(many)
-        start = [f"var a{k} = {begin};" for k in kept]
-        above = f"({scratch} + (C / {GROUP}u + 1u) * {many}u)"
+        """Sums, or the largest or smallest values, over all rows; ``also``: values of the row ``r``, and their places."""
+        many, blocks = len(also), _column(self.scratch)
+        codes, sums = [code] * many, f"({blocks} + (C / {GROUP}u + 1u) * {many}u)"
 
-        def again(source, blocks):
-            return [*start, f"for (var r = i * {GROUP}u; r < min({blocks}, (i + 1u) * {GROUP}u); r++) {{",
-                    *(f"a{k} = {combine.format(f'a{k}', f'bitcast<f32>(table[{source} + r * {many}u + {k}u])')};" for k in kept), "}"]
+        def values(at):
+            return [f"bitcast<f32>(table[{at} + i * {many}u + {k}u])" for k in range(many)]
 
-        first = [*before, *start, f"let end = min({_rows(version)}, (i + 1u) * {GROUP}u);",
-                 f"for (var n = i * {GROUP}u; n < end; n += 16u) {{", *(f"var p{k} = {begin};" for k in kept),  # sums of sums lose fewer digits
-                 "for (var r = n; r < min(n + 16u, end); r++) {",
-                 *(f"p{k} = {combine.format(f'p{k}', value)};" for k, (value, _) in enumerate(also)),
-                 "}", *(f"a{k} = {combine.format(f'a{k}', f'p{k}')};" for k in kept), "}",
-                 *(f"table[{scratch} + i * {many}u + {k}u] = bitcast<u32>(a{k});" for k in kept)]
-        second = [*again(scratch, f"({_rows(version)} + {GROUP - 1}u) / {GROUP}u"),
-                  *(f"table[{above} + i * {many}u + {k}u] = bitcast<u32>(a{k});" for k in kept)]
-        third = [*again(above, f"(C + {GROUP ** 2 - 1}u) / {GROUP ** 2}u"),
-                 *(f"data[{to}] = bitcast<u32>(a{k});" for k, (_, to) in enumerate(also))]
-        return [self.shader(lines, entries, label="sums over the cells")
-                for lines, entries in ((first, ("rows", GROUP)), (second, ("rows", GROUP ** 2)), (third, 1))]
+        def store(at):
+            return [f"table[{at} + i / {GROUP}u * {many}u + {k}u] = bitcast<u32>(a{k});" for k in range(many)]
+
+        label = "sums over the cells"
+        return [self._together([value for value, _ in also], codes, f"r < {_rows(version)}", store(blocks), ("rows", 1), ["let r = i;", *before], label=label),
+                self._together(values(blocks), codes, f"i < C / {GROUP}u", store(sums), ("rows", GROUP), label=label),
+                self._together(values(sums), codes, f"i < (C + {GROUP ** 2 - 1}u) / {GROUP ** 2}u",
+                               [f"data[{to}] = bitcast<u32>(a{k});" for k, (_, to) in enumerate(also)], 1, label=label)]
 
     def _tally(self, layout, version, also):
         lines = [f"var a{k} = 0.0;" for k in range(len(also))]
@@ -437,13 +422,10 @@ class CellList:
         n, channels = self.nodes, self.channels
         first, other = f"({self.first}u + side * {self.stride}u)", f"({self.first}u + (1u - side) * {self.stride}u)"
         if layout.exclusion:
-            here = f"countOneBits(data[{layout.cells}u + m])"
+            here = f"countOneBits(data[{layout.cells}u + i])"
         else:
-            here = " + ".join(f"data[{layout.cells + k * n}u + m]" for k in range(channels))
-        loop = f"for (var m = i * {GROUP}u; m < min({{}}u, (i + 1u) * {GROUP}u); m++) {{{{"
-        passes = self._scan([loop.format(n), f"own += {here};", "}"], ["table[40u] = all_;"], ("nodes",))
-        passes.append(self.shader([f"var own = {self._before_block('nodes')};", loop.format(n + 1), f"data[{other} + m] = own;",
-                                   f"if (m < {n}u) {{ own += {here}; }}", "}"], n // GROUP + 1, label="starts of the nodes"))
+            here = " + ".join(f"data[{layout.cells + k * n}u + i]" for k in range(channels))
+        passes = self._scan(here, f"i < {n}u", ["table[40u] = all_;"], [f"if (i <= {n}u) {{ data[{other} + i] = own; }}"], (), False)
         # where the cells of every channel go
         lines = [f"var at = data[{other} + i];"]
         node, own = _state(self.node, True), _state(self.channel, True)
@@ -509,7 +491,9 @@ class CellList:
             family = f"u32(bitcast<f32>(table[{_state(self.traits[families])} + {{}}]))"
             passes.append(self.cells(f"data[{seen}u + min({family.format('i')}, {size - 1}u)] = i;", 1, label="families"))
             also.append((f"select(0.0, 1.0, data[{seen}u + min({family.format('r')}, {size - 1}u)] == r)", f"{at} + {3 * len(traits)}u"))
-        return [*passes, *(self._sums(1, 1, also, before) if also else ())]
+        for first in range(0, len(also), 12):
+            passes += self._sums(1, 1, also[first:first + 12], before)
+        return passes
 
     def unseen(self) -> bool:
         """Makes room for the numbers of all families that there can be before the computer fetches their ancestors."""

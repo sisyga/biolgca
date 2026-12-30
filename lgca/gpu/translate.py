@@ -70,18 +70,44 @@ def library() -> str:
     return resources.files(__package__).joinpath("library.wgsl").read_text(encoding="utf-8")
 
 
-def shader(body, entries, before="", library_=True, block=0) -> str:
-    """A whole shader: ``body`` runs for ``i`` from 0 to ``entries - 1``."""
+def shader(body, entries, before="", library_=True, block=0, whole=False) -> str:
+    """A whole shader: ``body`` runs for ``i`` from 0 to ``entries - 1``. ``whole``: as many as a workgroup has take part
+    in the last one, too, and after a guard that failed, because the ``l``-th of a group waits for the others."""
     if isinstance(entries, tuple):  # the list grows, and the shader stays
         wide, end = "groups.x", ""
     else:
         wide, end = f"{min(-(-entries // GROUP), 65535)}u", f"i >= {entries}u || "
     return (_HEADER + f"const P = {block}u;\n" + (_GUARDS if "stop(" in body else "") + (library() if library_ else "") + before + f"""
-@compute @workgroup_size({GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {{
+@compute @workgroup_size({GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u, @builtin(local_invocation_index) l: u32) {{
   let i = id.x + id.y * {wide} * {GROUP}u;
-  if ({end}clock[0] != RUNNING) {{ return; }}
+  {'' if whole else f"if ({end}clock[0] != RUNNING) {{ return; }}"}
 {body}}}
 """)
+
+
+_COMBINE = {1: ("0.0", "{0} + {1}"), 2: ("-3.4028234e38", "max({0}, {1})"), 3: ("3.4028234e38", "min({0}, {1})"), 0: ("0u", "{0} + {1}")}
+
+
+def together(values, codes, inside, before, after, entries, scan=False, library_=False, block=0, functions="") -> str:
+    """A shader in which every workgroup takes its values ``values`` together, in the fast memory that it shares.
+
+    ``codes``: 0 sums of whole numbers, 1 sums, 2 the largest, 3 the smallest. ``inside``: which entries count. ``before``:
+    lines in front of the values. ``after``: lines with the results ``a0``, ``a1``, ... for the first of the group; with
+    ``scan``, for all of them, each with ``a0``, the sum of the values before its own, ``v0``, and ``all_``, the sum of all.
+    """
+    kinds = ["u32" if code == 0 else "f32" for code in codes]
+    text = functions + "".join(f"var<workgroup> w{k}: array<{kind}, {GROUP}>;\n" for k, kind in enumerate(kinds))
+    lines = [*before, f"let inside = {inside};"]
+    lines += [f"let v{k} = select({_COMBINE[code][0]}, {value}, inside); w{k}[l] = v{k};" for k, (value, code) in enumerate(zip(values, codes))]
+    if scan:
+        lines += [f"for (var s = 1u; s < {GROUP}u; s <<= 1u) {{", "workgroupBarrier();",
+                  "if ((l & s) != 0u) { w0[l] += w0[(l & ~(s - 1u)) - 1u]; }", "}", "workgroupBarrier();",
+                  f"let a0 = w0[l] - v0; let all_ = w0[{GROUP - 1}];", *after]
+    else:
+        lines += [f"for (var s = {GROUP // 2}u; s > 0u; s >>= 1u) {{", "workgroupBarrier();", "if (l < s) {",
+                  *(f"w{k}[l] = {_COMBINE[code][1].format(f'w{k}[l]', f'w{k}[l + s]')};" for k, code in enumerate(codes)), "} }",
+                  "if (l == 0u) {", *(f"let a{k} = w{k}[0];" for k in range(len(values))), *after, "}"]
+    return shader("  " + "\n  ".join("\n".join(lines).split("\n")) + "\n", entries, text, library_, block, True)
 
 
 def groups_of(entries) -> tuple[int, int]:
@@ -427,25 +453,15 @@ fn boltzmann{size}(n: f32, scores: array<f32, {size}>) -> u32 {{
 
 def _reduction(layout, scratch, code, source, target):
     """The sum, maximum or minimum over all nodes, in rounds of 256 values each."""
-    start, combine = {1: ("0.0", "a + b"), 2: ("-3.4028234e38", "max(a, b)"), 3: ("3.4028234e38", "min(a, b)")}[code]
     passes, many, at = [], layout.sizes[source], layout.globals[source]
     if many == 1:
         raise UnsupportedError("a sum over the lattice of one number")
     while many > 1:
-        entries = -(-many // GROUP)
-        to = layout.globals[target] if entries == 1 else scratch
-        body = f"""  var all_ = {start}; let first = i * {GROUP}u;
-  for (var k = 0u; k < {GROUP}u; k += 16u) {{   // sums of sums lose fewer digits
-    var part = {start};
-    for (var m = k + first; m < min(k + first + 16u, {many}u); m++) {{ part = combine(part, number({at}u + m)); }}
-    all_ = combine(all_, part);
-  }}
-  data[{to}u + i] = bitcast<u32>(all_);
-"""
-        passes.append(Pass(shader(body, entries, f"fn combine(a: f32, b: f32) -> f32 {{ return {combine}; }}\n", False),
-                           entries, "over the lattice"))
-        many, at = entries, scratch
-        scratch += entries
+        to = layout.globals[target] if many <= GROUP else scratch
+        passes.append(Pass(together([f"number({at}u + i)"], [code], f"i < {many}u", (), [f"data[{to}u + i / {GROUP}u] = bitcast<u32>(a0);"], many),
+                           many, "over the lattice"))
+        many, at = -(-many // GROUP), scratch
+        scratch += many
     return passes
 
 

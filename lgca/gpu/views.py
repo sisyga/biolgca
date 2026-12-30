@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from .translate import GROUP, Pass, shader
+from .translate import GROUP, Pass, shader, together
 
 __all__ = ["ROWS", "Tally", "picture"]
 
 ROWS = 1024  # steps whose sums wait on the card
+_AT_ONCE = 14  # sums in one shader, whose workgroups share 16 KB
 
 
 class Tally:
@@ -34,38 +35,31 @@ class Tally:
         self.scratch = core.memory.take(max(room, 1) * self.own)
 
     def passes(self, layout) -> list[Pass]:
-        channels, whole = layout.channels, layout.channels + 1
-        reals = range(whole, self.own)
-        passes, source, to, entries = [], None, self.scratch, layout.nodes
+        n, cells, whole = layout.nodes, layout.channels, layout.channels + 1
+        word = [f"data[{layout.cells + k * n}u + i]" for k in range(layout.words)]
+        values = [f"(({word[k // 32]} >> {k % 32}u) & 1u)" if layout.exclusion else word[k] for k in range(cells)]
+        values.append(f"u32(({' | '.join(word)}) != 0u)")
+        values += [f"number({at}u + i)" for at in self.fields]
+        values.append("0.0" if layout.exclusion else " + ".join(f"f32({own})" for own in word))
+        codes = [0] * whole + [1] * (self.own - whole)
+        passes, to, entries = [], self.scratch, n
         while True:
-            rows, entries = entries, -(-entries // GROUP)
-            lines = [f"var s{k} = 0u;" for k in range(whole)] + [f"var s{k} = 0.0;" for k in reals]
-            lines.append(f"for (var n = i * {GROUP}u; n < min((i + 1u) * {GROUP}u, {rows}u); n += 16u) {{")
-            lines += [f"var p{k} = 0.0;" for k in reals]  # sums of sums lose fewer digits
-            lines.append(f"for (var m = n; m < min(n + 16u, {rows}u); m++) {{")
-            if source is None:
-                lines += [f"let w{word} = data[{layout.cells + word * layout.nodes}u + m];" for word in range(layout.words)]
-                for k in range(channels):
-                    lines.append(f"s{k} += (w{k // 32} >> {k % 32}u) & 1u;" if layout.exclusion else f"s{k} += w{k};")
-                lines.append(f"s{channels} += u32(({' | '.join(f'w{word}' for word in range(layout.words))}) != 0u);")
-                lines += [f"p{whole + k} += number({at}u + m);" for k, at in enumerate(self.fields)]
-                if not layout.exclusion:
-                    lines.append(f"p{self.own - 1} += {' + '.join(f'f32(w{word})' for word in range(layout.words))};")
-            else:
-                lines.append(f"let row = {source}u + m * {self.own}u;")
-                lines += [f"s{k} += data[row + {k}u];" for k in range(whole)] + [f"p{k} += number(row + {k}u);" for k in reals]
-            lines += ["}", *(f"s{k} += p{k};" for k in reals), "}"]
-            last = entries == 1
-            lines.append(f"let out = {self.at}u + (clock[1] - 1u) * {self.width}u;" if last else
-                         f"let out = {to}u + i * {self.own}u;")
-            lines += [f"data[out + {k}u] = s{k};" for k in range(whole)] + [f"data[out + {k}u] = bitcast<u32>(s{k});" for k in reals]
-            passes.append(Pass(shader("  " + "\n  ".join(lines) + "\n", entries, library_=False), entries, "sums"))
+            last = entries <= GROUP
+            row = f"{self.at}u + (clock[1] - 1u) * {self.width}u" if last else f"{to}u + i / {GROUP}u * {self.own}u"
+            for first in range(0, self.own, _AT_ONCE):
+                some = range(first, min(first + _AT_ONCE, self.own))
+                store = [f"data[{row} + {k}u] = {'bitcast<u32>' if codes[k] else ''}(a{k - first});" for k in some]
+                passes.append(Pass(together([values[k] for k in some], [codes[k] for k in some], f"i < {entries}u", (), store, entries),
+                                   entries, "sums"))
             if last:
                 if self.traits:
                     passes += self.list.watch([self.traits[name] for name in self.others], self.traits.get("family"),
                                               f"{self.at}u + (clock[1] - 1u) * {self.width}u + {self.own}u")
                 return passes
-            source, to = to, to + entries * self.own
+            values = [f"number({to}u + i * {self.own}u + {k}u)" if code else f"data[{to}u + i * {self.own}u + {k}u]"
+                      for k, code in enumerate(codes)]
+            entries = -(-entries // GROUP)
+            to += entries * self.own
 
     def read(self, words, channels):
         """From the words of some rows: cells per channel, nodes with cells, sums of the fields, and of the traits the mean and
