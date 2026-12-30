@@ -25,16 +25,23 @@ def enlarged(spec, nodes):
     def tiled(values):
         return np.tile(values, (times,) * len(dims) + (1,) * (np.ndim(values) - len(dims))) if np.shape(values)[:len(dims)] == dims else values
 
-    state = replace(spec.state, nodes=tiled(spec.state.nodes) if spec.state.nodes is not None else None,
+    start = tiled(spec.state.nodes) if spec.state.nodes is not None else None
+    # traits with a value for every cell of the start go on from the beginning
+    traits = {name: np.resize(values, int(start.sum())) if start is not None and np.shape(values) == (int(spec.state.nodes.sum()),) else values
+              for name, values in (spec.state.traits or {}).items()}
+    state = replace(spec.state, nodes=start, traits=traits,
                     fields={name: values if isinstance(values, dict) else tiled(values) for name, values in spec.state.fields.items()})
     return replace(spec, space=replace(spec.space, dims=tuple(int(n) * times for n in dims)), state=state)
 
 
-def measured(spec, backend, seconds=0.5):
-    """Milliseconds per step, of the first steps, and to read everything back; cells at the end; why it did not run on the card."""
+def measured(spec, backend, seconds=0.5, after=0):
+    """After ``after`` steps on the card: milliseconds per step, of the first steps, and to read everything back; cells at the end; why it did not run on the card."""
     from lgca.model import build_model
 
-    model = build_model(spec, backend=backend)
+    model = build_model(spec, backend="gpu" if after else backend)
+    if after:
+        model.advance(after)
+        model.use_backend(backend)
     own, start = model.backend, time.perf_counter()
 
     def run(steps):
@@ -64,6 +71,7 @@ def main(arguments=None):
     parser.add_argument("--nodes", type=int, default=10 ** 6)
     parser.add_argument("--backends", nargs="+", default=["gpu", "fast"])
     parser.add_argument("--seconds", type=float, default=0.5)
+    parser.add_argument("--after", type=int, default=0, help="steps on the card before, so that a population has grown")
     options = parser.parse_args(arguments)
     rows = []
     for entry in gallery.gallery():
@@ -72,7 +80,7 @@ def main(arguments=None):
         spec = enlarged(gallery.load(entry["id"]), options.nodes)
         for backend in options.backends:
             try:
-                step, first, back, refusal, cells = measured(spec, backend, options.seconds)
+                step, first, back, refusal, cells = measured(spec, backend, options.seconds, options.after)
             except Exception as error:  # noqa: BLE001 - the other examples go on
                 rows.append((entry["id"], backend, f"{type(error).__name__}: {error}"[:300]))
             else:
