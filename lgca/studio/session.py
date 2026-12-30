@@ -564,13 +564,15 @@ class Session:
         ``take`` false, names are only forgotten.
         """
         with self.commands, self._touch(export=False), self._for_a_copy():
-            for name in message.get("forget") or ():
-                self.snapshots.pop(name, None)
+            self._forget(message.get("forget") or ())
             if message.get("take") is False:
                 return {"snapshot": None, "step": self.step_number, "snapshots": self._snapshot_list()}
             keep = bool(message.get("keep"))
             if keep and sum(item["keep"] for item in self.snapshots.values()) >= MAX_KEPT:
                 raise StudioError(f"{MAX_KEPT} states are kept already; remove one that you do not need any more")
+            passing = [one for one, item in self.snapshots.items() if not item["keep"]]
+            if passing and 2 * _together([self.snapshots[passing[-1]]["sizes"]]) > MAX_SNAPSHOT_BYTES:
+                self._forget(passing)  # there is no room for two of this size: the old one goes first
             self.snapshot_number += 1
             name = f"s{self.snapshot_number}"
             copy, sizes = _copy_and_sizes(self.model)
@@ -580,10 +582,19 @@ class Session:
                                     "start": dict(self.start), "log": list(self.log),
                                     "keep": keep, "sizes": sizes}
             passing = [one for one, item in self.snapshots.items() if not item["keep"]]
-            while len(passing) > MAX_SNAPSHOTS or len(passing) > 1 and (
-                    _together(self.snapshots[one]["sizes"] for one in passing) > MAX_SNAPSHOT_BYTES):
-                del self.snapshots[passing.pop(0)]
+            old = 0
+            while len(passing) - old > MAX_SNAPSHOTS or len(passing) - old > 1 and (
+                    _together(self.snapshots[one]["sizes"] for one in passing[old:]) > MAX_SNAPSHOT_BYTES):
+                old += 1
+            self._forget(passing[:old])
             return {"snapshot": name, "step": self.step_number, "snapshots": self._snapshot_list()}
+
+    def _forget(self, names) -> None:
+        """Drop states. A model refers to itself, so that Python alone would free its arrays much later."""
+        for name in names:
+            self.snapshots.pop(name, None)
+        if names and self._large:
+            gc.collect()
 
     def do_restore(self, message):
         """Back to a snapshot. The rules stay those of the document, also if they were others then."""
@@ -979,21 +990,33 @@ class Session:
         if not self.ready or self.frame_number - self.acked >= UNDER_WAY:
             self.want_frame = True  # the thread sends it when an acknowledgement comes
             return
-        self.want_frame = False
-        self.frame_number += 1
-        self.last_frame = time.monotonic()
-        header = {"frame": self.frame_number, "step": self.step_number, "playing": self.playing, "run": self.run_number,
+        self.last_frame, sent = time.monotonic(), self.history.sent
+        try:
+            try:
+                message = self._packed()
+            except MemoryError as error:
+                error.__traceback__ = None  # it holds what did not fit
+                self._make_room()
+                message = self._packed()
+        except CardLostError as error:
+            self.history.sent = sent
+            self._recover(error)
+            return self._show()
+        except BaseException:
+            self.history.sent = sent
+            raise
+        # not before: the browser never acknowledges a frame for which there was no memory
+        self.want_frame, self.frame_number = False, self.frame_number + 1
+        self._send(message)
+
+    def _packed(self) -> bytes:
+        """The next frame."""
+        header = {"frame": self.frame_number + 1, "step": self.step_number, "playing": self.playing, "run": self.run_number,
                   "series": self.history.news()}
         if getattr(self.model.backend, "running", False):  # only the picture leaves the graphics card
             header["channels"] = [self.model.spec.state.n_species, int(self.model.lgca.K)]
-            try:
-                arrays = card_arrays(self.model.lgca, self.model.backend, **self.subscribed)
-            except CardLostError as error:
-                self._recover(error)
-                return self._show()
-        else:
-            arrays = frame_arrays(self.model.lgca, look=self._look(), **self.subscribed)
-        self._send(pack(header, arrays))
+            return pack(header, card_arrays(self.model.lgca, self.model.backend, **self.subscribed))
+        return pack(header, frame_arrays(self.model.lgca, look=self._look(), **self.subscribed))
 
     def _recorded(self) -> dict:
         recording = self.recording

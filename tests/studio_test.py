@@ -680,6 +680,29 @@ def test_full_memory_costs_the_states_that_nobody_asked_to_keep(browser, monkeyp
 
 
 @pytest.mark.needs_threads
+def test_a_picture_without_memory_is_not_the_last_one(browser, monkeypatch):
+    page = browser(make_spec())
+    pack, room = session_module.pack, []
+
+    def tight(*args):
+        if room and not room.pop(0):
+            raise MemoryError
+        return pack(*args)
+
+    monkeypatch.setattr(session_module, "pack", tight)
+    page.ask("snapshot")
+    page.ask("step")
+    room[:] = [0, 1]
+    page.ask("step")
+    assert page.frames[-1]["step"] == 2 and not page.session.snapshots
+    room[:] = [0, 0] * 3
+    for _ in range(3):  # more often than frames may be under way
+        assert not page.session.answer({"id": 1, "type": "step"})["ok"]
+    page.ask("step")
+    assert page.frames[-1]["step"] == 6 and page.series() == list(range(7))
+
+
+@pytest.mark.needs_threads
 @pytest.mark.parametrize("fits", [True, False])
 def test_two_large_models_need_not_fit_side_by_side(browser, monkeypatch, fits):
     """The one that runs goes for the new one, and comes back if that does not fit even alone."""
