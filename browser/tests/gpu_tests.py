@@ -7,13 +7,14 @@ import sys
 import time
 import traceback
 import types
+import unittest.mock
 
 
 class _Mark:
     def __getattr__(self, name):
         return lambda *args, **kwargs: (lambda function: function)
 
-    def parametrize(self, names, values):
+    def parametrize(self, names, values, **_):
         def mark(function):
             function.__dict__.setdefault("rows", []).append((
                 [name.strip() for name in (names.split(",") if isinstance(names, str) else names)], [getattr(value, "values", value) for value in values]))
@@ -49,6 +50,10 @@ class _Patch:
     def undo(self):
         for change in reversed(self.before):
             setattr(*change)
+
+
+for _name in ("matplotlib", "matplotlib.pyplot"):  # tests/studio_test.py imports them; nothing here draws
+    sys.modules.setdefault(_name, unittest.mock.MagicMock())
 
 
 def main(only=""):
