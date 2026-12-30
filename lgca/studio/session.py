@@ -307,8 +307,9 @@ class Session:
                 model = self._built(spec) if anew else None
                 if anew or changed:
                     self._try_code(spec, model)
-                with self._touch():
-                    if anew and not (keep and self.step_number):
+                fresh = anew and not (keep and self.step_number)
+                with self._touch(export=not fresh):  # nobody asks for the cells of the model that goes
+                    if fresh:
                         self._replace(model, document, same_run=keep)
                     elif changed:
                         self._reconfigure(spec, document)
