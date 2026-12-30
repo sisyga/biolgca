@@ -97,7 +97,7 @@ def classes(rows) -> tuple[np.ndarray, np.ndarray]:
         mark = mark * np.uint64(0x9E3779B97F4A7C15) + row.astype(np.uint64) * np.uint64(int(rng.integers(1, 2 ** 62)) | 1)
     _, first, number = np.unique(mark, return_index=True, return_inverse=True)
     table = rows[:, first]
-    if not np.array_equal(table[:, number], rows):  # pragma: no cover - two marks alike
+    if not all(np.array_equal(own[number], row) for own, row in zip(table, rows)):  # pragma: no cover - two marks alike
         return rows, np.arange(rows.shape[1])
     return table, number
 

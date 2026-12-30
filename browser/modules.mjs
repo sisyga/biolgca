@@ -26,7 +26,7 @@ def tell(kind, **fields):
 
 for path in ("catalogue", "gallery", "lessons", "start"):
     ask(path)
-session = browser.Connection("one", lambda message: None).session
+session = browser.Connection("one", lambda message, text: None).session
 for entry in json.loads(ask("gallery")):
     document = json.loads(ask("gallery/" + entry["id"]))
     for backend in ("fast", "numpy"):

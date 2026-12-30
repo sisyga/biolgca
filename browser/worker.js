@@ -76,9 +76,10 @@ async function answer({ id, method, path, query, body }) {
 function handle(data) {
   if (data.kind === 'request') answer(data);
   else if (data.kind === 'connect') {
-    const send = (message) => {
-      if (typeof message === 'string') postMessage({ kind: 'message', socket: data.socket, data: message });
-      else { const bytes = message.toJs(); postMessage({ kind: 'message', socket: data.socket, data: bytes.buffer }, [bytes.buffer]); }
+    const send = (message, text) => {
+      const bytes = message.toJs();
+      if (text) postMessage({ kind: 'message', socket: data.socket, data: new TextDecoder().decode(bytes) });
+      else postMessage({ kind: 'message', socket: data.socket, data: bytes.buffer }, [bytes.buffer]);
     };
     postMessage({ kind: 'open', socket: data.socket });
     connections.set(data.socket, python.Connection(data.key, send));

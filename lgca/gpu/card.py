@@ -119,7 +119,9 @@ _SCRIPT = """
       encoder.copyBufferToBuffer(source, 0, target, 0, size);
       device.queue.submit([encoder.finish()]);
     },
-    async pipeline(code) {
+    async pipeline(text) {
+      const bytes = text.getBuffer(), code = new TextDecoder().decode(bytes.data.slice());
+      bytes.release();
       const module = device.createShaderModule({code});
       try {
         return await device.createComputePipelineAsync({layout, compute: {module, entryPoint: "main"}});
@@ -191,7 +193,7 @@ class _Browser:
         self.own.copy(source, target, size)
 
     def pipeline(self, code):
-        return self.wait(self.own.pipeline(code))
+        return self.wait(self.own.pipeline(code.encode()))  # Pyodide hands over a str that lies above 2 GB as zeros
 
     def bind(self, *buffers):
         return self.own.bind(*buffers)

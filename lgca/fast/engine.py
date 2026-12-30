@@ -842,34 +842,46 @@ class FastBackend:
     def _moves(self):
         """Where the cells of every channel come from in the propagation, as runs; None if that is not a table."""
         shape = self.dims + (self.n_species, self.K)
-        size = int(np.prod(shape))
-        numbers = np.arange(1, size + 1).reshape(shape)
-        sources, first, second = (self._propagated(values) for values in (np.ones(shape, dtype=np.int64), numbers, numbers ** 2))
+        size, slots = int(np.prod(shape)), self.n_species * self.K
+        small = np.int32 if 2 * size < 2 ** 31 else np.int64  # a large lattice has ten million channels
+        sources = self._propagated(np.ones(shape, dtype=np.int32))
+        numbers = np.arange(1, size + 1, dtype=small).reshape(shape)
+        first = self._propagated(numbers)  # the number of the channel that the cells come from, or the sum of two
         if sources.max() > 2:
             return None
-        root = np.sqrt(np.maximum(2 * second - first ** 2, 0).astype(float))  # x + y and x² + y² are known
-        large = np.rint(np.where(sources == 2, (first + root) / 2, first)).astype(np.int64)
+        both = np.flatnonzero(sources == 2)
+        del sources
+        other = np.zeros(size, dtype=small)
+        if len(both):  # x + y and x² + y² are known
+            total = first.ravel()[both].astype(np.int64)
+            squares = self._propagated(numbers.astype(np.int64) ** 2).ravel()[both]
+            large = np.rint((total + np.sqrt(np.maximum(2 * squares - total ** 2, 0).astype(float))) / 2).astype(np.int64)
+            first.reshape(-1)[both], other[both] = large, total - large
+        del numbers
         rows = []
-        place = self._flat(np.arange(size).reshape(shape))  # C order of the arrays -> channel, node
-        back = np.empty(size, dtype=np.int64)
-        back[place.ravel()] = np.arange(size)
-        for origin in (large, np.where(sources == 2, first - large, 0)):
-            origin = self._flat(origin)
-            for channel in range(self.n_species * self.K):
-                to = np.flatnonzero(origin[channel])
+        for origins in (first, other.reshape(shape)) if len(both) else (first,):
+            for channel in range(slots):
+                origin = origins[..., channel // self.K, channel % self.K].ravel(order="F")
+                to = np.flatnonzero(origin)
                 if len(to):
-                    source = back[origin[channel][to] - 1]
+                    number, slot = np.divmod(origin[to].astype(np.int64) - 1, slots)
+                    source = slot * self.nodes + np.ravel_multi_index(np.unravel_index(number, self.dims), self.dims, order="F")
                     for start, begin, length in _runs(to, source, self.nodes):
                         rows.append((channel, start, begin // self.nodes, begin % self.nodes, length))
+        del first, other, origins
         moves = np.array(rows, dtype=np.int64).reshape(-1, 5)
         rng = np.random.default_rng(0)
         for _ in range(2):  # does the table do what the model does?
-            cells = rng.random(shape) < 0.4 if self.exclusion else rng.integers(0, 4, shape)
-            before, after = self._flat(cells.astype(np.int64)), np.zeros((self.n_species * self.K, self.nodes), dtype=np.int64)
-            for channel, to, origin, start, length in moves:
-                after[channel, to:to + length] += before[origin, start:start + length]
-            if not np.array_equal(after, self._flat(self._propagated(cells.astype(self.lgca.nodes.dtype)).astype(np.int64))):
-                return None
+            cells = rng.integers(0, 10, shape, dtype=np.uint8)
+            cells = cells < 4 if self.exclusion else cells % 4
+            before = self._flat(cells)
+            wanted = self._flat(self._propagated(cells.astype(self.lgca.nodes.dtype)))
+            for channel in range(slots):
+                after = np.zeros(self.nodes, dtype=np.int32)
+                for _, to, origin, start, length in moves[moves[:, 0] == channel]:
+                    after[to:to + length] += before[origin, start:start + length]
+                if not np.array_equal(after, wanted[channel]):
+                    return None
         return moves
 
     def _flat(self, values):
@@ -897,17 +909,20 @@ class FastBackend:
         weight = lambda values: self.lgca.channel_weight(pad(values))[self.interior]
         zeros, numbers = np.zeros(self.dims), np.arange(1.0, self.nodes + 1).reshape(self.dims, order="F")
         fixed = weight(zeros)
-        origin, present = np.rint(weight(numbers) - fixed).astype(np.int64), weight(np.ones(self.dims)) - fixed
+        if not np.all(np.isin(weight(np.ones(self.dims)) - fixed, (0, 1))):
+            raise TraceError("the neighbours of this lattice")
+        origin = np.rint(weight(numbers) - fixed).astype(np.int32 if self.nodes < 2 ** 31 else np.int64)
         directions = origin.shape[-1]
         rows = []
         for place, direction in enumerate(self.order):
-            source = origin[..., direction].ravel(order="F")
+            source = origin[..., direction].ravel(order="F").astype(np.int64)
             to = np.flatnonzero(source)
             rows += [(place, start, begin, length) for start, begin, length in _runs(to, source[to] - 1, self.nodes)]
         trial = np.random.default_rng(1).random(self.dims)
-        expected = np.where(origin > 0, np.append(0.0, trial.ravel(order="F"))[origin], 0.0) + fixed
-        if not np.allclose(weight(trial), expected, rtol=0, atol=1e-12) or not np.all(np.isin(present, (0, 1))):
+        found, values = weight(trial), np.append(0.0, trial.ravel(order="F"))
+        if not all(np.allclose(found[..., k], values[origin[..., k]] + fixed[..., k], rtol=0, atol=1e-12) for k in range(directions)):
             raise TraceError("the neighbours of this lattice")
+        del found, values
         table = self.core.add_table(directions, np.array(rows, dtype=np.int64).reshape(-1, 4))
         found = self._tables["table", key] = (table, directions, fixed if np.any(fixed) else None)
         return found

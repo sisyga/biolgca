@@ -13,6 +13,7 @@ Three rules keep the thread and the commands apart:
 from __future__ import annotations
 
 import contextlib
+import gc
 import json
 import math
 import re
@@ -644,6 +645,8 @@ class Session:
 
     def _replace(self, model, document, same_run=False) -> None:
         self.model = model
+        if model.lgca.nodes.size > 1e6:
+            gc.collect()  # the model of before refers to itself, and a page in the browser has little memory
         self.run_number += not same_run
         self.look, self.history, self.changes = None, History(), []
         self.start = {"document": document, "seed": model.spec.time.seed, "backend": self._backend()}

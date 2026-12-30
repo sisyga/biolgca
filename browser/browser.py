@@ -204,7 +204,10 @@ class Connection:
         self.task = asyncio.ensure_future(self._work())
 
     def deliver(self, message):
-        self.send(message if isinstance(message, bytes) else json.dumps(finite(message), allow_nan=False))
+        if isinstance(message, bytes):
+            self.send(message, False)
+        else:  # text as bytes too: Pyodide hands over a str that lies above 2 GB as zeros
+            self.send(json.dumps(finite(message), allow_nan=False).encode(), True)
 
     def receive(self, text):
         message = json.loads(text)

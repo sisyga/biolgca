@@ -71,6 +71,11 @@ class GpuCore:
     def _put(self, place, words):
         self.waiting[place] = np.ascontiguousarray(words)
 
+    def __del__(self):
+        for name in ("buffer", "clock", "failed", "params"):
+            if (own := getattr(self, name, None)) is not None:
+                own.destroy()  # the memory of the card, without waiting until JavaScript or wgpu clean up
+
     def _upload(self):
         """The buffer in its present size, with everything that is waiting."""
         size = 4 * self.memory.size
@@ -80,6 +85,7 @@ class GpuCore:
             old, self.buffer, self.bound = self.buffer, self.card.buffer(size), None
             if old is not None:
                 self.card.copy(old, self.buffer, old.size)
+                old.destroy()
             else:
                 self.clock, self.failed, self.params = self.card.buffer(12), self.card.buffer(4), None
         for place, words in self.waiting.items():
@@ -140,7 +146,7 @@ class GpuCore:
         return place, class_at, len(rows)
 
     def add_table(self, directions, runs):
-        rows = np.full((directions, self.nodes), NOWHERE, dtype=np.int64)
+        rows = np.full((directions, self.nodes), NOWHERE, dtype=np.uint32)
         for direction, to, start, length in runs:
             rows[direction, to:to + length] = (start - to) % 2 ** 32
         self.tables.append(self._classes(rows))
@@ -150,16 +156,16 @@ class GpuCore:
         """An entry is the channel of origin (127: none) and, 7 bits further, how far away its node is."""
         many = 1
         filled = np.zeros((self.channels, self.nodes), dtype=np.int8)
-        rows = np.full((2, self.channels, self.nodes), 127, dtype=np.int64)
+        rows = np.full((self.channels, 2, self.nodes), 127, dtype=np.uint32)
         for channel, to, origin, start, length in runs:
             part = slice(to, to + length)
             nth = int(filled[channel, part].max(initial=0))
             many = max(many, nth + 1)
-            rows[nth, channel, part] = origin + (start - to) * 128
+            rows[channel, nth, part] = (origin + (start - to) * 128) % 2 ** 32
             filled[channel, part] += 1
         if self.channels >= 127:
             raise UnsupportedError("more than 126 channels")
-        rows = rows[:many].transpose(1, 0, 2).reshape(self.channels * many, self.nodes) % 2 ** 32
+        rows = rows[:, :many].reshape(self.channels * many, self.nodes)
         self.moves = (*self._classes(rows)[:2], many)
 
     # ------------------------------------------------------------------------------------- programs
