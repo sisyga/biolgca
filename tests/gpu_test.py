@@ -4,6 +4,7 @@ Runs on any WebGPU adapter, also one in software (Mesa's llvmpipe); skipped with
 """
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -18,6 +19,7 @@ from lgca.fields import PDESpec  # noqa: E402
 from lgca.gpu.card import card  # noqa: E402
 from lgca.gpu.core import GpuCore  # noqa: E402
 from lgca.gpu.translate import UnsupportedError  # noqa: E402
+from lgca.model import build_model  # noqa: E402
 
 try:
     card()
@@ -199,3 +201,104 @@ def test_a_model_that_the_card_cannot_run_goes_on_in_the_core(terms, reason):
     assert reason in model.backend.refusal
     assert model.metadata["provenance"]["backend"]["name"] == "gpu"
     assert type(model.backend.core).__name__ == "Core"
+
+
+# ------------------------------------------------------------------------------------- what Studio takes from the card
+
+EXAMPLES = ["start:flocking", "start:slime_mould", "start:cell_sorting", "start:spirals", "start:tumour_3d"]
+
+
+def example(name):
+    from lgca.studio import documents, gallery
+
+    assets = documents.AssetStore()
+    return gallery.document(name, assets), assets
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_sums_and_pictures_of_the_card_are_those_of_the_state(name):
+    """All steps of a batch, measured on the card, and the packed picture after it."""
+    from lgca.studio.documents import spec_from_document
+    from lgca.studio.frames import Look
+
+    spec, _ = spec_from_document(*example(name))
+    batch, single = (build_model(spec, backend="gpu") for _ in range(2))
+    batch.backend.watch()
+    batch.backend.prepare(batch)
+    batch._in_core(7, False)
+    fields = list(spec.state.fields)
+    pieces, (cells, whole, values) = batch.backend.sums(), batch.backend.picture(fields)
+    channels = np.concatenate([piece[1] for piece in pieces])
+    occupied = np.concatenate([piece[2] for piece in pieces])
+    assert len(channels) == 7
+    for step in range(7):
+        single.step()
+        look = Look(single.lgca)
+        counts = look.counts.reshape(-1, *look.counts.shape[-2:])
+        np.testing.assert_array_equal(channels[step], counts.sum(axis=0))
+        assert occupied[step] == counts.any(axis=(1, 2)).sum()
+    if whole:
+        cells = (cells.ravel()[:, None].astype(np.uint32) >> np.arange(counts[0].size, dtype=np.uint32)) & 1
+    np.testing.assert_array_equal(cells.reshape(counts.shape), counts)
+    for field in values:
+        np.testing.assert_array_equal(values[field], look.field(field).astype(np.float32))
+
+
+@pytest.mark.parametrize("name", ["start:flocking", "start:cell_sorting"])
+def test_studio_on_the_card(name):
+    """Playing in batches, other settings on the way, back to a state, and other engines: the same run as step by step."""
+    from studio_test import Browser
+
+    document, assets = example(name)
+    document["studio"] = {**document.get("studio", {}), "backend": "gpu"}
+    pages = []
+    try:
+        for sizes in ((30, 1, 9), (1,) * 40):
+            page = Browser()
+            pages.append(page)
+            page.session.assets = assets
+            info = page.ask("sync", document=document, restart=True)["info"]
+            assert info["backend"]["gpu"] == {"wanted": True, "runs": True, "missing": None, "reason": None}
+            for n in sizes:
+                page.ask("step", n=n)
+        batches, single = pages
+        assert batches.series() == single.series() == list(range(41))
+        for key, values in single.session.history.values.items():
+            np.testing.assert_allclose(batches.session.history.values[key], values, rtol=1e-6, equal_nan=True)
+        frame = batches.frames[-1]
+        species, channels = frame["channels"]
+        bits = frame["data"]["bits"].astype(np.uint32)
+        counts = bits[..., None] >> np.arange(species * channels, dtype=np.uint32) & 1
+        np.testing.assert_array_equal(counts.reshape(*bits.shape, species, channels), batches.session._look().counts)
+
+        kept = batches.ask("snapshot")["snapshot"]
+        batches.ask("step", n=5)
+        after = batches.session._look().counts.copy()
+        batches.ask("restore", snapshot=kept)
+        batches.ask("step", n=5)
+        np.testing.assert_array_equal(batches.session._look().counts, after)
+        for engine in ("fast", "numpy", "gpu"):
+            document["studio"]["backend"] = engine
+            batches.ask("sync", document=document)
+            batches.ask("step", n=2)
+            assert batches.session._backend() == engine
+        assert batches.session.step_number == 51 and batches.session._look().counts.sum() == after.sum()
+    finally:
+        for page in pages:
+            page.session.close()
+
+
+def test_studio_says_why_a_model_does_not_run_on_the_card():
+    from studio_test import Browser, make_spec
+
+    spec = make_spec("ib")
+    page = Browser(replace(spec, space=replace(spec.space, dims=(40, 40))))
+    try:
+        page.document["studio"] = {**page.document.get("studio", {}), "backend": "gpu"}
+        page.ask("sync", document=page.document)
+        page.ask("step", n=2)
+        gpu = page.ask("sync", document=page.document)["info"]["backend"]["gpu"]
+        assert gpu["wanted"] and not gpu["runs"] and gpu["reason"]
+        assert "counts" in page.frames[-1]["data"]
+    finally:
+        page.session.close()

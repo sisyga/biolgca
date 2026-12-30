@@ -299,3 +299,49 @@ def test_a_phone_reaches_every_button(page):
     page.click("text=Compare parameter values")
     page.wait_for_selector("text=/Run \\d+ simulations/")
     assert page.evaluate(OUTSIDE) == []
+
+
+@pytest.mark.parametrize("species, channels", [(1, 6), (2, 7), (2, 9)])
+def test_packed_frames_show_the_same(page, species, channels):
+    """One number per node, as the graphics card sends the cells, gives what the channels one by one give."""
+    answer = page.evaluate("""async ([S, K]) => {
+        const packed = await import('/static/js/view/renderer/packed.js'), derive = await import('/static/js/view/renderer/derive.js');
+        const N = 500, V = Math.min(K, 6), size = S * K, Bits = size <= 8 ? Uint8Array : size <= 16 ? Uint16Array : Uint32Array;
+        const angle = (k) => k * Math.PI / 3, c = Array.from({ length: V }, (_, k) => [Math.cos(angle(k)), Math.sin(angle(k))]);
+        const bits = Bits.from({ length: N }, () => Math.floor(Math.random() * 2 ** size) & Math.floor(Math.random() * 2 ** size));
+        const frame = packed.withCounts({ bits, channels: [S, K] }), layout = { N, S, K, V, c, d: 2 }, differ = [];
+        const counts = new Uint8Array(N * size); for (let n = 0; n < N; n += 1) for (let k = 0; k < size; k += 1) counts[n * size + k] = Math.floor(bits[n] / 2 ** k) % 2;
+        const same = (name, make, ...calls) => { const [one, other] = calls.map((call) => { const out = make(); return [call(out), ...out]; }); if (one.some((v, i) => Math.abs((v ?? 0) - (other[i] ?? 0)) > 1e-6)) differ.push(name); };
+        if (counts.some((v, i) => v !== frame.counts[i])) differ.push('counts');
+        if (packed.channelsIn(frame) !== counts.length || packed.channelsAt(frame, 7, size).some((v, i) => v !== counts[7 * size + i])) differ.push('channels');
+        const palette = [[255, 100, 0], [0, 100, 255]];
+        for (const own of [null, S - 1]) {
+          same(`density ${own}`, () => new Float32Array(N), (out) => packed.density(frame, layout, own, out), (out) => derive.density(counts, layout, own, out));
+          same(`flux ${own}`, () => new Float32Array(2 * N), (out) => packed.flux(frame, layout, own, out), (out) => derive.flux(counts, layout, own, out));
+          same(`occupied ${own}`, () => new Float32Array(2 * N * size), (out) => packed.occupied(frame, layout, out, own), (out) => derive.occupied(counts, layout, out, own));
+        }
+        same('colours', () => new Uint8Array(4 * N), (out) => packed.speciesColours(frame, layout, palette, 4, out), (out) => derive.speciesColours(counts, layout, palette, 4, out));
+        return differ;
+    }""", [species, channels])
+    assert answer == []
+
+
+def test_the_engine_is_a_choice_of_three(page):
+    """NumPy, the compiled core and the graphics card, as far as this computer has them; the run goes on from its step."""
+    page.keyboard.press("Escape")  # the welcome
+    page.locator("[data-tour=speed] button").last.click()
+    engines = page.get_by_role("group", name="Rules run on", exact=True)
+    backend = state(page, "s.info.value.backend")
+    if not backend["available"]:
+        assert engines.count() == 0
+        return
+    expect = {"NumPy": "NumPy", "Compiled": "compiled"} | ({} if backend["gpu"]["missing"] else {"GPU": "GPU"})
+    assert engines.get_by_role("button", name="GPU").is_disabled() == ("GPU" not in expect)
+    for steps, (choice, shown) in enumerate(expect.items(), 1):
+        engines.get_by_role("button", name=choice).click()
+        until(page, f"!s.status.value.busy && s.info.value.backend.gpu.wanted === {json.dumps(choice == 'GPU')}"
+                    f" && s.info.value.backend.fast === {json.dumps(choice != 'NumPy')}")
+        page.evaluate("async () => { const c = await import('/static/js/connection.js'); await c.step(1); }")
+        until(page, f"s.frame.value.step === {steps}")
+        assert shown in page.locator("[data-tour=speed]").inner_text()
+        assert state(page, "!!s.frame.value.bits") == (choice == "GPU" and backend["gpu"]["reason"] is None)
