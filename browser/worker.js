@@ -64,22 +64,38 @@ async function packed({ pyodide, packages, wheels }, at) {
   return py;
 }
 
+// Everything longer than a word passes between Python and here as a view of memory: of what lies above 2 GB, Pyodide's own
+// conversions (toJs, to_bytes, a long str) make zeros or an error.
+function taken(value) {
+  const view = value.getBuffer(), bytes = view.data.slice();
+  view.release();
+  return bytes;
+}
+
+function given(bytes) {
+  const room = python._room(bytes.length), view = room.getBuffer();
+  view.data.set(bytes);
+  view.release();
+  return room;
+}
+
+const text = (value) => new TextDecoder().decode(taken(value));
+
 async function answer({ id, method, path, query, body }) {
-  const buffer = python._bytes(body || new Uint8Array());
+  const buffer = given(new Uint8Array(body || 0));
   const reply = await python.request(method, path, python._dict(JSON.stringify(query)), buffer);
   const [status, headers, content] = [reply.get(0), reply.get(1), reply.get(2)];
-  const bytes = content.toJs();
-  postMessage({ kind: 'answer', id, status, headers: headers.toJs({ dict_converter: Object.fromEntries }), body: bytes }, [bytes.buffer]);
+  const bytes = taken(content);
+  postMessage({ kind: 'answer', id, status, headers: JSON.parse(text(headers)), body: bytes }, [bytes.buffer]);
   for (const one of [headers, content, reply, buffer]) one.destroy?.();
 }
 
 function handle(data) {
   if (data.kind === 'request') answer(data);
   else if (data.kind === 'connect') {
-    const send = (message, text) => {
-      const bytes = message.toJs();
-      if (text) postMessage({ kind: 'message', socket: data.socket, data: new TextDecoder().decode(bytes) });
-      else postMessage({ kind: 'message', socket: data.socket, data: bytes.buffer }, [bytes.buffer]);
+    const send = (message, words) => {
+      if (words) postMessage({ kind: 'message', socket: data.socket, data: text(message) });
+      else { const { buffer } = taken(message); postMessage({ kind: 'message', socket: data.socket, data: buffer }, [buffer]); }
     };
     postMessage({ kind: 'open', socket: data.socket });
     connections.set(data.socket, python.Connection(data.key, send));

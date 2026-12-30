@@ -103,16 +103,17 @@ _SCRIPT = """
   return {
     buffer: (size, usage) => device.createBuffer({size, usage}),
     write: (buffer, at, words) => { const view = words.getBuffer(); device.queue.writeBuffer(buffer, at, view.data); view.release(); },
-    async read(...ranges) {   // buffer, at, size, buffer, at, size, ...
+    async read(words, ...ranges) {   // buffer, at, size, buffer, at, size, ...
       let size = 0; for (let k = 2; k < ranges.length; k += 3) size += ranges[k];
       const out = device.createBuffer({size, usage: 9});
       const encoder = device.createCommandEncoder();
       for (let k = 0, to = 0; k < ranges.length; to += ranges[k + 2], k += 3) encoder.copyBufferToBuffer(ranges[k], ranges[k + 1], out, to, ranges[k + 2]);
       device.queue.submit([encoder.finish()]);
       await out.mapAsync(1);
-      const words = new Uint8Array(out.getMappedRange()).slice();
+      const view = words.getBuffer();
+      view.data.set(new Uint8Array(out.getMappedRange()));
+      view.release();
       out.destroy();
-      return words;
     },
     copy(source, target, size) {
       const encoder = device.createCommandEncoder();
@@ -185,15 +186,16 @@ class _Browser:
 
     def read_all(self, *ranges):
         """Several (buffer, place, size) at once, which takes one round trip."""
-        words = np.frombuffer(self.wait(self.own.read(*(part for own in ranges for part in own))).to_bytes(), dtype=np.uint32)
-        ends = np.cumsum([size // 4 for _, _, size in ranges])
-        return np.split(words, ends[:-1])
+        ends = np.cumsum([size for _, _, size in ranges])
+        words = np.empty(int(ends[-1]), dtype=np.uint8)
+        self.wait(self.own.read(words, *(part for own in ranges for part in own)))
+        return [own.view(np.uint32) for own in np.split(words, ends[:-1])]
 
     def copy(self, source, target, size):
         self.own.copy(source, target, size)
 
     def pipeline(self, code):
-        return self.wait(self.own.pipeline(code.encode()))  # Pyodide hands over a str that lies above 2 GB as zeros
+        return self.wait(self.own.pipeline(code.encode()))  # views only, see browser/worker.js
 
     def bind(self, *buffers):
         return self.own.bind(*buffers)

@@ -206,7 +206,7 @@ class Connection:
     def deliver(self, message):
         if isinstance(message, bytes):
             self.send(message, False)
-        else:  # text as bytes too: Pyodide hands over a str that lies above 2 GB as zeros
+        else:  # why not as it is: see worker.js
             self.send(json.dumps(finite(message), allow_nan=False).encode(), True)
 
     def receive(self, text):
@@ -297,19 +297,24 @@ def _route(method, path, query, body):
 
 
 async def request(method, path, query, body):
-    """(status, headers, bytes), errors included."""
+    """(status, headers as JSON, content), errors included; both as bytes, see worker.js."""
+    status, headers, content = await _replied(method, path, dict(query), bytes(body))
+    return status, json.dumps(headers).encode(), content
+
+
+async def _replied(method, path, query, body):
     try:
         async with models:
             with collect_warnings():
-                return _route(method, path, dict(query), body)
+                return _route(method, path, query, body)
     except Refused as exc:
         return _json({"error": exc.detail}, exc.status)
     except Exception as exc:  # noqa: BLE001 - the user's to read, as in server.py
         return _json({"error": explain(exc)}, 400)
 
 
-def _bytes(buffer):
-    return buffer.to_bytes() if hasattr(buffer, "to_bytes") else bytes(buffer)
+def _room(size):
+    return bytearray(size)
 
 
 def _dict(text):
