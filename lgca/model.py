@@ -259,6 +259,9 @@ class TimeSpec:
         run draws a new one and records it in ``result.spec.time.seed`` and
         ``result.metadata["seed"]`` (and in ``model.resolved.json`` for
         command-line runs), so any run can be repeated.
+        If you draw starting cells or traits yourself, use another generator,
+        e.g. ``np.random.default_rng([seed, 1])``: ``np.random.default_rng(seed)``
+        gives the very numbers from which the model then draws its first events.
     timing_trace : int, default=0
         Number of per-operator timing records to keep in the run metadata,
         for profiling.

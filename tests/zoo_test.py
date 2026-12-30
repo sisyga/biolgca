@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from lgca import zoo
+from lgca.lattice_state import LatticeState
 from lgca.model import run_model
 from lgca.zoo import allee_effect as allee
 from lgca.zoo import clonal_go_or_grow as clonal
@@ -73,7 +74,8 @@ def test_the_three_regimes_of_the_paper(geometry, seed):
                for number in (1, 2, 3)}
     # 1: no death; independent cells (κ ≈ 0) and the most migration
     assert -1.5 < summary[1]["all"] < 0.5
-    assert summary[1]["migrating"] > 0.5 and summary[1]["migrating"] > summary[2]["migrating"]
+    # (without selection κ drifts: over 16 seeds 0.44 to 0.81 migrate, in regime 2 at most 0.32 on hex and 0.12 on lin)
+    assert summary[1]["migrating"] > 1.3 * summary[2]["migrating"]
     # 2: attractive core (κ > 0), repulsive rim (κ < 0)
     assert summary[2]["core"] > 0.5 and summary[2]["rim"] < -0.5
     # 3: repulsive throughout, weaker at the rim
@@ -146,6 +148,15 @@ def test_the_invasion_modes(tmp_path, monkeypatch):
     assert adhesive["correlation"] > free["correlation"] + 0.2
     assert abs(confined["correlation"] - free["correlation"]) < 0.1
     assert list(tmp_path.iterdir()) == []  # the recordings are in the results, not in files
+
+
+def test_the_first_deaths_do_not_depend_on_the_starting_kappa():
+    change = []
+    for seed in range(30):
+        spec = plasticity.build_spec(geometry="lin", size=11, steps=1, seed=seed)
+        kappa = LatticeState(run_model(spec, showprogress=False).lgca).cells["kappa"]
+        change.append(np.mean(kappa) - np.mean(spec.state.traits["kappa"]))
+    assert abs(np.mean(change)) < 0.15  # 0.8 if both came from the same random numbers
 
 
 def test_gamma_sets_the_diffusion_coefficient():

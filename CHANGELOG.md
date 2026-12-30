@@ -7,7 +7,7 @@ This file records notable user-facing changes. Changes remain under
 
 New: a compiled core runs the rules of a model, also those you write yourself in Python, several times faster.
 NumPy stays the default; models that do not ask for the core give the same numbers as before,
-except for one example (see Changed).
+except for one example (see Changed) and one model of the zoo (see Fixed).
 
 ### Added
 
@@ -66,6 +66,14 @@ except for one example (see Changed).
   another random run. `custom.rest_or_align` keeps its name in model files and also works without volume exclusion, with
   several species and with identity-based cells. `RestOrAlignOperator` is gone, and `rest_or_align` now gives an operator
   entry for a model instead of changing an LGCA object.
+
+### Fixed
+
+- The zoo model `phenotypic_plasticity` drew the starting κ of its cells and their first deaths from the same random
+  numbers, so that the cells with the lowest κ died in the first step: in 200 runs the mean κ after it was +0.81 instead
+  of about 0, and still +1.37 instead of +0.96 after 30 steps. The three regimes stay as they were; the same seed gives
+  another run. The same happens in any model whose own starting cells or traits come from `np.random.default_rng(seed)`
+  with the `seed` of its `TimeSpec`: use `np.random.default_rng([seed, 1])` for them.
 
 ## 2.2.0 (2026-12-23)
 
