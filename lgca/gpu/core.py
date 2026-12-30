@@ -349,10 +349,10 @@ class GpuCore:
             order = np.argsort(to, kind="stable")
             origin, of, to = origin[order], of[order], to[order]
             nth = np.arange(len(to)) - np.searchsorted(to, to)
-            own = np.full((2, int(nth.max(initial=0)) + 1, channel.shape[1]), -1)
+            own = np.full((2, int(nth.max(initial=0)) + 1, channel.shape[1]), -1, dtype=np.int64)  # int has 32 bits in the browser
             own[:, nth, to] = origin, -away[origin, of]
             ways.append(own)
-        found = np.full((2, max(own.shape[1] for own in ways), *channel.shape), -1)
+        found = np.full((2, max(own.shape[1] for own in ways), *channel.shape), -1, dtype=np.int64)
         for k, own in enumerate(ways):
             found[:, :own.shape[1], k] = own
         self.set_moves(*found, number)
