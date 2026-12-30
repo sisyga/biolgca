@@ -22,6 +22,7 @@ const SHORT_STEP: f64 = 1.0 / 1024.0;
 const ARMIJO: f64 = 1e-4;
 const ETA_MAX: f64 = 0.1;
 const ROUNDING: f64 = 32.0 * f64::EPSILON;
+const HELD: f64 = 0.1; // see `scale`
 const SETTLED: f64 = 1e-12; // a correction that is lost in the rounding of the field, relative to its largest value
 /// The first correction is solved to this fraction of the residual: the next one corrects it anyway.
 const ETA_FIRST: f64 = 1e-3;
@@ -549,6 +550,7 @@ impl FieldSolver {
                 };
                 let done = Newton {
                     method: &mut self.method, dims: &self.dims, rtol: self.rtol, most: self.most, singular: self.singular,
+                    steady: !self.implicit,
                 }.solve(&mut equation, out, work, &mut report);
                 (work.right, work.loss) = (right, loss);
                 done?;
@@ -597,7 +599,7 @@ impl FieldSolver {
 
     /// The linear problem with the diagonal and right side in `work`, starting from `c` (`PDEOperator._iterate`).
     fn linear(&mut self, c: &mut [f64], work: &mut Work, report: &mut Report) -> Option<()> {
-        let Work { space, diagonal, right, .. } = work;
+        let Work { space, diagonal, right, spare, .. } = work;
         self.matrix.residual(diagonal, c, right, &mut space.r);
         let bound = dot(right, right).sqrt();
         let mut limit = self.rtol * bound;
@@ -608,6 +610,8 @@ impl FieldSolver {
             }
             // relative to the change in the step, but never looser than relative to the field
             limit = if size > bound { (self.rtol * bound).max(size * self.rtol.min(1e-14)) } else { self.rtol * size };
+        } else if matches!(self.method, Method::Lattice { .. }) {
+            limit = self.rtol * scale(&self.matrix, diagonal, right, (&mut spare.0, &mut spare.1));
         }
         if bound == 0.0 {
             c.fill(0.0);
@@ -619,6 +623,19 @@ impl FieldSolver {
     }
 }
 
+/// The norm that a tolerance for `matrix x = right` is relative to: that of the right side, but where strong rates at a few
+/// nodes dominate it, e.g. of a reaction that holds the field at a value there, that of what these nodes leave of it for
+/// the others (`PDEOperator._iterate`).
+fn scale(matrix: &Stencil<f64>, diagonal: &[f64], right: &[f64], (own, rest): (&mut Vec<f64>, &mut Vec<f64>)) -> f64 {
+    let size = dot(right, right).sqrt();
+    own.clear();
+    own.extend(right.iter().zip(diagonal).map(|(&r, &d)| r / d));
+    rest.resize(right.len(), 0.0);
+    matrix.residual(diagonal, own, right, rest);
+    let left = dot(rest, rest).sqrt();
+    if left < HELD * size { left } else { size }
+}
+
 /// Newton's method for an `Equation`, as `PDEOperator._newton`, where it is described.
 struct Newton<'a> {
     method: &'a mut Method,
@@ -626,12 +643,14 @@ struct Newton<'a> {
     rtol: f64,
     most: usize,
     singular: bool,
+    steady: bool,
 }
 
 impl Newton<'_> {
     fn solve(&mut self, equation: &mut Equation, c: &mut [f64], work: &mut Work, report: &mut Report) -> Option<()> {
         let Work { space, diagonal, here, there, delta, estimate, d, anti, steps, spare, .. } = work;
         let apart = matches!(self.method, Method::Nodes);
+        let lattice = self.steady && matches!(self.method, Method::Lattice { .. });
         if equation.reaction.is_none() && !equation.right.iter().any(|&r| r != 0.0) {
             c.fill(0.0); // nothing produces the field
             return Some(());
@@ -670,6 +689,7 @@ impl Newton<'_> {
             if !self.method.prepare(equation.matrix, self.dims, equation.around, diagonal) {
                 return None;
             }
+            let size = if lattice { scale(equation.matrix, diagonal, &here.f, (&mut spare.1, &mut spare.2)) } else { here.norm };
             // the correction, from the estimate of it
             for (d, &e) in delta.iter_mut().zip(estimate.iter()) {
                 *d = -e;
@@ -678,7 +698,7 @@ impl Newton<'_> {
             for (r, &f) in space.r.iter_mut().zip(&here.f) {
                 *r = -f - *r;
             }
-            let count = self.method.solve(equation.matrix, equation.around, diagonal, delta, space, eta * here.norm)?;
+            let count = self.method.solve(equation.matrix, equation.around, diagonal, delta, space, eta * size)?;
             report.linear = report.linear.max(count);
             if equation.reaction.is_none() && largest(delta) <= SETTLED * here.c.iter().cloned().fold(0.0, f64::max) {
                 break; // the start solves the equation, as where nothing has changed since the last step
@@ -694,7 +714,8 @@ impl Newton<'_> {
             let most = there.c.iter().cloned().fold(0.0, f64::max).max(lowest);
             estimate.fill(0.0);
             space.r.copy_from_slice(&there.f);
-            let count = self.method.solve(equation.matrix, equation.around, diagonal, estimate, space, ETA_MAX * there.norm)?;
+            let size = if lattice { scale(equation.matrix, diagonal, &there.f, (&mut spare.1, &mut spare.2)) } else { there.norm };
+            let count = self.method.solve(equation.matrix, equation.around, diagonal, estimate, space, ETA_MAX * size)?;
             report.linear = report.linear.max(count);
             let error = largest(estimate);
             if !error.is_finite() {

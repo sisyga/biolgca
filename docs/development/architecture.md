@@ -103,7 +103,8 @@ A model runs on the card as a whole or not at all: where something has no shader
 channels with volume exclusion, `solver="explicit"`, fields that the card fails to solve again and again, rules that NumPy runs), the
 compiled core takes over and `model.backend.refusal` says why. A small lattice is slower on the card than in the core, because reading the
 state back takes some milliseconds. If the card fails during a run (`CardLostError`), the engine gives it up and the compiled core
-repeats the steps since the last state that was read back.
+repeats the steps since the last state that was read back. That may also happen while the last state of a run comes back: the
+card's answers are complete before the model changes (`GpuCore.hold`), and `GpuBackend.look` lets the core catch up.
 
 The driver translates a shader before its first run, and nothing moves in the meantime. Direct3D's compiler copies a function to
 wherever it is called and writes out loops of known length that contain others, which took minutes for a rule that draws for
