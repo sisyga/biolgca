@@ -990,7 +990,7 @@ class Session:
         if not self.ready or self.frame_number - self.acked >= UNDER_WAY:
             self.want_frame = True  # the thread sends it when an acknowledgement comes
             return
-        self.last_frame, sent = time.monotonic(), self.history.sent
+        self.last_frame = time.monotonic()
         try:
             try:
                 message = self._packed()
@@ -999,24 +999,25 @@ class Session:
                 self._make_room()
                 message = self._packed()
         except CardLostError as error:
-            self.history.sent = sent
             self._recover(error)
             return self._show()
-        except BaseException:
-            self.history.sent = sent
-            raise
         # not before: the browser never acknowledges a frame for which there was no memory
         self.want_frame, self.frame_number = False, self.frame_number + 1
         self._send(message)
 
     def _packed(self) -> bytes:
         """The next frame."""
+        sent, card = self.history.sent, getattr(self.model.backend, "running", False)
         header = {"frame": self.frame_number + 1, "step": self.step_number, "playing": self.playing, "run": self.run_number,
                   "series": self.history.news()}
-        if getattr(self.model.backend, "running", False):  # only the picture leaves the graphics card
-            header["channels"] = [self.model.spec.state.n_species, int(self.model.lgca.K)]
-            return pack(header, card_arrays(self.model.lgca, self.model.backend, **self.subscribed))
-        return pack(header, frame_arrays(self.model.lgca, look=self._look(), **self.subscribed))
+        try:
+            if card:  # only the picture leaves the graphics card
+                header["channels"] = [self.model.spec.state.n_species, int(self.model.lgca.K)]
+                return pack(header, card_arrays(self.model.lgca, self.model.backend, **self.subscribed))
+            return pack(header, frame_arrays(self.model.lgca, look=self._look(), **self.subscribed))
+        except BaseException:
+            self.history.sent = sent  # the browser still waits for the measurements
+            raise
 
     def _recorded(self) -> dict:
         recording = self.recording
