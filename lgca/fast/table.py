@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..cells import TraitArray, _require_family_tree, slot_maps, trait_array
+from ..cells import SlotMaps, TraitArray, _require_family_tree, trait_array
 from .program import EXACT
 from .record import TraceError
 
@@ -29,17 +29,37 @@ class CellTable:
         self.rank = np.empty_like(self.order)
         self.rank[self.order] = np.arange(engine.nodes)
         self.lists = hasattr(self.lgca, "_cell_table")  # without volume exclusion
-        maps = self.lgca._slot_table() if self.lists else slot_maps(self.lgca)
-        self.maps = maps if self.lists else None
+        self.maps = self.lgca._slot_table() if self.lists else None
+        self._set_destinations(*self._destinations())
+        self.traits = {}  # name -> number of the trait in the core
+        self.sent = {}  # name -> the values that the core had when model and core were the same
+        self.last = self.counters = None
+
+    def _destinations(self):
+        """The channel (-1: beyond the lattice) and the node to which the cells of every channel and node move, on the small
+        lattice (:class:`~lgca.regular.Regular`)."""
+        regular = self.engine.regular
+        maps, few = SlotMaps(regular.lattice), regular.few
         to = maps["propagation"][maps["padded"]]
         to = np.where(to >= 0, maps["boundary"][to], -1)
         inner = np.where(to >= 0, maps["interior"][to], -1)
         if np.any((to >= 0) & (inner < 0)):
             raise TraceError("cells that stay behind the boundary for more than one step")
-        self.core.set_destinations(self._to_core(inner)[self._to_model(np.arange(len(inner)))])
-        self.traits = {}  # name -> number of the trait in the core
-        self.sent = {}  # name -> the values that the core had when model and core were the same
-        self.last = self.counters = None
+        order = np.arange(few).reshape(regular.small).ravel(order="F")  # node of the core -> of the small lattice
+        rank = np.empty_like(order)
+        rank[order] = np.arange(few)
+        inner = inner.reshape(few, self.K)[order].T
+        return np.where(inner >= 0, inner % self.K, -1), rank[np.maximum(inner, 0) // self.K]
+
+    def _set_destinations(self, channel, node) -> None:
+        """Tell the core what :meth:`_destinations` found, for the whole lattice."""
+        regular = self.engine.regular
+        number, own = regular.number(), np.arange(regular.few)
+        slots = np.empty((len(number), self.K), dtype=np.int64)
+        for k in range(self.K):
+            there = np.arange(len(number)) + regular.distance(own, node[k])[number]
+            slots[:, k] = np.where(channel[k][number] >= 0, there * self.K + channel[k][number], -1)
+        self.core.set_destinations(slots.ravel())
 
     @staticmethod
     def reason_against(lgca) -> str | None:
@@ -95,7 +115,7 @@ class CellTable:
                 return last
             return table
         nodes = self.lgca.nodes
-        return self.last if self.last is not None and np.array_equal(nodes, self.last) else nodes.copy()
+        return self.last if self.last is not None and np.array_equal(nodes, self.last) else nodes.astype(np.uint32)
 
     def send(self, force: bool) -> None:
         """Bring what Python changed since the last step into the core; everything if ``force``."""
@@ -198,5 +218,5 @@ class CellTable:
             nodes[self.engine.interior] = self.labels()
             lgca.nodes = nodes
             lgca.apply_boundaries()
-            self.last = lgca.nodes.copy()
+            self.last = lgca.nodes.astype(np.uint32)
         lgca.update_dynamic_fields()

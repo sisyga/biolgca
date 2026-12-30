@@ -18,6 +18,7 @@ import math
 import numpy as np
 
 from ..fast.fields import FieldGroup, _identity, reason_against
+from ..regular import Regular
 from .core import Part
 from .translate import Pass, UnsupportedError, _reduction, classes, shader
 
@@ -41,7 +42,7 @@ class GpuFieldGroup(FieldGroup):
         raise UnsupportedError("a field with a reaction that depends on it")
 
     def _solver(self, operator):
-        return _Equation(self.engine, operator, self.order)
+        return _Equation(self.engine, operator)
 
     def parts(self):
         """What a step does for these fields."""
@@ -97,34 +98,38 @@ def iterations(rate, rtol) -> int:
 class _Equation:
     """The equation of one field: a table with its matrix, and the shaders that solve it."""
 
-    def __init__(self, engine, operator, order):
+    def __init__(self, engine, operator):
         core, options, implicit = engine.core, operator.options, operator.solver == "implicit"
         self.implicit, self.substeps = implicit, options["substeps"] if implicit else 1
         self.scale = 1 / self.substeps
-        matrix = -operator._A
+        regular = Regular(operator._outline, whole=True) if isinstance(operator.advection, str) else engine.regular
+        matrix, source = (operator._A, operator._b) if regular.small == engine.dims else operator.linear_part(regular.lattice)
+        nodes = regular.few
+        order = np.arange(nodes).reshape(regular.small).ravel(order="F")  # node of the core -> of the lattice
+        matrix = -matrix
         if implicit:
-            matrix = _identity(engine.nodes) + matrix / self.substeps
+            matrix = _identity(nodes) + matrix / self.substeps
         matrix = matrix.tocsr()[order][:, order].tocoo()
         beside = matrix.row != matrix.col
         base = matrix.tocsr().diagonal()
-        row, offset, weight = matrix.row[beside], (matrix.col - matrix.row)[beside], -matrix.data[beside]
+        row, offset, weight = matrix.row[beside], regular.distance(matrix.row[beside], matrix.col[beside]), -matrix.data[beside]
         sorted_ = np.lexsort((offset, row))
         row, offset, weight = row[sorted_], offset[sorted_], weight[sorted_]
-        many = np.bincount(row, minlength=engine.nodes)
+        many = np.bincount(row, minlength=nodes)
         nth = np.arange(len(row)) - (np.cumsum(many) - many)[row]
         self.neighbours = int(many.max(initial=0))
-        offsets = np.zeros((self.neighbours, engine.nodes), dtype=np.int64)
-        weights = np.zeros((self.neighbours, engine.nodes))
+        offsets = np.zeros((self.neighbours, nodes), dtype=np.int64)
+        weights = np.zeros((self.neighbours, nodes))
         offsets[nth, row], weights[nth, row] = offset.astype(np.int64) % 2 ** 32, weight
         excess = base - weights.sum(axis=0)
         excess[np.abs(excess) < 1e-12 * base] = 0
-        source = np.asarray(operator._b, dtype=float)[order]
+        source = np.asarray(source, dtype=float)[order]
         if not isinstance(operator.production, str):
             source = source + operator.production
         if not (base > 0).all():
             raise UnsupportedError(f"a steady field {operator.field!r} that nothing removes at some nodes")
         # bounds from the rows and from the columns; what a flow carries is conserved, which the columns show
-        columns = np.bincount(matrix.col[beside], np.abs(matrix.data[beside]), engine.nodes)
+        columns = np.bincount(matrix.col[beside], np.abs(matrix.data[beside]), nodes)
         rate = min(float((size / base).max(initial=0)) for size in (np.abs(weights).sum(axis=0), columns))
         smooth = operator._symmetric and (weights >= 0).all()
         if rate > 1 - 1e-7:
@@ -149,7 +154,7 @@ class _Equation:
         self.width = len(table)
         self.table, self.class_at = core.memory.take(table.size), core.memory.take(engine.nodes)
         core._put(self.table, np.ascontiguousarray(table.T).ravel().astype(np.uint32))
-        core._put(self.class_at, number.astype(np.uint32))
+        core._put(self.class_at, number.astype(np.uint32)[regular.number()])
         self.other, self.right, self.largest = (core.add_global(size) for size in (engine.nodes, engine.nodes, 1))
 
     def passes(self, layout, scratch, block, given):

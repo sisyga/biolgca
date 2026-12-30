@@ -55,6 +55,7 @@ from scipy.sparse import linalg as spla
 
 from ._warnings import warn_user
 from .lattice_state import LatticeState, _pad_by_sides, _species_indices, channel_mask
+from .regular import outline
 from .operator_base import (
     _COPYING_TEMPLATES,
     FieldOperator,
@@ -538,8 +539,10 @@ class PDEOperator(FieldOperator):
             self._production_values(lgca)
         self._sides = _parse_boundary(self.boundary, lgca)
         self._fixed = any(isinstance(condition, float) for pair in self._sides for condition in pair)
-        self.laplacian, self._laplacian_source = _assemble_laplacian(lgca, self._sides)
-        n = self.laplacian.shape[0]
+        n = prod(self._dims)
+        self._outline = outline(lgca)
+        for name in self._MATRICES:
+            vars(self).pop(name, None)
         if isinstance(self.advection, str):
             self._velocity_shape = self._dims + (len(self._dims),)
             if self.advection not in fields:
@@ -568,20 +571,38 @@ class PDEOperator(FieldOperator):
         context.metadata.setdefault("fields", {})[self.field] = self.statistics
 
     def _assemble(self, lgca):
-        """The linear part without cells, ``A c + b``, with the current velocity; resets the solvers."""
-        n = self.laplacian.shape[0]
-        self._A = (self.diffusion * self.laplacian - self.decay * sp.identity(n, format="csr")).tocsr()
-        self._b = self.diffusion * self._laplacian_source
+        """Reads the current velocity and resets the solvers."""
         if self.advection is not None:
-            velocity = self._read_velocity(lgca)
-            advection, source = _assemble_advection(lgca, self._sides, velocity.reshape(n, -1))
-            self._A = (self._A + advection).tocsr()
-            self._b = self._b + source
-            self._velocity = velocity.copy()
+            self._velocity = self._read_velocity(lgca).copy()
+        for name in ("_A", "_b", "_steady_base"):
+            vars(self).pop(name, None)
         self._lu = self._lu_matrix = self._amg = self._amg_matrix = None
         self._base_dt = None
-        if self.solver == "steady":
+
+    def linear_part(self, lgca, laplacian=None, velocity=None):
+        """``A`` and ``b`` of the linear part without cells, ``A c + b``, on a lattice."""
+        matrix, source = laplacian or _assemble_laplacian(lgca, self._sides)
+        A, b = (self.diffusion * matrix - self.decay * sp.identity(matrix.shape[0], format="csr")).tocsr(), self.diffusion * source
+        if self.advection is not None:
+            if velocity is None:
+                velocity = np.broadcast_to(np.asarray(self.advection, dtype=float), (matrix.shape[0], len(self._dims)))
+            advection, source = _assemble_advection(lgca, self._sides, velocity.reshape(matrix.shape[0], -1))
+            A, b = (A + advection).tocsr(), b + source
+        return A, b
+
+    _MATRICES: ClassVar[tuple[str, ...]] = ("laplacian", "_laplacian_source", "_A", "_b", "_steady_base")
+
+    def __getattr__(self, name):
+        # the matrices take ten times more memory than a field, and the graphics card does without them: made when needed
+        if name in ("laplacian", "_laplacian_source"):
+            self.laplacian, self._laplacian_source = _assemble_laplacian(self._outline, self._sides)
+        elif name in ("_A", "_b"):
+            self._A, self._b = self.linear_part(self._outline, (self.laplacian, self._laplacian_source), self._velocity)
+        elif name == "_steady_base":
             self._steady_base = (-self._A).tocsr()
+        else:
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        return vars(self)[name]
 
     def _read_velocity(self, lgca):
         if not isinstance(self.advection, str):
@@ -695,7 +716,7 @@ class PDEOperator(FieldOperator):
     # matrices that setup computes again for every model: a copy as a template for a new model leaves them out
     _SETUP_MATRICES: ClassVar[tuple[str, ...]] = (
         "laplacian", "_laplacian_source", "_A", "_b", "_base", "_base_dt", "_steady_base", "_amg",
-        "_amg_matrix", "_amg_reference", "_amg_stale", "_velocity")
+        "_amg_matrix", "_amg_reference", "_amg_stale", "_velocity", "_outline")
     _amg_matrix = None  # in a copy: the matrix of the original's multigrid hierarchy, until that is needed
 
     def __getstate__(self):
@@ -742,7 +763,7 @@ class PDEOperator(FieldOperator):
     def _sources(self, lgca, step):
         """Production and linear loss rate per node from the cells and the map, and the terms that
         depend on the field: functions of its values that return (production, loss rate)."""
-        n = self._A.shape[0]
+        n = prod(self._dims)
         production = self._b.copy()
         if isinstance(self.production, str):
             production += self._production_values(lgca).ravel()

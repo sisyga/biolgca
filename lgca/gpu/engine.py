@@ -11,7 +11,7 @@ from .card import card
 from .core import MOST, TOO_MANY, GpuCore, Part, Snapshot
 from .fields import GpuFieldGroup
 from .table import GpuCellTable
-from .translate import UnsupportedError
+from .translate import NOWHERE, UnsupportedError
 
 __all__ = ["GpuBackend"]
 
@@ -46,6 +46,18 @@ class GpuBackend(FastBackend):
                 self.refusal = str(error)
         self.most, self.exact = FastBackend.most, FastBackend.exact
         return super()._new_core(*arguments)
+
+    def _set_moves(self, slot, source):
+        if not self.on_card:
+            return super()._set_moves(slot, source)
+        own = np.broadcast_to(np.arange(self.regular.few), source.shape)
+        return self.core.set_moves(slot, self.regular.distance(own, source), self.regular.number())
+
+    def _add_table(self, sources):
+        if not self.on_card:
+            return super()._add_table(sources)
+        away = self.regular.distance(np.broadcast_to(np.arange(self.regular.few), sources.shape), np.maximum(sources, 0))
+        return self.core.add_table(np.where(sources >= 0, away, NOWHERE), self.regular.number())
 
     def _new_table(self):
         return GpuCellTable(self) if self.on_card else super()._new_table()

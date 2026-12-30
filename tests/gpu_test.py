@@ -34,7 +34,7 @@ NODES = 2 ** 17
 def draws(operation, given, outs=1, seed=1):
     """``outs`` arrays: what an operation of the recorded programs gives on every node for constant arguments."""
     core = GpuCore(NODES, 1, False)
-    core.set_moves([(0, 0, 0, 0, NODES)])
+    core.set_moves(np.zeros((1, 1, 1), dtype=int), np.zeros((1, 1, 1), dtype=int), np.zeros(NODES, dtype=int))
     places = [core.add_global(NODES) for _ in range(outs)]
     constants = [float(value) for value in given]
     first = len(constants)
@@ -459,7 +459,7 @@ def test_cells_with_scores_of_their_own_share_the_channels(size, count, spread):
     """All arrangements of cells on different channels, with ``P ~ exp(sum of the scores)``."""
     nodes = 2 ** 15
     core = GpuCore(nodes, size, True, True)
-    core.set_destinations(np.arange(nodes * size))
+    core.set_destinations(np.arange(size)[:, None], *np.zeros((2, size, 1), dtype=int), np.zeros(nodes, dtype=int))
     slots = (np.arange(nodes)[:, None] * size + np.arange(count)).ravel()
     core.set_table(slots, np.arange(1, len(slots) + 1), len(slots) + 1, 0)
     scores = spread * np.random.default_rng(1).normal(size=(count, size))

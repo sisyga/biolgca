@@ -889,12 +889,17 @@ class _FieldTerm(_ReorientationTerm):
     def validate(self, context) -> None:
         super().validate(context)
         self.step = getattr(context, "first_step", 1)  # the trial passes a step that the term will see
-        rng = context.lgca.rng  # a term that draws random numbers must not move the model's stream at build
+        from .model import _small_enough
+
+        lgca = _small_enough(context.lgca, self.parameters)
+        rng = lgca.rng  # a term that draws random numbers must not move the model's stream at build
         state = rng.bit_generator.state
         try:
-            self.prepare(context.lgca)
+            self.prepare(lgca)
         finally:
             rng.bit_generator.state = state
+            if lgca is not context.lgca:
+                self.field = self.weights = self.cell_weights = None
 
     def prepare(self, lgca):
         from .lattice_state import LatticeState, UnknownFieldError, add_advice

@@ -27,11 +27,13 @@ from copy import deepcopy
 
 import numpy as np
 
+from ..cells import forget_the_dead
 from ..fast import available
 from ..fields import PDEOperator
 from ..gpu import reason_against as no_card
-from ..model import CompiledModel, ModelContext, _compile_running, build_model
+from ..model import CompiledModel, ModelContext, _compile_running, _try_step, build_model
 from ..pipeline import BoltzmannReorientationOperator
+from ..regular import LARGE
 from . import documents, python_rules
 from .frames import (
     Look,
@@ -58,6 +60,7 @@ MAX_SNAPSHOTS = 20
 MAX_SNAPSHOT_BYTES = 4e8 if sys.platform == "emscripten" else 1e9  # of these 20; the newest one stays, however large it is
 MAX_KEPT = 20  # states that the user keeps on purpose, in addition
 MAX_CHANNELS = 60_000_000
+MOST_DEAD = 200_000      # cells whose traits are kept in any case
 MAX_LOG = 5000           # changes of a run that a script can repeat
 MAX_POINTS_SENT = 4000   # of the measurements, when a browser gets those of the whole run at once
 
@@ -308,7 +311,8 @@ class Session:
                 if anew or changed:
                     self._try_code(spec, model)
                 fresh = anew and not (keep and self.step_number)
-                with self._touch(export=not fresh):  # nobody asks for the cells of the model that goes
+                # nobody asks for the cells of a model that goes, and new rules are tried on a piece of a large lattice
+                with self._touch(export=not fresh and not self._large):
                     if fresh:
                         self._replace(model, document, same_run=keep)
                     elif changed:
@@ -334,19 +338,17 @@ class Session:
                 if isinstance(rule, Mapping) and rule.get("name") == python_rules.NAME} - self.tried
         if not code:
             return
-        if model is None:
-            with self._touch():
-                copy = _copy_model(self.model)
-            copy.reconfigure(_dynamics(spec))
-        else:
-            copy = _copy_model(model)
-        copy.use_backend("numpy")
         try:
-            copy.step()
+            with self._touch(export=not self._large) if model is None else contextlib.nullcontext():
+                _try_step(model or self.model, spec)
         except Exception as error:
             if python_rules.line_of(error):
                 raise
         self.tried |= code
+
+    @property
+    def _large(self) -> bool:
+        return self.model is not None and math.prod(self.model.lgca.dims) > LARGE
 
     def _same_start(self, document) -> bool:
         """Whether the document gives the lattice and starting cells that the model was built from."""
@@ -733,6 +735,7 @@ class Session:
         """One step; one that fails is rolled back by the model. On the graphics card up to ``most`` steps at once, as many
         as take about the time of a picture. Returns how many were made."""
         before, backend = self.step_number, self.model.backend
+        self._forget_the_dead()
         if (on_card := getattr(backend, "on_card", False)):
             if self.recording is not None and self.recording.on:
                 most = min(most, self.recording.every - before % self.recording.every)
@@ -763,6 +766,13 @@ class Session:
                     self.noticed.add(warning["message"])
                     self._notice("warning", warning["message"], operator=warning["operator"])
         return self.step_number - before
+
+    def _forget_the_dead(self) -> None:
+        """A model keeps the traits of all cells that ever lived; after many births they would fill the memory."""
+        lgca, backend = self.model.lgca, self.model.backend
+        if self.history.values.get("cells") and getattr(lgca, "maxlabel", 0) > MOST_DEAD + 3 * self.history.values["cells"][-1] and not (
+                backend is not None and backend.ahead):
+            forget_the_dead(lgca)
 
     def _failed(self, exc) -> StudioError:
         """Pause, tell the browser which rule failed, and give the error of a command that ran the step."""
@@ -814,8 +824,8 @@ class Session:
         return [{"snapshot": name, "step": item["step"]} for name, item in self.snapshots.items()]
 
     def info(self) -> dict:
-        with self._touch():  # not the lock alone: a fast run would leave it for moments only
-            model, look = self.model, self._look()
+        with self._touch(export=False):  # not the lock alone: a fast run would leave it for moments only
+            model, look = self.model, Look(self.model.lgca)
             lgca, state = model.lgca, model.spec.state
             family = (("ib" if state.volume_exclusion else "nove_ib") if state.identity_based else
                       "classical" if state.volume_exclusion else "nove")
@@ -1126,13 +1136,13 @@ def _copy_model(model: CompiledModel) -> CompiledModel:
 
 def _lasting(model) -> tuple[list, list]:
     """Of a large model: what never changes, so that copies share it, and what every step computes anew before it uses it."""
-    lattice, operators, lasting, passing = model.lgca, list(model.pipeline.operators), [], []
-    lasting += [getattr(lattice, name, None) for name in ("coord_pairs", "nonborder", "xcoords", "ycoords", "zcoords")]
+    lattice, operators, lasting, passing = model.lgca, list(model.pipeline.operators), [model.spec], []
+    lasting += [vars(lattice).get(name) for name in ("coord_pairs", "nonborder", "xcoords", "ycoords", "zcoords")]
     while operators:
         operator = operators.pop()
         operators += getattr(operator, "operators", ())
         if isinstance(operator, PDEOperator):  # new ones are made where the flow of a field changes
-            lasting += [getattr(operator, name, None) for name in ("laplacian", "_laplacian_source", "_A", "_b", "_base", "_steady_base")]
+            lasting += [vars(operator).get(name) for name in (*PDEOperator._MATRICES, "_base", "_outline")]
         if isinstance(operator, BoltzmannReorientationOperator):
             passing += [value for term in operator.terms for value in (term.field, term.weights)
                         if value is not None and not any(value is own for own in vars(lattice).values())]

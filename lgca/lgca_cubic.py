@@ -6,7 +6,9 @@
 """
 
 
-from lgca.base import LGCA_base, normalize_dims, np
+from functools import cached_property
+
+from lgca.base import Coordinates, LGCA_base, normalize_dims, np
 from lgca.mayavi_style import (
     INK,
     MUTED,
@@ -30,7 +32,7 @@ from .plot_data import (
 )
 
 
-class LGCA_Cubic(LGCA_base):
+class LGCA_Cubic(Coordinates, LGCA_base):
     """
     Classical LGCA with volume exclusion on a 3D cubic lattice.
 
@@ -141,18 +143,11 @@ class LGCA_Cubic(LGCA_base):
         x = np.arange(self.lx) + self.r_int
         y = np.arange(self.ly) + self.r_int
         z = np.arange(self.lz) + self.r_int
-        xx, yy, zz = np.meshgrid(x, y, z, indexing="ij")
-        self.nonborder = (xx, yy, zz)
-        self.coord_pairs = list(zip(xx.flat, yy.flat, zz.flat))
-        self.xcoords, self.ycoords, self.zcoords = np.meshgrid(
-            np.arange(self.lx + 2 * self.r_int) - self.r_int,
-            np.arange(self.ly + 2 * self.r_int) - self.r_int,
-            np.arange(self.lz + 2 * self.r_int) - self.r_int,
-            indexing="ij",
-        )
-        self.xcoords = self.xcoords[self.nonborder].astype(float)
-        self.ycoords = self.ycoords[self.nonborder].astype(float)
-        self.zcoords = self.zcoords[self.nonborder].astype(float)
+        self._set_nonborder(x, y, z)
+
+    @cached_property
+    def zcoords(self):
+        return self._coordinates(2)
 
     def propagation(self):
         """

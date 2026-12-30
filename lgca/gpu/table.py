@@ -20,6 +20,11 @@ class GpuCellTable(CellTable):
     long runs do not fill the memory with the traits of the dead.
     """
 
+    def _set_destinations(self, channel, node):
+        regular = self.engine.regular
+        away = regular.distance(np.broadcast_to(np.arange(regular.few), node.shape), node)
+        self.core.set_destinations(channel, node, away, regular.number())
+
     def send(self, force):
         for name in self.lgca.props:
             values = trait_array(self.lgca, name).values

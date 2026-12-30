@@ -205,9 +205,9 @@ class NoVE_IBLGCA_base(NoVE_LGCA_base, IBLGCA_base, ABC):
     def _slot_table(self):
         maps = self.__dict__.get("_slot_maps")
         if maps is None:
-            from .cells import slot_maps
+            from .cells import SlotMaps
 
-            maps = self.__dict__["_slot_maps"] = slot_maps(self)
+            maps = self.__dict__["_slot_maps"] = SlotMaps(self)
         return maps
 
     def _store_move(self, which):

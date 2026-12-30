@@ -149,35 +149,28 @@ class GpuCore:
 
     # ------------------------------------------------------------------------------------- the lattice
 
-    def _classes(self, rows):
-        table, number = classes(rows)
-        place, class_at = self.memory.take(table.size), self.memory.take(self.nodes)
-        self._put(place, np.ascontiguousarray(table.T).ravel().astype(np.uint32))
-        self._put(class_at, number.astype(np.uint32))
-        return place, class_at, len(rows)
+    # Every node has a class, and a table says for the classes where their cells and neighbours are. ``rows`` are the
+    # columns of this table for the nodes of a small lattice; ``number`` says which of them stands for a node.
 
-    def add_table(self, directions, runs):
-        rows = np.full((directions, self.nodes), NOWHERE, dtype=np.uint32)
-        for direction, to, start, length in runs:
-            rows[direction, to:to + length] = (start - to) % 2 ** 32
-        self.tables.append(self._classes(rows))
+    def _classes(self, rows, number):
+        table, kind = classes(rows.astype(np.uint32))
+        place, class_at = self.memory.take(table.size), self.memory.take(self.nodes)
+        self._put(place, np.ascontiguousarray(table.T).ravel())
+        self._put(class_at, kind.astype(np.uint32)[number])
+        return place, class_at
+
+    def add_table(self, away, number):
+        """The distances to the neighbours, one row per direction; ``NOWHERE``: none."""
+        self.tables.append((*self._classes(away % 2 ** 32, number), len(away)))
         return len(self.tables) - 1
 
-    def set_moves(self, runs):
-        """An entry is the channel of origin (127: none) and, 7 bits further, how far away its node is."""
-        many = 1
-        filled = np.zeros((self.channels, self.nodes), dtype=np.int8)
-        rows = np.full((self.channels, 2, self.nodes), 127, dtype=np.uint32)
-        for channel, to, origin, start, length in runs:
-            part = slice(to, to + length)
-            nth = int(filled[channel, part].max(initial=0))
-            many = max(many, nth + 1)
-            rows[channel, nth, part] = (origin + (start - to) * 128) % 2 ** 32
-            filled[channel, part] += 1
+    def set_moves(self, origin, away, number):
+        """The channels of origin, -1 for none, and how far away their nodes are: ``(ways per channel, channels, nodes)``."""
         if self.channels >= 127:
             raise UnsupportedError("more than 126 channels")
-        rows = rows[:, :many].reshape(self.channels * many, self.nodes)
-        self.moves = (*self._classes(rows)[:2], many)
+        # an entry is the channel of origin (127: none) and, 7 bits further, how far away its node is
+        rows = np.where(origin >= 0, (origin + away * 128) % 2 ** 32, 127).swapaxes(0, 1).reshape(-1, origin.shape[-1])
+        self.moves = (*self._classes(rows, number), len(origin))
 
     # ------------------------------------------------------------------------------------- programs
 
@@ -346,25 +339,23 @@ class GpuCore:
 
     # ------------------------------------------------------------------------------------- individual cells
 
-    def set_destinations(self, slots):
-        """Where the cells of every slot, ``node * channels + channel``, move; -1: they leave the lattice."""
-        slots, ways = np.asarray(slots), []
-        self.lossy = bool((slots < 0).any())
-        for channel in range(self.channels):  # one by one, which takes less memory
-            of = np.flatnonzero((slots % self.channels == channel) & (slots >= 0))
-            to = slots[of] // self.channels
+    def set_destinations(self, channel, node, away, number):
+        """The channel (-1: beyond the lattice) and node to which cells of every channel and node of a small lattice move,
+        and how far away that is."""
+        self.lossy, ways = bool((channel < 0).any()), []
+        for k in range(self.channels):  # who arrives in this channel
+            origin, of = np.nonzero(channel == k)
+            to = node[origin, of]
             order = np.argsort(to, kind="stable")
-            of, to = of[order], to[order]
+            origin, of, to = origin[order], of[order], to[order]
             nth = np.arange(len(to)) - np.searchsorted(to, to)
-            own = np.full((int(nth.max(initial=0)) + 1, self.nodes), 127, dtype=np.uint32)
-            node, origin = np.divmod(of.astype(np.int64), self.channels)  # 32 bits in the browser are too few
-            own[nth, to] = (origin + (node - to) * 128) % 2 ** 32
+            own = np.full((2, int(nth.max(initial=0)) + 1, channel.shape[1]), -1)
+            own[:, nth, to] = origin, -away[origin, of]
             ways.append(own)
-        many = max(map(len, ways))
-        rows = np.full((self.channels * many, self.nodes), 127, dtype=np.uint32)
-        for channel, own in enumerate(ways):
-            rows[channel * many:channel * many + len(own)] = own
-        self.moves = (*self._classes(rows)[:2], many)
+        found = np.full((2, max(own.shape[1] for own in ways), *channel.shape), -1)
+        for k, own in enumerate(ways):
+            found[:, :own.shape[1], k] = own
+        self.set_moves(*found, number)
         self.ancestors = []
 
     def set_table(self, slots, labels, count, families):
