@@ -364,6 +364,8 @@ class _Script:
             if kind == "rules":
                 before, now = now, value["model"]["dynamics"]
                 change = self.changed_rules(before, now, step)
+                if not change:  # changed and changed back at the same step
+                    continue
             elif kind == "paint":
                 change = {"paint": {name: self.array(np.asarray(item), f"{name}_{step}") if isinstance(item, list)
                                     and len(item) > INLINE else item for name, item in value.items() if item is not None
@@ -371,6 +373,8 @@ class _Script:
             else:
                 change = {kind: value}
             lines.append(f"        ({step}, {_write(change, 8, len(str(step)) + 5)}),")
+        if not lines:
+            return []
         return ["\n".join(["def changes():", '    """What was changed while the model ran: after which step, and what."""',
                            "    return [", *lines, "    ]"])]
 
@@ -495,7 +499,7 @@ class _Script:
                 *(f"    {line}" if line else "" for line in lines), *([""] if lines else []),
                 *(f"    {line}" for line in model)]
         parts = [self.docstring(), self.import_lines(bool(arrays)), *self.functions, *helper, "\n".join(body), *changes,
-                 *arrays, self.main()]
+                 *arrays, self.main(bool(changes))]
         return "\n\n\n".join([f"{parts[0]}\n\n{parts[1]}", *parts[2:]]) + "\n"
 
     def docstring(self) -> str:
@@ -556,7 +560,7 @@ class _Script:
                   "    return np.frombuffer(data, dtype=stored).reshape(shape).astype(dtype)")
         return [table], [helper]
 
-    def main(self) -> str:
+    def main(self, changed) -> str:
         """Runs the model and plots what came out."""
         n = self.lattice.n_species
         names = [(self.lattice.species[i] if i < len(self.lattice.species) else "") or (
@@ -567,7 +571,7 @@ class _Script:
                    for i, colour in enumerate(colours)]
         backend, core = self.engine()
         how = {"backend": backend, **({"core": core} if backend == "fast" else {})} if backend != "numpy" else {}
-        how |= {"changes": _Code("changes()")} if self.run is not None and self.run["log"] else {}
+        how |= {"changes": _Code("changes()")} if changed else {}
         lines = [f"result = {_flat(_Call('replay', {'spec': _Code('build_spec()'), **how})).replace('spec=', '', 1)}", "",
                  'steps = result.data.steps("density")', 'density = result.data["density"]  # one value per '
                  + ("time step, node and cell type" if n > 1 else "time step and node"),

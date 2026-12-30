@@ -412,6 +412,22 @@ def test_studio_on_the_card(name):
             page.session.close()
 
 
+def test_no_step_is_missing_in_studio_where_the_core_takes_over():
+    from studio_test import Browser
+
+    document, assets = example("example:tumour_spheroid")  # NumPy stirs its medium
+    document["studio"] = {**document.get("studio", {}), "backend": "gpu"}
+    page = Browser()
+    try:
+        page.session.assets = assets
+        page.ask("sync", document=document)
+        page.ask("step", n=6)
+        assert page.session._backend() == "fast"
+        assert list(page.session.history.steps) == page.series() == list(range(7))
+    finally:
+        page.session.close()
+
+
 def test_studio_does_not_wait_long_for_the_driver(monkeypatch):
     from studio_test import Browser, make_spec
 

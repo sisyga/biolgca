@@ -21,7 +21,16 @@ from __future__ import annotations
 
 import numpy as np
 
-from .translate import GROUP, WORKS, Pass, UnsupportedError, _Stage, shader, stream, together
+from .translate import (
+    GROUP,
+    WORKS,
+    Pass,
+    UnsupportedError,
+    _Stage,
+    shader,
+    stream,
+    together,
+)
 
 __all__ = ["CellList"]
 

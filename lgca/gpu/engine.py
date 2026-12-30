@@ -43,6 +43,7 @@ class GpuBackend(FastBackend):
         self.kept, self.patient = 0, True  # the step whose state Python has too; False: Studio, see advance
         self.model, self.tried = None, None  # what runs, for _try_a_copy; the plan that was tried
         self.watched = False  # whether sums are kept after every step, see watch
+        self.past = []  # the sums of the steps before the compiled core took over
 
     def __reduce__(self):
         return GpuBackend, (self.threads,)
@@ -101,6 +102,9 @@ class GpuBackend(FastBackend):
                 if not self.patient:
                     raise
                 self._repeat(model, error)
+            else:
+                if self.watched:  # the compiled core keeps no sums: whoever wants them asks after every step
+                    steps = min(steps, model._step - before + 1)
 
     def _repeat(self, model, error):
         warnings.warn(f"{error}; the compiled core goes on from step {self.kept}", RuntimeWarning, stacklevel=4)
@@ -110,6 +114,7 @@ class GpuBackend(FastBackend):
         """After the card broke off: back to the last state that Python knows, with the compiled core."""
         model._step, self.ahead = self.kept, False
         self._fall_back(error.refusal)
+        self.past = []
 
     def prepare(self, model):
         try:
@@ -227,7 +232,7 @@ class GpuBackend(FastBackend):
 
     def watch(self, on=True):
         """Keep the sums over the lattice after every step for :meth:`sums`."""
-        self.watched = on
+        self.watched, self.past = on, []
         if self.on_card:
             self.core.rows.clear()
 
@@ -244,7 +249,8 @@ class GpuBackend(FastBackend):
         fields, traits)``, arrays with one row per step. Of a field with several components, only the first. The traits of
         individual cells: name -> mean and standard deviation, and for ``family`` the number of families."""
         if not self.on_card:
-            return []
+            past, self.past = self.past, []
+            return past
         rows, self.core.rows = self.core.rows, []
         return [(first, own[0].reshape(-1, self.n_species, self.K), own[1],
                  {name: own[2][:, k] for k, (_, name, component) in enumerate(names) if component == 0}, own[3])
@@ -296,6 +302,7 @@ class GpuBackend(FastBackend):
         super()._without_core(model)
 
     def _fall_back(self, reason):
+        self.past = self.sums()
         self.export()
         self.unsupported = None
         self.refusal, self.lgca, self.pipeline = reason, None, None  # bound again, with the compiled core
