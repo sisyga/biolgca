@@ -173,11 +173,27 @@ def test_shaders_stay_short_where_a_rule_draws_for_every_channel(monkeypatch):
 
     texts, pipelines = [], card().pipelines
     monkeypatch.setattr(card(), "pipelines", lambda codes, *limit: texts.extend(codes) or pipelines(codes, *limit))
-    model = build_model(build_spec("moore", (14, 14, 14), radius=45.0), backend="gpu")
+    spec = build_spec("moore", (14, 14, 14), radius=45.0)
+    stir, *others = spec.dynamics.operators
+    model = build_model(replace(spec, dynamics=replace(spec.dynamics, operators=others)), backend="gpu")
     model.advance(2)
+    assert model.backend.on_card
     bodies = [text.partition("fn main(")[2] for text in texts]
     assert any("multinomial27(" in body for body in bodies)
     assert max(len(re.findall(r"(?:binomial|multinomial\d+|poisson|gamma|choose|boltzmann\d+)\(", body)) for body in bodies) < 15
+
+
+def test_no_shader_is_made_for_a_rule_that_needs_numpy_in_the_end(monkeypatch):
+    """The first rule of this model asks whether there are cells; only without any could the card run it."""
+    from lgca.examples.tumour_spheroid import build_spec
+
+    def pipelines(*_):
+        raise AssertionError("a shader is translated")
+
+    monkeypatch.setattr(card(), "pipelines", pipelines)
+    model = build_model(build_spec("hex", (30, 30)), backend="gpu")
+    model.advance(2)
+    assert model._step == 2 and not model.backend.on_card and "reads from the state" in model.backend.refusal
 
 
 def test_other_seeds_and_steps_give_other_numbers():

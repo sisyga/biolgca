@@ -150,14 +150,18 @@ fn binomial(n: f32, p0: f32) -> f32 {
   } else {   // Hoermann 1993, BTRS
     let s = sqrt(n * p * q); let b = 1.15 + 2.53 * s; let a = -0.0873 + 0.0248 * b + 0.01 * p;
     let c = n * p + 0.5; let limit = 0.92 - 4.2 / b; let alpha = (2.83 + 5.1 / b) * s;
-    let top = log_binomial(floor((n + 1.0) * p), n, p, q);
     k = floor(c);
-    for (var tries = 0; tries < 200; tries++) {
-      let u = uniform_() - 0.5; let v = positive(); let us = 0.5 - abs(u);
-      let x = floor((2.0 * a / us + b) * u + c);
-      if (us >= 0.07 && v <= limit) { k = x; break; }
-      if (!(x >= 0.0) || x > n) { continue; }
-      if (log(v * alpha / (a / (us * us) + b)) <= log_binomial(x, n, p, q) - top) { k = x; break; }
+    var top = 0.0; var x = floor((n + 1.0) * p); var line = 0.0;   // first the largest probability: in the loop, to have the code once
+    for (var tries = 0; tries <= 200; tries++) {
+      if (tries > 0) {
+        let u = uniform_() - 0.5; let v = positive(); let us = 0.5 - abs(u);
+        x = floor((2.0 * a / us + b) * u + c);
+        if (us >= 0.07 && v <= limit) { k = x; break; }
+        if (!(x >= 0.0) || x > n) { continue; }
+        line = log(v * alpha / (a / (us * us) + b)) + top;
+      }
+      let own = log_binomial(x, n, p, q);
+      if (tries == 0) { top = own; } else if (line <= own) { k = x; break; }
     }
   }
   return select(k, n - k, flip);

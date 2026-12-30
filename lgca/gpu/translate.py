@@ -192,7 +192,7 @@ class _Draw:
         return f"let {self.name} = {call};"
 
 
-_ALIKE = 4  # as many draws of the same kind go in a loop
+_ALIKE = 4  # as many draws of the same kind go in a loop; of multinomial ones, with their long code, two
 _OWN = re.compile(r"\b[vm]\d+\b")
 
 
@@ -203,7 +203,7 @@ def _in_loops(lines) -> list:
     them minutes. ``lines`` define every name once; a draw waits until all that it needs is there.
     """
     draws = [line for line in lines if isinstance(line, _Draw)]
-    if len(draws) < _ALIKE or any(line.startswith("for (") for line in lines if isinstance(line, str)):
+    if len(draws) < 2 or any(line.startswith("for (") for line in lines if isinstance(line, str)):
         return lines
     rounds, late, made_in = {}, [], {}  # round -> lines, draws; lines without a value; name -> round
     for line in lines:
@@ -225,11 +225,12 @@ def _in_loops(lines) -> list:
         for own in draws:
             kinds.setdefault((own.call, own.kind, bool(own.mask)), []).append(own)
         for alike in kinds.values():
-            out += _loop_of(alike) if len(alike) >= _ALIKE else alike
-    return out + late
+            out += _loop_of(alike) if len(alike) >= (2 if alike[0].kind.startswith("array") else _ALIKE) else alike
+    return ["let once = i32(min(clock[0], 1u));", *out, *late]
 
 
 def _loop_of(draws) -> list:
+    # the factor ``once`` is 1, which the compiler does not know: Direct3D's would write out a loop of known length
     name, many, first = draws[0].name, len(draws), draws[0]
     lines, places = [], []
     for k, own in enumerate(zip(*([*draw.given, draw.mask] for draw in draws))):
@@ -240,7 +241,7 @@ def _loop_of(draws) -> list:
             places.append(f"{name}_{k}[k]")
     draw = f"{name}_all[k] = {first.call.format(*places[:-1])};"
     draw = f"if ({places[-1]} != 0.0) {{ {draw} }}" if first.mask else draw
-    return [*lines, f"var {name}_all: array<{first.kind}, {many}>;", f"for (var k = 0; k < {many}; k++) {{ {draw} }}",
+    return [*lines, f"var {name}_all: array<{first.kind}, {many}>;", f"for (var k = 0; k < {many} * once; k++) {{ {draw} }}",
             *(f"let {own.name} = {name}_all[{k}];" for k, own in enumerate(draws))]
 
 
