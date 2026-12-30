@@ -258,9 +258,9 @@ class CellList:
         return [
             self._together([value], [0], many, [f"table[{blocks} + i / {GROUP}u] = a0;"], entries[0], extra, label="sums of blocks"),
             self._together([f"table[{blocks} + i]"], [0], f"i < {first}", [
-                f"table[{blocks} + i] = a0;", f"if (l == 0u) {{ table[{sums} + i / {GROUP}u] = all_; }}"], entries[1], scan=True, label="sums of sums"),
+                f"if (inside) {{ table[{blocks} + i] = a0; }}", f"if (l == 0u) {{ table[{sums} + i / {GROUP}u] = all_; }}"], entries[1], scan=True, label="sums of sums"),
             self._together([f"table[{sums} + i]"], [0], f"i < ({first} + {GROUP - 1}u) / {GROUP}u", [
-                f"table[{sums} + i] = a0;", "if (l == 0u) {", *total, "}"], 1, scan=True, label="sum of all"),
+                f"if (inside) {{ table[{sums} + i] = a0; }}", "if (l == 0u) {", *total, "}"], 1, scan=True, label="sum of all"),
             self._together([value], [0], many, [f"let own = a0 + table[{blocks} + i / {GROUP}u] + table[{sums} + i / {GROUP ** 2}u];", *body],
                            entries[0], extra, True, "numbers of cells" if rows else "starts of the nodes")]
 

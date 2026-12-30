@@ -392,6 +392,14 @@ def test_batches_and_single_steps_give_the_same_cells(family):
     assert len(np.unique(one["r_b"])) > 100 and one["r_b"].min() >= 0
 
 
+def test_a_large_lattice_loses_no_cell():
+    """More nodes than two rounds of 256 add up, and a list that is shorter than the lattice and grows."""
+    model, core = cells_of(many("nove_ib", (300, 300), EVOLUTION, traits={"r_b": 0.5}, density=0.5), 12)
+    counts, cells = LatticeState(model.lgca).counts, LatticeState(model.lgca).cells
+    np.testing.assert_array_equal(np.bincount(cells.index, minlength=300 * 300), counts.reshape(300 * 300, -1).sum(axis=1))
+    assert len(np.unique(cells.label)) == len(cells.label) == core.list.read_head()[8] > 100_000
+
+
 def test_families_and_their_ancestors(monkeypatch):
     """New families have numbers without gaps, and the tree knows from which they descend; also if the card cannot note
     all ancestors of a run at once."""
