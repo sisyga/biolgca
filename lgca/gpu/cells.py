@@ -420,7 +420,7 @@ class CellList:
         """The cells go to their new places. ``layout.cells`` has the numbers of cells there already."""
         version, alive, channel, traits = finish
         n, channels = self.nodes, self.channels
-        first, other = f"({self.first}u + side * {self.stride}u)", f"({self.first}u + (1u - side) * {self.stride}u)"
+        other = f"({self.first}u + (1u - side) * {self.stride}u)"
         if layout.exclusion:
             here = f"countOneBits(data[{layout.cells}u + i])"
         else:

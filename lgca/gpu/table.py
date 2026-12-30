@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..cells import TraitArray, trait_array
+from ..cells import trait_array
 from ..fast.table import CellTable
 from .translate import UnsupportedError
 

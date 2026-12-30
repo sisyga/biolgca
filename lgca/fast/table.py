@@ -29,7 +29,8 @@ class CellTable:
         self.rank = np.empty_like(self.order)
         self.rank[self.order] = np.arange(engine.nodes)
         self.lists = hasattr(self.lgca, "_cell_table")  # without volume exclusion
-        maps = self.maps = self.lgca._slot_table() if self.lists else slot_maps(self.lgca)
+        maps = self.lgca._slot_table() if self.lists else slot_maps(self.lgca)
+        self.maps = maps if self.lists else None
         to = maps["propagation"][maps["padded"]]
         to = np.where(to >= 0, maps["boundary"][to], -1)
         inner = np.where(to >= 0, maps["interior"][to], -1)

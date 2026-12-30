@@ -348,17 +348,22 @@ class GpuCore:
 
     def set_destinations(self, slots):
         """Where the cells of every slot, ``node * channels + channel``, move; -1: they leave the lattice."""
-        slots = np.asarray(slots, dtype=np.int64)  # 32 bits in the browser are too few
-        of = np.flatnonzero(slots >= 0).astype(np.int64)
-        self.lossy = len(of) < len(slots)
-        to, channel = np.divmod(slots[of], self.channels)
-        node, origin = np.divmod(of, self.channels)
-        order = np.argsort(slots[of], kind="stable")
-        to, channel, node, origin, own = to[order], channel[order], node[order], origin[order], slots[of][order]
-        nth = np.arange(len(own)) - np.searchsorted(own, own)
-        many = int(nth.max(initial=0)) + 1
+        slots, ways = np.asarray(slots), []
+        self.lossy = bool((slots < 0).any())
+        for channel in range(self.channels):  # one by one, which takes less memory
+            of = np.flatnonzero((slots % self.channels == channel) & (slots >= 0))
+            to = slots[of] // self.channels
+            order = np.argsort(to, kind="stable")
+            of, to = of[order], to[order]
+            nth = np.arange(len(to)) - np.searchsorted(to, to)
+            own = np.full((int(nth.max(initial=0)) + 1, self.nodes), 127, dtype=np.uint32)
+            node, origin = np.divmod(of.astype(np.int64), self.channels)  # 32 bits in the browser are too few
+            own[nth, to] = (origin + (node - to) * 128) % 2 ** 32
+            ways.append(own)
+        many = max(map(len, ways))
         rows = np.full((self.channels * many, self.nodes), 127, dtype=np.uint32)
-        rows[channel * many + nth, to] = (origin + (node - to) * 128) % 2 ** 32
+        for channel, own in enumerate(ways):
+            rows[channel * many:channel * many + len(own)] = own
         self.moves = (*self._classes(rows)[:2], many)
         self.ancestors = []
 

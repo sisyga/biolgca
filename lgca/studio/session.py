@@ -1062,6 +1062,9 @@ def _dynamics(spec) -> dict:
 
 
 def _prepare(model) -> None:
+    lattice = model.lgca
+    if hasattr(lattice, "_cell_table") and lattice._cell_table() is not None:  # a list for every channel takes much memory
+        lattice._set_cell_table(*lattice._cell_table())
     if model.backend is not None:
         model.backend.prepare(model)
 

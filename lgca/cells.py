@@ -579,6 +579,7 @@ def slot_maps(lgca):
     padded = np.flatnonzero(interior)
     index = np.full(n, -1, dtype=np.int64)
     index[padded] = np.arange(len(padded))
+    vars(clone).clear()  # it refers to itself: its arrays would stay until Python looks for such circles
     return {"boundary": boundary, "propagation": propagation, "source": source,
             "interior": index, "padded": padded, "shape": shape}
 
