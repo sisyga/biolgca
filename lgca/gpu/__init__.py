@@ -4,6 +4,7 @@ The rules are recorded as for the compiled core (:mod:`lgca.fast`). :mod:`~lgca.
 as shaders, which :class:`~lgca.gpu.core.GpuCore` runs. The card calculates in single precision.
 """
 
+from .card import reason_against
 from .engine import GpuBackend
 
-__all__ = ["GpuBackend"]
+__all__ = ["GpuBackend", "reason_against"]

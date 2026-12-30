@@ -108,7 +108,7 @@ biolgca = "lgca.cli:main"
 biolgca-core = { path = "rust" }
 
 [tool.setuptools]
-packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.fast", "lgca.schemas", "lgca.studio", "lgca.zoo"]
+packages = ["lgca", "lgca.blocks", "lgca.examples", "lgca.fast", "lgca.gpu", "lgca.schemas", "lgca.studio", "lgca.zoo"]
 
 [tool.setuptools.package-data]
 "lgca.schemas" = ["*.json"]

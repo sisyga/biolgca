@@ -96,7 +96,7 @@ def project_file(document: Mapping, assets, run: Mapping | None = None) -> tuple
     studio = {key: value for key, value in (document.get("studio") or {}).items() if key != "ran"}
     if run is not None:
         studio |= {"backend": run["wanted"], "ran": {
-            "backend": run["backend"], **({"lgca_core": run["core"]} if run["backend"] == "fast" else {"numpy": np.__version__}),
+            "backend": run["backend"], **({"lgca_core": run["core"]} if run["backend"] == "fast" else {"numpy": np.__version__} if run["backend"] == "numpy" else {}),
             "biolgca": _package_version(), "seed": run["seed"], "steps": run["step"],
             "changes": [f"step {step}: {text}" for step, text in run["changes"]]}}
     content = {**{key: value for key, value in document.items() if key != "arrays"}, "studio": studio, "arrays": packed}
@@ -514,7 +514,8 @@ class _Script:
         if self.now is not None:
             return self.now["backend" if self.run else "backend_now"], self.now["core"]
         core = core_version()
-        return "numpy" if core is None or self.studio.get("backend") == "numpy" else "fast", core
+        wanted = self.studio.get("backend")
+        return "numpy" if core is None or wanted == "numpy" else "gpu" if wanted == "gpu" else "fast", core
 
     def import_lines(self, stored) -> str:
         first = ["import base64", "import zlib", ""] if stored else []
@@ -565,7 +566,7 @@ class _Script:
         colours = [colour if re.fullmatch(r"#[0-9a-fA-F]{6}", colour) else COLOURS[i % len(COLOURS)]
                    for i, colour in enumerate(colours)]
         backend, core = self.engine()
-        how = {"backend": backend, "core": core} if backend == "fast" else {}
+        how = {"backend": backend, **({"core": core} if backend == "fast" else {})} if backend != "numpy" else {}
         how |= {"changes": _Code("changes()")} if self.run is not None and self.run["log"] else {}
         lines = [f"result = {_flat(_Call('replay', {'spec': _Code('build_spec()'), **how})).replace('spec=', '', 1)}", "",
                  'steps = result.data.steps("density")', 'density = result.data["density"]  # one value per '

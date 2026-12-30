@@ -26,21 +26,26 @@ from copy import deepcopy
 import numpy as np
 
 from ..fast import available
+from ..gpu import reason_against as no_card
 from ..model import CompiledModel, ModelContext, _compile_running, build_model
 from . import documents, python_rules
 from .frames import (
     Look,
+    card_arrays,
     describe_measures,
     finite,
     frame_arrays,
     inspect,
     measure,
+    measure_cells,
     pack,
     smallest,
 )
 from .messages import collect_warnings, explain, explain_warnings
 from .replay import core_version, engine
 
+ANY = 10 ** 9            # steps: as many as the graphics card makes in the time of a picture
+ENGINES = {"numpy": "NumPy", "fast": "the compiled core", "gpu": "the graphics card"}
 UNDER_WAY = 2            # frames sent and not acknowledged
 FASTEST = 30             # frames per second of a run "as fast as possible": each takes time from the steps
 LONGEST_BATCH = 1.0      # seconds between two frames, also where the steps of one frame take longer
@@ -93,6 +98,22 @@ class History:
             self.sent = sum(index < self.sent for index in kept)
             self.steps = array("q", [self.steps[index] for index in kept])
             self.values = {name: array("d", [column[index] for index in kept]) for name, column in self.values.items()}
+
+    def extend(self, first: int, values: Mapping[str, np.ndarray]) -> None:
+        """The measurements of several steps, one after the other from ``first`` on."""
+        steps = np.arange(first, first + len(next(iter(values.values()))))
+        chosen = steps % self.every == 0
+        if len(self.steps) + chosen.sum() > self.LIMIT or len(self.steps) and self.steps[-1] >= first:
+            for row, step in enumerate(steps):
+                if self.wants(int(step)):
+                    self.add(int(step), {name: float(column[row]) for name, column in values.items()})
+            return
+        for name in values:
+            if name not in self.values:
+                self.values[name] = array("d", [math.nan] * len(self.steps))
+        self.steps.extend(steps[chosen].tolist())
+        for name, column in self.values.items():
+            column.extend(np.asarray(values[name], dtype=float)[chosen].tolist() if name in values else [math.nan] * int(chosen.sum()))
 
     def cut(self, step: int) -> None:
         """Forget ``step`` and all later ones."""
@@ -162,7 +183,7 @@ class Session:
         self.document = None
         self.ids: list = []
         self.playing = self.closed = False
-        self.fast = available()             # run what the compiled core can
+        self.wanted = "fast" if available() else "numpy"  # what shall run the rules: also "gpu"
         self.steps_per_frame, self.fps = 1, 12.0
         # unlike the run of an earlier server that the same page may have watched
         self.run_number = int(time.time()) % 10_000_000
@@ -195,6 +216,11 @@ class Session:
         self.thread.start()
 
     @property
+    def fast(self) -> bool:
+        """Whether the rules shall be compiled, for the processor or for the graphics card."""
+        return self.wanted != "numpy"
+
+    @property
     def step_number(self) -> int:
         return 0 if self.model is None else self.model._step
 
@@ -202,7 +228,7 @@ class Session:
 
     def attach(self, emit) -> None:
         """A browser is there (again): it first gets the document's ``info``, then the whole history."""
-        with self._touch():
+        with self._touch(export=False):
             self.emit, self.ready, self.left_at = emit, False, None
             self.acked = self.frame_number
             self.history.sent = 0
@@ -269,9 +295,9 @@ class Session:
                 keep = self.model is not None and not restart and self._same_start(document)
                 spec, ids = documents.spec_from_document(document, self.assets, seed=self.model.spec.time.seed if keep else None)
                 changed = keep and _rules(self.document) != _rules(document)
-                fast = available() and (document.get("studio") or {}).get("backend") != "numpy"
+                wanted = _wanted(document)
                 if not keep:
-                    self.fast = fast
+                    self.wanted = wanted
                 # before the first step nothing has happened yet: the model starts with the new rules
                 anew = not keep or changed and not self.step_number and not self.log
                 model = self._built(spec) if anew else None
@@ -285,8 +311,8 @@ class Session:
                         self._note_changes(self.document, document)
                     self.document, self.ids = document, ids
                     self.look = None
-                    if fast != self.fast:
-                        self._switch(fast)
+                    if wanted != self.wanted:
+                        self._switch(wanted)
                     if anew:
                         self._show()
         except Exception as exc:
@@ -337,17 +363,17 @@ class Session:
             self.log.pop()
         self._remember("rules", document)
 
-    def _switch(self, fast):
-        """Go on with the compiled core or with NumPy: the same model, but other random numbers."""
-        self.fast = fast
-        self.model.use_backend("fast" if fast else "numpy")
+    def _switch(self, wanted):
+        """Go on with NumPy, with the compiled core or on the graphics card: the same model, but other random numbers."""
+        self.wanted = wanted
+        self.model.use_backend(wanted)
         _prepare(self.model)
         self.pace.clear()
         if not self.step_number and not self.log:
             self.start["backend"] = self._backend()
         else:
-            self._note(f"run with {'the compiled core' if fast else 'NumPy'}")
-            self._remember("backend", "fast" if fast else "numpy")
+            self._note(f"run with {ENGINES[wanted]}")
+            self._remember("backend", wanted)
 
     def _tell_engine(self, ran) -> None:
         """Tell once that a project ran with a compiled core that is not here: its seed then gives another run."""
@@ -359,8 +385,10 @@ class Session:
                 "not installed here" if here is None else f"version {here} here") + ". The same seed may give another run.")
 
     def _backend(self) -> str:
-        """What runs the model; one that the core cannot run at all runs as with NumPy alone."""
-        return "numpy" if self.model.backend is None or self.model.backend.unsupported else "fast"
+        """What runs the model; one that the core cannot run at all runs as with NumPy alone, and one that the graphics card
+        cannot run as with the core."""
+        backend = self.model.backend
+        return "numpy" if backend is None or backend.unsupported else "gpu" if getattr(backend, "on_card", False) else "fast"
 
     def do_play(self, message):
         if message.get("interrupts", self.interrupts) != self.interrupts:
@@ -376,7 +404,7 @@ class Session:
         self.playing = False
         self.wake.set()
         if self.model is not None:
-            with self._touch():
+            with self._touch(export=False):
                 self._show()
         self._status(force=True)
         return {"step": self.step_number}
@@ -388,19 +416,20 @@ class Session:
         number = max(1, min(int(message.get("n", 1)), 10_000_000))
         self.playing = False
         self.pace.clear()
-        for index in range(number):
+        index = 0
+        while index < number:
             with self._step_turn():
                 if index and (self.interrupts != started or self.playing or self.closed or self.run_number != run):
                     break
                 try:
-                    self._advance()
+                    index += self._advance(number - index)
                 except Exception as exc:
                     raise self._failed(exc) from exc
                 if number > 1 and time.monotonic() - self.last_frame > 0.2:  # a long way: show how it goes
                     self._show()
             if number > 1:
                 self._status()
-        with self._touch():
+        with self._touch(export=False):
             self._show()
         self._status(force=True)
         return {"step": self.step_number}
@@ -431,7 +460,7 @@ class Session:
         self.subscribed = {"fields": [str(name) for name in message.get("fields") or ()],
                            "traits": [str(name) for name in message.get("traits") or ()], "trait_values": message.get("trait_values")}
         if self.model is not None and not self.playing:
-            with self._touch():
+            with self._touch(export=False):
                 self._show()
 
     def do_ack(self, message):
@@ -544,8 +573,8 @@ class Session:
                     if _rules(snapshot["document"]) != _rules(self.document):
                         self._reconfigure(spec, self.document)
                         self._note_changes(snapshot["document"], self.document)
-                    if self.fast != (self.model.backend is not None):
-                        self._switch(self.fast)
+                    if self.wanted != ("numpy" if self.model.backend is None else self.model.backend.name):
+                        self._switch(self.wanted)
                 except Exception:
                     self.model, self.start, self.log, self.changes = old
                     raise
@@ -576,15 +605,17 @@ class Session:
     # ------------------------------------------------------------ the model
 
     @contextlib.contextmanager
-    def _touch(self):
-        """The model for a command: after the step that is running, before the next one of the thread."""
+    def _touch(self, export=True):
+        """The model for a command: after the step that is running, before the next one of the thread. Without ``export``
+        its arrays may be behind, see :meth:`_export`."""
         with self.turn:
             self.waiting += 1
         with self.lock:
             with self.turn:
                 self.waiting -= 1
                 self.turn.notify_all()
-            self._export()
+            if export:
+                self._export()
             yield
 
     @contextlib.contextmanager
@@ -602,12 +633,12 @@ class Session:
         if channels > MAX_CHANNELS:
             raise StudioError(f"this lattice is too large to watch ({np.prod(dims):,.0f} nodes); choose a smaller one here and "
                               "run the large one with 'biolgca run'")
-        model = build_model(spec, backend="fast" if self.fast else "numpy")
+        model = build_model(spec, backend=self.wanted)
         _prepare(model)
         return model
 
     def _export(self) -> None:
-        """The compiled core keeps the cells to itself while the model runs."""
+        """The compiled core and the graphics card keep the cells to themselves while the model runs."""
         if self.model is not None and self.model.backend is not None:
             self.model.backend.export()
 
@@ -656,12 +687,35 @@ class Session:
                 look, totals = self._look(), None
             self.history.add(self.step_number, measure(self.model.lgca, fields, look, totals))
 
-    def _advance(self) -> None:
-        """One step; one that fails is rolled back by the model."""
+    def _measure_many(self, found) -> None:
+        """The measurements of steps on the graphics card, see :meth:`lgca.gpu.GpuBackend.sums`."""
+        lgca, nodes, look = self.model.lgca, math.prod(self.model.lgca.dims), Look(self.model.lgca)
+        for first, cells, occupied, fields in found:
+            values = measure_cells(lgca, cells, occupied)
+            for name in self.model.spec.state.fields:
+                if not look.is_vector(name):
+                    values[f"field:{name}"] = fields[name] / nodes if name in fields else np.full(len(cells), look.field(name).mean())
+            self.history.extend(first, values)
+
+    def _advance(self, most=1) -> int:
+        """One step; one that fails is rolled back by the model. On the graphics card up to ``most`` steps at once, as many
+        as take about the time of a picture. Returns how many were made."""
+        before, backend = self.step_number, self.model.backend
+        if (on_card := getattr(backend, "on_card", False)):
+            if self.recording is not None and self.recording.on:
+                most = min(most, self.recording.every - before % self.recording.every)
+            most = min(most, backend.at_once(1 / FASTEST))
+            backend.watch()
         with collect_warnings() as found:
-            self.model.step(export=False)
+            if on_card and most > 1:
+                self.model._in_core(most, False)
+            else:
+                self.model.step(export=False)
         self.look = None
-        self._measure()
+        if on_card:
+            self._measure_many(backend.sums())
+        if not self.history.steps or self.history.steps[-1] != self.step_number:
+            self._measure()
         if self.recording is not None and self.recording.on and self.step_number % self.recording.every == 0:
             self._record()
             if self.recording.full:
@@ -676,6 +730,7 @@ class Session:
                 if warning["message"] not in self.noticed:
                     self.noticed.add(warning["message"])
                     self._notice("warning", warning["message"], operator=warning["operator"])
+        return self.step_number - before
 
     def _failed(self, exc) -> StudioError:
         """Pause, tell the browser which rule failed, and give the error of a command that ran the step."""
@@ -749,7 +804,9 @@ class Session:
         backend, operators = self.model.backend, self.model.pipeline.operators
         engines = {"operators": [{"id": identifier, "name": operator.name, "kind": operator.operator_kind, **_engine(self.model, operator)}
                                  for identifier, operator in zip(self.ids, operators)],
-                   "backend": {"available": available(), "fast": self.fast,
+                   "backend": {"available": available(), "fast": self.fast, "gpu": {
+                                   "wanted": self.wanted == "gpu", "runs": getattr(backend, "on_card", False), "missing": no_card(),
+                                   "reason": getattr(backend, "refusal", None)},
                                "reason": backend.unsupported if backend is not None else None}}
         changed, self.engines = engines != self.engines, engines
         return engines if always or changed else {}
@@ -772,7 +829,7 @@ class Session:
             if self.model is None or document is not None and not (
                     self._same_start(document) and _rules(document) == _rules(self.document)):
                 return None
-            return {**self.start, "backend_now": self._backend(), "wanted": "fast" if self.fast else "numpy",
+            return {**self.start, "backend_now": self._backend(), "wanted": self.wanted,
                     "core": core_version(), "step": self.step_number, "changes": list(self.changes),
                     "log": list(self.log) if len(self.log) <= MAX_LOG else None}
 
@@ -805,10 +862,14 @@ class Session:
         self.want_frame = False
         self.frame_number += 1
         self.last_frame = time.monotonic()
-        look = self._look()
         header = {"frame": self.frame_number, "step": self.step_number, "playing": self.playing, "run": self.run_number,
                   "series": self.history.news()}
-        self._send(pack(header, frame_arrays(self.model.lgca, look=look, **self.subscribed)))
+        if getattr(self.model.backend, "running", False):  # only the picture leaves the graphics card
+            header["channels"] = [self.model.spec.state.n_species, int(self.model.lgca.K)]
+            arrays = card_arrays(self.model.lgca, self.model.backend, self.subscribed["fields"])
+        else:
+            arrays = frame_arrays(self.model.lgca, look=self._look(), **self.subscribed)
+        self._send(pack(header, arrays))
 
     def _recorded(self) -> dict:
         recording = self.recording
@@ -827,17 +888,17 @@ class Session:
 
     # ------------------------------------------------------------ the thread
 
-    def _step_if_playing(self) -> bool:
+    def _step_if_playing(self, most=1) -> int:
+        """Up to ``most`` steps, how many: 0 if the model does not play (any more)."""
         with self._step_turn():
             if not self.playing or self.closed or self.model is None:
-                return False
+                return 0
             try:
-                self._advance()
+                return self._advance(most)
             except Exception as exc:  # noqa: BLE001 - whatever the model raises is shown to the user
                 self._failed(exc)
                 self._status(force=True)
-                return False
-            return True
+                return 0
 
     def _loop(self):
         due = time.monotonic()  # when the next frame should appear
@@ -861,9 +922,11 @@ class Session:
     def _play_frame(self, due) -> float:
         """The steps of one frame, the frame, and the time until the next; returns when that is due."""
         # as fast as possible: as many steps between two frames as the model manages
-        for _ in range(self.steps_per_frame if self.fps else 1):
-            if not self._step_if_playing():
+        made = 0
+        while made < (wanted := self.steps_per_frame if self.fps else 1):
+            if not (more := self._step_if_playing(wanted - made if self.fps else ANY)):
                 return time.monotonic()
+            made += more
             self._status()
             if time.monotonic() - self.last_frame > LONGEST_BATCH:
                 break
@@ -972,6 +1035,14 @@ class Session:
             counts, steps = list(self.recording.counts), list(self.recording.steps)
             head = {"steps": np.array(steps), **(self.recording.about or self._about_run())}
         return {"counts": np.stack(counts).astype(np.result_type(*counts), copy=False), **head}
+
+
+def _wanted(document) -> str:
+    """What the document says shall run the rules, as far as it is here."""
+    wanted = (document.get("studio") or {}).get("backend")
+    if not available() or wanted == "numpy":
+        return "numpy"
+    return "gpu" if wanted == "gpu" and no_card() is None else "fast"
 
 
 def _dynamics(spec) -> dict:

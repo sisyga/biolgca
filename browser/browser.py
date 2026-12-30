@@ -2,6 +2,9 @@
 
 The page calls `request` (instead of HTTP) and `Connection` (instead of the WebSocket). There are no
 threads here, so a session runs as a task that gives way to messages between two steps.
+
+While Python waits for the graphics card, other tasks go on. ``models`` therefore belongs to the task that works with a
+model; what comes from the page in between is only noted (`Connection.receive`).
 """
 import asyncio
 import io
@@ -19,6 +22,7 @@ from lgca.studio.frames import finite
 from lgca.studio.messages import collect_warnings, explain
 from lgca.studio.network import network
 from lgca.studio.session import (
+    ANY,
     FASTEST,
     LONGEST_BATCH,
     UNDER_WAY,
@@ -30,6 +34,7 @@ from lgca.studio.sweeps import Sweep, run
 python_rules.enable()  # Python runs in this worker, without access to files or to the machine
 SLICE = 0.012  # seconds of steps between two looks at the messages
 
+models = asyncio.Lock()
 _channel, _waiting = MessageChannel.new(), deque()
 
 
@@ -76,7 +81,8 @@ class BrowserSession(Session):
 
     async def answer_async(self, message):
         if message.get("type") != "step" or self.model is None:
-            return self.answer(message)
+            async with models:
+                return self.answer(message)
         answer = {"re": message.get("id"), "ok": True}
         try:
             answer.update(finite(await self._steps(message)))
@@ -89,19 +95,22 @@ class BrowserSession(Session):
         number = max(1, min(int(message.get("n", 1)), 10_000_000))
         self.playing = False
         self.pace.clear()
-        for index in range(number):
-            if index and (self.interrupts != started or self.playing or self.closed or self.run_number != run):
-                break
-            try:
-                self._advance()
-            except Exception as exc:
-                raise self._failed(exc) from exc
-            if number > 1:
-                if time.monotonic() - self.last_frame > 0.2:
-                    self._show()
-                self._status()
+        index = 0
+        while index < number:
+            async with models:
+                if index and (self.interrupts != started or self.playing or self.closed or self.run_number != run):
+                    break
+                try:
+                    index += self._advance(number - index)
+                except Exception as exc:
+                    raise self._failed(exc) from exc
+                if number > 1:
+                    if time.monotonic() - self.last_frame > 0.2:
+                        self._show()
+                    self._status()
             await self._breathe()
-        self._show()
+        async with models:
+            self._show()
         self._status(force=True)
         return {"step": self.step_number}
 
@@ -110,7 +119,8 @@ class BrowserSession(Session):
         while not self.closed:
             try:
                 if self.want_frame and self.ready and self.frame_number - self.acked < UNDER_WAY:
-                    self._show()
+                    async with models:
+                        self._show()
                 if not self.playing or self.model is None:
                     await self._rest(None)
                     due = time.monotonic()
@@ -121,24 +131,29 @@ class BrowserSession(Session):
                 self._notice("error", f"The run stopped: {type(exc).__name__}: {exc}")
 
     async def _frame(self, due):  # _play_frame
-        for _ in range(self.steps_per_frame if self.fps else 1):
-            if not self._step_if_playing():
-                return time.monotonic()
+        made = 0
+        while made < (wanted := self.steps_per_frame if self.fps else 1):
+            async with models:
+                if not (more := self._step_if_playing(wanted - made if self.fps else ANY)):
+                    return time.monotonic()
+            made += more
             self._status()
             await self._breathe()
             if time.monotonic() - self.last_frame > LONGEST_BATCH:
                 break
         fps = self.fps
-        if self.playing and (fps or time.monotonic() - self.last_frame >= 1 / FASTEST):
-            self._show()
-        else:
-            self.want_frame = self.want_frame or not self.playing
+        async with models:
+            if self.playing and (fps or time.monotonic() - self.last_frame >= 1 / FASTEST):
+                self._show()
+            else:
+                self.want_frame = self.want_frame or not self.playing
         if not fps:
             return time.monotonic()
         due = max(due + 1 / fps, time.monotonic() - min(2 / fps, 0.25))
         while self.playing and not self.closed and (rest := due - time.monotonic()) > 0:
             if self.want_frame and self.frame_number - self.acked < UNDER_WAY:
-                self._show()
+                async with models:
+                    self._show()
             fps, before = self.fps, fps
             if fps != before:
                 return time.monotonic()
@@ -278,11 +293,12 @@ def _route(method, path, query, body):
     raise Refused(404, f"there is nothing at {path}")
 
 
-def request(method, path, query, body):
+async def request(method, path, query, body):
     """(status, headers, bytes), errors included."""
     try:
-        with collect_warnings():
-            return _route(method, path, dict(query), body)
+        async with models:
+            with collect_warnings():
+                return _route(method, path, dict(query), body)
     except Refused as exc:
         return _json({"error": exc.detail}, exc.status)
     except Exception as exc:  # noqa: BLE001 - the user's to read, as in server.py

@@ -14,7 +14,8 @@ export const info = signal(null);
 export const status = signal({ connected: false, playing: false, step: 0, steps_per_second: 0, recording: false, busy: false });
 /** What is wrong with the document: `{level, message, operator: id or null, path}`. */
 export const problems = signal([]);
-/** The latest frame: `{frame, step, run, counts, dims, fields, traits, trait_values}` (js/connection.js). */
+/** The latest frame: `{frame, step, run, counts, dims, fields, traits, trait_values}` (js/connection.js); from the graphics card
+ *  also `bits`, from which `counts` are made when somebody asks (view/renderer/packed.js). */
 export const frame = signal(null);
 /** Playback: model steps per frame and frames per second (0: as fast as possible). */
 export const speed = signal({ steps_per_frame: 1, fps: 12 });

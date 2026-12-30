@@ -1,8 +1,10 @@
 // The run in memory: frames of the last run, packed small, so that one can look back at them.
 //
-// Channel counts take as few bits as the largest needs (one with volume exclusion), fields and traits
+// Channel counts take as few bits as the largest needs (one with volume exclusion, as from the graphics card), fields and traits
 // 16 bits per value. When the budget is used up, every second frame goes, and new frames are kept at
 // the wider spacing: the whole run stays covered. Pure data; tested without a browser.
+
+import { withCounts } from '../renderer/packed.js';
 
 const BUDGET = 150e6, MOST = 6000, EMPTY = 65535;
 
@@ -67,7 +69,7 @@ export class FrameStore {
     const n = this.entries.length;
     // the newest frame is always kept; the one before it only if it is far enough from its predecessor
     if (this.gap && n >= 2 && this.entries[n - 1].step - this.entries[n - 2].step < this.gap) this.drop(n - 1);
-    const counts = packCounts(frame.counts), fields = mapValues(frame.fields, packValues), traits = mapValues(frame.traits, packValues);
+    const counts = frame.bits ? { channels: frame.channels, data: frame.bits.slice() } : packCounts(frame.counts), fields = mapValues(frame.fields, packValues), traits = mapValues(frame.traits, packValues);
     const size = 200 + counts.data.byteLength + [...Object.values(fields), ...Object.values(traits)].reduce((sum, item) => sum + item.data.byteLength, 0);
     this.entries.push({ step: frame.step, shape: frame.shape, counts, fields, traits, size });
     this.bytes += size;
@@ -95,7 +97,8 @@ export class FrameStore {
 
   /** The same for an entry of `entries`, which stays readable when the store drops it. */
   open(entry) {
-    return { frame: -1 - entry.step, step: entry.step, run: this.run, past: true, shape: entry.shape, counts: unpackCounts(entry.counts),
+    const { channels, data } = entry.counts, frame = { frame: -1 - entry.step, step: entry.step, run: this.run, past: true, shape: entry.shape,
       fields: mapValues(entry.fields, unpackValues), traits: mapValues(entry.traits, unpackValues), traitValues: {}, bytes: entry.size };
+    return channels ? withCounts(Object.assign(frame, { bits: data, channels })) : Object.assign(frame, { counts: unpackCounts(entry.counts) });
   }
 }

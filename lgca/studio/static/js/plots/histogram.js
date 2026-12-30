@@ -5,12 +5,11 @@ import { formatNumber } from '../ui.js';
 import { css } from './colour.js';
 import { lookingBack } from '../view/tools/lookback.js';
 import { stage } from '../view/stage.js';
+import { channelsIn, density } from '../view/renderer/packed.js';
 
 /** Bars of the numbers of cells per node (at most ~40 bars). */
-export function cellsPerNode({ counts, shape }) {
-  const per = shape.at(-1) * shape.at(-2), nodes = counts.length / per, sums = new Uint32Array(nodes);
-  let top = 0;
-  for (let node = 0, i = 0; node < nodes; node += 1) { let sum = 0; for (let k = 0; k < per; k += 1, i += 1) sum += counts[i]; sums[node] = sum; if (sum > top) top = sum; }
+export function cellsPerNode(shown) {
+  const [S, K] = shown.shape.slice(-2), nodes = channelsIn(shown) / (S * K), sums = new Uint32Array(nodes), top = density(shown, { N: nodes, S, K }, null, sums);
   const width = Math.max(1, Math.ceil((top + 1) / 40)), bars = new Array(Math.max(8, Math.ceil((top + 1) / width))).fill(0);
   for (const sum of sums) bars[Math.floor(sum / width)] += 1;
   return { bars: bars.map((n) => n / nodes), low: 0, width, whole: true };
@@ -39,7 +38,7 @@ export function Histogram({ trait }) {
       // a kept frame of the past has the cells, but not the traits of every cell
       const past = trait || lookingBack.peek() === null ? null : stage.shown.peek();
       const shown = past ?? frame.peek(), values = trait ? shown?.traitValues[trait] : null;
-      if (!shown?.counts || (trait && !values)) return;
+      if (!shown || (trait && !values)) return;
       state.current = trait ? valuesOf(values) : cellsPerNode(shown);
       paint(element, state.current, element.hover ?? null);
     };

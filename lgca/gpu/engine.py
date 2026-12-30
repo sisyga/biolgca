@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from ..fast.engine import _BRANCHES, FastBackend
 from .card import card
 from .core import MOST, TOO_MANY, GpuCore, Part, Snapshot
@@ -24,6 +26,7 @@ class GpuBackend(FastBackend):
         super().__init__(threads)
         self.refusal = None
         self.lost = []  # steps whose equations the card did not solve
+        self.watched = False  # whether sums are kept after every step, see watch
 
     def __reduce__(self):
         return GpuBackend, (self.threads,)
@@ -59,7 +62,7 @@ class GpuBackend(FastBackend):
 
     def _planned(self):
         plan = super()._planned()
-        if self._on_card():
+        if self.on_card:
             for segment in plan:
                 if not segment.compiled:
                     operator = segment.operators[0]
@@ -68,11 +71,11 @@ class GpuBackend(FastBackend):
         return plan
 
     def _whole(self, plan):
-        return all(segment.compiled for segment in plan) if self._on_card() else super()._whole(plan)
+        return all(segment.compiled for segment in plan) if self.on_card else super()._whole(plan)
 
     def _together(self, step, count):
         """Up to ``count`` steps with the rules and the equations of all segments, without reading anything in between."""
-        if not self._on_card():
+        if not self.on_card:
             return super()._together(step, count)
         total, attempts = 0, 0
         while total < count and attempts < _BRANCHES and not self.unsupported:
@@ -95,6 +98,7 @@ class GpuBackend(FastBackend):
                 parts.append((segment, Part(entry.index, segment.seed, segment.propagate)))
             if self.plan is not plan:
                 continue
+            self.core.watch({key: self._places[key] for key in self._names()} if self.watched else None)
             done, failed, guard = self.core.run([part for _, part in parts], step + total, wanted)
             total += done
             if done:
@@ -121,14 +125,57 @@ class GpuBackend(FastBackend):
             raise UnsupportedError("a field that the card does not solve well enough in single precision")
         fields.skip = True
 
-    def _core_step(self, model):
-        return False if self._on_card() else super()._core_step(model)  # see _together
+    # ------------------------------------------------------------------------------------- to look at
 
-    def _on_card(self):
+    @property
+    def running(self) -> bool:
+        """Whether the card has the present state, which the model does not know yet."""
+        return self.on_card and self.ahead
+
+    def at_once(self, seconds) -> int:
+        """About how many steps the card makes in this time."""
+        return max(1, int(seconds / self.core.per_step)) if self.on_card else 1
+
+    def watch(self, on=True):
+        """Keep the sums over the lattice after every step for :meth:`sums`."""
+        self.watched = on
+        if self.on_card:
+            self.core.rows.clear()
+
+    def _names(self):
+        """The fields that the rules change, component by component, as the core knows them."""
+        return [key for key in self._places if key[0] == "field" and key[1] in self.written]
+
+    def sums(self):
+        """For the steps since the last call: ``(first step, cells per species and channel, nodes with cells, sums of the
+        fields)``, arrays with one row per step. Of a field with several components, only the first."""
+        if not self.on_card:
+            return []
+        rows, self.core.rows = self.core.rows, []
+        return [(first, own[0].reshape(-1, self.n_species, self.K), own[1],
+                 {name: own[2][:, k] for k, (_, name, component) in enumerate(names) if component == 0})
+                for first, names, own in rows if own is not None]
+
+    def picture(self, fields):
+        """The present state without :meth:`export`: the cells, whether a number holds all channels of a node, and those of
+        the ``fields`` that the rules change."""
+        keys = [key for key in self._names() if key[1] in fields]
+        cells, whole, values = self.core.picture(self.dims, [self._places[key] for key in keys])
+        shown = {name: [own for key, own in zip(keys, values) if key[1] == name] for name in dict.fromkeys(key[1] for key in keys)}
+        shape = self.dims if whole else (*self.dims, self.n_species, self.K)
+        return cells.reshape(shape), whole, {
+            name: np.stack(own, axis=-1).reshape(self._field(name).shape) for name, own in shown.items()}
+
+    def _core_step(self, model):
+        return False if self.on_card else super()._core_step(model)  # see _together
+
+    @property
+    def on_card(self) -> bool:
+        """Whether the card runs the model, rather than the compiled core."""
         return isinstance(getattr(self, "core", None), GpuCore)
 
     def _without_core(self, model):
-        if self._on_card():  # more cells or larger numbers than single precision holds
+        if self.on_card:  # more cells or larger numbers than single precision holds
             raise UnsupportedError(self.unsupported)
         super()._without_core(model)
 

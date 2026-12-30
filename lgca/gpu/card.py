@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 
 import numpy as np
 
 from .translate import UnsupportedError
 
-__all__ = ["card"]
+__all__ = ["card", "reason_against"]
 
 _STORAGE, _COPY_FROM, _COPY_TO, _COMPUTE = 0x80, 0x4, 0x8, 0x4  # flags of WebGPU
 _KINDS = ("storage", "storage", "read-only-storage", "storage")  # data, clock, params, failed
@@ -20,6 +21,18 @@ def card():
     if not _CARDS:
         _CARDS.append(_Browser() if sys.platform == "emscripten" else _Wgpu())
     return _CARDS[0]
+
+
+def reason_against() -> str | None:
+    """Why there can be no graphics card here, as far as this shows without asking for it; else None."""
+    if sys.platform != "emscripten":
+        return None if importlib.util.find_spec("wgpu") else "the package wgpu is not installed"
+    import js
+
+    if not getattr(js.navigator, "gpu", None):
+        return "this browser does not give access to the graphics card"
+    # what run_sync needs; it also has to be called from a task, or from code that JavaScript waits for
+    return None if hasattr(js.WebAssembly, "Suspending") else "this browser cannot make Python wait for the graphics card"
 
 
 class _Wgpu:
@@ -52,6 +65,10 @@ class _Wgpu:
 
     def read(self, buffer, at, size):
         return np.frombuffer(self.device.queue.read_buffer(buffer, at, size), dtype=np.uint32)
+
+    def read_all(self, *ranges):
+        """Several (buffer, place, size) at once."""
+        return [self.read(*own) for own in ranges]
 
     def copy(self, source, target, size):
         encoder = self.device.create_command_encoder()
@@ -86,10 +103,11 @@ _SCRIPT = """
   return {
     buffer: (size, usage) => device.createBuffer({size, usage}),
     write: (buffer, at, words) => { const view = words.getBuffer(); device.queue.writeBuffer(buffer, at, view.data); view.release(); },
-    async read(buffer, at, size) {
+    async read(...ranges) {   // buffer, at, size, buffer, at, size, ...
+      let size = 0; for (let k = 2; k < ranges.length; k += 3) size += ranges[k];
       const out = device.createBuffer({size, usage: 9});
       const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(buffer, at, out, 0, size);
+      for (let k = 0, to = 0; k < ranges.length; to += ranges[k + 2], k += 3) encoder.copyBufferToBuffer(ranges[k], ranges[k + 1], out, to, ranges[k + 2]);
       device.queue.submit([encoder.finish()]);
       await out.mapAsync(1);
       const words = new Uint8Array(out.getMappedRange()).slice();
@@ -134,15 +152,12 @@ class _Browser:
     def __init__(self):
         import js
         from pyodide.code import run_js
-        from pyodide.ffi import can_run_sync, run_sync, to_js
+        from pyodide.ffi import run_sync, to_js
 
         self.wait, self.to_js = run_sync, to_js
-        gpu = getattr(js.navigator, "gpu", None)
-        if not gpu:
-            raise UnsupportedError("this browser does not give access to the graphics card")
-        if not can_run_sync():
-            raise UnsupportedError("this browser cannot make Python wait for the graphics card")
-        adapter = run_sync(gpu.requestAdapter(self._object(powerPreference="high-performance")))
+        if reason := reason_against():
+            raise UnsupportedError(reason)
+        adapter = run_sync(js.navigator.gpu.requestAdapter(self._object(powerPreference="high-performance")))
         if not adapter:
             raise UnsupportedError("no graphics card was found")
         names = ("maxBufferSize", "maxStorageBufferBindingSize")
@@ -164,7 +179,13 @@ class _Browser:
         self.own.write(buffer, at, np.ascontiguousarray(words).view(np.uint8).ravel())
 
     def read(self, buffer, at, size):
-        return np.frombuffer(self.wait(self.own.read(buffer, at, size)).to_bytes(), dtype=np.uint32)
+        return self.read_all((buffer, at, size))[0]
+
+    def read_all(self, *ranges):
+        """Several (buffer, place, size) at once, which takes one round trip."""
+        words = np.frombuffer(self.wait(self.own.read(*(part for own in ranges for part in own))).to_bytes(), dtype=np.uint32)
+        ends = np.cumsum([size // 4 for _, _, size in ranges])
+        return np.split(words, ends[:-1])
 
     def copy(self, source, target, size):
         self.own.copy(source, target, size)

@@ -27,7 +27,7 @@ def core_version() -> str | None:
 
 def engine(backend: str, core: str | None) -> str:
     """What runs the rules, in words."""
-    return f"the compiled core (lgca_core {core})" if backend == "fast" else f"NumPy {np.__version__}"
+    return {"fast": f"the compiled core (lgca_core {core})", "gpu": "the graphics card"}.get(backend, f"NumPy {np.__version__}")
 
 
 def replay(spec, *, backend: str = "numpy", core: str | None = None,
@@ -38,9 +38,9 @@ def replay(spec, *, backend: str = "numpy", core: str | None = None,
     ----------
     spec : ModelSpec
         The model as it was at the start of the run, with its seed and the number of steps.
-    backend : {"numpy", "fast"}, default="numpy"
-        What ran it: NumPy or the compiled core. Their random numbers differ, so a seed repeats a run only with
-        the same one.
+    backend : {"numpy", "fast", "gpu"}, default="numpy"
+        What ran it: NumPy, the compiled core or the graphics card. Their random numbers differ, so a seed repeats a run
+        only with the same one; another graphics card may round differently.
     core : str, optional
         The version of the compiled core that ran it; another one gives a warning.
     changes : iterable of (int, mapping), default=()

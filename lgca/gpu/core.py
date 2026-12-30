@@ -22,6 +22,7 @@ from .translate import (
     keep,
     stages_of,
 )
+from .views import ROWS, Tally, picture
 
 __all__ = ["MOST", "TOO_MANY", "GpuCore", "Part", "Snapshot"]
 
@@ -62,6 +63,8 @@ class GpuCore:
         self.steps, self.copies = {}, {}  # shaders of a step; place -> place of its copy
         self.buffer, self.built = None, {}  # text of a shader -> pipeline
         self.per_step = 1e-3  # seconds, measured while it runs
+        self.tally, self.rows = None, []  # sums after every step, see watch
+        self.pictures, self.size = {}, 8  # shaders of pictures; bits of a number in the last one
 
     # ------------------------------------------------------------------------------------- arrays
 
@@ -199,7 +202,50 @@ class GpuCore:
                     self.copies[place] = self.memory.take(self.nodes)
             copies = [(place, self.copies[place]) for place in places]
             passes.insert(0, keep(layout, copies))
+        if self.tally is not None:
+            passes += self.tally.passes(layout)
         return passes, copies
+
+    # ------------------------------------------------------------------------------------- to look at
+
+    def watch(self, fields):
+        """From now on, keep the sums over the lattice after every step in ``rows``, also of these globals (name -> index);
+        None: no more."""
+        if (None if fields is None else tuple(fields)) != (None if self.tally is None else self.tally.names):
+            self.tally, self.steps = None if fields is None else Tally(self, fields), {}
+
+    def picture(self, dims, fields=()):
+        """The cells and some globals of the present state, node after node in the order of NumPy, as in
+        :func:`lgca.gpu.views.picture`: the cells, whether a number holds all channels of a node, and the fields."""
+        whole = self.exclusion and self.channels <= 32
+        layout, places = self._nodes_only(self.place_cells), tuple(self.places[index] for index in fields)
+        while True:
+            size = min(size for size in (8, 16, 32) if size >= self.channels) if whole else self.size
+            if (size, places) not in self.pictures:
+                most = self.nodes * (1 + len(places)) if whole else -(-self.nodes * self.channels * size // 32) + self.nodes * len(places)
+                to = self.memory.take(most)
+                self.pictures[size, places] = (to, *picture(layout, dims, to, size, places))
+            to, passes, words = self.pictures[size, places]
+            self._upload()
+            if self.params is None:
+                self.params = self.card.buffer(256)
+            self._start_clock()
+            if self.bound is None:
+                self.bound = self.card.bind(self.buffer, self.clock, self.params, self.failed)
+            self.card.run(self._pipelines(passes), self.bound, 1)
+            if whole or self.exclusion or size == 32:
+                own = self.card.read(self.buffer, 4 * to, 4 * words)
+            else:
+                own, failed = self.card.read_all((self.buffer, 4 * to, 4 * words), (self.failed, 0, 4))
+                if failed[0] != _RUNNING:
+                    self.size *= 2
+                    continue
+            count = self.nodes if whole else self.nodes * self.channels
+            cells = own[:words - len(places) * self.nodes].view(f"u{size // 8}")[:count]
+            values = own[words - len(places) * self.nodes:].view(np.float32).reshape(len(places), self.nodes)
+            return cells, whole, values
+
+    # ------------------------------------------------------------------------------------- steps
 
     def _pipelines(self, shaders):
         for own in shaders:
@@ -235,10 +281,15 @@ class GpuCore:
         self._upload()
         pipelines = self._pipelines(passes)
         self._parameters(parts, int(first))
-        steps = min(steps, max(1, int(_BATCH / self.per_step)))
+        steps = min(steps, max(1, int(_BATCH / self.per_step)), ROWS if self.tally is not None else steps)
         started = time.perf_counter()
         self.card.run(pipelines, self.bound, steps)
-        guard, done, part = self.card.read(self.clock, 0, 12).tolist()
+        if self.tally is None:
+            clock = self.card.read(self.clock, 0, 12)
+        else:
+            clock, rows = self.card.read_all((self.clock, 0, 12), (self.buffer, 4 * self.tally.at, 4 * steps * self.tally.width))
+            self.rows.append((int(first), self.tally.names, self.tally.read(rows[:int(clock[1]) * self.tally.width], self.channels)))
+        guard, done, part = clock.tolist()
         self.per_step = min(4 * self.per_step, max((time.perf_counter() - started) / steps, self.per_step / 4, 1e-6))
         if guard == _RUNNING:
             return done, -1, -1
@@ -247,8 +298,8 @@ class GpuCore:
             self.card.run(self._pipelines([keep(self._nodes_only(), copies, back=True)]), self.bound, 1)
         return done, part, guard
 
-    def _nodes_only(self):
-        return Layout(self.nodes, self.channels, self.exclusion, 0, 0, [], [], MOST, TOO_MANY)
+    def _nodes_only(self, cells=0):
+        return Layout(self.nodes, self.channels, self.exclusion, cells, 0, [], [], MOST, TOO_MANY)
 
     def run_program(self, index, seed, first, steps, propagate, threads=1):
         """As in the compiled core: how many steps were made, and the guard that stopped the run or -1."""

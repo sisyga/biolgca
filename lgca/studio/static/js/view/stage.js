@@ -148,7 +148,7 @@ function display(frame, live, steps) {
 /** A frame of the running model. Its `info` may still be under way when a model is replaced. */
 function accept(frame) {
   if (!renderer) return;
-  if (!frame?.counts || !layout || frame.run !== layout.run || !frameFits(layout, frame)) { waiting = frame ?? null; return; }
+  if (!frame || !layout || frame.run !== layout.run || !frameFits(layout, frame)) { waiting = frame ?? null; return; }
   waiting = null;
   const now = performance.now(), passed = now - lastArrival; lastArrival = now;
   interval = passed > 900 ? passed : interval > 900 ? passed : interval + (passed - interval) * 0.3;

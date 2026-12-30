@@ -2,6 +2,8 @@
 // Pure functions of `info` (docs/development/studio.md). World units are node spacings, y points up;
 // node indices are flat, in C order of `dims` (x varies slowest).
 
+import { channelsIn } from './packed.js';
+
 export const DY = Math.sqrt(3) / 2;
 export const DIMENSIONS = { lin: 1, square: 2, hex: 2, cubic: 3, moore: 3 };
 const mod = (a, n) => ((a % n) + n) % n;
@@ -22,7 +24,7 @@ function periodicAxes(boundary) {
 }
 export const sameLayout = (a, b) => !!a && !!b && a.geometry === b.geometry && a.S === b.S && a.K === b.K && a.V === b.V && a.dims.join() === b.dims.join();
 /** Whether a frame belongs to this lattice: a frame and its `info` arrive one after the other when a model is replaced. */
-export const frameFits = (layout, frame) => !!layout && !!frame?.counts && frame.counts.length === layout.N * layout.S * layout.K;
+export const frameFits = (layout, frame) => !!layout && !!frame && channelsIn(frame) === layout.N * layout.S * layout.K;
 
 /** The region that the nodes cover: `{x0, x1, y0, y1, z0, z1}`. */
 export function boundsOf(geometry, lx, ly = 1, lz = 1) {

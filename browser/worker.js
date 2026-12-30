@@ -64,16 +64,18 @@ async function packed({ pyodide, packages, wheels }, at) {
   return py;
 }
 
+async function answer({ id, method, path, query, body }) {
+  const buffer = python._bytes(body || new Uint8Array());
+  const reply = await python.request(method, path, python._dict(JSON.stringify(query)), buffer);
+  const [status, headers, content] = [reply.get(0), reply.get(1), reply.get(2)];
+  const bytes = content.toJs();
+  postMessage({ kind: 'answer', id, status, headers: headers.toJs({ dict_converter: Object.fromEntries }), body: bytes }, [bytes.buffer]);
+  for (const one of [headers, content, reply, buffer]) one.destroy?.();
+}
+
 function handle(data) {
-  if (data.kind === 'request') {
-    const { id, method, path, query, body } = data;
-    const buffer = python._bytes(body || new Uint8Array());
-    const answer = python.request(method, path, python._dict(JSON.stringify(query)), buffer);
-    const [status, headers, content] = [answer.get(0), answer.get(1), answer.get(2)];
-    const bytes = content.toJs();
-    postMessage({ kind: 'answer', id, status, headers: headers.toJs({ dict_converter: Object.fromEntries }), body: bytes }, [bytes.buffer]);
-    for (const one of [headers, content, answer, buffer]) one.destroy?.();
-  } else if (data.kind === 'connect') {
+  if (data.kind === 'request') answer(data);
+  else if (data.kind === 'connect') {
     const send = (message) => {
       if (typeof message === 'string') postMessage({ kind: 'message', socket: data.socket, data: message });
       else { const bytes = message.toJs(); postMessage({ kind: 'message', socket: data.socket, data: bytes.buffer }, [bytes.buffer]); }

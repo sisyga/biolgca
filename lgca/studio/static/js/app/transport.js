@@ -3,10 +3,10 @@
 import { html, computed, effect, useEffect, useRef } from '../lib.js';
 import { status, info, speed, doc, rules } from '../store.js';
 import { togglePlay, step, reset, setSpeed } from '../connection.js';
-import { Button, Popover, NumberField, Field, Switch } from '../ui.js';
+import { Button, Popover, NumberField, Field, Segmented } from '../ui.js';
 import { Icon } from '../icons.js';
 import { ruleTitle } from '../rules/facts.js';
-import { newSeed, setSeed, setFast, record, saveData } from './actions.js';
+import { newSeed, setSeed, setEngine, record, saveData } from './actions.js';
 
 // -------------------------------------------------------------------- speed
 
@@ -32,6 +32,7 @@ const speedText = (item) => (item.fps === 0 ? 'as fast as it can' : `${Number(pe
 const engine = computed(() => {
   const { backend, operators = [] } = info.value || {}, compiled = operators.filter((item) => item.compiled).length;
   if (!backend) return '';
+  if (backend.gpu.runs) return 'GPU';
   return !backend.fast || backend.reason || (operators.length && !compiled) ? 'NumPy' : compiled === operators.length ? 'compiled' : 'mixed';
 });
 
@@ -52,15 +53,18 @@ function Speed() {
           <${Field} label="Pictures per second" help="0: as fast as it can"><${NumberField} min=${0} max=${60} value=${now.fps} aria-label="Pictures per second" onChange=${(value) => setSpeed({ fps: value })} /><//>
         </div><${Engine} /></div><//></div>`;
 }
-const ENGINES = { compiled: 'Speed. The compiled core runs the rules', mixed: 'Speed. The compiled core runs some of the rules, NumPy the others', NumPy: 'Speed. NumPy runs the rules' };
+const ENGINES = { GPU: 'Speed. The graphics card runs the model', compiled: 'Speed. The compiled core runs the rules', mixed: 'Speed. The compiled core runs some of the rules, NumPy the others', NumPy: 'Speed. NumPy runs the rules' };
 
-/** Below the speed: the compiled core, on or off, and the rules that it cannot take. */
+/** Below the speed: what runs the rules, and which of them it cannot take. */
 function Engine() {
   const { backend, operators = [] } = info.value || {};
   if (!backend) return null;
   if (!backend.available) return html`<p class="hint engine-panel">NumPy runs the rules. With the compiled core they run faster; <code>pip install "biolgca[fast]"</code> installs it.</p>`;
-  const titles = new Map(rules.value.map((rule) => [rule._id, ruleTitle(rule)])), slow = backend.fast && !backend.reason ? operators.filter((item) => !item.compiled) : [];
-  return html`<div class="engine-panel"><${Switch} checked=${backend.fast} label="Compiled core" onChange=${setFast} help="Much faster than NumPy, by the same rules. A seed gives other random numbers in each of them, so another run." />
+  const { gpu } = backend, titles = new Map(rules.value.map((rule) => [rule._id, ruleTitle(rule)])), slow = backend.fast && !backend.reason ? operators.filter((item) => !item.compiled) : [];
+  return html`<div class="engine-panel"><${Field} label="Rules run on" help="The same rules everywhere, but a seed gives other random numbers, so another run. The graphics card pays off on large lattices.">
+      <${Segmented} label="Rules run on" value=${gpu.wanted ? 'gpu' : backend.fast ? 'fast' : 'numpy'} onChange=${setEngine} options=${[{ value: 'numpy', label: 'NumPy' }, { value: 'fast', label: 'Compiled' },
+        { value: 'gpu', label: 'GPU', disabled: !!gpu.missing, tip: gpu.missing ? `Not here: ${gpu.missing}` : null }]} /><//>
+    ${gpu.wanted && !gpu.runs && gpu.reason && html`<p class="hint">The compiled core runs this model. The graphics card cannot take ${gpu.reason}.</p>`}
     ${backend.fast && backend.reason && html`<p class="hint">NumPy runs this model: ${backend.reason}.</p>`}
     ${slow.map((item) => html`<p class="hint" key=${item.id}>NumPy runs “${titles.get(item.id) || item.name}”: ${item.reason}.</p>`)}</div>`;
 }
