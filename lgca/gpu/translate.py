@@ -192,6 +192,8 @@ class _Draw:
         return f"let {self.name} = {call};"
 
 
+# This is 1, which the compilers do not know: that of Direct3D writes out loops of known length around others, some for 20 s
+_ONCE = "min(clock[0], 1u)"
 _ALIKE = 4  # as many draws of the same kind go in a loop; of multinomial ones, with their long code, two
 _OWN = re.compile(r"\b[vm]\d+\b")
 
@@ -226,11 +228,10 @@ def _in_loops(lines) -> list:
             kinds.setdefault((own.call, own.kind, bool(own.mask)), []).append(own)
         for alike in kinds.values():
             out += _loop_of(alike) if len(alike) >= (2 if alike[0].kind.startswith("array") else _ALIKE) else alike
-    return ["let once = i32(min(clock[0], 1u));", *out, *late]
+    return [f"let once = i32({_ONCE});", *out, *late]
 
 
 def _loop_of(draws) -> list:
-    # the factor ``once`` is 1, which the compiler does not know: Direct3D's would write out a loop of known length
     name, many, first = draws[0].name, len(draws), draws[0]
     lines, places = [], []
     for k, own in enumerate(zip(*([*draw.given, draw.mask] for draw in draws))):
@@ -481,7 +482,7 @@ fn boltzmann{size}(n: f32, scores: array<f32, {size}>) -> u32 {{
   for (var k = 0; k < {size}; k++) {{ s[k] = select(s[k], -s[k], holes); top = max(top, s[k]); low = min(low, s[k]); }}
   let far = (top - low) * f32(left) > 75.0;
   for (var m = 0u; m <= left; m++) {{ table{size}[{size * row}u + m] = select(select(0.0, 1.0, m == 0u), select(-3e38, 0.0, m == 0u), far); }}
-  for (var k = {size - 1}u; k < {size}u; k--) {{
+  for (var k = {size - 1}u * {_ONCE}; k < {size}u; k--) {{
     let here = k * {row}u; let after = here + {row}u;
     if (far) {{
       s[k] -= top; table{size}[here] = 0.0;
