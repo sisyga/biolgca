@@ -98,6 +98,10 @@ that depend on their field, `solver="explicit"`, rules that NumPy runs), the com
 `model.backend.refusal` says why. A small lattice is slower on the card than in the core, because reading the
 state back takes some milliseconds.
 
+`lgca.gpu.views` is for a program that watches the run, such as Studio: `backend.watch()` lets the card sum the cells and
+fields after every step, `backend.sums()` gives these numbers, and `backend.picture(fields)` the state in a compact form. Both
+come without `model.lgca` being filled.
+
 `tests/gpu_test.py` compares every draw with its exact distribution, on any adapter, also Mesa's in software
 (`apt install mesa-vulkan-drivers`). Cards round differently: `browser/tests/gpu_page.js` and `gpu_tests.py` run the same
 tests in the page of Studio on a real one, and `benchmarks/backend_agreement.py --backend gpu` compares whole models

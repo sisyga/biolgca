@@ -70,14 +70,30 @@ earlier test with the alignment model it took 91 ms on one core.
 - more than 65,536 cells in a channel, more than 16 million nodes, or a lattice that needs more memory than the card gives
   in one piece
 
+## In Studio
+
+The whole path in the page, with every step measured and the pictures drawn, on the same computer (2026-12-30), a million
+nodes, 20 steps per picture on the card and 1 in the compiled core, which is the public page:
+
+| Example | GPU, steps per second | CPU, steps per second |
+|---|---|---|
+| start:flocking | 650 | 6.8 |
+| start:slime_mould | 175 | 3.4 |
+| start:cell_sorting | 230 | not measured |
+| start:quorum_sensing | 85 | not measured |
+| start:spirals | 110 | not measured |
+
+These are lower than what the table above gives, because each picture and its measurements pass through Python and JavaScript. A picture
+of a million nodes is 1 MB for flocking; drawing it takes 2 to 5 ms of JavaScript and 8 to 28 ms until the card is done.
+
 ## Things to know
 
 - Reading the state back takes about 3 to 7 ms on an 80 × 80 lattice and 25 to 160 ms at a million nodes, mostly in Python.
   If every step is looked at, a small lattice is therefore faster on the CPU (0.6 to 2 ms per step at 80 × 80).
 - The first steps take 1 to 7 s at a million nodes (building tables, compiling shaders) and are not in the table.
 - The card calculates in single precision. Fields agree with NumPy to about 1 part in 100,000 or better.
-- In the browser, several models of a million nodes one after the other can exhaust the memory of the page (one failure
-  seen, which did not come back in a fresh page).
+- In the browser, several models of a million nodes one after the other exhausted the memory of the page. Since 2026-12-30
+  building one takes about half the memory, and six of them open and play in a row.
 
 ## Checks
 

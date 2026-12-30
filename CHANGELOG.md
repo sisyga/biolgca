@@ -27,6 +27,10 @@ except for one example (see Changed).
   - A seed repeats a run on each backend, but the two draw different random numbers: the same seed gives two runs with the
     same statistics. `benchmarks/backend_agreement.py` checks this for all examples and built-in rules.
   - See [Run models faster](docs/source/how_to/running_faster.rst).
+- The graphics card, for large lattices: `pip install "biolgca[gpu]"` and `backend="gpu"`. It runs most built-in rules, rules
+  made of blocks and field equations, on cards of any maker. Models with individual cells go on in the compiled core;
+  `model.backend.refusal` says why. In biolgca Studio, *Rules run on* below the speed has *GPU* as a choice, also in the web
+  version in browsers with WebGPU.
 - `CompiledModel.advance(steps)` makes many steps and brings the arrays of the model up to date once.
 - The provenance of a run names the backend, the version of the core and what ran each rule. `biolgca run` on the model
   file in a run directory repeats that run with the same backend.

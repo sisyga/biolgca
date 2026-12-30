@@ -178,6 +178,29 @@ In the browser, everything runs on one core.
 Regions of the lattice in which all nodes are empty, or all are full with volume
 exclusion, take much less time than the others.
 
+Graphics card
+-------------
+
+On lattices with 100,000 nodes and more, a graphics card is much faster than the
+processor. It takes the extra ``gpu`` in addition to the core, and no toolkit of
+the card's maker:
+
+.. code-block:: bash
+
+   pip install "biolgca[fast,gpu]"
+
+Then ``backend="gpu"`` in ``build_model`` or ``run_model`` gives the steps to the
+card. ``model.backend.refusal`` is ``None`` if it runs the model, and else says
+what it cannot run.
+
+The card takes a model as a whole or not at all. Models with individual cells,
+fields with ``solver="explicit"`` and rules that NumPy runs go on in the compiled
+core. Reading the cells back takes time, so use ``advance`` with many steps, and
+the core for small lattices. The card calculates in single precision: fields
+agree with the other backends to about 1 part in 100,000.
+
+In biolgca Studio, choose *GPU* under *Rules run on* below the speed.
+
 See what the core runs
 ----------------------
 
