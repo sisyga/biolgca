@@ -90,6 +90,8 @@ nodes, 20 steps per picture on the card and 1 in the compiled core, which is the
 | start:quorum_sensing | 85 | not measured |
 | start:spirals | 110 | not measured |
 
+With individual cells, on a million nodes, while the population grows: zoo:clonal_go_or_grow 120 steps per second up to 3.2 million cells, start:evolution 50 up to 3.2 million cells. Families and traits are measured in every step.
+
 These are lower than what the table above gives, because each picture and its measurements pass through Python and JavaScript. A picture
 of a million nodes is 1 MB for flocking; drawing it takes 2 to 5 ms of JavaScript and 8 to 28 ms until the card is done.
 
@@ -112,3 +114,6 @@ of a million nodes is 1 MB for flocking; drawing it takes 2 to 5 ms of JavaScrip
 - Every built-in rule on hexagonal and cubic lattices, and with volume exclusion on square and 1D lattices, on a software card: none differs.
 - The checks on the Radeon found an error that the software card does not show: it returned a tanh slightly above 1, so that a
   probability exceeded 1. Fixed.
+- Individual cells: 190 combinations of rule, lattice, edges and with or without volume exclusion against NumPy, 40 runs each, on a
+  software card: none differs (3D Moore with volume exclusion runs on the CPU). On the Radeon, 99 of the 104 tests pass; the other 5 start
+  threads, which a page cannot, and were replaced by playing the examples in Studio.
