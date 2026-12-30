@@ -699,7 +699,7 @@ def test_cells_with_scores_of_their_own_share_the_channels(size, count, spread):
     code = [6, 1, 1, registers + count + 1, 0, 2, 0, 2, selected, registers + count]  # the channel says which cell this is
     for k, place in enumerate(own):
         code += [62, 1, count + 1, registers + count + 2, registers + count + 1, *(c * size + k for c in range(count)), 2, 0, 2, place, registers + count + 2]
-    stages = [([], np.array(code, dtype=np.int32), 1), ([(8, 1, [selected, *own], [out], [10.0])], np.zeros(0, dtype=np.int32), 0)]
+    stages = [([], np.array(code, dtype=np.int32), 1), ([(8, 1, [selected, *own], [out], [10.0], 1)], np.zeros(0, dtype=np.int32), 0)]
     program = core.add_program(stages, constants, registers + count + 3, [], [], None, (1, None, out, []))
     assert core.run_program(program, 1, 1, 1, False) == (1, -1)
     where, labels = core.table()

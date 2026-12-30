@@ -38,11 +38,12 @@ except ImportError:  # the core is a package of its own, which not every platfor
 __all__ = ["FastBackend", "automatic_threads", "available"]
 
 _FIRST_STEP = "NumPy makes the first step, in which the type of a field or trait changes"
-_BRANCHES = 16  # recorded in a row before a step is left to NumPy
+_BRANCHES = 64  # recorded in a row before a step is left to NumPy
+_OTHERS = 32  # recorded beforehand, to see whether NumPy has to run them
 _FEWEST_NODES = 32  # smaller lattices gain nothing, and their shapes look like those of channels and species
 _NODES_PER_THREAD = 4096  # with fewer, a thread takes longer to wake up than it saves
 _MOST_THREADS = 8  # unless the user asks for more: it may be a computer that others use, too
-INTERFACE = 3  # of the core that this module works with, ``INTERFACE`` in rust/src/lib.rs
+INTERFACE = 4  # of the core that this module works with, ``INTERFACE`` in rust/src/lib.rs
 
 
 def available() -> bool:
@@ -116,6 +117,8 @@ class _Segment:
     seed: int = 0
     choices: tuple = ()  # the branches that the last step took
     programs: dict = field(default_factory=dict)  # branches -> _Entry, or the reason why NumPy runs them
+    possible: dict = field(default_factory=dict)  # first branches -> whether a step may take them, see _other_branches
+    tried: int = 0  # recordings for that
     by_content: dict = field(default_factory=dict)
 
 
@@ -532,10 +535,12 @@ class FastBackend:
     def _recorded(self, segment, step):
         traced, needed = self._traced(segment, step)
         recorder, cells, fields = traced
-        kinds = {} if self.table is None else recorder.population.kinds
-        if any(self._field(key[1]).dtype != float for key in fields) or any(kind != self.kinds[name] for name, kind in kinds.items()):
+        if self._changes_types(traced):
             return None  # e.g. whole numbers to which the rules add others: they are floats from the next step on
-        arguments, finish = assemble(recorder, cells, fields, self.exact).placed(lambda key: self._place(key, recorder))
+        branches = self._other_branches(segment, recorder, step)
+        if branches is None:
+            return None
+        arguments, finish = assemble(recorder, cells, fields, self.exact, branches).placed(lambda key: self._place(key, recorder))
         self.written |= {key[1] for key in fields}
         stages, constants, _, commits, sums = arguments
         content = (tuple(constants), tuple(commits), repr(finish), repr(sums),
@@ -551,14 +556,54 @@ class FastBackend:
             segment.by_content[content] = index
         return _Entry(index, tuple(recorder.choices), needed)
 
-    def _traced(self, segment, step):
+    def _changes_types(self, traced):
+        recorder, _, fields = traced
+        kinds = {} if self.table is None else recorder.population.kinds
+        return any(self._field(key[1]).dtype != float for key in fields) or any(kind != self.kinds[name] for name, kind in kinds.items())
+
+    def _other_branches(self, segment, recorder, step) -> bool | None:
+        """Whether the rules may take other branches by chance; None if the type of a field or trait changes there.
+
+        A step in which they do is repeated with the program of the other branch, which draws the same random numbers.
+        NumPy cannot do that. It would draw new ones, and the event that led to the branch would be lost: a rare one
+        would come half as often as it should. So if a branch needs NumPy, it has to be known before the first step.
+        """
+        known, found = segment.possible, False
+        waiting = [(tuple(recorder.choices), recorder.by_chance())]
+        known.update((tuple(recorder.choices[:k]), True) for k in range(len(recorder.choices) + 1))
+        while waiting:
+            choices, by_chance = waiting.pop(0)
+            for number in by_chance:
+                other = choices[:number] + (not choices[number],)
+                if other not in known and segment.tried < _OTHERS:
+                    segment.tried += 1
+                    try:
+                        traced, _ = self._traced(segment, step, other)
+                    except (ValueError, ArithmeticError):  # the choice is a check
+                        known[other] = False
+                        continue
+                    except _RefusedError as refusal:
+                        if not isinstance(refusal.__cause__, (RuntimeError, AssertionError, Warning)):
+                            raise
+                        known[other] = False
+                        continue
+                    if self._changes_types(traced):
+                        return None
+                    own = tuple(traced[0].choices)
+                    known.update((own[:k], True) for k in range(number + 1, len(own) + 1))
+                    waiting.append((own, [k for k in traced[0].by_chance() if k > number]))
+                found = found or known.get(other, True)
+        return found
+
+    def _traced(self, segment, step, choices=None):
         """The recording of a segment, and the step for which alone it holds or None."""
+        choices = segment.choices if choices is None else choices
         try:
-            return self._trace(segment.operators, segment.choices, None), None
+            return self._trace(segment.operators, choices, None), None
         except _RefusedError:
             if not self.saw_step:
                 raise
-        traced = self._trace(segment.operators, segment.choices, step)
+        traced = self._trace(segment.operators, choices, step)
         return traced, step if self.needs_step else None
 
     def _trace(self, operators, choices, step):
@@ -784,6 +829,7 @@ class FastBackend:
                     self.kinds, self.stale = kinds, True
                     for segment in self.plan or ():
                         segment.programs.clear()
+                        segment.possible, segment.tried = {}, 0
         elif not self.ahead and (self.changed or self.last is None or not np.array_equal(lgca.nodes, self.last)):
             nodes = lgca.nodes
             cells = nodes[self.interior].reshape(self.dims + (self.n_species, self.K))
@@ -801,6 +847,7 @@ class FastBackend:
             if last is not None and last.dtype != values.dtype:  # NumPy computes with another type
                 for segment in self.plan or ():
                     segment.programs.clear()
+                    segment.possible, segment.tried = {}, 0
             if last is None or last.shape != values.shape or not np.array_equal(values, last, equal_nan=True):
                 self._send_field(name)
                 self.fields[name] = values.copy()

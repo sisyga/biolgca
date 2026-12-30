@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .translate import GROUP, Pass, UnsupportedError, _Stage, shader, together
+from .translate import GROUP, WORKS, Pass, UnsupportedError, _Stage, shader, stream, together
 
 __all__ = ["CellList"]
 
@@ -272,14 +272,14 @@ class CellList:
 
     # -------- between the stages
 
-    def between(self, layout, work, block, number) -> list[Pass]:
+    def between(self, layout, work, block) -> list[Pass]:
         """What happens to the list, or to sums of it, before a stage; ``work`` as in ``Program.stages``."""
         passes, k = [], 0
         while k < len(work):
-            code, version, sources, targets, weights = work[k]
+            code, version, sources, targets, weights, number = work[k]
             if version >= _MOST_VERSIONS:
                 raise UnsupportedError("so many divisions in one step")
-            start, k = 1000 * (k + 1) + number, k + 1
+            start, k = WORKS + number, k + 1
             if code in (1, 2, 3, 5):  # several of these at once
                 also = [(sources[0], targets[0])]
                 while k < len(work) and work[k][:2] == (code, version) and len(also) < 6:
@@ -338,7 +338,7 @@ class CellList:
 
     def _choose(self, layout, version, sources, target, block, start):
         selected, number = sources
-        lines = [f"start_rng(i, {start}u, params[P + 3u] + clock[1]);",
+        lines = [stream(f"{start}u"),
                  *self._some_of(layout, version, selected, f"number({layout.globals[number]}u + i)")]
         lines += self._each(version, [f"let here = {self._value(layout, selected)} != 0.0;", "var take = false;",
                                       "if (here) { take = need > 0u && (need == left || uniform_() * f32(left) < f32(need)); left--; }",
@@ -349,7 +349,7 @@ class CellList:
         """Random free channels for the selected cells, one for each as long as there are any."""
         selected, free = sources
         won, channel = targets
-        lines = [f"start_rng(i, {start}u, params[P + 3u] + clock[1]);", f"var free = u32(number({layout.globals[free]}u + i));",
+        lines = [stream(f"{start}u"), f"var free = u32(number({layout.globals[free]}u + i));",
                  "var open_ = countOneBits(free);", *self._some_of(layout, version, selected, "f32(open_)")]
         body = [f"let here = {self._value(layout, selected)} != 0.0;", "var take = false; var to = 0u;",
                 "if (here) { take = need > 0u && (need == left || uniform_() * f32(left) < f32(need)); left--; }",
@@ -362,7 +362,7 @@ class CellList:
         """The selected cells of every node on different channels, ``P ~ exp(sum of the scores)``."""
         selected, *scores = sources
         many = len(scores)
-        lines = [f"start_rng(i, {start}u, params[P + 3u] + clock[1]);", "var count = 0u;"]
+        lines = [stream(f"{start}u"), "var count = 0u;"]
         lines += self._each(version, [
             self._put_value(layout, target, "0.0"),
             f"if ({self._value(layout, selected)} != 0.0 && count < {many}u) {{", "own[count] = r;",

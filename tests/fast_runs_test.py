@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import threading
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -147,7 +148,7 @@ def test_an_interrupted_run_keeps_the_state_and_the_number_of_steps_together():
 
 @pytest.mark.parametrize("volume_exclusion, cells, expected", [
     (True, "species", "0801646d00194318"), (False, "species", "223f0a8ea7c21295"),
-    (True, "traits", "3fb2c6fec20d9b9a"), (False, "traits", "56e166cf72246de1")])
+    (True, "traits", "ffe04dc67bd91758"), (False, "traits", "953c8fd7c4933971")])
 def test_a_seed_gives_the_same_cells_on_every_computer(volume_exclusion, cells, expected):
     """A published run can be repeated. If the cells change, a seed means another run: give the core a new version."""
     if cells == "species":
@@ -275,3 +276,56 @@ def test_the_explorer_runs_the_model_in_the_core():
     explorer.set(density=0.5)  # builds the model again
     assert explorer.model.backend is not None
     explorer.close()
+
+
+def rare_events(state, p=2e-4):
+    unused = state.rng.poisson(1.0, state.dims)
+    event = state.rng.binomial(1, p, state.dims)
+    if event.sum() > 0:
+        state.set_field("count", state.field("count") + event)
+        state.set_field("other", state.rng.random(state.dims))
+    else:
+        state.set_field("other", unused)
+
+
+@pytest.mark.parametrize("backend", ["fast", "gpu"])
+def test_rare_events_are_as_frequent_as_they_should_be(backend):
+    """A step in which a branch is taken for the first time is repeated with another program, but with the same events."""
+    if backend == "gpu":
+        pytest.importorskip("gpu_test")
+    rule, dims, count = interaction(kind="field", families=("classical",))(rare_events), (20, 20), 0
+    for seed in range(20):
+        spec = model(rule(), dims=dims, seed=seed, fields={"count": np.zeros(dims), "other": np.zeros(dims)})
+        compiled = build_model(spec, backend=backend)
+        compiled.advance(200)
+        count += LatticeState(compiled.lgca).field("count").sum()
+        assert all(own["compiled"] for own in compiled.backend.report())
+    expected = 20 * 200 * 400 * 2e-4
+    assert abs(count - expected) < 5 * expected ** 0.5
+
+
+@pytest.mark.parametrize("case", ["not recorded", "other type"])
+def test_numpy_runs_a_rule_from_the_start_if_a_rare_branch_needs_it(case):
+    """Else the first event would be lost: NumPy cannot repeat the random numbers of the core."""
+    dims, start = (20, 20), {"not recorded": np.zeros((20, 20)), "other type": np.zeros((20, 20), dtype=int)}[case]
+
+    @interaction(kind="field", families=("classical",))
+    def first_mutants(state, p=5e-5):
+        event = state.rng.random(state.dims) < p
+        if event.any():
+            count = state.field("count") + 1.5 * event
+            if case == "not recorded":
+                count = np.array(count)
+                for node in np.argwhere(event):
+                    count[tuple(node)] += 1
+            state.set_field("count", count)
+
+    spec, seen = model(dims=dims, fields={"count": start}), []
+    spec = replace(spec, dynamics=InteractionPipelineSpec(operators=[first_mutants()]))
+    for backend in ("numpy", "fast"):
+        compiled, first = build_model(spec, backend=backend), 0
+        while first < 1000 and not LatticeState(compiled.lgca).field("count").any():
+            compiled.advance(1)
+            first += 1
+        seen.append((first, LatticeState(compiled.lgca).field("count").tolist()))
+    assert seen[0] == seen[1] and 3 < seen[0][0] < 1000

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .record import ELSEWHERE, LATTICE, OPS
+from .record import DRAWS, ELSEWHERE, LATTICE, OPS
 
 __all__ = ["EXACT", "Program", "assemble"]
 
@@ -55,8 +55,9 @@ class Program:
         def numbers(own):
             return [None if at is None else places[at] for at in own]
 
-        stages = [([(code, table, numbers(sources), numbers(targets), weights) for code, table, sources, targets, weights
-                    in before], _named(code, places), over) for before, code, over in self.stages]
+        stages = [([(code, table, numbers(sources), numbers(targets), weights, stream)
+                    for code, table, sources, targets, weights, stream in before], _named(code, places), over)
+                  for before, code, over in self.stages]
         finish = None
         if self.table is not None:
             version, alive, channel, traits = self.table
@@ -65,11 +66,12 @@ class Program:
                 self.sums), finish
 
 
-def assemble(recorder, cells, fields, exact=EXACT) -> Program:
+def assemble(recorder, cells, fields, exact=EXACT, repeatable=False) -> Program:
     """The program that computes the values ``cells`` (one per channel) and ``fields`` (key of a global -> value).
 
     ``cells`` is None for identity-based models, whose cells ``recorder.population`` holds. ``exact``: smaller integers
-    are held without rounding.
+    are held without rounding. ``repeatable``: every draw has random numbers of its own, so that a program recorded for
+    another branch draws the same as this one up to there; else those of a stage share a stream, which is faster.
     """
     made_by, constants, domain, population = recorder.made_by, recorder.constants, recorder.domain, recorder.population
     # first, because they record operations: how daughters get traits that were set before the division, and checks
@@ -174,7 +176,7 @@ def assemble(recorder, cells, fields, exact=EXACT) -> Program:
     order = {value: index for index, value in enumerate(sorted({v for v in _operands(needed, made_by, sinks + ends)
                                                                 if v in constants}))}
     program.constants = [constants[value] for value in order]
-    writers = _Writer(order)
+    writers = _Writer(order, recorder.streams if repeatable else {})
     released = {}  # stage -> globals that are free after it
     kept = {}
     for stage in range(last + 1):
@@ -194,7 +196,7 @@ def assemble(recorder, cells, fields, exact=EXACT) -> Program:
                 released.setdefault(crossing.get(result, stage), []).append((kind, places[result]))
                 targets.append(places[result])
             weights = [float(extra)] if name == "arrange" else []
-            before.append((_PASSES[name], domain[operands[0]] or 0, sources, targets, weights))
+            before.append((_PASSES[name], domain[operands[0]] or 0, sources, targets, weights, recorder.streams.get(results[0], 0)))
         for kind, own in released.pop(stage - 1, ()):  # read by the passes above for the last time
             free[kind].append(own)
         goals = [("guard", value, number) for at, _, value, number in sinks if at == stage]
@@ -271,8 +273,9 @@ def _operands(needed, made_by, goals):
 class _Writer:
     """Writes the code of a stage and hands out the registers."""
 
-    def __init__(self, constants):
+    def __init__(self, constants, streams):
         self.constants = constants  # value -> register
+        self.streams = streams  # value -> number of its draw, for those with a stream of random numbers of their own
         self.registers = len(constants)
 
     def write(self, goals, stage, recorder, stage_of, places, place, sums):
@@ -306,6 +309,8 @@ class _Writer:
                 elif ready or not operands:
                     if value not in seen:
                         seen.update(results)
+                        if name in DRAWS and value in self.streams:
+                            steps.append(("stream", (), (), self.streams[value]))
                         if name == "redraw":
                             steps.extend(_loop(results[0], operands, *extra))
                         else:
@@ -347,7 +352,7 @@ class _Writer:
 
 
 _PLACED = tuple(OPS[name] for name in ("global", "store", "trait", *sorted(ELSEWHERE)))
-_NAMED = ("cell", "global", "store", "put", "guard", "table", "trait", "gather", "carry")  # an index among the operands
+_NAMED = ("cell", "global", "store", "put", "guard", "table", "trait", "gather", "carry", "stream")  # an index among the operands
 
 
 def _loop(value, operands, body, candidate):

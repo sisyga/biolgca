@@ -184,12 +184,22 @@ class _Draw:
     given: list
     kind: str = "f32"
     mask: str = ""  # draw only where it is not 0
+    stream: int | None = None  # of random numbers, if it has one of its own
 
     def __str__(self):
         call = self.call.format(*self.given)
+        begin = "" if self.stream is None else stream(f"{self.stream}u") + " "
         if self.mask:
-            return f"var {self.name} = {self.kind}(); if ({self.mask} != 0.0) {{ {self.name} = {call}; }}"
-        return f"let {self.name} = {call};"
+            return f"var {self.name} = {self.kind}(); if ({self.mask} != 0.0) {{ {begin}{self.name} = {call}; }}"
+        return f"{begin}let {self.name} = {call};"
+
+
+WORKS, DRAWS = 1 << 20, 1 << 21  # the streams of random numbers of works and draws lie behind those of the stages
+
+
+def stream(number) -> str:
+    """Begins the stream of random numbers ``number`` of the entry ``i``."""
+    return f"start_rng(i, {number}, params[P + 3u] + clock[1]);"
 
 
 # This is 1, which the compilers do not know: that of Direct3D writes out loops of known length around others, some for 20 s
@@ -225,7 +235,7 @@ def _in_loops(lines) -> list:
         out += plain
         kinds = {}
         for own in draws:
-            kinds.setdefault((own.call, own.kind, bool(own.mask)), []).append(own)
+            kinds.setdefault((own.call, own.kind, bool(own.mask), own.stream is None), []).append(own)
         for alike in kinds.values():
             out += _loop_of(alike) if len(alike) >= (2 if alike[0].kind.startswith("array") else _ALIKE) else alike
     return [f"let once = i32({_ONCE});", *out, *late]
@@ -241,6 +251,9 @@ def _loop_of(draws) -> list:
             lines.append(f"var {name}_{k} = array<f32, {many}>({', '.join(own)});")
             places.append(f"{name}_{k}[k]")
     draw = f"{name}_all[k] = {first.call.format(*places[:-1])};"
+    if first.stream is not None:
+        lines.append(f"var {name}_s = array<u32, {many}>({', '.join(f'{draw.stream}u' for draw in draws)});")
+        draw = f"{stream(f'{name}_s[k]')} {draw}"
     draw = f"if ({places[-1]} != 0.0) {{ {draw} }}" if first.mask else draw
     return [*lines, f"var {name}_all: array<{first.kind}, {many}>;", f"for (var k = 0; k < {many} * once; k++) {{ {draw} }}",
             *(f"let {own.name} = {name}_all[{k}];" for k, own in enumerate(draws))]
@@ -253,7 +266,7 @@ class _Stage:
         self.layout, self.constants, self.number, self.tables, self.sums = layout, constants, number, tables, sums
         self.around = {}  # tables of neighbours that the stage uses -> directions
         self.lines, self.functions, self.names, self.count = [], {}, {}, 0
-        self.words, self.puts, self.random, self.loop = set(), {}, False, None
+        self.words, self.puts, self.random, self.loop, self.stream = set(), {}, False, None, None
 
     def value(self, register) -> str:
         if register in self.names:
@@ -286,7 +299,7 @@ class _Stage:
         for word in sorted(self.words):
             lines.append(f"let w{word} = data[{own.cells + word * own.nodes}u + i];")
         if self.random:
-            lines.append(f"start_rng(i, {self.number}u, params[P + 3u] + clock[1]);")
+            lines.append(stream(f"{self.number}u"))
         for table, directions in self.around.items():
             place, class_at, many = self.tables[table]
             lines.append(f"let row{table} = {place}u + data[{class_at}u + i] * {many}u;")
@@ -350,14 +363,20 @@ class _Stage:
                     term = f"select(0.0, number({at}u + j{table}_{k}), h{table}_{k})"
                     terms.append(term if weight == 1 else f"({float(weight)!r}) * {term}")
             self.new(out[0], " + ".join(terms) or "0.0")
+        elif operation == 97:
+            self.stream = DRAWS + given[0]
         elif operation >= 80:
             self.random = True
             self.draw(operation, out, [value(k) for k in given])
+            self.stream = None
         else:
             raise UnsupportedError(f"operation {operation}")
 
     def start_loop(self, out, given):
         """Draws again until a value lies between two others; at most 100 times."""
+        if self.stream is not None:
+            self.lines.append(stream(f"{self.stream}u"))
+            self.stream = None
         self.loop = len(self.lines)
         result, pending = f"v{self.count}", f"v{self.count + 1}"
         self.count += 2
@@ -373,7 +392,7 @@ class _Stage:
 
     def drawn(self, call, given, kind="f32", mask="") -> str:
         """The name of a draw; ``call`` has the places {0}, {1}, ... for ``given``."""
-        self.lines.append(_Draw(f"m{self.count}", call, given, kind, mask))
+        self.lines.append(_Draw(f"m{self.count}", call, given, kind, mask, self.stream))
         return self.lines[-1].name
 
     def flags_of(self, out, name):
@@ -385,7 +404,7 @@ class _Stage:
         size, places = len(out), [f"{{{k}}}" for k in range(len(given))]
         every = f"array<f32, {len(given) - 1}>({', '.join(places[1:])})"
         if operation == 80:
-            self.new(out[0], "uniform_()")
+            self.new(out[0], "uniform_()" if self.stream is None else self.drawn("uniform_()", []))
         elif operation in (81, 94):
             self.new(out[0], self.drawn("normal()" if operation == 81 else "exponential()", [], mask=given[0] if given else ""))
         elif operation == 95:
@@ -527,7 +546,7 @@ def _reduction(layout, scratch, code, source, target):
 
 def _between(layout, scratch, before):
     passes = []
-    for code, _, sources, targets, _ in before:
+    for code, _, sources, targets, *_ in before:
         passes += _reduction(layout, scratch, code, sources[0], targets[0])
     return passes
 
@@ -586,7 +605,7 @@ def stages_of(layout, tables, scratch, stages, constants, sums, block) -> list[P
     passes = []
     for number, (before, code, over) in enumerate(stages):
         for of_cells, some in groupby(before, key=lambda work: work[1] > 0 or work[0] > 3):
-            passes += layout.list.between(layout, list(some), block, number) if of_cells else _between(layout, scratch, some)
+            passes += layout.list.between(layout, list(some), block) if of_cells else _between(layout, scratch, some)
         if len(code) and over:
             stage = layout.list.stage(layout, constants, number, tables, sums, over)
             passes.append(layout.list.cells(stage.write(code), over, block, "".join(stage.functions.values()), f"stage {number}"))

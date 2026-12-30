@@ -68,13 +68,14 @@ OPS = {"cell": 0, "global": 1, "store": 2, "put": 3, "guard": 4, "step": 5, "tab
        "where": 60, "sum": 61, "lookup": 62, "neighbours": 96,
        "uniform": 80, "normal": 81, "binomial": 82, "poisson": 83, "occupy": 84, "pick": 85,
        "spread": 86, "multinomial": 87, "boltzmann": 88, "softmax": 89, "hypergeometric": 90, "repeat": 91, "until": 92,
-       "categorical": 93, "exponential": 94, "gamma": 95}
-DRAWS = {name for name, code in OPS.items() if 80 <= code} - {"repeat", "until", "neighbours"} | {"redraw"}
+       "categorical": 93, "exponential": 94, "gamma": 95, "stream": 97}
+DRAWS = {name for name, code in OPS.items() if 80 <= code} - {"repeat", "until", "neighbours", "stream"} | {"redraw"}
 # need the values of other nodes or cells, which an earlier pass over the lattice has stored
 ELSEWHERE = {"neighbours", "gather", "carry"}
 # need the values of all of them, or change the table of cells: done between two passes over the lattice
 LATTICE = {"lattice_sum", "lattice_max", "lattice_min", "count", "tally", "choose", "place", "arrange",
            "divide", "found"}
+RANDOM = DRAWS | {"choose", "place", "arrange"}
 MOST = float((2 ** 31 - 1) // 256)  # cells per channel that the machine accepts
 _ENTRIES = 64  # of a table that is read at an index that depends on the state
 _LIMIT = 200_000  # operations; more would be slower than NumPy to record
@@ -115,6 +116,8 @@ class Recorder:
         self.domain = {}  # value -> 0: one per node; 1, 2, ...: one per cell (see Axis); None: the same everywhere
         self.population = None  # the cells of an identity-based model (cells.py)
         self.roles = {}  # value -> what it tells about the place of a node or cell, see Traced.tells
+        self.streams = {}  # value -> number of the draw that made it, in the order in which the rule asks for them
+        self._asked = 0
         self._known = {}
         self._data_index = {}
         self.count = 0
@@ -168,6 +171,10 @@ class Recorder:
         for value in made:
             self.made_by[value] = instruction
             self.domain[value] = domain
+        if name in RANDOM:
+            if name not in DRAWS or name == "redraw":  # the others were counted by `draw`
+                self._asked += 1
+            self.streams.update(dict.fromkeys(made, self._asked))
         return made[0] if results == 1 else made
 
     def _common(self, values):
@@ -409,6 +416,10 @@ class Recorder:
     def draw(self, name, operands=(), results=1, domain=None, mask=None):
         """Random numbers: never the same as those of another draw. ``domain``: as in :attr:`domain`; that of the
         operands if it is not given, else one draw per node. ``mask``: the entries that are needed."""
+        self._asked += 1  # also for a draw that turns out to be needless: another recording may need it
+        return self._drawn(name, operands, results, domain, mask)
+
+    def _drawn(self, name, operands, results, domain, mask=None):
         if domain is None:
             domain = self._common(operands) or 0
         if name == "categorical":
@@ -425,7 +436,7 @@ class Recorder:
             if self.constants.get(p) == 1:
                 return number
             if number in self.flags:  # at most one cell: a number for all nodes is faster than a choice
-                return self.do("and", number, self.do("lt", self.draw("uniform", domain=domain), p))
+                return self.do("and", number, self.do("lt", self._drawn("uniform", (), 1, domain), p))
         if results == 1 and name in ("occupy", "pick", "spread", "multinomial", "boltzmann", "softmax"):
             if name in ("spread", "multinomial", "softmax"):
                 return (operands[0],)
@@ -641,6 +652,26 @@ class Recorder:
         return made
 
     # ------------------------------------------------------------ branches
+
+    def by_chance(self) -> list:
+        """The numbers of the choices that depend on random numbers of the same step."""
+        found, known = [], {}
+        for values, number in self.guards:
+            waiting, seen = list(values), set()
+            while waiting:
+                value = waiting.pop()
+                if value in self.constants or value in seen or known.get(value) is False:
+                    continue
+                seen.add(value)
+                name, _, operands, _ = self.made_by[value]
+                if name in RANDOM or known.get(value):
+                    known.update(dict.fromkeys(values, True))
+                    found.append(number)
+                    break
+                waiting += operands
+            else:
+                known.update(dict.fromkeys(seen, False))
+        return found
 
     def decide(self, value, likely=None) -> bool:
         """The answer to ``bool(value)`` for a value of the whole lattice, with a guard that it holds."""
