@@ -62,6 +62,14 @@ class GpuCellTable(CellTable):
         if self.counters[1] != core.counters()[1] and hasattr(lgca, "family_props"):
             raise RuntimeError(f"the card has {core.counters()[1]} families, the model {self.counters[1]}")
 
+    def give_back(self, known):
+        """Labels above ``known`` are free again: the next :meth:`export` numbers the cells anew."""
+        self.lgca.maxlabel = known
+        for name, sent in self.sent.items():
+            for trait in (sent, *([trait_array(self.lgca, name)] if name in self.lgca.props else ())):
+                trait._data, trait._size = trait.values[:known + 1].copy(), known + 1
+        self.counters = known, self.counters[1]
+
 
 def _restored(values, labels, old, born, before):
     """Values from the card in the precision in which the model had them, wherever they are the same."""

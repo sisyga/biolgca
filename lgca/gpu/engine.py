@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import numpy as np
 
 from ..fast.engine import _BRANCHES, FastBackend
@@ -175,6 +177,23 @@ class GpuBackend(FastBackend):
         return cells.reshape(shape), whole, {
             name: np.stack(own, axis=-1).reshape(self._field(name).shape) for name, own in shown.items()}, {
             name: own.reshape(self.dims) for name, own in zip(traits, values[len(keys):])}
+
+    @contextlib.contextmanager
+    def for_a_copy(self):
+        """The arrays of the model up to date, only for a copy that is made now.
+
+        A model keeps the traits of dead cells, and every :meth:`export` gives labels to the cells born since the last one.
+        If there are many of them during a run, e.g. for the states that Studio keeps, the dead take ever more memory. So
+        these labels are given back afterwards: the model counts as behind the card again."""
+        again = self.on_card and self.ahead and self.table is not None
+        known = int(self.lgca.maxlabel) if again else 0
+        self.export()
+        try:
+            yield again
+        finally:
+            if again:
+                self.table.give_back(known)
+                self.ahead = True
 
     def trait(self, name):
         """The present values of a trait for all cells, without :meth:`export`."""

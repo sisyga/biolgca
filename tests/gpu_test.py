@@ -323,6 +323,40 @@ def test_studio_says_why_a_model_does_not_run_on_the_card():
 
 # ------------------------------------------------------------------------------------- individual cells
 
+def test_states_that_studio_keeps_change_nothing():
+    """Neither the run nor the number of labels, which would fill the memory with the traits of dead cells."""
+    from studio_test import Browser
+
+    document, assets = example("zoo:clonal_go_or_grow")
+    document["studio"] = {**document.get("studio", {}), "backend": "gpu"}
+    pages = [Browser(), Browser()]
+    try:
+        for page, keeps in zip(pages, (True, False)):
+            page.session.assets = assets
+            page.ask("sync", document=document, restart=True)
+            for _ in range(8):
+                page.ask("step", n=10)
+                if keeps:
+                    kept = page.ask("snapshot")["snapshot"]
+                    page.session._show()
+        first, second = (page.session for page in pages)
+        assert int(first.model.lgca.maxlabel) < 200  # those of the start
+        states = [LatticeState(first.snapshots[kept]["copy"].lgca)]
+        for own in (first, second):
+            own._export()
+            states.append(LatticeState(own.model.lgca))
+        kept, one, other = states
+        for state in (kept, one):
+            np.testing.assert_array_equal(state.cells.index, other.cells.index)
+            for name in ("r_b", "kappa", "family"):
+                np.testing.assert_array_equal(state.cells[name], other.cells[name])
+        assert first.model.lgca.maxlabel == len(np.unique(one.cells.label)) + sum(
+            label not in one.cells.label for label in range(int(second.history.values["cells"][0]))) - 1
+    finally:
+        for page in pages:
+            page.session.close()
+
+
 def cells_of(spec, steps, seed=1, **options):
     """A model after some steps on the card, and its core."""
     model = build_model(replace(spec, time=replace(spec.time, seed=seed)), backend="gpu", **options)

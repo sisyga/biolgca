@@ -540,7 +540,7 @@ class Session:
         States with ``keep`` were asked for by the user: they stay until they are forgotten by name. With
         ``take`` false, names are only forgotten.
         """
-        with self.commands, self._touch():
+        with self.commands, self._touch(export=False), self._for_a_copy():
             for name in message.get("forget") or ():
                 self.snapshots.pop(name, None)
             if message.get("take") is False:
@@ -649,6 +649,19 @@ class Session:
         if self.model is not None and self.model.backend is not None:
             self.model.backend.export()
 
+    @contextlib.contextmanager
+    def _for_a_copy(self):
+        """The cells from the graphics card for a moment, see :meth:`lgca.gpu.GpuBackend.for_a_copy`."""
+        backend = self.model.backend
+        if not getattr(backend, "on_card", False):
+            self._export()
+            yield
+            return
+        with backend.for_a_copy() as again:
+            yield
+        if again:
+            self.look = None
+
     def _replace(self, model, document, same_run=False) -> None:
         self.model = model
         if model.lgca.nodes.size > 1e6:
@@ -670,7 +683,8 @@ class Session:
 
     def _record(self):
         """Add the present state to the recording."""
-        self.recording.add(self.step_number, self._look().counts)
+        with self._for_a_copy():
+            self.recording.add(self.step_number, self._look().counts)
         if self.recording.full:
             self.recording.about = self._about_run()
 
