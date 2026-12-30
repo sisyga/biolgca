@@ -91,10 +91,16 @@ drawn, run `benchmarks/backend_agreement.py`.
 or the browser in Pyodide (`lgca.gpu.card`). `lgca.gpu.core.GpuCore` has the methods of `lgca_core.Core` that the engine
 uses. Everything lies in one buffer in single precision, with volume exclusion one bit per channel. Many steps go to the
 card at once, about 50 ms of them; it stops by itself where a guard fails. `lgca.gpu.fields` solves implicit and steady
-field equations by an iteration without sums over the lattice, whose number of rounds follows from the matrix.
+field equations by an iteration without sums over the lattice, whose number of rounds follows from the matrix. Where it does
+not, a shader checks the result. With reactions that depend on their field, written into the iteration as a function of the
+field, and with uptake that saturates, the number is a guess. A steady field that only cells, reactions or edges remove needs
+the more rounds the farther away they are: the card also solves `A v = D` for the matrix `A` and its diagonal `D`, and
+`max v` bounds the error, because the inverse of `A` has no negative entries. After a failed check the step is repeated with twice as
+many rounds, up to 3000. Beyond that, or if the equation of a step may have several solutions (growth faster than one step
+can follow, a switch in a steady field), `PDEOperator` solves this step.
 
 A model runs on the card as a whole or not at all: where something has no shader (individual cells on more than 24
-channels with volume exclusion, reactions that depend on their field, `solver="explicit"`, rules that NumPy runs), the
+channels with volume exclusion, `solver="explicit"`, fields that the card fails to solve again and again, rules that NumPy runs), the
 compiled core takes over and `model.backend.refusal` says why. A small lattice is slower on the card than in the core, because reading the
 state back takes some milliseconds. If the card fails during a run (`CardLostError`), the engine gives it up and the compiled core
 repeats the steps since the last state that was read back.

@@ -201,10 +201,13 @@ class FieldGroup:
         made, lost = recorder.add_up(made), recorder.add_up(lost)
         reactions[index] = self._reaction(index, recorder, _depend(recorder, c), c, made, lost, outputs)
 
+    def _core_of_a_reaction(self):
+        return lgca_core.Core(self.engine.nodes, 0, True)
+
     def _reaction(self, index, recorder, moving, c, made, lost, outputs):
         """The program that computes ``made`` and ``lost`` from the field ``c``; values that do not depend on c, and
         that it needs, are computed with the sources."""
-        core = lgca_core.Core(self.engine.nodes, 0, True)
+        core = self._core_of_a_reaction()
         places, parts = {}, {}
         part = SimpleNamespace(instructions=[], made_by={}, constants=recorder.constants, guards=[], domain=recorder.domain,
                                population=None, whole=(), bounds={})

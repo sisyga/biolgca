@@ -16,7 +16,7 @@ pytest.importorskip("lgca_core")
 
 import fast_fields_test as own  # noqa: E402
 
-from lgca.fields import PDESpec  # noqa: E402
+from lgca.fields import PDESpec, reaction  # noqa: E402
 from lgca.gpu import card as card_module  # noqa: E402
 from lgca.gpu.card import CardLostError, card  # noqa: E402
 from lgca.gpu.core import GpuCore  # noqa: E402
@@ -151,8 +151,8 @@ def test_the_card_solves_the_same_equations(geometry, boundary):
         sides = {"value": 0.2}
     for number, (name, terms) in enumerate(own.TERMS.items()):
         for solver, options in (("implicit", {"substeps": 1 + number % 2}), ("steady", {})):
-            if "reactions" in terms or solver == "steady" and "decay" not in terms:
-                continue  # left to the compiled core, see the tests below
+            if solver == "steady" and "reactions" in terms:
+                continue  # several solutions, see the tests below
             equation = {"field": "u", "diffusion": (0.4, 20.0)[number % 2], "solver": solver, "boundary": sides, **terms}
             slow, fast = (own._model([PDESpec(**equation, solver_options={**options, **more})], backend, geometry, boundary=cells,
                                      propagation=False, volume_exclusion=number % 3 > 0)
@@ -162,6 +162,38 @@ def test_the_card_solves_the_same_equations(geometry, boundary):
             assert fast.backend.refusal is None and not fast.backend.lost
             largest = np.abs(own._field(slow)).max()
             np.testing.assert_allclose(own._field(fast), own._field(slow), rtol=0, atol=1e-5 * largest, err_msg=f"{name}, {solver}")
+
+
+@reaction
+def _eaten(state, c, v=0.5, k=0.3):
+    return 0.0, v * state.density / (k + c)
+
+
+@reaction
+def _blood(state, c, rate=1e6):
+    vessels = rate * (state.field("w") > 0)
+    return vessels, vessels
+
+
+@pytest.mark.parametrize("dims, share", [((600,), 0.08), ((40, 36), 0.01), ((12, 10, 11), 0.02)])
+def test_steady_fields_that_only_cells_or_a_few_nodes_remove(dims, share):
+    """How many iterations are enough depends on what is far from everything, and the card has to find out."""
+    rng = np.random.default_rng(8)
+    vessels = (rng.random(dims) < share).astype(float)
+    vessels.flat[:2] = 1, 0
+    fields = {"u": 1.0, "w": vessels}
+    for terms in ({"cells": [{"uptake": 0.02, "saturation": 0.04}]}, {"production": 1e-4}, {"decay": 1e-7, "reactions": [{"name": "_eaten"}]}):
+        terms = {**terms, "reactions": [{"name": "_blood"}, *terms.get("reactions", ())]}
+        slow, fast = (own._model([PDESpec("u", diffusion=0.8, solver="steady", solver_options=options, **terms)], backend,
+                                 {1: "lin", 2: "hex", 3: "cubic"}[len(dims)], dims, fields=fields, density=0.1)
+                      for backend, options in (("numpy", own.EXACT), ("gpu", {})))
+        for _ in range(3):
+            slow.lgca.w = slow.lgca.w * (rng.random(slow.lgca.w.shape) < 0.7)  # fewer than before
+            fast.lgca.nodes, fast.lgca.w = slow.lgca.nodes.copy(), slow.lgca.w.copy()
+            slow.advance(1)
+            fast.advance(1)
+            assert fast.backend.refusal is None and not fast.backend.lost
+            np.testing.assert_allclose(own._field(fast), own._field(slow), rtol=0, atol=1e-6 * own._field(slow).max())
 
 
 @pytest.mark.parametrize("flow, D", [((0.2, -0.1), 0.5), ("flow", 4.0)])
@@ -195,15 +227,27 @@ def test_fields_and_rules_in_one_step_and_other_backends_after_it(backend):
 
 
 @pytest.mark.parametrize("terms, reason", [
-    ({"decay": 0.1, "reactions": [{"name": "_logistic"}]}, "reaction"),
-    ({"solver": "steady", "boundary": {"value": 1.0}, "cells": [{"uptake": 0.1}]}, "only the cells or the edges remove"),
+    ({"solver": "steady", "decay": 0.1, "reactions": [{"name": "_switch"}]}, "several solutions"),
     ({"solver": "explicit", "decay": 0.1}, "explicit")])
 def test_a_model_that_the_card_cannot_run_goes_on_in_the_core(terms, reason):
-    model = own._model([PDESpec("u", diffusion=1.0, **terms)], "gpu")
-    model.advance(2)
+    slow, model = (own._model([PDESpec("u", diffusion=1.0, **terms, solver_options=options)], backend, propagation=False)
+                   for backend, options in (("numpy", own.EXACT if terms.get("solver") != "explicit" else {}), ("gpu", {})))
+    for each in (slow, model):
+        each.advance(8)
+    np.testing.assert_allclose(own._field(model), own._field(slow), rtol=1e-4)
     assert reason in model.backend.refusal
     assert model.metadata["provenance"]["backend"]["name"] == "gpu"
     assert type(model.backend.core).__name__ == "Core"
+
+
+def test_a_step_with_several_solutions_is_left_to_numpy():
+    """Growth so fast that 0 and the capacity both solve the equation of the first step."""
+    slow, fast = (own._model([PDESpec("u", diffusion=1.0, reactions=[{"name": "_logistic", "r": 4.0}], solver_options=options)],
+                             backend, propagation=False, fields={"u": 1e-3, "w": 0.0}) for backend, options in (("numpy", own.EXACT), ("gpu", {})))
+    for model in (slow, fast):
+        model.advance(8)
+    np.testing.assert_allclose(own._field(fast), own._field(slow), rtol=1e-5)
+    assert fast.backend.refusal is None and fast.backend.lost == [1]
 
 
 # ------------------------------------------------------------------------------------- what Studio takes from the card

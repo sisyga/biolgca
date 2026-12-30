@@ -62,8 +62,8 @@ the steps until then, then both make a few.
 The time grows with the number of cells: start:evolution with 6.6 million cells on a million nodes takes 9 ms per step.
 
 40 of 41 examples run on the card. The other one, example:tumour_spheroid, has a rule that only NumPy can run (it needs a number
-from the whole lattice) and a reaction that depends on its field. The original lattices of example:evolutionary_go_or_grow and
-zoo:mutational_meltdown are also too small for the card.
+from the whole lattice). The original lattices of example:evolutionary_go_or_grow and zoo:mutational_meltdown are also too
+small for the card.
 
 ## What goes to the compiled core in models of your own
 
@@ -71,8 +71,8 @@ zoo:mutational_meltdown are also too small for the card.
 
 - individual cells with volume exclusion on more than 24 channels (3D Moore), rules that read the labels of cells, and more
   than four rules with divisions, one after the other, in a step
-- reactions that depend on the field they change; fields with `solver="explicit"`; steady fields that only the cells or
-  the edges remove; equations that need more than 3000 iterations per step
+- fields with `solver="explicit"`; steady fields with a reaction that may have several solutions, such as a switch; equations
+  that need more than 3000 iterations per step
 - rules that already run in NumPy with the compiled core
 - more than 65,536 cells in a channel, more than 16 million nodes, or a lattice that needs more memory than the card gives
   in one piece

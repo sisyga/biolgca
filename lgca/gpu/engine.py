@@ -155,6 +155,9 @@ class GpuBackend(FastBackend):
                 continue
             segment, attempts = parts[failed][0], attempts + 1
             if segment.fields is not None:
+                if segment.fields.harder(guard):
+                    attempts -= 1
+                    continue
                 self._not_solved(segment.fields, step + total)
                 return total
             if guard == TOO_MANY:
@@ -167,7 +170,7 @@ class GpuBackend(FastBackend):
         """``PDEOperator`` repeats the step; if this happens again and again, the compiled core takes over."""
         self.lost = [own for own in self.lost if own > step - 100] + [step]
         if len(self.lost) > 5:
-            raise UnsupportedError("a field that the card does not solve well enough in single precision")
+            raise UnsupportedError(fields.why)
         fields.skip = True
 
     # ------------------------------------------------------------------------------------- to look at
