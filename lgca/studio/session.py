@@ -200,6 +200,7 @@ class Session:
         self.ready = False                  # the browser knows the model: from its first sync on
         self.left_at: float | None = None
         self.stopped_alone = False
+        self.frame_time = 0.0  # seconds that the last picture took
         self.last_frame = 0.0
         self.pace: deque = deque()
         self.last_status = 0.0
@@ -1004,6 +1005,12 @@ class Session:
         # not before: the browser never acknowledges a frame for which there was no memory
         self.want_frame, self.frame_number = False, self.frame_number + 1
         self._send(message)
+        self.frame_time = time.monotonic() - self.last_frame
+
+    def _frame_due(self) -> bool:
+        """Of a run as fast as possible: whether it is time for a picture. Those of large lattices take long, and the steps
+        shall have as much time as they."""
+        return time.monotonic() - self.last_frame >= max(1 / FASTEST, 2 * self.frame_time)
 
     def _packed(self) -> bytes:
         """The next frame."""
@@ -1080,7 +1087,7 @@ class Session:
                 break
         fps = self.fps
         with self.lock:
-            if self.playing and (fps or time.monotonic() - self.last_frame >= 1 / FASTEST):
+            if self.playing and (fps or self._frame_due()):
                 self._show()
             else:
                 self.want_frame = self.want_frame or not self.playing

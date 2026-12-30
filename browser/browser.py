@@ -23,7 +23,6 @@ from lgca.studio.messages import collect_warnings, explain
 from lgca.studio.network import network
 from lgca.studio.session import (
     ANY,
-    FASTEST,
     LONGEST_BATCH,
     UNDER_WAY,
     Session,
@@ -143,7 +142,7 @@ class BrowserSession(Session):
                 break
         fps = self.fps
         async with models:
-            if self.playing and (fps or time.monotonic() - self.last_frame >= 1 / FASTEST):
+            if self.playing and (fps or self._frame_due()):
                 self._show()
             else:
                 self.want_frame = self.want_frame or not self.playing
