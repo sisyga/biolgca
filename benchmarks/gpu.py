@@ -31,7 +31,7 @@ def enlarged(spec, nodes):
 
 
 def measured(spec, backend, seconds=0.5):
-    """Milliseconds per step, of the first steps, and to read everything back; and why it did not run on the card."""
+    """Milliseconds per step, of the first steps, and to read everything back; cells at the end; why it did not run on the card."""
     from lgca.model import build_model
 
     model = build_model(spec, backend=backend)
@@ -52,7 +52,7 @@ def measured(spec, backend, seconds=0.5):
     own.export()
     back = time.perf_counter() - begin
     refusal = getattr(own, "refusal", None) or own.unsupported or "; ".join(row["reason"] for row in own.report() if not row["compiled"])
-    return 1000 * spent / steps, 1000 * first, 1000 * back, refusal, model.lgca.cell_density[model.lgca.nonborder].size
+    return 1000 * spent / steps, 1000 * first, 1000 * back, refusal, int(model.lgca.cell_density[model.lgca.nonborder].sum())
 
 
 def main(arguments=None):
@@ -72,11 +72,11 @@ def main(arguments=None):
         spec = enlarged(gallery.load(entry["id"]), options.nodes)
         for backend in options.backends:
             try:
-                step, first, back, refusal, nodes = measured(spec, backend, options.seconds)
+                step, first, back, refusal, cells = measured(spec, backend, options.seconds)
             except Exception as error:  # noqa: BLE001 - the other examples go on
                 rows.append((entry["id"], backend, f"{type(error).__name__}: {error}"[:300]))
             else:
-                rows.append((entry["id"], backend, spec.space.dims, round(step, 3), round(first), round(back, 1), refusal or ""))
+                rows.append((entry["id"], backend, spec.space.dims, cells, round(step, 3), round(first), round(back, 1), refusal or ""))
             print(*rows[-1], sep=" | ", flush=True)
     return rows
 
