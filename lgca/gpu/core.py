@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .card import card
+from .cells import FULL, LOG_FULL, CellList
 from .translate import (
     LARGEST_NODES,
     NOWHERE,
@@ -46,8 +47,6 @@ class GpuCore:
     """See ``rust/src/lib.rs``. Arrays are kept here until a program runs, then they are on the card."""
 
     def __init__(self, nodes, channels, exclusion, identity=False):
-        if identity:
-            raise UnsupportedError("cells with labels and traits")
         if nodes >= LARGEST_NODES:
             raise UnsupportedError("a lattice of more than 16 million nodes")
         self.card = card()
@@ -65,6 +64,8 @@ class GpuCore:
         self.per_step = 1e-3  # seconds, measured while it runs
         self.tally, self.rows = None, []  # sums after every step, see watch
         self.pictures, self.size = {}, 8  # shaders of pictures; bits of a number in the last one
+        self.most, self.columns, self.lossy, self.nothing = MOST, {}, False, None
+        self.list = CellList(self) if identity else None  # individual cells
 
     # ------------------------------------------------------------------------------------- arrays
 
@@ -72,8 +73,9 @@ class GpuCore:
         self.waiting[place] = np.ascontiguousarray(words)
 
     def __del__(self):
-        for name in ("buffer", "clock", "failed", "params"):
-            if (own := getattr(self, name, None)) is not None:
+        own = [getattr(self, name, None) for name in ("buffer", "clock", "failed", "params", "nothing")]
+        for own in (*own, getattr(getattr(self, "list", None), "buffer", None)):
+            if own is not None:
                 own.destroy()  # the memory of the card, without waiting until JavaScript or wgpu clean up
 
     def _upload(self):
@@ -84,13 +86,22 @@ class GpuCore:
                 raise UnsupportedError("the lattice needs more memory in one piece than the graphics card gives")
             old, self.buffer, self.bound = self.buffer, self.card.buffer(size), None
             if old is not None:
-                self.card.copy(old, self.buffer, old.size)
+                self.card.copy(old, self.buffer, (0, 0, old.size))
                 old.destroy()
             else:
                 self.clock, self.failed, self.params = self.card.buffer(12), self.card.buffer(4), None
         for place, words in self.waiting.items():
             self.card.write(self.buffer, 4 * place, words)
         self.waiting.clear()
+        if self.list is not None:
+            self.list.upload()
+
+    def _bind(self):
+        if self.bound is None:
+            if self.list is None and self.nothing is None:
+                self.nothing = self.card.buffer(4)
+            own = self.nothing if self.list is None else self.list.buffer
+            self.bound = self.card.bind(self.buffer, self.clock, self.params, self.failed, own)
 
     def _read(self, place, words, dtype):
         own = self.waiting.get(place)
@@ -124,10 +135,10 @@ class GpuCore:
         return cells.sum(axis=1).astype(float), int(np.count_nonzero(cells.any(axis=0)))
 
     def add_global(self, size):
-        if size == 0:
-            raise UnsupportedError("cells with labels and traits")
         self.sizes.append(size)
-        self.places.append(self.memory.take(size))
+        self.places.append(self.memory.take(size) if size else None)
+        if size == 0:
+            self.columns[len(self.sizes) - 1] = self.list.column()
         return len(self.sizes) - 1
 
     def set_global(self, index, values):
@@ -172,7 +183,7 @@ class GpuCore:
 
     def add_program(self, stages, constants, registers, commits, sums, instead_of=None, finish=None):
         """Only notes the program: its shaders depend on where it runs."""
-        program = {"stages": stages, "constants": constants, "commits": commits, "sums": sums}
+        program = {"stages": stages, "constants": constants, "commits": commits, "sums": sums, "finish": finish}
         if instead_of is not None:
             self.programs[instead_of] = program
             self.steps = {key: own for key, own in self.steps.items() if all(part[0] != instead_of for part in key)}
@@ -183,7 +194,7 @@ class GpuCore:
     def _step(self, parts):
         """The shaders of a step of these parts, and the places of the copy that it keeps of the state."""
         layout = Layout(self.nodes, self.channels, self.exclusion, self.place_cells, self.place_next, self.places, self.sizes,
-                        MOST, TOO_MANY)
+                        MOST, TOO_MANY, self.columns, self.list)
         passes, block, whole = [], 0, []
         for number, part in enumerate(parts):
             if part.solver is not None:
@@ -193,7 +204,10 @@ class GpuCore:
                 program = self.programs[part.program]
                 constants, stages, commits = program["constants"], program["stages"], program["commits"]
                 own = stages_of(layout, self.tables, self.scratch, stages, constants, program["sums"], block)
-                after = commits_of(layout, self.moves, stages, commits, part.propagate)
+                finish = program["finish"]
+                if finish is not None:
+                    own += self.list.leave(layout, finish)
+                after = commits_of(layout, self.moves, stages, commits, part.propagate, finish)
                 changed = [to for at, to in commits if at != to and self.sizes[to] > 1]
             noted = check(own, number, number == len(parts) - 1)
             passes += [*own, *([noted] if noted else ()), *after]
@@ -208,6 +222,8 @@ class GpuCore:
                     self.copies[place] = self.memory.take(self.nodes)
             copies = [(place, self.copies[place]) for place in places]
             passes.insert(0, keep(layout, copies))
+            if self.list is not None:
+                passes[1:1] = self.list.keep()
         if self.tally is not None:
             passes += self.tally.passes(layout)
         return passes, copies
@@ -236,8 +252,7 @@ class GpuCore:
             if self.params is None:
                 self.params = self.card.buffer(256)
             self._start_clock()
-            if self.bound is None:
-                self.bound = self.card.bind(self.buffer, self.clock, self.params, self.failed)
+            self._bind()
             self.card.run(self._pipelines(passes), self.bound, 1)
             if whole or self.exclusion or size == 32:
                 own = self.card.read(self.buffer, 4 * to, 4 * words)
@@ -257,7 +272,8 @@ class GpuCore:
         for own in shaders:
             if own.code not in self.built:
                 self.built[own.code] = self.card.pipeline(own.code)
-        return [(self.built[own.code], *groups_of(own.entries)) for own in shaders]
+        return [(self.built[own.code], *groups_of(-(-self.list.length // own.entries[1]) if isinstance(own.entries, tuple) else own.entries))
+                for own in shaders]
 
     def _parameters(self, parts, first):
         blocks = []
@@ -271,8 +287,7 @@ class GpuCore:
             self.params, self.bound = self.card.buffer(max(words.nbytes, 256)), None
         self.card.write(self.params, 0, words)
         self._start_clock()
-        if self.bound is None:
-            self.bound = self.card.bind(self.buffer, self.clock, self.params, self.failed)
+        self._bind()
 
     def _start_clock(self):
         self.card.write(self.clock, 0, np.array([_RUNNING, 0, 0], dtype=np.uint32))
@@ -285,6 +300,8 @@ class GpuCore:
             self.steps[key] = self._step(parts)
         passes, copies = self.steps[key]
         self._upload()
+        if self.list is not None:
+            self.list.begin()
         pipelines = self._pipelines(passes)
         self._parameters(parts, int(first))
         steps = min(steps, max(1, int(_BATCH / self.per_step)), ROWS if self.tally is not None else steps)
@@ -296,12 +313,21 @@ class GpuCore:
             clock, rows = self.card.read_all((self.clock, 0, 12), (self.buffer, 4 * self.tally.at, 4 * steps * self.tally.width))
             self.rows.append((int(first), self.tally.names, self.tally.read(rows[:int(clock[1]) * self.tally.width], self.channels)))
         guard, done, part = clock.tolist()
+        if self.list is not None:
+            self.list.fresh, self.list.labels = False, None
         self.per_step = min(4 * self.per_step, max((time.perf_counter() - started) / steps, self.per_step / 4, 1e-6))
         if guard == _RUNNING:
             return done, -1, -1
         if copies:
             self._start_clock()
-            self.card.run(self._pipelines([keep(self._nodes_only(), copies, back=True)]), self.bound, 1)
+            back = [] if self.list is None else self.list.keep(back=True)
+            self.card.run(self._pipelines([keep(self._nodes_only(), copies, back=True), *back]), self.bound, 1)
+        if guard == FULL:
+            self.list.grow()
+        elif guard == LOG_FULL:
+            self.ancestors.append(self.list.new_ancestors())
+        if guard in (FULL, LOG_FULL):  # the step begins again
+            return done, -1, -1
         return done, part, guard
 
     def _nodes_only(self, cells=0):
@@ -311,6 +337,47 @@ class GpuCore:
         """As in the compiled core: how many steps were made, and the guard that stopped the run or -1."""
         done, _, guard = self.run([Part(index, seed, propagate)], first, steps)
         return done, guard
+
+
+    # ------------------------------------------------------------------------------------- individual cells
+
+    def set_destinations(self, slots):
+        """Where the cells of every slot, ``node * channels + channel``, move; -1: they leave the lattice."""
+        slots = np.asarray(slots)
+        of = np.flatnonzero(slots >= 0)
+        self.lossy = len(of) < len(slots)
+        to, channel = np.divmod(slots[of], self.channels)
+        node, origin = np.divmod(of, self.channels)
+        order = np.argsort(slots[of], kind="stable")
+        to, channel, node, origin, own = to[order], channel[order], node[order], origin[order], slots[of][order]
+        nth = np.arange(len(own)) - np.searchsorted(own, own)
+        many = int(nth.max(initial=0)) + 1
+        rows = np.full((self.channels * many, self.nodes), 127, dtype=np.uint32)
+        rows[channel * many + nth, to] = (origin + (node - to) * 128) % 2 ** 32
+        self.moves = (*self._classes(rows)[:2], many)
+        self.ancestors = []
+
+    def set_table(self, slots, labels, count, families):
+        self.list.set_table(slots, labels, count, families)
+        self.ancestors = []
+
+    def table(self):
+        return self.list.table()
+
+    def add_trait(self):
+        self.steps = {}  # the end of a step takes all traits along
+        return self.list.add_trait()
+
+    def set_trait(self, index, values):
+        self.list.set_trait(index, values)
+
+    def new_ancestors(self):
+        found, self.ancestors = [*self.ancestors, self.list.new_ancestors()], []
+        return np.concatenate(found)
+
+    def counters(self):
+        head = self.list.read_head()
+        return int(head[2]), int(head[3])
 
 
 class Snapshot:

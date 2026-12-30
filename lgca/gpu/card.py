@@ -12,7 +12,7 @@ from .translate import UnsupportedError
 __all__ = ["card", "reason_against"]
 
 _STORAGE, _COPY_FROM, _COPY_TO, _COMPUTE = 0x80, 0x4, 0x8, 0x4  # flags of WebGPU
-_KINDS = ("storage", "storage", "read-only-storage", "storage")  # data, clock, params, failed
+_KINDS = ("storage", "storage", "read-only-storage", "storage", "storage")  # data, clock, params, failed, table
 _CARDS = []
 
 
@@ -70,9 +70,11 @@ class _Wgpu:
         """Several (buffer, place, size) at once."""
         return [self.read(*own) for own in ranges]
 
-    def copy(self, source, target, size):
+    def copy(self, source, target, *pieces):
+        """``pieces``: (place in the source, place in the target, size)."""
         encoder = self.device.create_command_encoder()
-        encoder.copy_buffer_to_buffer(source, 0, target, 0, size)
+        for at, to, size in pieces:
+            encoder.copy_buffer_to_buffer(source, at, target, to, size)
         self.device.queue.submit([encoder.finish()])
 
     def pipeline(self, code):
@@ -115,9 +117,9 @@ _SCRIPT = """
       view.release();
       out.destroy();
     },
-    copy(source, target, size) {
+    copy(source, target, ...pieces) {   // from, to, size, from, to, size, ...
       const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(source, 0, target, 0, size);
+      for (let k = 0; k < pieces.length; k += 3) encoder.copyBufferToBuffer(source, pieces[k], target, pieces[k + 1], pieces[k + 2]);
       device.queue.submit([encoder.finish()]);
     },
     async pipeline(text) {
@@ -191,8 +193,8 @@ class _Browser:
         self.wait(self.own.read(words, *(part for own in ranges for part in own)))
         return [own.view(np.uint32) for own in np.split(words, ends[:-1])]
 
-    def copy(self, source, target, size):
-        self.own.copy(source, target, size)
+    def copy(self, source, target, *pieces):
+        self.own.copy(source, target, *(part for own in pieces for part in own))
 
     def pipeline(self, code):
         return self.wait(self.own.pipeline(code.encode()))  # views only, see browser/worker.js

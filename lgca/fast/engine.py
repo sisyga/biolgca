@@ -335,6 +335,10 @@ class FastBackend:
         """The core, and what takes and restores a copy of its cells and fields."""
         return lgca_core.Core(nodes, channels, exclusion, identity), lgca_core.Snapshot()
 
+    def _new_table(self):
+        """What brings individual cells into the core and back."""
+        return CellTable(self)
+
     def _give_up(self):
         """From here on, NumPy runs the model: it has numbers that the core cannot hold."""
         self.unsupported = "more cells in a channel, more labels or larger integers than the core can count"
@@ -429,7 +433,7 @@ class FastBackend:
         self.table, self.stale = None, False
         if identity:
             try:
-                self.table = CellTable(self)
+                self.table = self._new_table()
             except TraceError as error:
                 self.unsupported = str(error)
                 return

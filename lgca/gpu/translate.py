@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from importlib import resources
+from itertools import groupby
 
 import numpy as np
 
@@ -29,6 +30,7 @@ _HEADER = """
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;
 @group(0) @binding(1) var<storage, read_write> clock: array<u32, 3>;   // guard that failed, steps done, part that failed
 @group(0) @binding(2) var<storage, read> params: array<u32>;   // of a part: infinity, seed (2), first step (1), constants
+@group(0) @binding(4) var<storage, read_write> table: array<u32>;   // individual cells, see cells.py
 const RUNNING = 0xffffffffu;
 fn number(at: u32) -> f32 { return bitcast<f32>(data[at]); }
 """
@@ -48,7 +50,7 @@ class Pass:
     """A shader and the number of entries (nodes, or parts of a sum) that it runs for."""
 
     code: str
-    entries: int
+    entries: int | tuple  # ("rows", k): one per k rows of the list of cells
     label: str = ""
 
 
@@ -70,12 +72,14 @@ def library() -> str:
 
 def shader(body, entries, before="", library_=True, block=0) -> str:
     """A whole shader: ``body`` runs for ``i`` from 0 to ``entries - 1``."""
-    groups = -(-entries // GROUP)
-    wide = min(groups, 65535)
+    if isinstance(entries, tuple):  # the list grows, and the shader stays
+        wide, end = "groups.x", ""
+    else:
+        wide, end = f"{min(-(-entries // GROUP), 65535)}u", f"i >= {entries}u || "
     return (_HEADER + f"const P = {block}u;\n" + (_GUARDS if "stop(" in body else "") + (library() if library_ else "") + before + f"""
-@compute @workgroup_size({GROUP}) fn main(@builtin(global_invocation_id) id: vec3u) {{
-  let i = id.x + id.y * {wide * GROUP}u;
-  if (i >= {entries}u || clock[0] != RUNNING) {{ return; }}
+@compute @workgroup_size({GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {{
+  let i = id.x + id.y * {wide} * {GROUP}u;
+  if ({end}clock[0] != RUNNING) {{ return; }}
 {body}}}
 """)
 
@@ -136,6 +140,8 @@ class Layout:
     sizes: list  # 1 or ``nodes``
     most: float  # cells that a channel may hold
     too_many: int
+    columns: dict = field(default_factory=dict)  # of the list of cells: number of a global with a value per cell -> column
+    list: object = None  # the list of cells, of identity-based models
     words: int = field(init=False)
 
     def __post_init__(self):
@@ -249,7 +255,7 @@ class _Stage:
             self.random = True
             self.draw(operation, out, [value(k) for k in given])
         else:
-            raise UnsupportedError("cells with labels and traits")
+            raise UnsupportedError(f"operation {operation}")
 
     def start_loop(self, out, given):
         """Draws again until a value lies between two others; at most 100 times."""
@@ -445,9 +451,7 @@ def _reduction(layout, scratch, code, source, target):
 
 def _between(layout, scratch, before):
     passes = []
-    for code, table, sources, targets, _ in before:
-        if table or not 1 <= code <= 3:
-            raise UnsupportedError("cells with labels and traits")
+    for code, _, sources, targets, _ in before:
         passes += _reduction(layout, scratch, code, sources[0], targets[0])
     return passes
 
@@ -505,23 +509,31 @@ def stages_of(layout, tables, scratch, stages, constants, sums, block) -> list[P
         raise UnsupportedError("a lattice of more than 16 million nodes")
     passes = []
     for number, (before, code, over) in enumerate(stages):
-        passes += _between(layout, scratch, before)
-        if over:
-            raise UnsupportedError("cells with labels and traits")
-        if len(code):
+        for of_cells, some in groupby(before, key=lambda work: work[1] > 0 or work[0] > 3):
+            passes += layout.list.between(layout, list(some), block, number) if of_cells else _between(layout, scratch, some)
+        if len(code) and over:
+            stage = layout.list.stage(layout, constants, number, tables, sums, over)
+            passes.append(layout.list.cells(stage.write(code), over, block, "".join(stage.functions.values()), f"stage {number}"))
+        elif len(code):
             stage = _Stage(layout, constants, number, tables, sums)
             body = stage.write(code)
             passes.append(Pass(shader(body, layout.nodes, "".join(stage.functions.values()), block=block), layout.nodes, f"stage {number}"))
     return passes
 
 
-def commits_of(layout, moves, stages, commits, propagate) -> list[Pass]:
-    """The shaders that change the state."""
+def commits_of(layout, moves, stages, commits, propagate, finish=None) -> list[Pass]:
+    """The shaders that change the state. ``finish``: what a program leaves in the list of cells."""
     passes = []
     pairs = [(layout.globals[at], layout.globals[to]) for at, to in commits if at != to]
     if pairs:
         passes.append(_copy(layout, pairs, "fields"))
-    if writes_cells(stages) or propagate:
+    if finish is not None:
+        if propagate:
+            passes.append(_propagation(layout, moves))
+        else:
+            passes.append(_copy(layout, [(layout.next + k * layout.nodes, layout.cells + k * layout.nodes) for k in range(layout.words)], "cells"))
+        passes += layout.list.commit(layout, moves, finish, propagate)
+    elif writes_cells(stages) or propagate:
         whole = [(layout.cells + word * layout.nodes, layout.next + word * layout.nodes) for word in range(layout.words)]
         if not writes_cells(stages):
             passes.append(_copy(layout, whole, "cells"))

@@ -168,7 +168,15 @@ class CellTable:
                     trait[first:old] = own[:old - first]
                 trait.extend(own[old - first:])
         lgca.maxlabel = count - 1
-        ancestors = core.new_ancestors()
+        self._export_families()
+        self._export_cells()
+        self.counters = count - 1, int(getattr(lgca, "maxfamily", 0))
+        if self.counters[1] != families and hasattr(lgca, "family_props"):
+            raise RuntimeError(f"the core has {families} families, the model {self.counters[1]}")
+
+    def _export_families(self):
+        lgca = self.lgca
+        ancestors = self.core.new_ancestors()
         if len(ancestors):  # as cells._found_families, but some descend from others of them
             _require_family_tree(lgca)
             tree, first = lgca.family_props, int(lgca.maxfamily) + 1
@@ -177,6 +185,9 @@ class CellTable:
                 tree["ancestor"].append(parent)
                 tree["descendants"][parent].append(family)
             lgca.maxfamily = first + len(ancestors) - 1
+
+    def _export_cells(self):
+        lgca = self.lgca
         if self.lists:
             labels, slots = self.table()
             lgca._set_cell_table(labels, self.maps["padded"][slots])
@@ -188,6 +199,3 @@ class CellTable:
             lgca.apply_boundaries()
             self.last = lgca.nodes.copy()
         lgca.update_dynamic_fields()
-        self.counters = count - 1, int(getattr(lgca, "maxfamily", 0))
-        if self.counters[1] != families and hasattr(lgca, "family_props"):
-            raise RuntimeError(f"the core has {families} families, the model {self.counters[1]}")
