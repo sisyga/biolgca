@@ -65,6 +65,19 @@ The time grows with the number of cells: start:evolution with 6.6 million cells 
 from the whole lattice). The original lattices of example:evolutionary_go_or_grow and zoo:mutational_meltdown are also too
 small for the card.
 
+## Nonlinear reactions
+
+A field whose equation has to be solved by trying, in the web page on a Radeon RX 6700 XT, in milliseconds per step. The compiled
+core has one thread there.
+
+| model | lattice | GPU | compiled core |
+|---|---|---|---|
+| logistic growth and diffusion, implicit | 1000 × 1000 | 10 | 205 |
+| glioblastoma with oxygen from vessels that close, steady, 52,000 cells | 200 × 200 | 15 | 22 |
+| the same with 22,000 to 25,000 cells | 1000 × 1000 | 141 | 420 |
+
+The steady field takes longest: with one vessel per 16 nodes, 168 iterations per step for the oxygen and its error bound.
+
 ## What goes to the compiled core in models of your own
 
 `model.backend.refusal` gives the reason. The model then runs as a whole on the CPU.
