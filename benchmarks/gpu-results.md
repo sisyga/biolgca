@@ -90,7 +90,7 @@ nodes, 20 steps per picture on the card and 1 in the compiled core, which is the
 | start:quorum_sensing | 85 | not measured |
 | start:spirals | 110 | not measured |
 
-With individual cells, on a million nodes, while the population grows: zoo:clonal_go_or_grow 120 steps per second up to 3.2 million cells, start:evolution 50 up to 3.2 million cells. Families and traits are measured in every step.
+With individual cells, on a million nodes, while the population grows: zoo:clonal_go_or_grow 120 steps per second up to 3.2 million cells, start:evolution 50 with 6.9 million cells on the full lattice. Families and traits are measured in every step.
 
 These are lower than what the table above gives, because each picture and its measurements pass through Python and JavaScript. A picture
 of a million nodes is 1 MB for flocking; drawing it takes 2 to 5 ms of JavaScript and 8 to 28 ms until the card is done.

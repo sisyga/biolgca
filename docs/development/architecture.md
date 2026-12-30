@@ -103,7 +103,9 @@ that work on cells run over the rows, not the nodes, so that the time depends on
 nodes find their cells through the start of each node in the list, a prefix sum. Daughters go to the end in the order of
 their mothers. The propagation sorts all rows by their new node, into the other half of each pair of columns. A list that
 is full doubles, and the step is repeated. Labels and ancestors are numbered on the card; `lgca.gpu.table` brings them back as the table that the
-other backends use, with traits that never changed in double precision.
+other backends use, with traits that never changed in double precision. Every such export gives labels to the cells born
+since the last one, and the model keeps the traits of the dead, so for states that Studio keeps during a run,
+`backend.for_a_copy()` gives the labels back afterwards.
 
 `lgca.gpu.views` is for a program that watches the run, such as Studio: `backend.watch()` lets the card sum the cells and
 fields after every step, `backend.sums()` gives these numbers, also of traits and families, and
