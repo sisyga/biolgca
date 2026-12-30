@@ -113,7 +113,8 @@ def build_spec(full: bool = False, *, geometry: str = "hex", theta: float = 0.2,
     channels = 7 if geometry == "hex" else 3  # the last channel is the rest channel
     nodes = np.zeros(dims + (channels,), dtype=np.int64)
     nodes[tuple(n // 2 for n in dims) + (channels - 1,)] = cells
-    kappa = np.random.default_rng(seed).uniform(*kappa_0, cells)
+    # not default_rng(seed): the model draws its first deaths from the very same numbers, so that low κ would die
+    kappa = np.random.default_rng(None if seed is None else [seed, 1]).uniform(*kappa_0, cells)
     return ModelSpec(
         description=Description(title=f"{CARD.title}: θ = {theta}, δ = {delta}", details=CARD.citation),
         space=SpaceSpec(geometry=geometry, dims=dims if geometry == "hex" else size, boundary="reflecting"),
