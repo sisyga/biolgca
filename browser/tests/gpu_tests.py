@@ -1,6 +1,7 @@
 """Runs tests/gpu_test.py without pytest, in the page of Studio, where a real graphics card is at hand (gpu_page.js)."""
 
 import contextlib
+import inspect
 import itertools
 import sys
 import time
@@ -37,6 +38,19 @@ sys.modules["pytest"] = types.SimpleNamespace(
     warns=lambda *a, **k: contextlib.nullcontext(), approx=lambda value, **k: value)
 
 
+class _Patch:
+    def __init__(self):
+        self.before = []
+
+    def setattr(self, thing, name, value):
+        self.before.append((thing, name, getattr(thing, name)))
+        setattr(thing, name, value)
+
+    def undo(self):
+        for change in reversed(self.before):
+            setattr(*change)
+
+
 def main(only=""):
     sys.path.insert(0, "tests")
     import gpu_test
@@ -49,6 +63,9 @@ def main(only=""):
                    for names, values in getattr(function, "rows", [])]
         for own in itertools.product(*choices):
             given = {key: value for part in own for key, value in part.items()}
+            patch = _Patch()
+            if "monkeypatch" in inspect.signature(function).parameters:
+                given["monkeypatch"] = patch
             try:
                 function(**given)
                 passed += 1
@@ -56,4 +73,6 @@ def main(only=""):
                 failed += 1
                 where = traceback.extract_tb(error.__traceback__)[-1]
                 print(f"FAILED {name} {given}: {type(error).__name__} {str(error)[:300]} ({where.name}:{where.lineno})")
+            finally:
+                patch.undo()
     print(f"{passed} passed, {failed} failed in {time.perf_counter() - start:.0f} s")

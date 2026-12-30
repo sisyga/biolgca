@@ -348,8 +348,8 @@ class GpuCore:
 
     def set_destinations(self, slots):
         """Where the cells of every slot, ``node * channels + channel``, move; -1: they leave the lattice."""
-        slots = np.asarray(slots)
-        of = np.flatnonzero(slots >= 0)
+        slots = np.asarray(slots, dtype=np.int64)  # 32 bits in the browser are too few
+        of = np.flatnonzero(slots >= 0).astype(np.int64)
         self.lossy = len(of) < len(slots)
         to, channel = np.divmod(slots[of], self.channels)
         node, origin = np.divmod(of, self.channels)
