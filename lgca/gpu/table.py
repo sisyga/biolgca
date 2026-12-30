@@ -47,6 +47,7 @@ class GpuCellTable(CellTable):
             values, before = core.list.trait(index), trait_array(lgca, name)
             exact = _restored(values, labels, old, born, before.values)
             for trait in (before, self.sent[name]):
+                trait._size = min(len(trait), known + 1)  # more if an attempt before this one ran out of memory
                 own = exact.astype(trait.dtype, copy=False)
                 changed = old[trait.values[labels[old]] != own[old]]
                 if len(changed):
