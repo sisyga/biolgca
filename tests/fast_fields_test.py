@@ -319,3 +319,34 @@ def test_a_steady_field_at_which_nothing_changes_stays_in_the_core():
                             cells=[{"uptake": 0.1, "saturation": 0.2}])], "fast", "hex", (60, 60), propagation=False)
     model.backend.advance(model, 12)
     _assert_in_the_core(model)
+
+
+@reaction
+def _held(state, c, rate=1.0):
+    """The field is held at 1 where ``w`` is 1."""
+    held = rate * state.field("w")
+    return held, held
+
+
+@pytest.mark.parametrize("terms", [{"production": 1e-4}, {"cells": [{"uptake": 0.02}]}, {"cells": [{"uptake": 0.02, "saturation": 0.04}]}],
+                         ids=["production", "uptake", "saturation"])
+@pytest.mark.parametrize("geometry, dims", [("lin", (300,)), ("hex", (40, 40)), ("cubic", (12, 12, 12))])
+def test_steady_fields_that_a_strong_rate_holds_at_a_few_nodes(geometry, dims, terms):
+    """The strong rate dominates every sum over the lattice, but the other nodes have to be right, too."""
+    rng, places = np.random.default_rng(3), np.zeros((2, *dims))
+    for own in places:
+        own.flat[rng.choice(own.size, 4, replace=False)] = 1.0
+    for rate in (1.0, 1e3, 1e6):
+        fields, nodes = [], None
+        for backend, options in (("numpy", EXACT), ("numpy", {}), ("numpy", {"backend": "cg"}), ("fast", {})):
+            model = _model([PDESpec("u", diffusion=0.8, solver="steady", solver_options=options,
+                                    reactions=[{"name": "_held", "rate": rate}], **terms)], backend, geometry, dims,
+                           fields={"u": 1.0, "w": places[0]}, density=0.1)
+            nodes = model.lgca.nodes.copy() if nodes is None else nodes
+            model.lgca.nodes = nodes.copy()
+            model.advance(1)
+            model.lgca.nodes, model.lgca.w = nodes.copy(), places[1]  # far from the start of the next solve
+            model.advance(1)
+            fields.append(_field(model).copy())
+        for own in fields[1:]:
+            np.testing.assert_allclose(own, fields[0], rtol=0, atol=5e-6 * fields[0].max(), err_msg=f"rate {rate}")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import time
 from dataclasses import dataclass
@@ -59,6 +60,7 @@ class GpuCore:
         self.scratch = self.memory.take(nodes // 128 + 256)
         self.places = []  # of the globals
         self.waiting = {}  # place -> words that the card does not have yet
+        self.held, self.holding = {}, False  # see hold
         self.steps, self.copies = {}, {}  # shaders of a step; place -> place of its copy
         self.buffer, self.built = None, {}  # text of a shader -> pipeline
         self.patience = math.inf  # seconds that the driver may take for new shaders
@@ -112,7 +114,33 @@ class GpuCore:
             return own.view(dtype)[:words]
         if self.buffer is None:
             return np.zeros(words, dtype=dtype)
-        return self.card.read(self.buffer, 4 * place, 4 * words).view(dtype)
+        return self.ask(self.buffer, 4 * place, 4 * words).view(dtype)
+
+    def ask(self, buffer, at, size):
+        """What the card has there; if :meth:`hold` has asked for it before, without the card."""
+        key = id(buffer), at, size
+        words = self.held.pop(key, None)
+        if words is None:
+            words = self.card.read(buffer, at, size)
+            if self.holding:
+                self.held[key] = words
+        return words
+
+    @contextlib.contextmanager
+    def hold(self, indices):
+        """With all cells and these globals here already: if the card breaks off, it does so before anything uses them."""
+        self.holding = True
+        try:
+            if self.list is None:
+                self._read(self.place_cells, self.words * self.nodes, np.uint32)
+            else:
+                self.list.ask_for_all()
+            for index in indices:
+                self._read(self.places[index], self.sizes[index], np.float32)
+            self.holding = False
+            yield
+        finally:
+            self.holding, self.held = False, {}
 
     def set_flags(self, cells):
         cells = cells.reshape(self.channels, self.nodes)

@@ -42,6 +42,7 @@ class GpuBackend(FastBackend):
         self.lost = []  # steps whose equations the card did not solve
         self.kept, self.patient = 0, True  # the step whose state Python has too; False: Studio, see advance
         self.model, self.tried = None, None  # what runs, for _try_a_copy; the plan that was tried
+        self.inside = False  # advance, which goes on by itself where the card breaks off
         self.watched = False  # whether sums are kept after every step, see watch
 
     def __reduce__(self):
@@ -49,7 +50,10 @@ class GpuBackend(FastBackend):
 
     def details(self):
         """The card, or why the model does not run there."""
-        return {"refusal": self.refusal} if self.refusal else {"card": card().name}
+        try:
+            return {"refusal": self.refusal} if self.refusal else {"card": card().name}
+        except UnsupportedError as error:  # there is none, or not any more
+            return {"refusal": str(error)}
 
     def _new_core(self, *arguments):
         if self.refusal is None:
@@ -81,10 +85,16 @@ class GpuBackend(FastBackend):
         If the card breaks off, its state is lost, and the compiled core repeats the steps since the last one that Python knows.
         Without ``patient``, ``CardLostError`` leaves that to the caller, see :meth:`abandon`, and the compiled core also takes
         over if the shaders are not ready in time."""
+        self.model, self.inside = weakref.ref(model), True
+        try:
+            self._advance(model, steps, sync)
+        finally:
+            self.inside = False
+
+    def _advance(self, model, steps, sync):
         before = model._step
         if not self.ahead:
             self.kept = before
-        self.model = weakref.ref(model)
         while True:
             try:
                 return super().advance(model, steps - (model._step - before), sync)
@@ -105,6 +115,35 @@ class GpuBackend(FastBackend):
     def _repeat(self, model, error):
         warnings.warn(f"{error}; the compiled core goes on from step {self.kept}", RuntimeWarning, stacklevel=4)
         self.abandon(model, error)
+
+    def export(self):
+        """As ``FastBackend.export``, as a whole or not at all."""
+        if self.running:
+            self.look(self._export)
+        else:
+            super().export()
+
+    def _export(self):
+        if not self.on_card:
+            super().export()
+            return
+        names = self._names()
+        with self.core.hold([place for key, place in self._places.items() if key in names]):
+            super().export()
+
+    def look(self, read):
+        """If the card breaks off, the compiled core repeats the steps up to this one, and ``read`` begins again."""
+        try:
+            return read()
+        except CardLostError as error:
+            if self.inside or not self.patient:  # advance or Studio go on from here
+                raise
+            model = self.model()
+            end = model._step
+            self._repeat(model, error)
+            while model._step < end:
+                model._advance_a_while(end - model._step)
+            return read()
 
     def abandon(self, model, error):
         """After the card broke off: back to the last state that Python knows, with the compiled core."""
@@ -271,6 +310,7 @@ class GpuBackend(FastBackend):
         again = self.on_card and self.ahead and self.table is not None
         known = int(self.lgca.maxlabel) if again else 0
         self.export()
+        again = again and self.on_card  # else the compiled core has taken over
         try:
             yield again
         finally:

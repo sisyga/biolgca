@@ -433,8 +433,7 @@ class SimulationRunner:
         if backend is not None and backend.ahead:
             observing = [observer for observer in self.observers if self._observes(observer, step)]
             if all(_reads_core(observer) for observer in observing):  # cheaper than all arrays
-                for observer in observing:
-                    observer._read_core(self.lgca, backend, step)
+                backend.look(lambda: [observer._read_core(self.lgca, backend, step) for observer in observing])
                 return
             backend.export()
         for observer in self.observers:

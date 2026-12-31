@@ -142,7 +142,7 @@ class CellList:
             return own.view(dtype)[:rows]
         if self.buffer is None or rows == 0:
             return np.zeros(rows, dtype=dtype)
-        return self.core.card.read(self.buffer, 4 * (HEAD + (pair + int(self.head[_SIDE])) * self.length), 4 * rows).view(dtype)
+        return self.core.ask(self.buffer, 4 * (HEAD + (pair + int(self.head[_SIDE])) * self.length), 4 * rows).view(dtype)
 
     def _put(self, pair, words):
         self.waiting[pair + int(self.read_head()[_SIDE])] = np.ascontiguousarray(words)
@@ -198,7 +198,18 @@ class CellList:
         if not count:
             return np.zeros(0, dtype=np.int64)
         self.write_head(_LOGGED, 0)
-        return self.core.card.read(self.core.buffer, 4 * self.log, 4 * count).view(np.float32).astype(np.int64)
+        return self._logged(count).view(np.float32).astype(np.int64)
+
+    def _logged(self, count):
+        return self.core.ask(self.core.buffer, 4 * self.log, 4 * count)
+
+    def ask_for_all(self):
+        """See :meth:`~lgca.gpu.core.GpuCore.hold`."""
+        for pair in (self.node, self.channel, *self.traits):
+            self.read(pair)
+        self.known_labels()
+        if self.head[_LOGGED]:
+            self._logged(int(self.head[_LOGGED]))
 
     # ------------------------------------------------------------------------------------- shaders of a step
 
