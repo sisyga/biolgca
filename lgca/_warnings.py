@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 import sysconfig
+import threading
 import warnings
 
 _PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -60,6 +62,24 @@ def is_user_code(filename) -> bool:
     return not any(path == root or path.startswith(root + os.sep) for root in _LIBRARY_DIRS)
 
 
+_silence = threading.local()  # not warnings.catch_warnings, which would silence the models of other threads too
+
+
+@contextlib.contextmanager
+def silent():
+    """No warnings of the library in this thread: for trying what a rule would do in a case that may never come."""
+    before, _silence.on = is_silent(), True
+    try:
+        yield
+    finally:
+        _silence.on = before
+
+
+def is_silent() -> bool:
+    """Whether this runs within :func:`silent`."""
+    return getattr(_silence, "on", False)
+
+
 def is_error(category) -> bool:
     """Whether the warning filters turn every warning of ``category`` into an error now."""
     for action, message, filtered, module, lineno in warnings.filters:
@@ -70,6 +90,8 @@ def is_error(category) -> bool:
 
 def warn_user(message, category=UserWarning):
     """Warn and point at the first caller outside the lgca package."""
+    if is_silent():
+        return
     if sys.version_info >= (3, 12):
         warnings.warn(message, category, skip_file_prefixes=(_PACKAGE_DIR + os.sep,))
         return

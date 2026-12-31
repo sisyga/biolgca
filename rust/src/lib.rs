@@ -28,12 +28,12 @@ fn wrong(message: &str) -> PyErr {
 struct Core(Machine);
 
 /// The number of the interface between this package and `lgca/fast`: raised with every change of what they exchange.
-const INTERFACE: u32 = 3;
+const INTERFACE: u32 = 4;
 
 /// More would not fit into the memory anyway; the number of lanes times their width has to stay within `usize`.
 const MOST_REGISTERS: usize = 1 << 20;
 
-type Works = Vec<(i32, usize, Vec<usize>, Vec<Option<usize>>, Vec<f64>)>;
+type Works = Vec<(i32, usize, Vec<usize>, Vec<Option<usize>>, Vec<f64>, u32)>;
 
 #[pymethods]
 impl Core {
@@ -222,7 +222,7 @@ impl Core {
     }
 
     /// `instead_of`: the number of a program that is not needed any more. `stages`: for every stage the work before it,
-    /// `(code, table, inputs, outputs, weights)`, its code, and what it goes through. `sums`: the sums over neighbours
+    /// `(code, table, inputs, outputs, weights, stream of random numbers)`, its code, and what it goes through. `sums`: the sums over neighbours
     /// that the code asks for by their number, `(table, weights)`. `finish`: what the program leaves in the table of
     /// cells, `(version, alive, channel, traits)`.
     #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -248,10 +248,10 @@ impl Core {
         let mut filled = vec![0; m.globals.len()];
         for (before, code, over) in stages {
             let mut works = vec![];
-            for (kind, table, inputs, outputs, weights) in before {
+            for (kind, table, inputs, outputs, weights, stream) in before {
                 let outputs: Vec<usize> = outputs.into_iter().map(|o| o.unwrap_or(NOWHERE)).collect();
                 versions += (kind == 9) as usize;
-                let work = Between { code: kind, table, inputs, outputs, weights };
+                let work = Between { code: kind, table, inputs, outputs, weights, stream: stream as u64 };
                 if !fits(&work, m, versions - (kind == 9) as usize, &filled) {
                     return Err(wrong("a step between two stages does not fit the lattice"));
                 }
@@ -423,6 +423,7 @@ fn check(code: &[i32], machine: &Machine, sums: &[Sum], free: std::ops::Range<us
             82 => outs == 1 && ins == 2,
             83 => outs == 1 && ins == 1,
             90 => outs == 1 && ins == 3,
+            97 => outs == 0 && ins == 1,
             84 | 86 => (1..=512).contains(&outs) && ins == 1,
             88 => (1..=64).contains(&outs) && ins == outs + 1,
             85 | 87 | 89 => (1..=512).contains(&outs) && ins == outs + 1,
@@ -440,6 +441,7 @@ fn check(code: &[i32], machine: &Machine, sums: &[Sum], free: std::ops::Range<us
             8 => size == Some(machine.nodes),
             96 => size == Some(machine.nodes) && input.get(1).is_some_and(|&k| (0..sums.len() as i32).contains(&k)),
             9 => size == Some(0) && (version() == over || version() + 1 == over),
+            97 => index >= 0,
             91 => loops.is_empty(), // one count of the repetitions
             92 => loops.pop().is_some_and(|start: usize| (at - 3 - outs - ins).checked_sub(start) == usize::try_from(index).ok()),
             _ => true,
@@ -452,7 +454,7 @@ fn check(code: &[i32], machine: &Machine, sums: &[Sum], free: std::ops::Range<us
         }
         if operation < 5 || (6..=9).contains(&operation) || operation == 92 {
             input = &input[1.min(ins)..];
-        } else if operation == 96 {
+        } else if matches!(operation, 96 | 97) {
             input = &[];
         }
         let written = if operation == 92 { &input[..input.len().min(2)] } else { out };

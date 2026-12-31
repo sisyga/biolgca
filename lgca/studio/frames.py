@@ -19,11 +19,12 @@ class Look:
     cell table (``LatticeState``), never through ``lgca.nodes``, which would build lists of labels.
     """
 
-    def __init__(self, lgca):
+    def __init__(self, lgca, traits=None):
+        """``traits``: the present ones of all living cells, by name, if the model does not know them yet."""
         self.lgca = lgca
         self.dims = tuple(int(size) for size in lgca.dims)
         self.interior = tuple(slice(lgca.r_int, lgca.r_int + size) for size in self.dims)
-        self._traits: dict[str, np.ndarray] = {}
+        self._traits: dict[str, np.ndarray] = dict(traits or {})
 
     @functools.cached_property
     def state(self):
@@ -62,10 +63,10 @@ class Look:
         """The trait of every cell, in the order of the cell table."""
         from ..cells import UnknownTraitError
 
-        if self.cells is None:
-            raise UnknownTraitError(f"the cells of this model have no trait {name!r}: only cells with an "
-                                    "identity carry traits")
         if name not in self._traits:
+            if self.cells is None:
+                raise UnknownTraitError(f"the cells of this model have no trait {name!r}: only cells with an "
+                                        "identity carry traits")
             self._traits[name] = self.cells[name]
         return self._traits[name]
 
@@ -188,7 +189,7 @@ def measure(lgca, fields=(), look=None, totals=None) -> dict[str, float]:
             values[f"trait:{name}"] = float(trait.mean()) if number else math.nan
             values[f"trait_sd:{name}"] = float(trait.std()) if number else math.nan
         if "family" in lgca.props:
-            values["families"] = len(np.unique(look.cells["family"]))
+            values["families"] = len(np.unique(look.trait("family")))
     return values
 
 

@@ -52,7 +52,7 @@ the 30 September review are done, apart from the items below:
   the rules.
 
 - Compiled core (`architecture.md`, "Compiled core"). To release it: a trusted publisher for the project `biolgca-core` on
-  PyPI (repository `sisyga/biolgca`, workflow `core-wheels.yml`, environment `pypi`), then the tag `core-v0.2.0`, and the
+  PyPI (repository `sisyga/biolgca`, workflow `core-wheels.yml`, environment `pypi`), then the tag `core-v0.3.0`, and the
   version of biolgca with the extra `fast` after that. With the release of 3.0, publish the page of Studio from `master`
   (`.github/workflows/pages.yml` says how), and take "Version 3.0, before its release" out of README.md and
   getting_started.rst, and the notes on the preview out of studio.rst and running_faster.rst. Rules that a student may write and that still run in NumPy, in

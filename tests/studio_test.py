@@ -210,6 +210,40 @@ def test_a_script_repeats_the_run_with_what_was_changed_on_the_way(identifier, b
 
 
 @pytest.mark.needs_threads
+def test_a_script_leaves_out_what_was_changed_and_changed_back(browser):
+    page = browser()
+    made = gallery.document("start:flocking", page.assets)
+    changed = copy.deepcopy(made)
+    nudged(changed["model"]["dynamics"]["operators"], 0.5)
+    page.ask("sync", document=made)
+    page.ask("step", n=2)
+    page.ask("sync", document=changed)
+    page.ask("sync", document=made)
+    page.ask("step", n=2)
+    script = export.write("python", {"document": made}, page.assets, page.session)[1].decode()
+    assert "changes" not in script and "steps=4" in script
+
+
+@pytest.mark.needs_threads
+@pytest.mark.parametrize("backend", ["numpy", "fast"])
+@pytest.mark.parametrize("identifier", ["start:evolution", "zoo:clonal_go_or_grow"])
+def test_every_step_is_measured_as_it_is(identifier, backend, browser):
+    """Also where the compiled core keeps the cells and their traits to itself."""
+    page = browser()
+    made = gallery.document(identifier, page.assets)
+    made["studio"]["backend"] = backend
+    page.ask("sync", document=made)
+    page.ask("step", n=12)
+    history = page.session.history
+    model = build_model(spec_of(made, page.assets), backend=backend if core_version() else "numpy")
+    for step in range(13):
+        for name, value in measure(model.lgca, made["model"]["state"]["fields"]).items():
+            assert history.values[name][step] == pytest.approx(value, rel=1e-9, nan_ok=True), (name, step)
+        model.step()
+    assert len(set(history.values["trait_sd:r_b"])) > (10 if identifier == "start:evolution" else 1)
+
+
+@pytest.mark.needs_threads
 @pytest.mark.skipif(core_version() is None, reason="needs the compiled core")
 def test_the_page_learns_on_the_way_which_rules_numpy_runs(browser):
     """The first step of the tumour spheroid stirs its medium, which needs NumPy; the other rules stay in the core."""

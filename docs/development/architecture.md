@@ -56,8 +56,12 @@ without a second version of any rule:
    the nodes (or cells) being implied. NumPy's functions, called with them, note down an operation. `lgca.fast.state` and
    `lgca.fast.cells` are the `LatticeState` and the cell table over such arrays; while a rule is recorded, they stand in
    for the real ones. An answer that Python needs at once (`if np.any(...)`) is taken from the present choice and becomes a
-   guard: where it turns out otherwise, the step stops, is taken back, and the other branch is recorded. What cannot be
-   recorded raises `TraceError`, and NumPy runs the rule; its text is the reason in `report()`. `lgca.fast.outside` looks
+   guard: where it turns out otherwise, the step stops, is taken back, and the other branch is recorded. If the answer
+   depends on random numbers of the step, the program of the other branch has to draw the same ones: with new ones, a rare
+   event would be drawn twice and be lost most of the time. So every draw of such a rule has a stream of its own,
+   numbered in the order in which the rule asks. NumPy cannot repeat these numbers, so the other branches are recorded
+   before the first step (`_other_branches`), and if one of them needs NumPy, NumPy runs the rule from the start. What
+   cannot be recorded raises `TraceError`, and NumPy runs the rule; its text is the reason in `report()`. `lgca.fast.outside` looks
    for what a function uses besides the state, so that rules with a memory are not recorded.
 2. **Plan.** `lgca.fast.program` sorts the operations of all rules in a row into stages: within a stage every node can
    be computed on its own, from what earlier stages have stored for it and its neighbours; sums over the lattice or over
@@ -68,7 +72,7 @@ without a second version of any rule:
    is then known (no cells, no births, a single arrangement) and leaves out the operations on which nothing unknown
    depends. The cells of identity-based models are a table (`population.rs`); a division appends rows and makes a new
    version of the table, for which the sums over the cells are computed again. The random numbers of a block depend on
-   the seed, the step, the stage and the block. Several threads share the blocks, 16 at a time (`team.rs`); they start
+   the seed, the step, the stage or the draw, and the block. Several threads share the blocks, 16 at a time (`team.rs`); they start
    with each call from Python and end with it. Nothing that is computed may depend on the thread: random numbers belong
    to blocks, or to chunks of 2048 nodes for the draws among the cells of a node, and sums over the lattice are added up
    by chunks. The field solvers use one thread, and so does WebAssembly. `lgca.fast.table` moves the cells and traits

@@ -739,8 +739,10 @@ class LatticeState:
 
     def _warn_once(self, topic, message):
         """Warn about ``topic`` once per operator and model (every time for a state used outside a step)."""
-        from ._warnings import warn_user
+        from ._warnings import is_silent, warn_user
 
+        if is_silent():  # nor count as shown
+            return
         shown = None if self._owner is None else self._owner.__dict__.setdefault("_contract_breaches", set())
         if shown is None or topic not in shown:
             warn_user(message)
@@ -750,8 +752,11 @@ class LatticeState:
     def _breach(self, operation, kind):
         """Warn that the rule did what its kind does not allow (once per operator, but every time where the warning
         is an error); keep the law of ``kind``."""
-        from ._warnings import is_error, warn_user
+        from ._warnings import is_error, is_silent, warn_user
 
+        if is_silent():  # nor count as shown
+            self._law = kind
+            return
         owner = self._owner
         shown = None if owner is None else owner.__dict__.setdefault("_contract_breaches", set())
         if shown is None or operation not in shown or is_error(ContractWarning):

@@ -791,8 +791,11 @@ class Session:
     def _measure(self, again=False) -> None:
         if again or self.history.wants(self.step_number):
             backend, fields = self.model.backend, self.model.spec.state.fields
-            if backend is not None and backend.ahead and backend.written.isdisjoint(fields):
-                look, totals = Look(self.model.lgca), backend.measure()  # without a copy of all cells
+            table = None if backend is None else backend.table
+            if (backend is not None and backend.ahead and backend.written.isdisjoint(fields)
+                    and not (table is not None and getattr(backend, "on_card", False))):
+                # without a copy of all cells; but the traits are those of the cells that live now
+                look, totals = Look(self.model.lgca, None if table is None else table.living_traits()), backend.measure()
             else:
                 look, totals = self._look(), None
             self.history.add(self.step_number, measure(self.model.lgca, fields, look, totals))

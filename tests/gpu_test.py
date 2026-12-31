@@ -46,7 +46,7 @@ def draws(operation, given, outs=1, seed=1):
 def results(operations, constants, wanted, seed=1):
     """The registers ``wanted`` after ``operations``, each (number, registers for the results, registers it reads)."""
     core = GpuCore(NODES, 1, False)
-    core.set_moves(np.zeros((1, 1, 1), dtype=int), np.zeros((1, 1, 1), dtype=int), np.zeros(NODES, dtype=int))
+    core.set_moves(np.zeros((1, 1, 1), dtype=np.int64), np.zeros((1, 1, 1), dtype=np.int64), np.zeros(NODES, dtype=np.int64))
     places, code = [core.add_global(NODES) for _ in wanted], []
     for operation, out, given in operations:
         code += [operation, len(out), len(given), *out, *given]
@@ -414,6 +414,22 @@ def test_studio_on_the_card(name):
             page.session.close()
 
 
+def test_no_step_is_missing_in_studio_where_the_core_takes_over():
+    from studio_test import Browser
+
+    document, assets = example("example:tumour_spheroid")  # NumPy stirs its medium
+    document["studio"] = {**document.get("studio", {}), "backend": "gpu"}
+    page = Browser()
+    try:
+        page.session.assets = assets
+        page.ask("sync", document=document)
+        page.ask("step", n=6)
+        assert page.session._backend() == "fast"
+        assert list(page.session.history.steps) == page.series() == list(range(7))
+    finally:
+        page.session.close()
+
+
 def test_studio_does_not_wait_long_for_the_driver(monkeypatch):
     from studio_test import Browser, make_spec
 
@@ -745,7 +761,7 @@ def test_cells_with_scores_of_their_own_share_the_channels(size, count, spread):
     code = [6, 1, 1, registers + count + 1, 0, 2, 0, 2, selected, registers + count]  # the channel says which cell this is
     for k, place in enumerate(own):
         code += [62, 1, count + 1, registers + count + 2, registers + count + 1, *(c * size + k for c in range(count)), 2, 0, 2, place, registers + count + 2]
-    stages = [([], np.array(code, dtype=np.int32), 1), ([(8, 1, [selected, *own], [out], [10.0])], np.zeros(0, dtype=np.int32), 0)]
+    stages = [([], np.array(code, dtype=np.int32), 1), ([(8, 1, [selected, *own], [out], [10.0], 1)], np.zeros(0, dtype=np.int32), 0)]
     program = core.add_program(stages, constants, registers + count + 3, [], [], None, (1, None, out, []))
     assert core.run_program(program, 1, 1, 1, False) == (1, -1)
     where, labels = core.table()

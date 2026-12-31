@@ -122,6 +122,7 @@ pub struct Between {
     pub inputs: Vec<usize>,
     pub outputs: Vec<usize>,
     pub weights: Vec<f64>,
+    pub stream: u64, // of random numbers, one for every draw of the rule
 }
 
 pub struct Stage {
@@ -244,12 +245,10 @@ impl Machine {
         if let Some(population) = &mut self.population {
             population.begin();
         }
-        let mut works = 1 << 20; // the works have streams of random numbers behind those of the stages
         let mut sorted = !p.stages.iter().any(|stage| stage.short.iter().any(Option::is_some)); // no need for `kinds`
         for (index, stage) in p.stages.iter().enumerate() {
             for work in &stage.before {
-                works += 1;
-                if !between(work, &mut self.globals, &mut self.population, team, &|chunk| Rng::new(seed, step, works, chunk)) {
+                if !between(work, &mut self.globals, &mut self.population, team, &|chunk| Rng::new(seed, step, WORKS + work.stream, chunk)) {
                     return Some(TOO_MANY);
                 }
             }
@@ -267,7 +266,7 @@ impl Machine {
             let (kinds, workers) = (Parts::of(&mut self.kinds), Parts::of(&mut self.workers));
             let sort = !std::mem::replace(&mut sorted, true);
             let pass = Pass {
-                nodes: self.nodes, channels: self.channels, step: step as f64, cells: &self.cells, globals: &globals, tables: &self.tables,
+                nodes: self.nodes, channels: self.channels, step: step as f64, random: (seed, step), cells: &self.cells, globals: &globals, tables: &self.tables,
                 sums: &p.sums, population: self.population.as_ref(), version: stage.over, fixed: p.registers,
                 next: match &mut self.next {
                     Cells::One(next) => Next::One(Parts::of(next)),
@@ -462,6 +461,10 @@ fn floor_divide(a: f64, b: f64) -> f64 {
     }
 }
 
+/// The streams of random numbers of the works, and of draws with one of their own, lie behind those of the stages.
+const WORKS: u64 = 1 << 20;
+const DRAWS: u64 = 1 << 21;
+
 /// The random numbers for every chunk of a work.
 pub type Streams<'a> = dyn Fn(u64) -> Rng + Sync + 'a;
 
@@ -548,6 +551,7 @@ struct Pass<'a> {
     nodes: usize,
     channels: usize,
     step: f64,
+    random: (u64, u64), // the seed and the step, for streams of random numbers
     cells: &'a Cells,
     next: Next,
     globals: &'a [Parts<f64>],
@@ -599,7 +603,7 @@ pub fn evaluate(operation: i32, operands: &[f64]) -> f64 {
     let mut code = vec![operation, 1, operands.len() as i32, 0];
     code.extend(1..=operands.len() as i32);
     let pass = Pass {
-        nodes: 0, channels: 0, step: 0.0, cells: &Cells::One(vec![]), next: Next::One(Parts::of(&mut [])), globals: &[], tables: &[], sums: &[],
+        nodes: 0, channels: 0, step: 0.0, random: (0, 0), cells: &Cells::One(vec![]), next: Next::One(Parts::of(&mut [])), globals: &[], tables: &[], sums: &[],
         population: None, version: 0, fixed: usize::MAX,
     };
     let mut block = Block { pass: &pass, registers: registers.as_mut_ptr(), start: 0, width: LANE, scratch: &mut Scratch::default() };
@@ -780,6 +784,10 @@ impl Block<'_> {
                     self.where_needed(out[0], input.get(1), |i| rng.gamma(shape[i]));
                 }
                 93 => self.categorical(out[0], input, rng),
+                97 => {
+                    let (seed, step) = self.pass.random;
+                    *rng = Rng::new(seed, step, DRAWS + input[0] as u64, (self.start / LANE) as u64);
+                }
                 91 => {
                     self.set(out[0]).fill(f64::NAN);
                     *self.set(out[1]) = *self.get(input[0]);

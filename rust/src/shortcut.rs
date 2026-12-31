@@ -68,6 +68,9 @@ impl Shortcut {
             read.push(operands);
         }
         for index in (0..instructions.len()).rev().filter(|&k| !matches!(instructions[k].1[0], 0..=1)) {
+            if instructions[index].1[0] == 97 {
+                needed[index] = needed.get(index + 1) == Some(&true); // the stream of the draw behind it
+            }
             if needed[index] {
                 read[index].iter().filter(|v| v.known.is_none()).filter_map(|v| v.by).for_each(|by| needed[by] = true);
             }
@@ -178,7 +181,7 @@ fn split(code: &[i32]) -> Vec<(usize, &[i32])> {
     while at < code.len() {
         let (operation, outs, ins) = (code[at], code[at + 1] as usize, code[at + 2] as usize);
         let named = match operation {
-            0..=1 | 6..=9 | 96 => ins, // globals, channels and the like only
+            0..=1 | 6..=9 | 96 | 97 => ins, // globals, channels and the like only
             2..=4 => 1,
             _ => 0,
         };

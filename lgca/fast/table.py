@@ -173,8 +173,19 @@ class CellTable:
         nodes[slots] = labels
         return nodes.reshape(self.engine.dims + (self.K,))
 
+    def living_traits(self) -> dict:
+        """The traits of the cells that live now, one value per cell; the positions of the cells stay in the core."""
+        self._export_traits()
+        labels, _ = self.table()
+        return {name: trait_array(self.lgca, name).values[labels] for name in self.lgca.props}
+
     def export(self) -> None:
         """Bring cells, traits and families of the model up to date."""
+        self._export_traits()
+        self._export_cells()
+
+    def _export_traits(self) -> None:
+        """The traits and families of all labels, also of those given since the last time."""
         lgca, core = self.lgca, self.core
         count, families = core.counters()
         for name, index in self.traits.items():
@@ -190,7 +201,6 @@ class CellTable:
                 trait.extend(own[old - first:])
         lgca.maxlabel = count - 1
         self._export_families()
-        self._export_cells()
         self.counters = count - 1, int(getattr(lgca, "maxfamily", 0))
         if self.counters[1] != families and hasattr(lgca, "family_props"):
             raise RuntimeError(f"the core has {families} families, the model {self.counters[1]}")
