@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import threading
+import warnings
 from dataclasses import replace
 
 import numpy as np
@@ -12,7 +13,7 @@ import pandas as pd
 import pytest
 
 from lgca import explore, interaction
-from lgca.lattice_state import LatticeState
+from lgca.lattice_state import ContractWarning, LatticeState
 from lgca.model import (
     AnalysisSpec,
     ModelSpec,
@@ -329,3 +330,25 @@ def test_numpy_runs_a_rule_from_the_start_if_a_rare_branch_needs_it(case):
             first += 1
         seen.append((first, LatticeState(compiled.lgca).field("count").tolist()))
     assert seen[0] == seen[1] and 3 < seen[0][0] < 1000
+
+
+@pytest.mark.parametrize("backend", ["numpy", "fast"])
+def test_a_rule_is_warned_about_what_it_does_and_not_about_what_it_might_do(backend):
+    """The core records rare branches beforehand; one that breaks the contract of the rule is reported once it is taken."""
+    @interaction(kind="reorientation", families=("classical",))
+    def cells_die_rarely(state, p=5e-5):
+        event = state.rng.random(state.dims) < p
+        if event.any():
+            state.set_field("events", state.field("events") + event)
+            state.remove_cells(np.where(event, 1.0, 0.0)[..., None])
+
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("always")
+        compiled = build_model(model(cells_die_rarely(), dims=(20, 20), seed=3, fields={"events": np.zeros((20, 20))}),
+                               backend=backend)
+        happened = []
+        for _ in range(200):
+            compiled.advance(1)
+            happened.append(LatticeState(compiled.lgca).field("events").any())
+            assert bool(shown) == happened[-1]
+    assert 1 < sum(happened) < 199 and len(shown) == 1 and issubclass(shown[0].category, ContractWarning)

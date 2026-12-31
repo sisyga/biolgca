@@ -13,7 +13,7 @@ import numpy as np
 from scipy.sparse.linalg import cg
 
 from .. import mutations, switching
-from .._warnings import warn_user
+from .._warnings import silent, warn_user
 from ..blocks.operators import BlocksOperator, _compile_for, _plain_values
 from ..fields import PDEOperator
 from ..lattice_state import UnknownFieldError, _pad_field, channel_mask
@@ -578,7 +578,8 @@ class FastBackend:
                 if other not in known and segment.tried < _OTHERS:
                     segment.tried += 1
                     try:
-                        traced, _ = self._traced(segment, step, other)
+                        with silent():  # a warning would tell of something that has not happened
+                            traced, _ = self._traced(segment, step, other)
                     except (ValueError, ArithmeticError):  # the choice is a check
                         known[other] = False
                         continue
