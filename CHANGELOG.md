@@ -69,6 +69,11 @@ except for one example (see Changed) and one model of the zoo (see Fixed).
 
 ### Fixed
 
+- Steady fields (`PDESpec` with `solver="steady"`) are right where a reaction with a strong rate holds the field at a value
+  at a few nodes, such as blood vessels, and everything else in the equation is linear: production, or uptake without
+  `saturation`. The iterative solvers (3D, more than 20,000 nodes, or with pyamg) stopped too early there, without a
+  warning: an error of up to a few percent of the field with a rate of 1e3, and with 1e6 the cells could have no effect at all. Also in
+  2.0 to 2.2. Uptake with `saturation`, as in the example `tumour_spheroid`, and the backend `"direct"` were not affected.
 - The zoo model `phenotypic_plasticity` drew the starting κ of its cells and their first deaths from the same random
   numbers, so that the cells with the lowest κ died in the first step: in 200 runs the mean κ after it was +0.81 instead
   of about 0, and still +1.37 instead of +0.96 after 30 steps. The three regimes stay as they were; the same seed gives
@@ -202,11 +207,6 @@ same seed.
 
 ### Fixed
 
-- Steady fields (`PDESpec` with `solver="steady"`) are right where a reaction with a strong rate holds the field at a value
-  at a few nodes, such as blood vessels, and everything else in the equation is linear: production, or uptake without
-  `saturation`. The iterative solvers (3D, more than 20,000 nodes, or with pyamg) stopped too early there, without a
-  warning: an error of up to a few percent of the field with a rate of 1e3, and with 1e6 the cells could have no effect at all. Also in
-  2.0 to 2.2. Uptake with `saturation`, as in the example `tumour_spheroid`, and the backend `"direct"` were not affected.
 - Reorientation with volume exclusion works at any density on the Moore lattice
   and with many rest channels. All cues stopped with "Candidate states require
   ... bytes" once a node held 6 to 21 cells in 27 channels, and
