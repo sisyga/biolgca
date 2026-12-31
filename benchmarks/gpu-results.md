@@ -1,12 +1,11 @@
 # biolgca on the graphics card: what runs and how fast
 
-State of 2026-12-30. Models without individual cells are in `develop`; individual cells are on branch `claude/project-thread-pfshcp`. Use: `model.use_backend("gpu")` or
-`build_model(spec, backend="gpu")`, with `pip install wgpu`.
+State of 2026-12-30. Use: `model.use_backend("gpu")` or `build_model(spec, backend="gpu")`, with
+`pip install "biolgca[fast,gpu]"`.
 
 Milliseconds per step on lattices of about a million nodes (the start of each example is repeated to fill the lattice),
 on SimonsPC (Radeon RX 6700 XT, Ryzen 7 5800X), in the browser of the Claude app. "CPU" is the compiled core of the
-public Studio page, which uses one processor core. The compiled core on the desktop was not measured here; in an
-earlier test with the alignment model it took 91 ms on one core.
+public Studio page, which uses one processor core; for the desktop see "From a Python script".
 
 | Example | GPU | CPU (browser) | Factor |
 |---|---|---|---|
@@ -40,6 +39,29 @@ earlier test with the alignment model it took 91 ms on one core.
 | zoo:allee_effect | 0.21 | 173 | 820 |
 | zoo:excitable_media | 0.45 | 477 | 1060 |
 | zoo:jamming | 0.81 | 204 | 250 |
+
+## From a Python script
+
+The same computer without a browser: Python 3.13 on Windows 11, `wgpu` 0.33 with Vulkan, and the compiled core with up to
+8 threads. Milliseconds per step of `model.advance`. Direct3D 12 takes the same time within about 20 %.
+
+| Example | Lattice | GPU | Compiled core | Factor |
+|---|---|---|---|---|
+| start:flocking | 100² | 0.12 | 0.58 | 5 |
+| start:flocking | 300² | 0.35 | 2.4 | 7 |
+| start:flocking | 1000² | 4.3 | 27 | 6 |
+| start:flocking | 4000² | 56 | 425 | 8 |
+| start:slime_mould | 100² | 0.28 | 0.92 | 3 |
+| start:slime_mould | 300² | 0.64 | 5.0 | 8 |
+| start:slime_mould | 1000² | 3.9 | 50 | 13 |
+| start:evolution (individual cells) | 100² | 0.92 | 3.0 | 3 |
+| start:evolution (individual cells) | 1000² | 17 | 50 | 3 |
+| start:tumour_3d | 26³ | 0.15 | 0.68 | 5 |
+| start:tumour_3d | 100³ | 4.4 | 47 | 11 |
+| start:tumour_3d | 200³ | 38 | 480 | 13 |
+
+All 41 examples run with `backend="gpu"`, 38 of them on the card. Shaders of a new model take at most 0.5 s with Vulkan
+and 1 s with Direct3D 12, once per process.
 
 ## Models with individual cells
 

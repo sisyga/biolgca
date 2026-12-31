@@ -107,6 +107,8 @@ _SHORT_STEP = 2.0**-10  # from here on the search ends where the residual does n
 _ARMIJO = 1e-4
 _ETA_MAX = 0.1
 _ESTIMATE_RTOL = 0.1
+# a few nodes with a strong rate hold the field where what they leave of the right side is below this fraction of it
+_HELD = 0.1
 _ROUNDING = 32 * np.finfo(float).eps
 # the derivative of a reaction is a forward difference with this step relative to c (floored where the reaction
 # enhances itself, see _FieldEquation.derivative)
@@ -987,7 +989,8 @@ class PDEOperator(FieldOperator):
         _ESTIMATE_RTOL. The iteration stops after a full step whose estimate is at most ``rtol`` times the
         largest value of c (but not less than ``rtol`` times its largest value at the start), or when F is
         as small as rounding makes it, or after a first iteration that was Picard's (``d`` the loss rate)
-        and left the terms unchanged, so that the problem was linear. The estimate is an error of c, so it
+        and left the terms unchanged, so that the problem was linear (a steady one only if it was solved by
+        factors: how well an iterative solver did depends on the matrix). The estimate is an error of c, so it
         does not loosen when a fixed boundary value dominates ``right``, as a residual relative to ``right``
         does. After ``max_iterations``, see :meth:`_not_converged`.
         """
@@ -1058,8 +1061,10 @@ class PDEOperator(FieldOperator):
             if not np.all(np.isfinite(F_new)):
                 raise self._non_finite()
             norm_new, largest = _norm(F_new), max(np.max(c_new, initial=0.0), lowest)
-            if equation.at_rounding(c_new, new) or (iteration == 1 and full_step and np.array_equal(d, current.lost)
-                                                     and equation.unchanged(current, new)):
+            solved = self.solver == "implicit" or stats["backend"] == "direct"  # (else see the estimate)
+            if equation.at_rounding(c_new, new) or (solved and iteration == 1 and full_step
+                                                    and np.array_equal(d, current.lost)
+                                                    and equation.unchanged(current, new)):
                 converged, error = True, 0.0
             else:
                 estimate = solve(F_new, np.zeros_like(F_new), _ESTIMATE_RTOL)
@@ -1358,9 +1363,21 @@ class PDEOperator(FieldOperator):
         rtol relative to ``right``.
 
         Where every node has an equation of its own, the solution is exact: a tolerance relative to the largest
-        values would leave small ones wrong, down to 0, from where a reaction may not bring them back."""
+        values would leave small ones wrong, down to 0, from where a reaction may not bring them back.
+
+        A strong rate at a few nodes, e.g. of a reaction that holds the field at a value there, makes ``right``
+        so large at them that a residual of rtol relative to it says nothing about the other nodes. These nodes
+        have almost an equation of their own: a steady solve then starts from ``right / diagonal``, and rtol is
+        relative to what that leaves."""
         if self._separable:
             return self._divide(matrix.diagonal(), right, start)
+        if self.solver == "steady":
+            diagonal = matrix.diagonal()
+            if np.all(diagonal):  # (else see _iterate_from)
+                own = right / diagonal
+                rest = right - matrix @ own
+                if _norm(rest) < _HELD * _norm(right):
+                    return own + self._iterate_from(matrix, rest, start - own, rtol)
         if self.solver == "implicit":
             residual = right - matrix @ start
             size = _norm(residual)

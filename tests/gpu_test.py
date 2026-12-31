@@ -7,6 +7,7 @@ import itertools
 import math
 import re
 import time
+import warnings
 from dataclasses import replace
 
 import numpy as np
@@ -25,7 +26,8 @@ from lgca.gpu.card import CardLostError, card  # noqa: E402
 from lgca.gpu.core import GpuCore  # noqa: E402
 from lgca.gpu.translate import UnsupportedError  # noqa: E402
 from lgca.lattice_state import LatticeState  # noqa: E402
-from lgca.model import build_model  # noqa: E402
+from lgca.model import AnalysisSpec, build_model  # noqa: E402
+from lgca.simulation import DensityRecorder
 
 try:
     card()
@@ -473,7 +475,7 @@ def test_studio_says_why_a_model_does_not_run_on_the_card():
 
 @pytest.fixture
 def breaks(monkeypatch):
-    """``breaks(n)``: the card does not answer any more after ``n`` more questions; it is there again in the next test."""
+    """``breaks(n)``: the card does not answer any more after ``n`` more questions; the next call brings it back."""
     own, left = card(), [math.inf]
     monkeypatch.setattr(card_module, "_CARDS", [own])
     monkeypatch.setattr(card_module, "_MISSING", [])
@@ -485,23 +487,60 @@ def breaks(monkeypatch):
             raise CardLostError(RuntimeError("Device lost"))
         return read(*place)
 
+    def breaks(n):
+        left[0] = n
+        card_module._CARDS[:], card_module._MISSING[:] = [own], []
+
     monkeypatch.setattr(own, "read", answer)
-    return lambda n: left.__setitem__(0, n)
+    return breaks
 
 
 @pytest.mark.parametrize("name", ["start:slime_mould", "start:evolution"])
 def test_the_compiled_core_goes_on_where_the_card_breaks_off(name, breaks):
+    """During the steps, and also while the last state comes back from the card, piece by piece."""
     from lgca.studio.documents import spec_from_document
 
-    model = build_model(spec_from_document(*example(name))[0], backend="gpu")
-    model.advance(7)
-    cells = LatticeState(model.lgca).counts.sum()
-    breaks(3)
-    with pytest.warns(RuntimeWarning, match="goes on from step 7"):
-        model.advance(40)
-    assert model._step == 47 and not model.backend.on_card and "stopped working" in model.backend.refusal
-    assert name == "start:evolution" or LatticeState(model.lgca).counts.sum() == cells
-    assert "stopped working" in card_module.reason_not_to()
+    spec = spec_from_document(*example(name))[0]
+    for answers in range(24):
+        breaks(math.inf)
+        model = build_model(spec, backend="gpu")
+        model.advance(7)
+        cells = LatticeState(model.lgca).counts.sum()
+        breaks(answers)
+        with warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            for _ in range(5):  # in one go, a fast card is done before it breaks off
+                model.step(export=False)
+            model.advance(20)
+        if model.backend.on_card:
+            assert answers > 5
+            break
+        assert model._step == 32 and "stopped working" in model.backend.refusal
+        assert any("goes on from step 7" in str(own.message) for own in said)
+        assert "stopped working" in card_module.reason_not_to()
+        state = LatticeState(model.lgca)
+        assert name == "start:evolution" or state.counts.sum() == cells
+        if name == "start:evolution":
+            assert len(state.cells.label) == state.counts.sum() and state.cells.label.max() <= model.lgca.maxlabel
+        model.advance(3)
+    else:
+        raise AssertionError("the card never got to the end")
+
+
+def test_a_record_is_complete_where_the_card_breaks_off(breaks):
+    from lgca.studio.documents import spec_from_document
+
+    spec = spec_from_document(*example("start:slime_mould"))[0]
+    spec = replace(spec, time=replace(spec.time, steps=6), analysis=AnalysisSpec(observers=[DensityRecorder()]))
+    for answers in range(9):
+        breaks(math.inf)
+        model = build_model(spec, backend="gpu")
+        cells = LatticeState(model.lgca).counts.sum()
+        breaks(answers)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            lgca = model.run(showprogress=False).lgca
+        assert (lgca.dens_t.reshape(7, -1).sum(axis=1) == cells).all()
 
 
 @pytest.mark.parametrize("keeps", [True, False])
@@ -536,6 +575,13 @@ def test_studio_goes_on_where_the_card_breaks_off(keeps, asks, breaks):
         assert page.session._backend() == "fast" and page.frames[-1]["step"] == known + 5
     finally:
         page.session.close()
+
+
+def test_a_model_without_a_card_runs_in_the_core(monkeypatch):
+    monkeypatch.setattr(card_module, "_MISSING", ["no graphics card answers"])
+    model = build_model(many("classical", (20, 20)), backend="gpu")
+    model.advance(3)
+    assert model._step == 3 and model.backend.details() == {"refusal": "no graphics card answers"}
 
 
 def test_a_card_without_room_leaves_the_model_to_the_core(monkeypatch):

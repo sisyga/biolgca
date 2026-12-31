@@ -379,10 +379,10 @@ class _Equation:
                     found += _reduction(layout, scratch, 2, self.far, self.farthest)
                     lines.append(f"if (!(zv <= 0.5) || !(v > 0.0)) {{ {not_yet} }}")
                     lines.append(f"let far = number({place[self.farthest]}u); if (far > {1.2 / (1 - self.rate)!r}) {{ {not_yet} }}")
-                    limit = "0.5e-5 / far"
+                    limit = "0.5e-5 / far"  # more than 1e-5 is not what rounding leaves, which correct() removes
                 else:
                     limit = "1e-5 * margin / d" if reaction is not None else f"{1e-5 * (1 - self.rate)!r}"
-                lines.append(f"if (!(abs(z) <= max({limit}, {'2e-6' if self.unknown else '5e-7'}) * {largest})) {{ {not_yet} }}")
+                lines.append(f"if (!(abs(z) <= max({limit}, {'1e-5' if self.unknown else '5e-7'}) * {largest})) {{ {not_yet} }}")
                 if self.unknown:
                     lines += [f"data[{place[self.rest]}u + i] = bitcast<u32>(r);", f"data[{place[self.slope]}u + i] = bitcast<u32>(d);",
                               f"data[{place[self.far_other]}u + i] = 0u;"]

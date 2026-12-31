@@ -884,6 +884,10 @@ class FastBackend:
             self.fields[name] = values.copy()
             setattr(lgca, name, values if old.shape[:len(self.dims)] == self.dims else _pad_field(lgca, name, values))
 
+    def look(self, read):
+        """What ``read()`` finds in the core, between two calls of :meth:`advance`."""
+        return read()
+
     def measure(self):
         """Cells per species and channel, and the number of occupied nodes, without :meth:`export`."""
         totals, occupied = self.core.measure()
