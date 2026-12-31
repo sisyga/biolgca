@@ -46,7 +46,7 @@ def draws(operation, given, outs=1, seed=1):
 def results(operations, constants, wanted, seed=1):
     """The registers ``wanted`` after ``operations``, each (number, registers for the results, registers it reads)."""
     core = GpuCore(NODES, 1, False)
-    core.set_moves(np.zeros((1, 1, 1), dtype=int), np.zeros((1, 1, 1), dtype=int), np.zeros(NODES, dtype=int))
+    core.set_moves(np.zeros((1, 1, 1), dtype=np.int64), np.zeros((1, 1, 1), dtype=np.int64), np.zeros(NODES, dtype=np.int64))
     places, code = [core.add_global(NODES) for _ in wanted], []
     for operation, out, given in operations:
         code += [operation, len(out), len(given), *out, *given]
