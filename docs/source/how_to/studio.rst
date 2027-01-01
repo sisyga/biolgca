@@ -70,6 +70,11 @@ fields (signals, oxygen, fibres) and the traits of individual cells. A change
 of the rules keeps the cells on the lattice; a change of the setup starts the
 model again.
 
+Another lattice, for example 3D instead of 1D, takes the starting cells and the
+fields along: a colony in the middle becomes a ball, a layer at the edge a wall,
+and the channels are as full as before. Not every model does the same in every
+dimension: a rule may need other parameters there.
+
 See how cells and fields act on each other
 ------------------------------------------
 

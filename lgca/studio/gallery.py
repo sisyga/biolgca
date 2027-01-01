@@ -148,7 +148,7 @@ PUBLISHED_MODELS = {
                 "Steepness κ = -4: crowded cells move instead of resting. Is there still a critical density?"]},
     "evolving_front": {
         "level": "advanced", "view": {"mode": "trait", "trait": "r_b"},
-        "try": ["Mutation > typical size = 0: the front moves at a constant speed.",
+        "try": ["Mutation of daughters > typical size = 0: the front moves at a constant speed.",
                 "Plot the distribution of r_b while the front moves."]},
     "phenotypic_plasticity": {
         "level": "advanced", "view": {"mode": "trait", "trait": "kappa"},

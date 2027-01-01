@@ -6,7 +6,7 @@ import { Icon } from '../icons.js';
 import { LiveSlider } from './controls.js';
 import { StartMap, PLANES } from './map.js';
 import { GEOMETRIES, change, nodeRange, startOf, writeStart, expectedCells, measuredStart, cellLimit, channelCount, capacityOf, dimsOf, extents, radiusUnit, restOf, plural } from './model.js';
-import { startFromStage, startWithOneCell } from './stage-start.js';
+import { startFromStage } from './stage-start.js';
 import { startDrawing } from '../view/tools/drawing.js';
 import { Problems } from './problems.js';
 
@@ -18,15 +18,14 @@ function usual(model, part, channels = 'all') {
   return Number((part * limit).toPrecision(2));
 }
 
-/** Ways to start: `regions(model)` gives them; `types`: how many types of cells they need; `exact`: the way
- *  without volume exclusion, where the number of cells in a region is random. */
+/** Ways to start: `regions(model)` gives them; `types`: how many types of cells they need. */
 const PRESETS = [
   { id: 'everywhere', label: 'Everywhere', short: 'All over', picture: [['r', 0, 0, 1, 1, 0]], regions: (model) => Array.from({ length: model.state.n_species }, (_, species) => ({ shape: 'everywhere', species, density: usual(model, 0.3), channels: 'all' })) },
   { id: 'disc', label: 'Disc in the middle', short: 'Disc', picture: [['d', 0.5, 0.5, 0.26, 0, 0]], regions: (model) => [disc(model, 0, 0.18)] },
   { id: 'edge', label: 'Left edge', picture: [['r', 0, 0, 0.22, 1, 0]], regions: (model) => [box(model, 0, 0, 0.15)] },
   { id: 'halves', label: 'Two halves', types: 2, picture: [['r', 0, 0, 0.5, 1, 0], ['r', 0.5, 0, 0.5, 1, 1]], regions: (model) => [box(model, 0, 0, 0.5, 0.4), box(model, 1, 0.5, 1, 0.4)] },
   { id: 'wound', label: 'A wound', picture: [['r', 0, 0, 0.34, 1, 0], ['r', 0.66, 0, 0.34, 1, 0]], regions: (model) => [box(model, 0, 0, 0.35), box(model, 0, 0.65, 1)] },
-  { id: 'one', label: 'One cell', picture: [['d', 0.5, 0.5, 0.07, 0, 0]], exact: startWithOneCell, regions: (model) => [{ shape: 'disc', species: 0, density: 1, channels: [restOf(model.state) ? GEOMETRIES[model.space.geometry].v : 0], center: middle(model), radius: tidy(0.5 / radiusUnit(model.space)) }] },
+  { id: 'one', label: 'One cell', picture: [['d', 0.5, 0.5, 0.07, 0, 0]], regions: (model) => [{ shape: 'disc', species: 0, density: 1, ...(model.state.volume_exclusion ? {} : { exact: true }), channels: [restOf(model.state) ? GEOMETRIES[model.space.geometry].v : 0], center: middle(model), radius: tidy(0.5 / radiusUnit(model.space)) }] },
 ];
 const middle = (model) => dimsOf(model.space).map((n) => tidy((Math.floor(n / 2) + 0.5) / n));
 const disc = (model, species, radius) => ({ shape: 'disc', species, density: usual(model, 0.7), channels: 'all', center: middle(model), radius: tidy(Math.max(1, Math.round(radius * radiusUnit(model.space))) / radiusUnit(model.space)) });
@@ -102,7 +101,7 @@ export function StartSection({ model, species }) {
   const remove = (index) => { write('Remove region', regions.filter((_, i) => i !== index)); setPicked(Math.max(0, index - 1)); };
   const add = (shape) => { const type = regions[selected]?.species ?? 0; write(`Add ${shapeName(shape, d).toLowerCase()}`, [...regions, shape === 'everywhere' ? { shape, species: type, density: usual(model, 0.2), channels: 'all' } : shape === 'disc' ? disc(model, type, 0.12) : { ...reshape(disc(model, type, 0.15), 'rectangle', model) }]); setPicked(regions.length); };
   const wait = (work) => { setBusy(true); work.catch((error) => toast(error.message, { level: 'error' })).finally(() => setBusy(false)); };
-  const preset = (item) => { if (item.exact && !state.volume_exclusion) { wait(item.exact()); return; } write(`Start: ${item.label.toLowerCase()}`, item.regions(model)); setPicked(0); };
+  const preset = (item) => { write(`Start: ${item.label.toLowerCase()}`, item.regions(model)); setPicked(0); };
   const [busy, setBusy] = useState(false);
   const fromStage = () => wait(startFromStage());
   const summary = start.regions ? (regions.length ? `about ${plural(about, 'cell')}` : 'no cells') : measured ? plural(measured, 'cell') : 'given';

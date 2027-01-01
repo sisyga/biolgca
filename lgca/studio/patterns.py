@@ -16,10 +16,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy import ndimage
 
 VELOCITY_CHANNELS = {"lin": 2, "square": 4, "hex": 6, "cubic": 6, "moore": 26}
 DEFAULT_DIMS = {"lin": (100,), "square": (50, 50), "hex": (50, 50), "cubic": (10, 10, 10), "moore": (10, 10, 10)}
-SCALAR = ("constant", "gradient", "spot", "noise", "stripes")
+SCALAR = ("constant", "gradient", "spot", "area", "noise", "stripes")
 VECTOR = ("direction", "radial", "vortex")
 MAX_CHANNELS = 60_000_000  # nodes x cell types x channels: beyond it the arrays of one state fill gigabytes
 
@@ -212,6 +213,8 @@ def _region_lines(region, lattice, target, path) -> list[str]:
     index = f"{shape}, {f'{species}, ' if lattice.n_species > 1 else ''}{selection}"
     count = "inside.sum()" if shape == "inside" else math.prod(lattice.dims)
     size = f"({count}, {number})" if shape == "inside" else f"{(*lattice.dims, number)}"
+    if region.get("exact") and density == int(density) and not (lattice.volume_exclusion and density >= number):
+        return lines + _exact_lines(int(density), shape, index, count, selection, number, lattice, target)
     scattered = selection.startswith("[")  # NumPy would pair a list of channels with the nodes, so take them in turn
     if scattered:
         lines.append(f"for channel in {selection}:")
@@ -230,6 +233,22 @@ def _region_lines(region, lattice, target, path) -> list[str]:
         mean = repr(_round(density / number))
     lines.append(f"{start}{target}[{index}] += rng.poisson({mean}, {size})")
     return lines
+
+
+def _exact_lines(cells, shape, index, count, selection, number, lattice, target) -> list[str]:
+    """Lines that put the same number of cells on every node, in channels drawn at random."""
+    if lattice.volume_exclusion:
+        size = f"({count}, {number})" if shape == "inside" else f"{(*lattice.dims, number)}"
+        draw, add = f"rng.random({size}).argsort(axis=-1).argsort(axis=-1) < {cells}", "|="
+    elif number == 1:
+        return [f"{target}[{index}] += {cells}"]
+    else:
+        size = count if shape == "inside" else f"{lattice.dims}"
+        draw, add = f"rng.multinomial({cells}, [1 / {number}] * {number}, size={size})", "+="
+    if not selection.startswith("["):
+        return [f"{target}[{index}] {add} {draw}"]
+    return [f"drawn = {draw}", f"for place, channel in enumerate({selection}):",
+            f"    {target}[{index.replace(selection, 'channel')}] {add} drawn[..., place]"]
 
 
 _CHANNEL_WORDS = {"rest": "rest", "velocity": "velocity"}
@@ -276,15 +295,19 @@ def _shape_lines(region, lattice, path) -> tuple[str, list[str]]:
     if shape == "rectangle":
         low = _position(region.get("from"), lattice, 0.0, f"{path}.from")
         high = _position(region.get("to"), lattice, 1.0, f"{path}.to")
-        parts = []
-        for axis, size, a, b in zip(_AXES, lattice.dims, low, high):
-            first, last = _range(min(a, b), max(a, b), size)
-            if (first, last) != (0, size):
-                parts.append(f"({first} <= {axis}) & ({axis} < {last})")
-        if not parts:
-            return "...", []
-        return "inside", [f"inside = {' & '.join(parts)}"]
+        inside = _box_lines(low, high, lattice.dims)
+        return ("inside", [f"inside = {inside}"]) if inside else ("...", [])
     raise DocumentError(f"Unknown shape {shape!r} of an area of cells; use everywhere, disc or rectangle.", f"{path}.shape")
+
+
+def _box_lines(low, high, dims) -> str:
+    """The condition for the nodes between two corners; empty if that is every node."""
+    parts = []
+    for axis, size, a, b in zip(_AXES, dims, low, high):
+        first, last = _range(min(a, b), max(a, b), size)
+        if (first, last) != (0, size):
+            parts.append(f"({first} <= {axis}) & ({axis} < {last})")
+    return " & ".join(parts)
 
 
 def _range(low, high, size) -> tuple[int, int]:
@@ -299,7 +322,8 @@ def equivalent_density(pattern: Mapping, lattice: Lattice, path: str = "state.no
     if pattern.get("seedless") or len(regions) != lattice.n_species or sorted(
             int(region.get("species") or 0) for region in regions) != list(range(lattice.n_species)):
         return None
-    if any(region.get("shape", "everywhere") != "everywhere" or region.get("channels", "all") != "all" for region in regions):
+    if any(region.get("shape", "everywhere") != "everywhere" or region.get("channels", "all") != "all" or region.get("exact")
+           for region in regions):
         return None
     densities = {_value(region, "density", 0.0, path) for region in regions}
     if len(densities) != 1:
@@ -338,6 +362,12 @@ def field_lines(pattern: Mapping, lattice: Lattice, name: str, target: str, path
         start = f"{base!r} + " if base else ""
         return [*_offsets(lattice, center),
                 f"{target} = {start}{height!r} * np.exp(-({_squares(lattice)}) / (2 * {width!r}**2))"]
+    if kind == "area":
+        center = _position(pattern.get("center"), lattice, 0.5, f"{path}.center")
+        size = _position(pattern.get("size"), lattice, 1.0, f"{path}.size")
+        inside = _box_lines([a - b / 2 for a, b in zip(center, size)], [a + b / 2 for a, b in zip(center, size)], dims)
+        value, base = _value(pattern, "value", 1.0, path), _value(pattern, "base", 0.0, path)
+        return [f"{target} = np.where({inside}, {value!r}, {base!r})" if inside else f"{target} = np.full({dims}, {value!r})"]
     if kind not in VECTOR:
         raise DocumentError(f"There is no pattern {kind!r} for fields; use {', '.join((*SCALAR, *VECTOR))}.", path)
     strength = _value(pattern, "strength", 1.0, path)
@@ -361,10 +391,15 @@ def is_vector(pattern: Mapping) -> bool:
 # ------------------------------------------------------------------ from arrays to patterns
 
 def pattern_of_cells(nodes, lattice: Lattice) -> dict | None:
-    """The pattern that gives exactly ``nodes`` for every seed: full channels in rectangles. None if there is none."""
+    """The pattern that gives exactly ``nodes`` for every seed, or None if there is none.
+
+    With volume exclusion these are full channels in rectangles; without it, channels that hold the same number
+    of cells at every node of a rectangle or disc.
+    """
     nodes = np.asarray(nodes)
     v, K = lattice.velocitychannels, lattice.K
-    if not lattice.volume_exclusion or nodes.dtype != bool or nodes.shape[-1] != K:
+    if nodes.dtype.kind != ("b" if lattice.volume_exclusion else nodes.dtype.kind) or nodes.dtype.kind not in "biu" \
+            or nodes.shape[-1] != K:
         return None
     counts = nodes if lattice.n_species > 1 else nodes[..., None, :]
     names = {tuple(range(K)): "all", tuple(range(v)): "velocity", tuple(range(v, K)): "rest"}
@@ -372,18 +407,100 @@ def pattern_of_cells(nodes, lattice: Lattice) -> dict | None:
     for species in range(lattice.n_species):
         together: dict[tuple, list[int]] = {}  # the channels that are full in the same rectangle
         for channel in range(K):
-            corners = _rectangle(counts[..., species, channel])
-            if corners is None:
+            cells = counts[..., species, channel]
+            if not cells.any():
+                continue
+            number, corners = int(cells.max()), _rectangle(cells > 0)
+            if np.any(cells[cells > 0] != number):
                 return None
-            if corners:
+            if lattice.volume_exclusion:
+                if corners is None:
+                    return None
                 together.setdefault(corners, []).append(channel)
+                continue
+            shape = _box(*corners, lattice.dims) if corners else _disc(cells > 0, lattice)[0]
+            regions.append({**shape, "species": species, "density": number, "exact": True,
+                            "channels": names.get((channel,), [channel])})
         for (low, high), channels in together.items():
-            regions.append({"shape": "rectangle", "species": species, "density": len(channels),
-                            "channels": names.get(tuple(channels), channels),
-                            "from": [_round(a / size) for a, size in zip(low, lattice.dims)],
-                            "to": [_round(b / size) for b, size in zip(high, lattice.dims)]})
+            regions.append({**_box(low, high, lattice.dims), "species": species, "density": len(channels),
+                            "channels": names.get(tuple(channels), channels)})
     pattern = {"$pattern": "cells", "regions": regions}
     return pattern if 0 < len(regions) <= 6 and np.array_equal(fill(pattern, lattice, "cells", ""), nodes) else None
+
+
+def _box(low, high, dims) -> dict:
+    return {"shape": "rectangle", "from": [_round(a / size) for a, size in zip(low, dims)],
+            "to": [_round(b / size) for b, size in zip(high, dims)]}
+
+
+def _disc(occupied, lattice) -> tuple[dict, float]:
+    """The disc that comes closest to these nodes, and the nodes that both have as a fraction of those that either has."""
+    positions = _run(coordinates(lattice), lattice)
+    positions = [positions[axis.upper()] for axis in _AXES[:len(lattice.dims)]]
+    center = [float((axis[occupied].min() + axis[occupied].max()) / 2) for axis in positions]
+    distance = np.sqrt(sum((axis - middle)**2 for axis, middle in zip(positions, center)))
+    order = np.sort(distance, axis=None)
+    number = int(occupied.sum())  # as many nodes as there are
+    radius = (order[number - 1] + order[min(number, order.size - 1)]) / 2
+    inside = distance <= radius
+    return ({"shape": "disc", "center": [_round(a / length) for a, length in zip(center, lattice.lengths)],
+             "radius": _round(radius / min(lattice.lengths))}, float((inside & occupied).sum() / (inside | occupied).sum()))
+
+
+def similar_cells(nodes, lattice: Lattice) -> dict:
+    """The pattern that comes close to given cells: a rectangle or disc for every group of occupied nodes.
+
+    It takes their place on another lattice, for which the array does not fit. Cells that are scattered become one
+    rectangle with their mean density.
+    """
+    nodes, v = np.asarray(nodes), lattice.velocitychannels
+    counts = nodes if lattice.n_species > 1 else nodes[..., None, :]
+    regions = []
+    for species in range(lattice.n_species):
+        cells = counts[..., species, :].astype(np.int64)
+        total = cells.sum(-1)
+        if not total.any():
+            continue
+        groups, number = ndimage.label(total > 0, structure=np.ones((3,) * len(lattice.dims)))
+        for group in range(1, number + 1) if number <= 6 else (None,):
+            occupied = total > 0 if group is None else groups == group
+            corners = [(int(axis.min()), int(axis.max()) + 1) for axis in np.nonzero(occupied)]
+            shape, size = _box(*zip(*corners), lattice.dims), math.prod(b - a for a, b in corners)
+            if group is not None and occupied.sum() < 0.95 * size:
+                disc, overlap = _disc(occupied, lattice)
+                if overlap > occupied.sum() / size:
+                    shape, size = disc, int(occupied.sum())
+            used, here = cells[occupied], total[occupied]
+            channels = "rest" if not used[:, :v].any() else "velocity" if not used[:, v:].any() else "all"
+            region = {**shape, "species": species, "density": float(f"{here.sum() / size:.3g}"), "channels": channels}
+            if group is not None and np.all(here == here[0]):
+                region.update(density=int(here[0]), exact=True)
+            regions.append(region)
+    return {"$pattern": "cells", "regions": regions}
+
+
+def similar_field(values, lattice: Lattice) -> dict | None:
+    """The pattern that takes the place of given values on another lattice: an area of another value, or the mean."""
+    values, d = np.asarray(values), len(lattice.dims)
+    if values.dtype.kind not in "biuf" or not values.size or not np.all(np.isfinite(values)):
+        return None
+    if values.ndim > d:
+        mean = [float(part) for part in values.reshape(-1, values.shape[-1]).mean(0)][:2] + [0.0]
+        return {"$pattern": "direction", "angle": _round(math.degrees(math.atan2(mean[1], mean[0]))),
+                "strength": _round(math.hypot(*mean[:2]))}
+    low, high = float(values.min()), float(values.max())
+    if low < high and np.all((values == low) | (values == high)):
+        for value, base in ((high, low), (low, high)):
+            corners = [(int(axis.min()), int(axis.max()) + 1) for axis in np.nonzero(values == value)]
+            if np.sum(values == value) >= 0.7 * math.prod(b - a for a, b in corners) and any(
+                    b - a < size for (a, b), size in zip(corners, lattice.dims)):
+                return _area(corners, lattice.dims, value, base)
+    return {"$pattern": "constant", "value": float(f"{values.mean():.4g}")}
+
+
+def _area(corners, dims, value, base) -> dict:
+    return {"$pattern": "area", "center": [_round((a + b) / 2 / size) for (a, b), size in zip(corners, dims)],
+            "size": [_round((b - a) / size) for (a, b), size in zip(corners, dims)], "value": value, "base": base}
 
 
 def _rectangle(occupied):
@@ -396,7 +513,7 @@ def _rectangle(occupied):
 
 
 def pattern_of_field(values, lattice: Lattice) -> dict | None:
-    """The pattern ``constant``, ``gradient`` or ``direction`` that gives exactly these values, or None."""
+    """The pattern ``constant``, ``gradient``, ``area`` or ``direction`` that gives exactly these values, or None."""
     values, dims = np.asarray(values), lattice.dims
     if values.dtype.kind not in "biuf" or not values.size:
         return None
@@ -404,6 +521,8 @@ def pattern_of_field(values, lattice: Lattice) -> dict | None:
     if values.shape == dims:
         candidates = [{"$pattern": "constant", "value": float(first)}] if np.all(values == first) else [
             {"$pattern": "gradient", "axis": axis, "from": float(first), "to": float(last)} for axis in range(len(dims))]
+        similar = similar_field(values, lattice)
+        candidates += [similar] if similar and similar["$pattern"] == "area" else []
     elif values.shape == (*dims, len(dims)) and len(dims) == 2 and np.all(values == first):
         candidates = [{"$pattern": "direction", "angle": _round(math.degrees(math.atan2(first[1], first[0]))),
                        "strength": _round(math.hypot(*first))}]
