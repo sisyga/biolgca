@@ -412,3 +412,37 @@ def test_a_map_given_as_the_production_says_how_to_declare_it(value, form):
 def test_an_array_as_a_rate_is_refused_with_the_name_of_the_parameter(name):
     with pytest.raises(ValueError, match=f"pde.{name} must be a non-negative number"):
         _model(PDESpec(field="u", **{name: np.full((4, 4), 0.1)}), dims=(4, 4))
+
+
+# ------------------------------------------------------------- steady fields that a strong rate holds at a few nodes
+
+@reaction
+def held_at_places(state, c, rate=1.0):
+    """The field is held at 1 where ``places`` is 1."""
+    held = rate * state.field("places")
+    return held, held
+
+
+@pytest.mark.parametrize("terms", [{"production": 1e-4}, {"cells": [{"uptake": 0.02}]},
+                                   {"cells": [{"uptake": 0.02, "saturation": 0.04}]}],
+                         ids=["production", "uptake", "saturation"])
+@pytest.mark.parametrize("geometry, dims", [("lin", (300,)), ("hex", (40, 40)), ("cubic", (12, 12, 12))])
+@pytest.mark.parametrize("options", [{}, {"backend": "cg"}, {"backend": AMG.values[0]}], ids=str)
+def test_steady_fields_that_a_strong_rate_holds_at_a_few_nodes(geometry, dims, terms, options):
+    """The strong rate dominated the norm at which the iterative solvers stop: a few percent of error at the other
+    nodes with a rate of 1e3, and no effect of the cells at all with 1e6, without a warning."""
+    if options.get("backend") == "amg" and not HAVE_PYAMG:
+        pytest.skip("pyamg has no wheels for Python 3.14 yet")
+    first, second = (_some_cells(dims, 4, seed).astype(float) for seed in (1, 2))
+    cells = _some_cells(dims, int(np.prod(dims)) // 10, 3)
+    for rate in (1.0, 1e3, 1e6):
+        fields = []
+        for given in ({"backend": "direct", "rtol": 1e-10}, options):
+            model = _model(PDESpec("u", diffusion=0.8, solver="steady", solver_options=given,
+                                   reactions=[{"name": "held_at_places", "rate": rate}], **terms),
+                           dims=dims, geometry=geometry, cells=cells, fields={"u": 1.0, "places": first})
+            model.step()
+            model.lgca.places[model.lgca.nonborder] = second  # far from the start of the next solve
+            model.step()
+            fields.append(_u(model).copy())
+        np.testing.assert_allclose(fields[1], fields[0], rtol=0, atol=5e-6 * fields[0].max(), err_msg=f"rate {rate}")
