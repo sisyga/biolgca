@@ -3,6 +3,34 @@
 This file records notable user-facing changes. Changes remain under
 `Unreleased` until a release version and date are selected.
 
+## 2.2.1 (2027-01-01)
+
+Fixes for problems of 2.2.0. All simulations keep their numbers for the same seed, except steady fields
+that an iterative solver computes and the zoo model `phenotypic_plasticity`.
+
+### Fixed
+
+- Steady fields (`PDESpec` with `solver="steady"`) are right where a reaction with a strong rate holds the field at a value
+  at a few nodes, such as blood vessels, and everything else in the equation is linear: production, or uptake without
+  `saturation`. The iterative solvers (3D, more than 20,000 nodes, or with pyamg) stopped too early there, without a
+  warning: an error of up to a few percent of the field with a rate of 1e3, and with 1e6 the cells could have no effect at
+  all. Also in 2.0 and 2.1. Uptake with `saturation`, as in the example `tumour_spheroid`, and the backend `"direct"` were
+  not affected. Other steady fields may change within the tolerance of the solver.
+- The zoo model `phenotypic_plasticity` drew the starting κ of its cells and their first deaths from the same random
+  numbers, so that the cells with the lowest κ died in the first step: in 200 runs the mean κ after it was +0.81 instead
+  of about 0, and still +1.37 instead of +0.96 after 30 steps. The three regimes stay as they were; the same seed gives
+  another run. The same happens in any model whose own starting cells or traits come from `np.random.default_rng(seed)`
+  with the `seed` of its `TimeSpec`: use `np.random.default_rng([seed, 1])` for them.
+- biolgca Studio: a model keeps its start when you change the lattice, for example from 1D to 3D. One cell in the middle
+  became a rod or a wall of cells in 3D, a small colony shrank to a few nodes, drawn cells were scattered over the whole
+  lattice, and dense starts filled a 1D lattice completely. Now a seed stays a seed and a front a front, the channels are
+  as full as before, drawn cells and fields become simple shapes in the same places, and the first lattice brings back the
+  first start. Strips and fronts get a long lattice. For this, fields can start with one value in an area and another
+  outside it.
+- biolgca Studio: "Compare parameter values" offers the probability and the size of mutations. They were missing, and
+  suggestions in the notes of examples that name such a number, or the uptake of oxygen, could not be pressed.
+- biolgca Studio: the lesson "Cells that follow a signal" says where to add the field rule and how to draw nutrient.
+
 ## 2.2.0 (2026-12-23)
 
 New: biolgca Studio, a graphical interface in the browser (`biolgca studio`), and
