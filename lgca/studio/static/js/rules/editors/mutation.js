@@ -15,12 +15,13 @@ export function eventsOf(value) {
     return { ...full, traits: Object.fromEntries(Object.entries(full.traits || {}).map(([name, effect]) => [name, isMap(effect) ? effect : { distribution: 'normal', scale: effect }])) };
   });
 }
-const DISTRIBUTIONS = {
-  normal: { label: 'random, normal', parameters: [['scale', 'typical size', 0.1]] },
-  exponential: { label: 'random, exponential', parameters: [['scale', 'mean size', 0.1]] },
+/** The kinds of random change; of each parameter its name, what it is called, a first value and the least one. */
+export const DISTRIBUTIONS = {
+  normal: { label: 'random, normal', parameters: [['scale', 'typical size', 0.1, 0]] },
+  exponential: { label: 'random, exponential', parameters: [['scale', 'mean size', 0.1, 0]] },
   uniform: { label: 'random, uniform', parameters: [['low', 'from', -0.1], ['high', 'to', 0.1]] },
-  lognormal: { label: 'random, lognormal', parameters: [['mean', 'log mean', 0], ['sigma', 'log sd', 0.1]] },
-  gamma: { label: 'random, gamma', parameters: [['shape', 'shape', 2], ['scale', 'scale', 0.05]] },
+  lognormal: { label: 'random, lognormal', parameters: [['mean', 'log mean', 0], ['sigma', 'log sd', 0.1, 0]] },
+  gamma: { label: 'random, gamma', parameters: [['shape', 'shape', 2, 0], ['scale', 'scale', 0.05, 0]] },
 };
 const OPERATIONS = [{ value: 'add', label: 'add' }, { value: 'subtract', label: 'subtract' }, { value: 'multiply', label: 'multiply by' }, { value: 'set', label: 'set to' }];
 const KEPT = ['operation', 'bounds', 'at_bounds'];

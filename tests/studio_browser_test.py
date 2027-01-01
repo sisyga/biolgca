@@ -12,6 +12,7 @@ Needs Playwright and its Chromium, which are not dependencies of the project; sk
 import json
 import os
 
+import numpy as np
 import pytest
 
 pytest.importorskip("tornado")
@@ -214,6 +215,21 @@ def test_a_pressed_suggestion_names_its_change(page):
     page.get_by_role("button", name="β = 0.2").click()
     page.get_by_role("button", name="Undo: Set").wait_for()
     page.locator(".history-bar .change[aria-label*='= 0.2, step']").wait_for(state="attached")
+    page.click('[data-tour="play"]')
+
+
+def test_suggestions_about_uptake_and_mutations_can_be_pressed(page):
+    """They name a number that "Compare parameter values" offers, too; the sizes of mutations were missing there."""
+    for name, label, value in (("start:spheroid", "Oxygen > uptake per cell = 0.05", 0.05),
+                               ("zoo:evolving_front", "Mutation of daughters > typical size = 0", 0)):
+        page.evaluate(f"""async () => {{ {STORE} const c = await import('/static/js/connection.js');
+            s.openDocument(await c.api('gallery/{name}')); }}""")
+        found = page.evaluate("""async ([label]) => { const a = (await import('/static/js/app/attempts.js')).attempt(label + ': text');
+            return a && { value: a.value, path: a.variable.path, old: a.variable.value }; }""", [label])
+        assert found and found["value"] == value and found["old"] > value, label
+    page.get_by_role("button", name=label).click()
+    until(page, "s.doc.value.model.dynamics.operators[0].parameters.mutation.traits.r_b.scale === 0")
+    until(page, "s.status.value.step > 1")
     page.click('[data-tour="play"]')
 
 
